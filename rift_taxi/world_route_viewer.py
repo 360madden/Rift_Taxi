@@ -16,7 +16,8 @@ import xml.etree.ElementTree as ET
 from .contracts import TraceError, _number
 from .world_candidate_review import require
 from .world_route_graph import (CLASSIFICATION, load_world_graph, plan_world_route,
-                                review_position, destination_availability)
+                                review_position, destination_availability,
+                                save_review_plan, load_review_plan)
 
 COLORS = {"network": "#65788d", "blocked": "#ed7777", "route": "#54d6a1",
           "start": "#70b4ff", "goal": "#ffd477", "start-goal": "#ffd477"}
@@ -251,7 +252,7 @@ def position_review_dialog(parent, world, initial_alias, on_select):
 def launch(world):
     """Optional local desktop preview; never opens a game process."""
     import tkinter as tk
-    from tkinter import ttk
+    from tkinter import ttk, filedialog
     root=tk.Tk()
     root.title("RIFT Taxi | Imported world review only")
     root.geometry("1080x720")
@@ -336,7 +337,53 @@ def launch(world):
 
     ttk.Button(panel,text="Review XYZ position",command=lambda: position_review_dialog(
         root,world,start.get(),select_reviewed_vertex)).pack(fill="x",pady=(8,0))
-    ttk.Button(panel,text="Preview route",command=draw).pack(fill="x",pady=10)
+    def save_plan():
+        if not destination.get():
+            status.set("Choose a destination before saving.")
+            return
+        path = filedialog.asksaveasfilename(parent=root,title="Save review plan (new file)",
+                                           defaultextension=".json",filetypes=[("JSON plan","*.json")])
+        if not path:
+            return
+        try:
+            plan = save_review_plan(world,path,start=start.get(),destination=destination.get(),
+                                    blocked_edges=[edge_ids[i] for i in excluded.curselection()])
+            draw()
+            status.set(status.get()+"\nSaved "+plan["status"]+" review plan.")
+        except (TraceError,OSError,ValueError,OverflowError,RecursionError) as exc:
+            status.set("Save refused: "+str(exc))
+
+    def reopen_plan():
+        path = filedialog.askopenfilename(parent=root,title="Reopen review plan",
+                                          filetypes=[("JSON plan","*.json")])
+        if not path:
+            return
+        try:
+            plan = load_review_plan(world,path)
+            alias = plan["requestedStartAlias"]
+            if alias is None:
+                alias = plan["startNode"]
+            require(alias in world.aliases,"saved source has no selectable alias")
+        except (TraceError,OSError,ValueError,OverflowError,RecursionError) as exc:
+            status.set("Open refused: "+str(exc))
+            return
+        # Change selection only after full verification. Reset filters so
+        # an intentionally saved no-route result remains reviewable.
+        start.set(alias)
+        excluded.selection_clear(0,"end")
+        blocked=set(plan["blockedEdges"])
+        for i,edge_id in enumerate(edge_ids):
+            if edge_id in blocked:
+                excluded.selection_set(i)
+        reachable_only.set(False)
+        query.set("")
+        destination.set(plan["destinationId"])
+        filter_destinations()
+        status.set(status.get()+"\nReopened verified review plan.")
+
+    ttk.Button(panel,text="Preview route",command=draw).pack(fill="x",pady=(8,4))
+    ttk.Button(panel,text="Save review plan",command=save_plan).pack(fill="x",pady=(0,4))
+    ttk.Button(panel,text="Reopen review plan",command=reopen_plan).pack(fill="x",pady=(0,8))
     ttk.Label(panel,textvariable=status,wraplength=230,justify="left").pack(anchor="w")
     def filter_destinations(*_):
         # Keep an existing selection only when it survives the filter.

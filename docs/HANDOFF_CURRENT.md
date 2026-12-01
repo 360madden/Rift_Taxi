@@ -1,5 +1,10 @@
 # Current RIFT Taxi handoff — November 28, 2026
 
+## December 1, 20:12 PHT — save and reopen pinned review plans
+
+Prior ac3f6df passed exact-head hosted run 46159447111. LEGION still returns HTTP 429; no live client work. Added exclusive JSON plan save and strict bounded reload against the loaded graph. Saved source/destination/exclusions are recomputed via existing A*, and full type-sensitive canonical JSON must match; altered provenance/geometry/authority or ambiguous XYZ refuses. The viewer adds Save/Reopen review plan controls, restores selection only after verification, and resets picker filters explicitly. CLI verify-plan accepts the existing world plan schema including no-route receipts (exit 1). Three headless tests and installed desktop smoke cover round-trip, no overwrite, tampering and selection restoration. No raw private packages published, no physical qualification, no main merge. Exact-head CI pending; local testing unavailable this turn. Continue consolidated PR #26.
+
+
 ## November 28, 23:19 PHT — offline destination availability
 
 Predecessor e019fbb passed all four required jobs in run 46082091519; local 871 tests passed in the prior turn. User reports RIFT unavailable, and the LEGION connector returned HTTP 429. No game, addon or local settings changed. This cloud checkpoint adds one directed connectivity pass to the existing imported-world graph, using the same exact source resolution and edge exclusions as A*. The reachable-only picker refreshes on source/search/exclusion changes; it never selects another destination automatically. Existing A* remains the sole route planner. New reachable CLI inventory includes graph identity and false physical-authority flags. Regression compares inventory with A* for every fixture alias under several edge exclusions, checks exact/ambiguous source and CLI exclusive output; installed Windows smoke tests filter invalidation and restoration. Local validation unavailable in this turn; exact-head hosted CI is required before acceptance. Continue PR #26, do not merge main or publish raw private captures. Physical freshness remains unqualified.

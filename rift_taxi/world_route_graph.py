@@ -16,12 +16,13 @@ import json
 import math
 from pathlib import Path
 
-from .contracts import TraceError, _number
+from .contracts import TraceError, _number, _read_bounded, _strict_json
 from .local_taxi import Graph, Node, Edge, MAX_EDGES, coordinates, plan_route
 from .world_candidate_review import content_id, require, xyz
 from .world_route_catalog import _catalog, open_catalog_package, scoped_packages
 
 CLASSIFICATION = "OFFLINE_REVIEW_ONLY"
+MAX_SAVED_PLAN_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -205,6 +206,55 @@ def plan_world_route(world, *, destination, start=None, start_xyz=None, blocked_
             "corridorClearanceVerified": False}
 
 
+def _canonical_plan(report):
+    """Compare JSON semantics while distinguishing booleans and numbers."""
+    return json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def save_review_plan(world, path, *, start, destination, blocked_edges=()):
+    """Recompute a selection and exclusively save a review-only plan.
+
+    Serialize before opening the file. Keep the same schema as the CLI;
+    the original pinned catalog and packages remain external prerequisites.
+    """
+    plan = plan_world_route(world, start=start, destination=destination,
+                            blocked_edges=blocked_edges)
+    raw = (json.dumps(plan, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    require(len(raw) <= MAX_SAVED_PLAN_BYTES, "saved plan exceeds size bound")
+    with Path(path).open("xb") as stream:
+        stream.write(raw)
+    return plan
+
+
+def load_review_plan(world, path):
+    """Recompute a bounded saved plan against the admitted graph.
+
+    Only the source/destination/exclusions are used as query inputs. Every
+    saved field, including provenance and authority flags, must agree with
+    the recomputation. Return the newly computed report, not the saved
+    object. This verifies consistency, not physical clearance or authenticity.
+    """
+    saved = _strict_json(_read_bounded(Path(path), MAX_SAVED_PLAN_BYTES,
+                                     "saved review plan"), "saved review plan")
+    require(isinstance(saved, dict) and saved.get("schema") == "taxi.local-route-plan/1"
+            and saved.get("classification") == CLASSIFICATION
+            and saved.get("graphSHA256") == world.graph.sha256,
+            "saved plan schema, classification or graph identity mismatch")
+    node = saved.get("startNode")
+    require(isinstance(node, str) and node in world.graph.nodes, "unknown saved source node")
+    require("requestedStartAlias" in saved and "blockedEdges" in saved, "missing saved selection")
+    alias = saved["requestedStartAlias"]
+    # Exact XYZ CLI plans have no alias. Re-resolve the canonical node's
+    # coordinates via the original exact-match/ambiguity gate.
+    selection = {"start": alias} if alias is not None else {
+        "start_xyz": list(world.graph.nodes[node].xyz)}
+    fresh = plan_world_route(world, destination=saved.get("destinationId"),
+                             blocked_edges=saved["blockedEdges"], **selection)
+    require(_canonical_plan(saved) == _canonical_plan(fresh),
+            "saved plan differs from current local recomputation")
+    return fresh
+
+
 def review_position(world, *, position, max_xz, max_y, limit=12):
     """Inspect nearby vertices and directed segments in source coordinates.
 
@@ -276,6 +326,8 @@ def main(argv=None):
     p.add_argument("--anchor-route", required=True, help="catalog route selecting one map/build scope")
     sub = p.add_subparsers(dest="operation", required=True)
     sub.add_parser("destinations")
+    verify = sub.add_parser("verify-plan", help="recompute a saved review plan against this catalog")
+    verify.add_argument("plan_file", type=Path)
     available = sub.add_parser("reachable", help="list graph-reachable review destinations")
     available_start = available.add_mutually_exclusive_group(required=True)
     available_start.add_argument("--start", help="exact source point alias")
@@ -301,6 +353,8 @@ def main(argv=None):
                                  anchor_route=args.anchor_route)
         if args.operation == "destinations":
             result = describe_world_graph(world)
+        elif args.operation == "verify-plan":
+            result = load_review_plan(world, args.plan_file)
         elif args.operation == "reachable":
             result = destination_availability(world, start=args.start, start_xyz=args.start_xyz,
                                               blocked_edges=args.blocked_edge)

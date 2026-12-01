@@ -7,6 +7,7 @@ import io
 import test_world_route_graph as fixtures
 from rift_taxi.contracts import TraceError
 from rift_taxi.world_route_viewer import review_scene, scene_svg, main, search_destinations, map_pick
+from rift_taxi.world_route_graph import save_review_plan, load_review_plan, plan_world_route
 
 
 class WorldViewerTests(unittest.TestCase):
@@ -117,3 +118,48 @@ class WorldViewerTests(unittest.TestCase):
         self.assertEqual(result["candidates"],["vertical:0","vertical:1"])
         scene["nodes"][1]["screen"] = [x+5,y]
         self.assertEqual(map_pick(scene,x,y)["status"],"ambiguous")
+
+    def test_saved_review_plan_round_trip_and_exclusive_output(self):
+        path=self.fixture.root/"review.json"
+        report=save_review_plan(self.world,path,start="first:0",destination="direct",
+                                blocked_edges=["direct:edge:0"])
+        self.assertEqual(report["edges"],["first:edge:0","detour:edge:0","detour:edge:1"])
+        self.assertEqual(load_review_plan(self.world,path),report)
+        original=path.read_bytes()
+        with self.assertRaises(FileExistsError):
+            save_review_plan(self.world,path,start="first:0",destination="first")
+        self.assertEqual(path.read_bytes(),original)
+        self.assertFalse(report["physicalQualification"])
+
+    def test_saved_plan_refuses_modified_provenance_geometry_and_authority(self):
+        path=self.fixture.root/"review.json"
+        report=plan_world_route(self.world,start="first:0",destination="direct")
+        for key,value in (("graphSHA256","0"*64),("physicalQualification",True),
+                          ("productionInputAuthorized",1),("distance",0),
+                          ("edges",[]),("requestedStartAlias","first:1"),
+                          ("blockedEdges",["direct:edge:0"]),("scope",{}),
+                          ("edgeSources",[]),("gameInputSent",0)):
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**report,key:value}),encoding="utf-8")
+                with self.assertRaises(TraceError):
+                    load_review_plan(self.world,path)
+        path.write_text('{"schema":"taxi.local-route-plan/1","schema":"duplicate"}',encoding="utf-8")
+        with self.assertRaises(TraceError):
+            load_review_plan(self.world,path)
+
+    def test_saved_exact_xyz_and_no_route_cli_receipts(self):
+        from rift_taxi.world_route_graph import main as world_main
+        from contextlib import redirect_stdout
+        from hashlib import sha256
+        path=self.fixture.root/"unreachable.json"
+        catalog=self.fixture.catalog
+        prefix=[str(catalog),"--catalog-sha256",sha256(catalog.read_bytes()).hexdigest(),
+                "--anchor-route","first"]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(world_main(prefix+["plan","--start-xyz","0","0","0",
+                "--destination","direct","--blocked-edge","first:edge:0","--out",str(path)]),1)
+            self.assertEqual(world_main(prefix+["verify-plan",str(path)]),1)
+        verified=load_review_plan(self.world,path)
+        self.assertEqual(verified["status"],"no-route")
+        self.assertIsNone(verified["requestedStartAlias"])
+        self.assertEqual(verified["startNode"],"first:0")

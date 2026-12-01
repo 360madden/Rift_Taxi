@@ -196,6 +196,7 @@ def exercise(launch, graph, *, world_route=None):
                 model_replay_checked=True
             search_checked = False
             reachability_checked = False
+            saved_plan_checked = False
             map_pick_checked = False
             position_review_checked = False
             if world_route is not None:
@@ -252,6 +253,42 @@ def exercise(launch, graph, *, world_route=None):
                 filters[0].invoke()
                 root.update()
                 reachability_checked = True
+                # Exercise real Tk callbacks, substituting only file chooser
+                # return values. Invalid receipts must not change selections.
+                import tempfile
+                from tkinter import filedialog
+                actions={w.cget("text"):w for w in children if isinstance(w,ttk.Button)}
+                with tempfile.TemporaryDirectory() as folder:
+                    plan_file=Path(folder)/"review.json"
+                    with patch.object(filedialog,"asksaveasfilename",return_value=str(plan_file)):
+                        actions["Save review plan"].invoke()
+                        root.update()
+                        original=plan_file.read_bytes()
+                        actions["Save review plan"].invoke()
+                        root.update()
+                    if plan_file.read_bytes()!=original:
+                        raise RuntimeError("desktop save overwrote an existing plan")
+                    saved=json.loads(original)
+                    if saved["requestedStartAlias"]!=world_route+":0" or saved["destinationId"]!=world_route:
+                        raise RuntimeError("desktop save used stale selection")
+                    exclusions[0].selection_set(0,"end")
+                    exclusions[0].event_generate("<<ListboxSelect>>")
+                    root.update()
+                    with patch.object(filedialog,"askopenfilename",return_value=str(plan_file)):
+                        plan_file.write_text(json.dumps({**saved,"physicalQualification":True}),encoding="utf-8")
+                        actions["Reopen review plan"].invoke()
+                        root.update()
+                        if len(exclusions[0].curselection())!=exclusions[0].size():
+                            raise RuntimeError("invalid saved plan changed exclusions")
+                        plan_file.write_bytes(original)
+                        actions["Reopen review plan"].invoke()
+                        root.update()
+                    if exclusions[0].curselection() or combos[0].get()!=world_route+":0" or combos[1].get()!=world_route:
+                        raise RuntimeError("verified saved plan did not restore selection")
+                    if not any("route-found" in str(w.cget("text"))
+                               for w in children if isinstance(w,ttk.Label)) or errors:
+                        raise RuntimeError("saved plan reopen failed")
+                saved_plan_checked = True
                 if errors:
                     raise RuntimeError("Tk callbacks failed: " + "; ".join(errors))
                 search_checked = True
@@ -348,6 +385,7 @@ def exercise(launch, graph, *, world_route=None):
             receipt.update(modelJourneyReplayChecked=model_replay_checked,
                            searchAndAutomaticReplanChecked=search_checked,
                            destinationReachabilityChecked=reachability_checked,
+                           savedReviewPlanChecked=saved_plan_checked,
                            mapSourceSelectionChecked=map_pick_checked,
                            positionReviewChecked=position_review_checked,
                            title=root.title(), tkVersion=str(root.tk.call("info", "patchlevel")),
