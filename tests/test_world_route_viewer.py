@@ -7,7 +7,7 @@ import io
 import test_world_route_graph as fixtures
 from rift_taxi.contracts import TraceError
 from rift_taxi.world_route_viewer import review_scene, scene_svg, main, search_destinations, map_pick
-from rift_taxi.world_route_graph import save_review_plan, load_review_plan, plan_world_route
+from rift_taxi.world_route_graph import save_review_plan, load_review_plan, plan_world_route, review_detours
 
 
 class WorldViewerTests(unittest.TestCase):
@@ -163,3 +163,79 @@ class WorldViewerTests(unittest.TestCase):
         self.assertEqual(verified["status"],"no-route")
         self.assertIsNone(verified["requestedStartAlias"])
         self.assertEqual(verified["startNode"],"first:0")
+
+    def test_detour_ranks_distinct_routes_and_reports_coverage(self):
+        r=review_detours(self.world,start="first:0",destination="direct")
+        self.assertEqual(r["primary"]["edges"],["first:edge:0","direct:edge:0"])
+        self.assertEqual(r["checked"],[
+            {"excludedEdge":"first:edge:0","status":"no-route"},
+            {"excludedEdge":"direct:edge:0","status":"route-found"}])
+        self.assertTrue(r["allPrimaryEdgesChecked"])
+        self.assertEqual(r["alternativeCount"],1)
+        candidate=r["alternatives"][0]
+        self.assertEqual(candidate["excludeEdge"],"direct:edge:0")
+        self.assertEqual(candidate["plan"],plan_world_route(
+            self.world,start="first:0",destination="direct",
+            blocked_edges=["direct:edge:0"]))
+        self.assertGreater(candidate["distanceIncrease"],0)
+        self.assertFalse(candidate["plan"]["physicalQualification"])
+        self.assertFalse(r["gameInputSent"])
+        partial=review_detours(self.world,start="first:0",destination="direct",max_checks=1)
+        self.assertEqual(partial["status"],"no-detour-in-checked-edges")
+        self.assertFalse(partial["allPrimaryEdgesChecked"])
+        self.assertEqual(partial["checkedCount"],1)
+
+    def test_detour_deduplicates_paths_and_preserves_base_exclusions(self):
+        self.fixture.rows.clear()
+        self.fixture.add("main",[[0,0,0],[4,0,0],[8,0,0]])
+        self.fixture.add("side",[[0,0,0],[4,0,3],[8,0,0]])
+        self.fixture.add("long",[[0,0,0],[0,0,-5],[8,0,-5],[8,0,0]])
+        world=self.fixture.load("main")
+        r=review_detours(world,start="main:0",destination="main",
+                         blocked_edges=["long:edge:0"])
+        self.assertEqual(r["alternativeCount"],1)
+        alt=r["alternatives"][0]
+        self.assertEqual(alt["equivalentExclusions"],["main:edge:0","main:edge:1"])
+        self.assertEqual(alt["plan"]["edges"],["side:edge:0","side:edge:1"])
+        self.assertEqual(alt["plan"]["blockedEdges"],["long:edge:0","main:edge:0"])
+        self.assertEqual(r,review_detours(world,start="main:0",destination="main",
+                                         blocked_edges=["long:edge:0"]))
+        # Already excluded direct edges never become eligible for a trial.
+        r=review_detours(world,start="main:0",destination="main",
+                         blocked_edges=["main:edge:0"])
+        self.assertTrue(all("main:edge:0" in c["plan"]["blockedEdges"]
+                            for c in r["alternatives"]))
+
+    def test_detour_empty_states_and_invalid_bounds(self):
+        for source,blocked,expected in (
+                ("first:0",["first:edge:0"],"no-route"),
+                ("direct:1",[],"already-at-destination")):
+            r=review_detours(self.world,start=source,destination="direct",blocked_edges=blocked)
+            self.assertEqual(r["status"],expected)
+            self.assertEqual(r["checked"],[])
+            self.assertEqual(r["alternatives"],[])
+        for kwargs in ({"max_checks":True},{"max_checks":65},{"max_checks":0},
+                       {"limit":0},{"limit":11},{"limit":1.5},
+                       {"blocked_edges":["missing"]}):
+            with self.subTest(kwargs=kwargs),self.assertRaises(TraceError):
+                review_detours(self.world,start="first:0",destination="direct",**kwargs)
+
+    def test_detour_cli_returns_partial_coverage_without_overwriting(self):
+        from rift_taxi.world_route_graph import main as world_main
+        from contextlib import redirect_stdout
+        from hashlib import sha256
+        catalog=self.fixture.catalog
+        path=self.fixture.root/"detours.json"
+        args=[str(catalog),"--catalog-sha256",sha256(catalog.read_bytes()).hexdigest(),
+              "--anchor-route","first","detours","--start","first:0","--destination","direct",
+              "--max-checks","1","--out",str(path)]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(world_main(args),1)
+        original=path.read_bytes()
+        result=json.loads(original)
+        self.assertEqual(result["status"],"no-detour-in-checked-edges")
+        self.assertFalse(result["allPrimaryEdgesChecked"])
+        with redirect_stderr(io.StringIO()),self.assertRaises(SystemExit) as err:
+            world_main(args)
+        self.assertEqual(err.exception.code,2)
+        self.assertEqual(path.read_bytes(),original)

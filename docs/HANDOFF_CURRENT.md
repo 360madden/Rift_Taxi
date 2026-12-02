@@ -1,5 +1,10 @@
 # Current RIFT Taxi handoff — November 28, 2026
 
+## December 2, 13:16 PHT — bounded alternate-route review
+
+Prior e52a2a9 passed exact-head hosted run 46644603214. Continued offline through GitHub, without touching live client, installed addons or sibling repositories. Added review_detours: one A* trial per checked primary edge, preserving existing exclusions and grouping identical directed edge sequences. Default 32 checks, maximum 64; rank distinct results by source 3D distance and stable edge IDs, report checked and untested coverage explicitly. Not exhaustive k-shortest routing. CLI detours supports exact alias/XYZ and exclusive report output. Desktop Review detours dialog requires explicit selection and recomputes the alternative before applying exactly one additional exclusion; stale selection refuses. Four new headless tests cover ranking, deduplication, base exclusions, partial/empty states, invalid bounds and CLI output. Installed desktop CI fixture now has a fictional alternative; smoke requires stale refusal and successful explicit application. No private geometry or physical qualification. Exact-head hosted CI pending; local execution not performed. Continue consolidated PR #26.
+
+
 ## December 1, 20:12 PHT — save and reopen pinned review plans
 
 Prior ac3f6df passed exact-head hosted run 46159447111. LEGION still returns HTTP 429; no live client work. Added exclusive JSON plan save and strict bounded reload against the loaded graph. Saved source/destination/exclusions are recomputed via existing A*, and full type-sensitive canonical JSON must match; altered provenance/geometry/authority or ambiguous XYZ refuses. The viewer adds Save/Reopen review plan controls, restores selection only after verification, and resets picker filters explicitly. CLI verify-plan accepts the existing world plan schema including no-route receipts (exit 1). Three headless tests and installed desktop smoke cover round-trip, no overwrite, tampering and selection restoration. No raw private packages published, no physical qualification, no main merge. Exact-head CI pending; local testing unavailable this turn. Continue consolidated PR #26.

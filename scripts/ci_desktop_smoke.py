@@ -34,7 +34,7 @@ def write_json(path, data):
 
 
 def generate_plan(root):
-    """Generate two fictional routes; no source data is read from disk.
+    """Generate three fictional routes; no source data is read from disk.
 
     The main route includes uniquely projected interior vertices for mouse
     selection, varied heights, and a separate destination for search tests.
@@ -44,6 +44,7 @@ def generate_plan(root):
     for route,points in (
         ("invented-main",[[0,0,0],[4,1,0],[8,2,3],[12,1,3],[16,0,0]]),
         ("invented-side",[[16,0,0],[20,1,4],[24,0,4]]),
+        ("invented-zdetour",[[0,0,0],[0,0,-8],[16,0,-8],[16,0,0]]),
     ):
         ends={"requestedStartXYZ":points[0],"requestedGoalXYZ":points[-1],
               "snappedStartXYZ":points[0],"snappedGoalXYZ":points[-1]}
@@ -121,6 +122,8 @@ def run(output, *, wheel, source_commit):
             and result["importedWorld"]["searchAndAutomaticReplanChecked"]
             and result["importedWorld"]["destinationReachabilityChecked"]
             and result["importedWorld"]["savedReviewPlanChecked"]
+            and result["importedWorld"]["detourDialogChecked"]
+            and result["importedWorld"]["detourAppliedChecked"]
             and result["importedWorld"]["mapSourceSelectionChecked"]
             and result["importedWorld"]["positionReviewChecked"]
             and not any(result[key]["callbackErrors"] for key in

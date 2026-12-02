@@ -206,6 +206,55 @@ def plan_world_route(world, *, destination, start=None, start_xyz=None, blocked_
             "corridorClearanceVerified": False}
 
 
+def review_detours(world, *, destination, start=None, start_xyz=None,
+                   blocked_edges=(), max_checks=32, limit=5):
+    """Compare bounded single-edge exclusion alternatives on the primary path.
+
+    Reuse the existing A* planner with exactly one extra excluded edge per
+    trial. Distinct directed edge sequences are ranked by full 3D distance,
+    then edge IDs, with all tested exclusions that produced that sequence.
+    This is not an exhaustive k-shortest-path algorithm or a claim that
+    alternate geometry is physically traversable. The deterministic prefix
+    of primary edges inspected is explicit, including failed trials.
+    """
+    require(type(max_checks) is int and 1 <= max_checks <= 64,
+            "detour checks must be 1..64")
+    require(type(limit) is int and 1 <= limit <= 10, "detour limit must be 1..10")
+    primary = plan_world_route(world, destination=destination, start=start,
+                               start_xyz=start_xyz, blocked_edges=blocked_edges)
+    checked = []
+    unique = {}
+    # Use the canonical primary exclusions; a trial never drops a caller's
+    # existing exclusion. A primary-path edge cannot already be blocked.
+    base = primary["blockedEdges"]
+    for edge in primary["edges"][:max_checks]:
+        plan = plan_world_route(world, destination=destination, start=start,
+                                start_xyz=start_xyz, blocked_edges=base+[edge])
+        checked.append({"excludedEdge": edge, "status": plan["status"]})
+        if plan["status"] != "route-found":
+            continue
+        signature = tuple(plan["edges"])
+        if signature not in unique:
+            unique[signature] = {"excludeEdge": edge, "equivalentExclusions": [],
+                                 "distanceIncrease": plan["distance"]-primary["distance"],
+                                 "plan": plan}
+        unique[signature]["equivalentExclusions"].append(edge)
+    alternatives = sorted(unique.values(), key=lambda row:
+                          (row["plan"]["distance"], tuple(row["plan"]["edges"])))
+    return {"schema": "taxi.world-detour-review/1", "classification": CLASSIFICATION,
+            "graphSHA256": world.graph.sha256, "primary": primary,
+            "checked": checked, "checkedCount": len(checked),
+            "primaryEdgeCount": len(primary["edges"]),
+            "allPrimaryEdgesChecked": len(checked) == len(primary["edges"]),
+            "alternativeCount": len(alternatives), "alternatives": alternatives[:limit],
+            "maxChecks": max_checks, "limit": limit,
+            "status": ("detours-found" if alternatives else
+                       "no-detour-in-checked-edges" if primary["status"] == "route-found"
+                       else primary["status"]),
+            "physicalQualification": False, "productionInputAuthorized": False,
+            "gameInputSent": False}
+
+
 def _canonical_plan(report):
     """Compare JSON semantics while distinguishing booleans and numbers."""
     return json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -340,6 +389,15 @@ def main(argv=None):
     locate.add_argument("--max-y", type=float, required=True)
     locate.add_argument("--limit", type=int, default=12)
     locate.add_argument("--out", type=Path)
+    detour = sub.add_parser("detours", help="review single-edge exclusion alternatives")
+    detour.add_argument("--destination", required=True)
+    ds = detour.add_mutually_exclusive_group(required=True)
+    ds.add_argument("--start")
+    ds.add_argument("--start-xyz", nargs=3, type=float)
+    detour.add_argument("--blocked-edge", action="append", default=[])
+    detour.add_argument("--max-checks", type=int, default=32)
+    detour.add_argument("--limit", type=int, default=5)
+    detour.add_argument("--out", type=Path)
     route = sub.add_parser("plan")
     route.add_argument("--destination", required=True, help="route ID from destinations")
     source = route.add_mutually_exclusive_group(required=True)
@@ -358,6 +416,10 @@ def main(argv=None):
         elif args.operation == "reachable":
             result = destination_availability(world, start=args.start, start_xyz=args.start_xyz,
                                               blocked_edges=args.blocked_edge)
+        elif args.operation == "detours":
+            result = review_detours(world, destination=args.destination, start=args.start,
+                                    start_xyz=args.start_xyz, blocked_edges=args.blocked_edge,
+                                    max_checks=args.max_checks, limit=args.limit)
         elif args.operation == "locate":
             result = review_position(world, position=args.xyz, max_xz=args.max_xz,
                                      max_y=args.max_y, limit=args.limit)
@@ -369,7 +431,7 @@ def main(argv=None):
                 json.dump(result, stream, indent=2, allow_nan=False)
                 stream.write("\n")
         print(json.dumps(result, indent=2, allow_nan=False))
-        return 1 if result.get("status") in ("no-route", "no-candidates") else 0
+        return 1 if result.get("status") in ("no-route", "no-candidates", "no-detour-in-checked-edges") else 0
     except (TraceError, OSError, ValueError, OverflowError, RecursionError) as exc:
         p.exit(2, f"World Taxi planning refused: {exc}\n")
 

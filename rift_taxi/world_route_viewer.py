@@ -17,7 +17,7 @@ from .contracts import TraceError, _number
 from .world_candidate_review import require
 from .world_route_graph import (CLASSIFICATION, load_world_graph, plan_world_route,
                                 review_position, destination_availability,
-                                save_review_plan, load_review_plan)
+                                save_review_plan, load_review_plan, review_detours)
 
 COLORS = {"network": "#65788d", "blocked": "#ed7777", "route": "#54d6a1",
           "start": "#70b4ff", "goal": "#ffd477", "start-goal": "#ffd477"}
@@ -249,6 +249,62 @@ def position_review_dialog(parent, world, initial_alias, on_select):
     return dialog
 
 
+def detour_review_dialog(parent, report, on_apply):
+    """Review computed detours without changing the current source or route.
+
+    The parent owns the original selection and revalidates it on apply.
+    No automatic exclusion, connector, or live movement is performed.
+    """
+    import tkinter as tk
+    from tkinter import ttk
+    dialog = tk.Toplevel(parent)
+    dialog.title("RIFT Taxi | Review alternate routes")
+    dialog.geometry("680x400")
+    dialog.minsize(520,300)
+    dialog.transient(parent)
+    panel = ttk.Frame(dialog,padding=12)
+    panel.pack(fill="both",expand=True)
+    primary = report["primary"]
+    ttk.Label(panel,text=f"Primary: {primary['status']} | {primary['distance']} source units").pack(anchor="w")
+    ttk.Label(panel,text=f"{report['checkedCount']}/{report['primaryEdgeCount']} primary edges checked; "
+              f"{report['alternativeCount']} distinct alternatives found.\n"
+              "Single-edge exclusion review only; physical clearance unverified.",
+              wraplength=620).pack(anchor="w",pady=(4,8))
+    rows = tk.Listbox(panel,exportselection=False)
+    rows.pack(fill="both",expand=True)
+    for candidate in report["alternatives"]:
+        rows.insert("end",f"{candidate['plan']['distance']:.4f} units | "
+                    f"+{candidate['distanceIncrease']:.4f} | exclude {candidate['excludeEdge']}")
+    status = tk.StringVar(master=dialog,value=(
+        "Choose an alternative explicitly." if report["alternatives"] else
+        "No alternate route found in the checked edges."))
+    ttk.Label(panel,textvariable=status,wraplength=620).pack(anchor="w",pady=4)
+    controls=ttk.Frame(panel)
+    controls.pack(fill="x")
+
+    def select(*_):
+        apply.configure(state="normal" if len(rows.curselection())==1 else "disabled")
+
+    def accept():
+        selected=rows.curselection()
+        if len(selected)!=1:
+            return
+        # The parent verifies that the original source, destination and
+        # exclusions are unchanged, then recomputes the chosen alternative.
+        try:
+            on_apply(report["alternatives"][selected[0]])
+        except (TraceError,ValueError,OverflowError) as exc:
+            status.set("Detour refused: "+str(exc))
+            return
+        dialog.destroy()
+
+    apply=ttk.Button(controls,text="Use selected detour",command=accept,state="disabled")
+    apply.pack(side="left")
+    ttk.Button(controls,text="Close",command=dialog.destroy).pack(side="right")
+    rows.bind("<<ListboxSelect>>",select)
+    return dialog
+
+
 def launch(world):
     """Optional local desktop preview; never opens a game process."""
     import tkinter as tk
@@ -381,7 +437,33 @@ def launch(world):
         filter_destinations()
         status.set(status.get()+"\nReopened verified review plan.")
 
+    def find_detours():
+        if not destination.get():
+            status.set("Choose a destination before reviewing detours.")
+            return
+        def selection():
+            return (start.get(),destination.get(),
+                    tuple(edge_ids[i] for i in excluded.curselection()))
+        snapshot=selection()
+        try:
+            report=review_detours(world,start=snapshot[0],destination=snapshot[1],
+                                  blocked_edges=snapshot[2])
+        except (TraceError,ValueError,OverflowError) as exc:
+            status.set("Detour review refused: "+str(exc))
+            return
+
+        def apply_detour(candidate):
+            require(selection()==snapshot,"selection changed; review detours again")
+            edge=candidate["excludeEdge"]
+            fresh=plan_world_route(world,start=snapshot[0],destination=snapshot[1],
+                                   blocked_edges=[*snapshot[2],edge])
+            require(fresh==candidate["plan"],"detour no longer matches local recomputation")
+            excluded.selection_set(edge_ids.index(edge))
+            filter_destinations()
+        detour_review_dialog(root,report,apply_detour)
+
     ttk.Button(panel,text="Preview route",command=draw).pack(fill="x",pady=(8,4))
+    ttk.Button(panel,text="Review detours",command=find_detours).pack(fill="x",pady=(0,4))
     ttk.Button(panel,text="Save review plan",command=save_plan).pack(fill="x",pady=(0,4))
     ttk.Button(panel,text="Reopen review plan",command=reopen_plan).pack(fill="x",pady=(0,8))
     ttk.Label(panel,textvariable=status,wraplength=230,justify="left").pack(anchor="w")

@@ -17,7 +17,7 @@ from unittest.mock import patch
 from rift_taxi.app import choose
 from rift_taxi.local_taxi import demo_graph
 from rift_taxi.local_taxi_gui import launch as launch_synthetic
-from rift_taxi.world_route_graph import load_world_graph
+from rift_taxi.world_route_graph import load_world_graph, review_detours
 from rift_taxi.world_route_viewer import launch as launch_world
 from rift_taxi.world_route_viewer import review_scene, map_pick
 
@@ -197,6 +197,8 @@ def exercise(launch, graph, *, world_route=None):
             search_checked = False
             reachability_checked = False
             saved_plan_checked = False
+            detour_dialog_checked = False
+            detour_applied_checked = False
             map_pick_checked = False
             position_review_checked = False
             if world_route is not None:
@@ -289,6 +291,61 @@ def exercise(launch, graph, *, world_route=None):
                                for w in children if isinstance(w,ttk.Label)) or errors:
                         raise RuntimeError("saved plan reopen failed")
                 saved_plan_checked = True
+                # Review alternatives from the same current selection. The
+                # fixture has a real alternate path; private catalogs may not.
+                expected_detours=review_detours(graph,start=world_route+":0",destination=world_route)
+                actions["Review detours"].invoke()
+                root.update()
+                dialog=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+                widgets=list(descendants(dialog))
+                rows=next(w for w in widgets if isinstance(w,tk.Listbox))
+                controls={w.cget("text"):w for w in widgets if isinstance(w,ttk.Button)}
+                apply=controls["Use selected detour"]
+                if rows.size()!=len(expected_detours["alternatives"]) or not apply.instate(["disabled"]):
+                    raise RuntimeError("detour inventory or explicit selection mismatch")
+                if expected_detours["alternatives"]:
+                    rows.selection_set(0)
+                    rows.event_generate("<<ListboxSelect>>")
+                    root.update()
+                    if apply.instate(["disabled"]):
+                        raise RuntimeError("explicit detour selection unavailable")
+                    # A stale dialog must not overwrite the newer exclusions.
+                    exclusions[0].selection_set(0,"end")
+                    exclusions[0].event_generate("<<ListboxSelect>>")
+                    root.update()
+                    apply.invoke()
+                    root.update()
+                    if not dialog.winfo_exists() or len(exclusions[0].curselection())!=exclusions[0].size():
+                        raise RuntimeError("stale detour changed newer selection")
+                    controls["Close"].invoke()
+                    exclusions[0].selection_clear(0,"end")
+                    exclusions[0].event_generate("<<ListboxSelect>>")
+                    root.update()
+                    actions["Review detours"].invoke()
+                    root.update()
+                    dialog=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+                    widgets=list(descendants(dialog))
+                    rows=next(w for w in widgets if isinstance(w,tk.Listbox))
+                    controls={w.cget("text"):w for w in widgets if isinstance(w,ttk.Button)}
+                    rows.selection_set(0)
+                    rows.event_generate("<<ListboxSelect>>")
+                    root.update()
+                    controls["Use selected detour"].invoke()
+                    root.update()
+                    chosen=[exclusions[0].get(i) for i in exclusions[0].curselection()]
+                    if dialog.winfo_exists() or chosen!=[expected_detours["alternatives"][0]["excludeEdge"]]:
+                        raise RuntimeError("detour did not apply exact exclusion")
+                    if not any("route-found" in str(w.cget("text"))
+                               for w in children if isinstance(w,ttk.Label)):
+                        raise RuntimeError("detour did not replan")
+                    detour_applied_checked=True
+                    exclusions[0].selection_clear(0,"end")
+                    exclusions[0].event_generate("<<ListboxSelect>>")
+                    root.update()
+                else:
+                    controls["Close"].invoke()
+                    root.update()
+                detour_dialog_checked=True
                 if errors:
                     raise RuntimeError("Tk callbacks failed: " + "; ".join(errors))
                 search_checked = True
@@ -386,6 +443,8 @@ def exercise(launch, graph, *, world_route=None):
                            searchAndAutomaticReplanChecked=search_checked,
                            destinationReachabilityChecked=reachability_checked,
                            savedReviewPlanChecked=saved_plan_checked,
+                           detourDialogChecked=detour_dialog_checked,
+                           detourAppliedChecked=detour_applied_checked,
                            mapSourceSelectionChecked=map_pick_checked,
                            positionReviewChecked=position_review_checked,
                            title=root.title(), tkVersion=str(root.tk.call("info", "patchlevel")),

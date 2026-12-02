@@ -29,7 +29,7 @@ class DesktopFixtureTests(unittest.TestCase):
                 self.assertFalse(result["physicalQualification"])
                 self.assertFalse(result["gameInputSent"])
                 self.assertEqual(len(result["edges"]),4)
-                self.assertEqual(set(world.routes),{"invented-main","invented-side"})
+                self.assertEqual(set(world.routes),{"invented-main","invented-side","invented-zdetour"})
             self.assertEqual(catalogs[0],catalogs[1])
 
     def test_fixture_never_overwrites_existing_source(self):
