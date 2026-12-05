@@ -1,4 +1,14 @@
-# Current RIFT Taxi handoff — November 27, 2026
+# Current RIFT Taxi handoff
+
+## December 6, 01:18 SGT — fresh LEGION scene and read-only session
+
+Workbridge `0.16.4-dev` (PID 26192, checkout `dist`) still returned `DESKTOP_TREE_UNSETTLED` for the RIFT window inventory. All six desktop staging files and the manifest were absent from its active `dist`. The separate Windows Computer Use capture initially returned the covering app's pixels. After activating only the exact RIFT window, a fresh capture at 17:18:09 UTC on December 5 showed the character in-world at Sanctum Watch. Local scene capture is available through that path. Workbridge recovery remains a separate WB-001 deployment. No service changes or game key or mouse events occurred.
+
+Taxi independently pinned LEGION RIFT PID 20676, start UTC ticks `639320876087199714`, and HWND 263890. The on-disk executable matched SHA-256 `df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01`. A 12-sample series launched at 17:18:23 UTC reported one unchanged owner and raw zone key `0x487C9102`, unchanged XYZ `(7148.717773, 871.782837, 3058.608398)`, 12/12 actor/position matrix bit matches, and 24/24 UP observations for each of W/A/D. Median observed sample gap was 100.46 ms. The Telemetry overlay was visible in the screenshot, so producer quiet was unverified. The displayed place label and raw zone key did not establish a public zone ID or world instance.
+
+Private originals remain in ignored `artifacts/`. The independently rehashed OS receipt `m1-legion-os-session-20261205T171749985000Z.json` has SHA-256 `d7d7ed83a8e35975badb230a3d9749bbe3d02d37801da6947fa03855b30a89bb`. The scene `m1-legion-foreground-20261205T171809Z.jpg` has SHA-256 `ca642b9da0210a9f4d41d4c3cec47740126abe910ef90b09083065c444548b6c`. Native series `m1-legion-native-series-20261205T171823290327Z.json` has SHA-256 `99fd575c37ac6f9e26d51e01f6bf39d5c9484e473498a9ba5ec8713fbc581a5a`.
+
+Fresh `doctor` returned `offline-replay-ready` and `gameInputEnabled=false`. M1 remains open. Re-pin the session before gathering independent changed-state position and body heading observations. Public zone and instance identity, passive position freshness, and game-consumed STOP/release remain unqualified.
 
 ## November 27, 13:24 PHT — product-first local Taxi prototype
 
