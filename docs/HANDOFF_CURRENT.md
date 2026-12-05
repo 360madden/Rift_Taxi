@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## December 6, 01:32 SGT — shared disk recovery on LEGION
+
+Two independently verified Update Helper inventories matched the December 5 baseline. All **266 files were unchanged**, including the RIFT build 1179 executable. RiftWorld replayed the shared cycle and found zero affected dependencies. The existing Taxi postcheck remains tied to the earlier December 5 cycle. Production navigation remains disarmed. [Recovery handoff and evidence pins](PATCH_RECOVERY_HANDOFF_2026-12-06.md).
+
 ## December 6, 01:26 SGT — active Havok ownership on LEGION
 
 The existing RiftWorld `tools/inspect_live_player_collision.py` ran with the prebuilt RR2 reader and exact LEGION PID, start and build pins, saving only into Taxi's ignored `artifacts/`. It resolved the local player independently, confirmed direct entity equality with the active Havok proxy and phantom, and rechecked all initial ownership anchors unchanged. An independent check rehashed all 52 retained acquisition files and matched the player key to the same-process public API replay. This establishes local physics-world membership during the bracket. A native physics-world handle alone does not identify a unique gameplay world instance.

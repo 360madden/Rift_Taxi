@@ -1,5 +1,7 @@
 # RIFT Taxi — December 5 patch recovery handoff
 
+The [December 6 recovery handoff](PATCH_RECOVERY_HANDOFF_2026-12-06.md) records the newer shared LEGION comparison. It found zero changes across all 266 files and provides the verified cycle pins and replay command. The formal Taxi postcheck documented below belongs to the December 5 capture pair.
+
 ## Pre-recovery checkpoint (2026-12-05 23:30 PHT)
 
 Host verified by socket hostname: LEGION. Branch `research/journey-automation-reporting`; local HEAD and independently queried origin branch both `dc22fe5f41b9213516d77b1a6bf0b0bc8ceecda2`. Working tree contains pre-existing modifications to `pyproject.toml`, `rift_taxi/local_taxi.py` and untracked `rift_taxi/world_route_graph.py`, `tests/test_world_route_graph.py`. All four byte-for-byte copies and SHA-256 inventory preserved under ignored `artifacts/dec05-prepatch-wip-01/`. Do not reset, overwrite or treat as reviewed/published code. `git diff --check` exited zero.
