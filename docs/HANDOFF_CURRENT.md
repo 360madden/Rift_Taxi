@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## December 6, 01:22 SGT — current LEGION API zone corroboration
+
+Reused the existing [read-only Telemetry/native bracket and replay](M1_API_ZONE_CORROBORATION_LEGION_2026-11-27.md) against RIFT PID 20676, start ticks `639320876087199714`, HWND 263890 and the unchanged executable SHA. The capture and replay script bytes matched the prior source hashes. The current prebuilt RR2 reader was independently pinned at `c224fdfc40687c36bd15531573f22bfb87c76f5552508b09131e67612b48933b`. The bracket and replay exited zero. No sibling builds, changes or game input occurred.
+
+Both publishers reported zone `z487C9102D2EA79BE` for `u035400012FA2D207`. The public API name was `Sanctum`. Across the 3.1361-second host bracket, the replay retained 67 frame occurrences, 50 unique sequences and 13 newly advancing frames. A separate check matched host, PID, start, path, build and HWND plus the API owner and raw zone prefix against all 12 earlier Taxi native observations from the same process epoch. The two captures were approximately four minutes apart. Maximum zone field age was 4.9322 seconds in the publisher clock, which was not synchronized to the host.
+
+The Taxi motion audit re-opened the original wires. All 50 unique frames had identical XYZ and no heading field. This supports public zone corroboration in this session. Unique world-instance identity, passive position freshness, body heading and game-consumed release remain open. M1 and production input authority remain unchanged.
+
+Private originals are in ignored `artifacts/m1-legion-api-zone-20261205T1722410621026Z/`. SHA-256 pins are `154a9c5eaf071996d56aa24fc987c6bb60069e8e309d58bb95bf31282f187274` for `summary.json`, `76a5b29fda3cb8d3ee6464535bd0b661b129171ac596a6b6534a3c4c9b99e432` for `zone-replay.json`, and `5ec4db283f63f7bbfcfb1bf42e46587267802c0aa8d294bb0979968243931cad` for `motion-audit.json`.
+
 ## December 6, 01:18 SGT — fresh LEGION scene and read-only session
 
 Workbridge `0.16.4-dev` (PID 26192, checkout `dist`) still returned `DESKTOP_TREE_UNSETTLED` for the RIFT window inventory. All six desktop staging files and the manifest were absent from its active `dist`. The separate Windows Computer Use capture initially returned the covering app's pixels. After activating only the exact RIFT window, a fresh capture at 17:18:09 UTC on December 5 showed the character in-world at Sanctum Watch. Local scene capture is available through that path. Workbridge recovery remains a separate WB-001 deployment. No service changes or game key or mouse events occurred.
