@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## December 6, 01:26 SGT — active Havok ownership on LEGION
+
+The existing RiftWorld `tools/inspect_live_player_collision.py` ran with the prebuilt RR2 reader and exact LEGION PID, start and build pins, saving only into Taxi's ignored `artifacts/`. It resolved the local player independently, confirmed direct entity equality with the active Havok proxy and phantom, and rechecked all initial ownership anchors unchanged. An independent check rehashed all 52 retained acquisition files and matched the player key to the same-process public API replay. This establishes local physics-world membership during the bracket. A native physics-world handle alone does not identify a unique gameplay world instance.
+
+The optional physics-transform acquisition stopped before reading the process because the SHA-pinned `simple-phantom-ctor.log` was absent from the historical RiftWorld evidence path on LEGION. Neither pinned transform source log was found in the three local checkouts. The AMD-DESKTOP connector returned HTTP 429 during archive discovery. The successful membership capture contains two equal reads of cached XYZ. RiftWorld's `P0-HAVOK-POSE-HANDOFF-2026-11-16.md` documents separately stored physics XYZ on the prior executable build. A usable current-build position reference still requires the transform preflight and a same-owner changed-state bracket.
+
+Report `artifacts/m1-legion-havok-membership-20261205T1726093237095Z/report.json` SHA-256 `d03411fee24d86b01391d0e7460c642da541177aa7c51b779e3eaf85c3b13c64`. No game input or sibling writes occurred. Physics XYZ, body heading, passive freshness, game-consumed release and route clearance remain unqualified. Production remains disarmed.
+
+An independent offline check rehashed the archived 1179 executable against `df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01`. Its PE table maps the callback slot at RVA `0x26C35D0` to `0x6989B0`. The relative call at `0x6989D2` reaches `0x6995C0`, whose instruction bytes show both primary position stores and secondary and mirror writes. This corroborates the relocation of the producer route documented for 1177 in RR2's `docs/handoff-2026-11-08-xyz-writer-6990d0.md`. A live sample with both optional refresh guards zero leaves this writer among the possibilities. The bytes do not show which writer ran or when. A changed-state experiment can compare the primary, secondary and mirror fields against separately observed motion while tracking guard state and timing.
+
 ## December 6, 01:22 SGT — current LEGION API zone corroboration
 
 Reused the existing [read-only Telemetry/native bracket and replay](M1_API_ZONE_CORROBORATION_LEGION_2026-11-27.md) against RIFT PID 20676, start ticks `639320876087199714`, HWND 263890 and the unchanged executable SHA. The capture and replay script bytes matched the prior source hashes. The current prebuilt RR2 reader was independently pinned at `c224fdfc40687c36bd15531573f22bfb87c76f5552508b09131e67612b48933b`. The bracket and replay exited zero. No sibling builds, changes or game input occurred.
