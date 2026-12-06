@@ -14,6 +14,7 @@ from .native_candidate import (
 )
 from .native_memory import ProcessPin, ReadOnlyNativeSession
 from .ability_facing import describe_ability_facing
+from .owned_havok import OwnedHavokCandidate, verify_owned_havok
 from .win32_identity import DesktopCandidate, inspect_desktop
 
 
@@ -29,6 +30,23 @@ def _owner(candidate: DesktopCandidate) -> tuple:
     )
 
 
+def owned_havok_evidence(raw: PositionFacingCandidate, requested: bool) -> dict | None:
+    """Serialize the opt-in observation using the same validator as disk replay.
+
+    A missing requested field or an unsolicited field indicates a mismatch
+    between the caller and reader. Neither is safe to publish as a receipt.
+    """
+    candidate = raw.owned_havok_candidate
+    if not requested and candidate is None:
+        return None
+    if not requested or not isinstance(candidate, OwnedHavokCandidate):
+        raise CandidateCaptureRefused("owned Havok evidence differs from request")
+    try:
+        return verify_owned_havok(raw.build_sha256, candidate.to_report())
+    except (TypeError, ValueError) as error:
+        raise CandidateCaptureRefused("invalid owned Havok evidence: " + str(error)) from error
+
+
 def capture_native_candidate(
     *,
     pid: int,
@@ -42,6 +60,7 @@ def capture_native_candidate(
     include_refresh_guard_candidate: bool = False,
     include_actor_translation_candidate: bool = False,
     include_zone_key_candidate: bool = False,
+    include_owned_havok_candidate: bool = False,
     inspect: Callable = inspect_desktop,
     open_session: Callable = ReadOnlyNativeSession.open,
     decode: Callable = decode_current_build_candidate,
@@ -60,6 +79,8 @@ def capture_native_candidate(
         raise ValueError("include_actor_translation_candidate must be bool")
     if type(include_zone_key_candidate) is not bool:
         raise ValueError("include_zone_key_candidate must be bool")
+    if type(include_owned_havok_candidate) is not bool:
+        raise ValueError("include_owned_havok_candidate must be bool")
     if type(start_utc_ticks) is not int or start_utc_ticks <= 0:
         raise ValueError("explicit positive process start UTC ticks are required")
     if type(window_handle) is not int or window_handle <= 0:
@@ -97,6 +118,8 @@ def capture_native_candidate(
             decode_options["include_actor_translation_candidate"] = True
         if include_zone_key_candidate:
             decode_options["include_zone_key_candidate"] = True
+        if include_owned_havok_candidate:
+            decode_options["include_owned_havok_candidate"] = True
         raw: PositionFacingCandidate = decode(session, **decode_options)
     final: DesktopCandidate = inspect(pid, **options)
 
@@ -211,6 +234,7 @@ def capture_native_candidate(
         }
 
     # Output is structured metadata, never a LivePose. No game response is inferred.
+    havok = owned_havok_evidence(raw, include_owned_havok_candidate)
     return {
         "schema": "taxi.native-candidate/1",
         "status": "candidate-only",
@@ -219,6 +243,7 @@ def capture_native_candidate(
         "refreshGuardEvidence": guard_evidence,
         "actorTranslationEvidence": actor_translation_evidence,
         "zoneKeyEvidence": zone_evidence,
+        **({"ownedHavokEvidence": havok} if havok is not None else {}),
         "runtimeDependencies": "python-stdlib-only",
         "process": {
             "host": first.host,
@@ -243,6 +268,7 @@ def capture_native_candidate(
             "refreshGuardEvidenceRequested": include_refresh_guard_candidate,
             "actorTranslationEvidenceRequested": include_actor_translation_candidate,
             "zoneKeyEvidenceRequested": include_zone_key_candidate,
+            **({"ownedHavokEvidenceRequested": True} if havok is not None else {}),
             "passivePositionFreshnessQualified": False,
             "liveInGameResponseVerified": False,
             "inputSent": False,

@@ -17,6 +17,7 @@ from typing import Callable, Protocol
 
 from .native_memory import MainModule, ProcessPin
 from .ability_facing import ABILITY_FACING_BUILD, is_proper_rotation
+from .owned_havok import HAVOK_BUILD, OwnedHavokCandidate, check_membership, read_owned_havok
 
 _MIN_ADDR = 0x10000
 _MAX_ADDR = 0x00007FFF_FFFF_FFFF
@@ -118,6 +119,7 @@ class PositionFacingCandidate:
     refresh_guard_candidate: RefreshGuardCandidate | None = None
     actor_translation_candidate: ActorWorldTranslationCandidate | None = None
     zone_key_candidate: ZoneKeyCandidate | None = None
+    owned_havok_candidate: OwnedHavokCandidate | None = None
 
 
 def _matrix_descriptor(raw: bytes) -> tuple[tuple[int, ...], float | None, str]:
@@ -174,6 +176,7 @@ def decode_current_build_candidate(
     include_refresh_guard_candidate: bool = False,
     include_actor_translation_candidate: bool = False,
     include_zone_key_candidate: bool = False,
+    include_owned_havok_candidate: bool = False,
 ) -> PositionFacingCandidate:
     """Read an exact-known-build owner/XYZ/yaw candidate without game actions.
 
@@ -188,12 +191,16 @@ def decode_current_build_candidate(
         raise ValueError("include_actor_translation_candidate must be bool")
     if type(include_zone_key_candidate) is not bool:
         raise ValueError("include_zone_key_candidate must be bool")
+    if type(include_owned_havok_candidate) is not bool:
+        raise ValueError("include_owned_havok_candidate must be bool")
     if not isinstance(source.pin, ProcessPin) or not isinstance(source.module, MainModule):
         raise NativeCandidateUnavailable("pinned process and module identity required")
     pin = source.pin
     base = source.module.base
     size = source.module.size
     build_sha = pin.executable_sha256.lower()
+    if include_owned_havok_candidate and build_sha != HAVOK_BUILD:
+        raise NativeCandidateUnavailable("owned Havok transform unavailable for this executable")
     layout = _BUILD_LAYOUTS.get(build_sha)
     if layout is None:
         raise NativeCandidateUnavailable("unqualified executable build; no offsets available")
@@ -396,11 +403,23 @@ def decode_current_build_candidate(
                 reconstructed, reconstruction_error, primary_secondary_error,
                 flags, status, render, render_error)
 
+    owned_havok = None
+    if include_owned_havok_candidate:
+        try:
+            owned_havok = read_owned_havok(source, entity, entity_bytes, table, read, get_ptr, _pointer)
+        except ValueError as error:
+            raise NativeCandidateUnavailable(str(error)) from error
+
     # A changing pose or owner is refused rather than silently coalesced.
     for address, original in anchors:
         later = read(address, len(original), anchor=False)
         if later != original:
             raise NativeCandidateUnavailable("native owner or pose payload changed during capture")
+    if owned_havok is not None:
+        try:
+            check_membership(read, _pointer, owned_havok.world, owned_havok.phantom)
+        except ValueError as error:
+            raise NativeCandidateUnavailable(str(error)) from error
     observed = float(clock())
     if not math.isfinite(observed) or observed < 0:
         raise NativeCandidateUnavailable("candidate timestamp invalid")
@@ -408,5 +427,5 @@ def decode_current_build_candidate(
         pin.pid, pin.start_utc_ticks, build_sha, key,
         xyz, yaw_rad, bearing, observed, matrix_copy_candidate=matrix_copy,
         refresh_guard_candidate=guard, actor_translation_candidate=translation,
-        zone_key_candidate=zone_key,
+        zone_key_candidate=zone_key, owned_havok_candidate=owned_havok,
     )

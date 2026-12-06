@@ -279,12 +279,13 @@ class ReadOnlyCaptureTests(unittest.TestCase):
                 "--start-ticks", str(self.fixture.windows[0].start_utc_ticks),
                 "--exe-path", EXE, "--sha256", SHA, "--hwnd", "9999",
                 "--host", "LEGION", "--out", str(output),
-                "--include-refresh-guard-candidate",
+                "--include-refresh-guard-candidate", "--include-owned-havok-candidate",
             ]
             simulated = self.fixture.capture(include_refresh_guard_candidate=True)
             with patch("rift_taxi.cli.capture_native_candidate", return_value=simulated) as capture:
                 self.assertEqual(main(argv), 0)
                 self.assertTrue(capture.call_args.kwargs["include_refresh_guard_candidate"])
+                self.assertTrue(capture.call_args.kwargs["include_owned_havok_candidate"])
             self.assertEqual(json.loads(output.read_text())["refreshGuardEvidence"]["refreshFlagRaw"], 0)
 
     def test_actor_translation_opt_in_stays_unqualified(self) -> None:

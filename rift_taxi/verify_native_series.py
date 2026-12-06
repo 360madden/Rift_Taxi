@@ -20,6 +20,7 @@ import struct
 
 from .zone_correlation import _pinned_json
 from .native_candidate import _matrix_descriptor
+from .owned_havok import verify_owned_havok
 from .ability_facing import verify_ability_facing
 from .native_series import summarize_key_snapshots
 
@@ -129,8 +130,12 @@ def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_k
     opts=doc["optionalEvidenceRequested"]
     fields={"actorMatrix":"matrixEvidence","refreshGuard":"refreshGuardEvidence",
             "actorTranslation":"actorTranslationEvidence","zoneKey":"zoneKeyEvidence",
-            "manualWindowsKeys":"manualWindowsKeyStates"}
-    require(isinstance(opts,dict) and set(opts)==set(fields)
+            "manualWindowsKeys":"manualWindowsKeyStates","ownedHavok":"ownedHavokEvidence"}
+    # Historical /1 receipts omit this opt-in flag. A payload still requires
+    # an explicit true declaration on the enclosing receipt.
+    require(isinstance(opts,dict),"optional evidence flags")
+    opts={"ownedHavok":False,**opts}
+    require(set(opts)==set(fields)
             and all(type(v) is bool for v in opts.values()),"optional evidence flags")
     keys=opts["manualWindowsKeys"]
     require(doc["manualWindowsKeyObservationRequested"] is keys,"key observation declaration")
@@ -148,6 +153,7 @@ def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_k
     starts=[]; times=[]; ends=[]; positions=[]; headings=[]
     zones=set(); guards=set(); actor_angles=[]; matches=0
     key_polls=0
+    havok_binding=None
     for i,r in enumerate(rows,1):
         require(isinstance(r,dict),"observation object")
         require(integer(r["index"],1,count,"sample index")==i
@@ -155,6 +161,14 @@ def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_k
         false_fields(r,"actorHeadingVerified","positionFreshnessVerified")
         for opt,field in fields.items():
             require((field in r)==opts[opt],"optional observation mismatch: "+field)
+        if opts["ownedHavok"]:
+            try:
+                verified=verify_owned_havok(exe_sha256,r["ownedHavokEvidence"])
+            except (ValueError,TypeError) as error:
+                raise SeriesAuditRefused(str(error)) from error
+            require(havok_binding is None or havok_binding==verified["binding"],
+                    "owned Havok binding changed in stored series")
+            havok_binding=verified["binding"]
         start=number(r["captureStartMonotonicSeconds"],"capture start",0.)
         observed=number(r["observedMonotonicSeconds"],"capture timestamp",0.)
         end=number(r["captureEndMonotonicSeconds"],"capture end",0.)
@@ -257,6 +271,7 @@ def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_k
             "matrixMatches":matches if opts["actorMatrix"] else None,
             "uniqueActorAngleCandidates":len(set(actor_angles)) if opts["actorMatrix"] else None,
             "rawZoneKeys":[f"0x{v:08X}" for v in sorted(zones)],
+            **({"ownedHavokBinding":havok_binding} if havok_binding is not None else {}),
             "refreshGuardPairs":[{"handleDecimal":h,"flagRaw":f} for h,f in sorted(guards)],
             "keyPollsPerKey":key_polls,"keyDownPollsByKey":
                 doc["manualWindowsKeyObservation"]["observedDownPollsByKey"] if keys else None,

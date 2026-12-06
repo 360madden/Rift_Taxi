@@ -484,11 +484,13 @@ class SeriesTests(unittest.TestCase):
                 "--start-ticks", str(TICKS), "--exe-path", PATH,
                 "--sha256", SHA, "--hwnd", str(HWND), "--host", "LEGION",
                 "--samples", "4", "--interval-ms", "100",
-                "--include-actor-translation-candidate", "--out", str(target),
+                "--include-actor-translation-candidate", "--include-owned-havok-candidate",
+                "--out", str(target),
             ]
             with patch("rift_taxi.cli.observe_native_series", return_value=data) as observe:
                 self.assertEqual(main(args), 0)
                 self.assertTrue(observe.call_args.kwargs["include_actor_translation_candidate"])
+                self.assertTrue(observe.call_args.kwargs["include_owned_havok_candidate"])
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(main(args), 2)
                 self.assertEqual(observe.call_count, 1)
