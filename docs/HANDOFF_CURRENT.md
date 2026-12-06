@@ -427,3 +427,21 @@ All 834 repository tests passed locally. All 82 installed Python modules matched
 | Installed capture comparison, with six original digests | `f6cc54d76a987f3da8ad7dcd8380f782e96189c4c2e2b5dec75db6e481452868` |
 | Delayed-renewal result, including release ledger digest | `f6441d97bc9f7dc08f4a26a83a31e4c71f41985d0c47e3bad6b1a3f623baed3c` |
 | Independent offline replay at `artifacts/m1-native-read-window-replay/result.json` | `3d2ee5556ee7d4aff04f4f0c41d7a26149b659090f36e97d9f0c5d2c326e3de4` |
+
+## December 6, 17:57 SGT — what the single W pulse can resolve
+
+On LEGION an independent replay verified the four original hashes from the 16:47 run. Both channels reported the same four successive XYZ tuples over 3,618 samples. For each transition there was an interval after **both** old reads ended and before **either** new read began.
+
+| Last old → first new sample | Gap with neither XYZ channel being read |
+|---|---:|
+| 1148 → 1149 | 0.6961 ms |
+| 1184 → 1185 | 0.7610 ms |
+| 1219 → 1220 | 1.1493 ms |
+
+For each gap we placed two hypothetical stores 0.1000 and 0.5000 ms after its start. We replayed Havok first in one history and cached XYZ first in the other. Both histories reproduced the values at both ends of every original XYZ read. The 0.4000 ms separation is a counterexample chosen for the replay. The actual delay remains unmeasured. Activation of the movement request and its listener was visible. Distinguishing the integration sub-branches still requires a timestamped event that identifies execution of the writer. OS W release was accepted, the supervisor stopped empty and all 2,421 fully post-release W/A/D polls read up. The game-side request returned to zero 87.76–88.25 ms after release. No further movement key was sent. Private replay `artifacts/m1-step-run-20261206T084444Z/opposite-order-replay.json`, SHA-256 `6e7cfa37e6921599dbf7ab7b9e6a81adaa689f2f6f069166b9bf253472a32ab9`.
+
+### Independent stock-map facing observation
+
+The stock map identified the player's cyan marker by the tooltip “Atank”. Three pointer positions and the displayed coordinate labels calibrated screen-right to increasing world X (2.502 units/pixel) and screen-down to increasing world Z (2.504 units/pixel). A fourth position reproduced each label to within one world unit. In two original frames, a reviewer who had not seen the native angle identified the same short southwest tip. Its estimated center-to-tip vector of (−9.5, +6.5) screen pixels gives a Taxi bearing of about 56°, with rough visual uncertainty of ±15°. The independent native ability-facing candidate measured 61.317°. This is agreement at one orientation. Whether the stock marker follows the body or the camera remains open.
+
+The same build, process epoch, player binding, all 16 Havok transform words and cached XYZ matched before and after the UI inspection and in all 24 series samples. All 48 W/A/D polls per key read up. The raw zone key matched in both bracketing one-shots and in all eight series reads that requested it. The map was closed and the normal HUD restored. Production navigation remains disarmed. Private folder `artifacts/m1-map-heading-20261206T094405087Z/` contains the original frames, clock metadata, native observations and offline replay. Comparison SHA-256 `bce0dd45e184963df8b0e24ffc44a7e5435c7438f0b7a566c66c17ff11c5f4fb`.
