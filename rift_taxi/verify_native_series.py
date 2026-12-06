@@ -20,6 +20,7 @@ import struct
 
 from .zone_correlation import _pinned_json
 from .native_candidate import _matrix_descriptor
+from .ability_facing import verify_ability_facing
 from .native_series import summarize_key_snapshots
 
 
@@ -168,6 +169,13 @@ def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_k
         if opts["actorMatrix"]:
             m=r["matrixEvidence"]
             false_fields(m,"actorHeadingVerified")
+            # Archived series predate the primary-column capture. When present
+            # its build, raw words, direction and explicit limits must agree.
+            if "abilityFacingCandidate" in m:
+                try:
+                    verify_ability_facing(exe_sha256, m["abilityFacingCandidate"])
+                except (TypeError, ValueError) as error:
+                    raise SeriesAuditRefused(str(error)) from error
             a=matrix_angle(m["actorRawBits"])
             b=matrix_angle(m["positionSecondaryRawBits"])
             require(m["rawBitsMatch"] is (m["actorRawBits"]==m["positionSecondaryRawBits"]),

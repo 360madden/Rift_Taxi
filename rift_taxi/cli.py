@@ -212,7 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     candidate.add_argument("--start-delay-seconds", type=float, default=0.0,
         help="optional 0..15 sec to switch foreground back to RIFT before reading")
     candidate.add_argument("--include-matrix-candidate", action="store_true",
-        help="also capture same-owner position-secondary and actor matrix raw bits; never qualified heading")
+        help="capture actor/secondary matrix bits and build-1179 ability-facing direction candidates")
     candidate.add_argument("--include-refresh-guard-candidate", action="store_true",
         help="co-sampled cache refresh guard bytes; no writer-execution/freshness proof")
     candidate.add_argument("--include-zone-key-candidate", action="store_true",
@@ -233,7 +233,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     burst.add_argument("--start-delay-seconds", type=float, default=0.0,
         help="optional 0..15 sec to restore RIFT foreground before burst")
     burst.add_argument("--include-matrix-candidate", action="store_true",
-        help="also compare exact-build actor/position matrix raw bits in each sample; heading unverified")
+        help="compare actor/secondary matrix bits and record build-1179 ability-facing candidates")
     burst.add_argument("--include-refresh-guard-candidate", action="store_true",
         help="also compare sampled cached XYZ refresh guard bytes; not writer/freshness proof")
     burst.add_argument("--out", required=True, help="new JSON file; no overwrite")
@@ -249,7 +249,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     series.add_argument("--interval-ms", type=int, default=150)
     series.add_argument("--max-total-seconds", type=float, default=20.0)
     series.add_argument("--start-delay-seconds", type=float, default=0.0)
-    series.add_argument("--include-matrix-candidate", action="store_true")
+    series.add_argument("--include-matrix-candidate", action="store_true",
+        help="record actor/secondary matrix bits and build-1179 ability-facing candidates")
     series.add_argument("--include-refresh-guard-candidate", action="store_true")
     series.add_argument("--include-actor-translation-candidate", action="store_true")
     series.add_argument("--include-zone-key-candidate", action="store_true",

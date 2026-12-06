@@ -16,6 +16,7 @@ import time
 from typing import Callable, Protocol
 
 from .native_memory import MainModule, ProcessPin
+from .ability_facing import ABILITY_FACING_BUILD, is_proper_rotation
 
 _MIN_ADDR = 0x10000
 _MAX_ADDR = 0x00007FFF_FFFF_FFFF
@@ -55,6 +56,7 @@ class MatrixCopyCandidate:
     position_matrix_status: str
     actor_matrix_status: str
     body_heading_qualified: bool = False
+    position_primary_raw_bits: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -126,20 +128,11 @@ def _matrix_descriptor(raw: bytes) -> tuple[tuple[int, ...], float | None, str]:
     values = struct.unpack("<9f", raw)
     if not all(math.isfinite(v) for v in values):
         return (bits, None, "nonfinite-matrix")
-    orthogonal_error = max(
-        abs(sum(values[row * 3 + col] * values[other * 3 + col]
-                for col in range(3)) - (1 if row == other else 0))
-        for row in range(3) for other in range(3)
-    )
     v = values
-    det = (v[0] * (v[4] * v[8] - v[5] * v[7])
-           - v[1] * (v[3] * v[8] - v[5] * v[6])
-           + v[2] * (v[3] * v[7] - v[4] * v[6]))
     planar_error = max(abs(v[i]) for i in (1, 3, 5, 7))
     planar_error = max(planar_error, abs(v[4] - 1),
                        abs(v[8] - v[0]), abs(v[2] + v[6]))
-    structural = max(orthogonal_error, abs(det - 1), planar_error) < 0.01
-    if not structural:
+    if planar_error >= 0.01 or not is_proper_rotation(v):
         return (bits, None, "unqualified-matrix-shape")
     return (bits, math.degrees(math.atan2(v[6], v[0])),
             "structural-y-planar-matrix-candidate")
@@ -348,9 +341,17 @@ def decode_current_build_candidate(
             position_bits, position_angle, position_status = _matrix_descriptor(
                 payload[0x94:0xB8])
             actor_bits, actor_angle, actor_status = _matrix_descriptor(actor_pose_raw[:36])
+            # Build 1179 ability direction getter RVA 0x698820 loads the third
+            # column of the PRIMARY matrix. It is independent of the historical
+            # secondary/actor copy comparison. The entire 0x110-byte owner-typed
+            # position payload is already sampled and rechecked in this capture.
+            primary_bits = None
+            if build_sha == ABILITY_FACING_BUILD:
+                primary_bits = struct.unpack_from("<9I", payload, 0x60)
             matrix_copy = MatrixCopyCandidate(
                 position_bits, actor_bits, position_bits == actor_bits,
-                position_angle, actor_angle, position_status, actor_status)
+                position_angle, actor_angle, position_status, actor_status,
+                position_primary_raw_bits=primary_bits)
 
         if include_actor_translation_candidate:
             # Source-pinned RR2 0x687320 writer: actor stored XYZ is assembled

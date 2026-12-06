@@ -17,6 +17,7 @@ import time
 from typing import Callable, Protocol
 
 from .native_candidate import PositionFacingCandidate, decode_current_build_candidate
+from .ability_facing import describe_ability_facing
 from .native_capture import CandidateCaptureRefused
 from .native_memory import ProcessPin, MainModule, ReadOnlyNativeSession
 from .key_observation import (
@@ -130,6 +131,9 @@ def _row(raw: PositionFacingCandidate, index: int, *,
             "positionPlanarAngleDegreesCandidate": m.position_planar_angle_degrees_candidate,
             "actorHeadingVerified": False,
         }
+        if m.position_primary_raw_bits is not None:
+            record["matrixEvidence"]["abilityFacingCandidate"] = describe_ability_facing(
+                raw.build_sha256, m.position_primary_raw_bits)
     if guard:
         g = raw.refresh_guard_candidate
         if g is None or g.known_writer_executed or g.passive_xyz_freshness_qualified:

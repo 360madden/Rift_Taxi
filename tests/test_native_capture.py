@@ -5,6 +5,7 @@ from dataclasses import replace
 import contextlib
 import io
 import json
+import struct
 from pathlib import Path
 import tempfile
 import unittest
@@ -93,6 +94,16 @@ class CaptureFixture:
 class ReadOnlyCaptureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = CaptureFixture()
+
+    def test_build_1179_primary_facing_candidate_survives_one_shot_capture(self):
+        # +X forward projects to -90 degrees while the separately mocked actor
+        # matrix reports 30 degrees. One receipt must preserve both signals.
+        words = struct.unpack("<9I", struct.pack("<9f", 0,0,1, 0,1,0, -1,0,0))
+        self.fixture.matrix = replace(self.fixture.matrix, position_primary_raw_bits=words)
+        matrix = self.fixture.capture(include_matrix_candidate=True)["matrixEvidence"]
+        self.assertEqual(matrix["abilityFacingCandidate"]["planarBearingDegreesCandidate"], -90.)
+        self.assertEqual(matrix["abilityFacingCandidate"]["positionPrimaryRawBits"], list(words))
+        self.assertEqual(matrix["actorPlanarAngleDegreesCandidate"], 30.)
 
     def test_capture_report_never_promotes_candidate_to_live_pose(self) -> None:
         data = self.fixture.capture()

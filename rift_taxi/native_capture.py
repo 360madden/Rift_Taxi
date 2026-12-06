@@ -13,6 +13,7 @@ from .native_candidate import (
     decode_current_build_candidate,
 )
 from .native_memory import ProcessPin, ReadOnlyNativeSession
+from .ability_facing import describe_ability_facing
 from .win32_identity import DesktopCandidate, inspect_desktop
 
 
@@ -134,6 +135,9 @@ def capture_native_candidate(
             "actorMatrixStatus": matrix.actor_matrix_status,
             "actorHeadingQualified": False,
         }
+        if include_matrix_candidate and matrix.position_primary_raw_bits is not None:
+            matrix_evidence["abilityFacingCandidate"] = describe_ability_facing(
+                raw.build_sha256, matrix.position_primary_raw_bits)
 
     guard = raw.refresh_guard_candidate
     if include_refresh_guard_candidate and guard is None:

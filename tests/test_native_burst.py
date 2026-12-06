@@ -128,6 +128,17 @@ class BurstFixture:
 
 
 class BurstTests(unittest.TestCase):
+    def test_burst_replays_primary_matrix_before_preserving_optional_direction(self):
+        from rift_taxi.ability_facing import describe_ability_facing
+        bits = struct.unpack("<9I", struct.pack("<9f", 0,0,-1, 0,1,0, 1,0,0))
+        candidate = describe_ability_facing(SHA, bits)
+        self.fixture.mutate = lambda row, _: row["matrixEvidence"].update(abilityFacingCandidate=candidate)
+        report = self.fixture.run(samples=2, include_matrix_candidate=True)
+        self.assertEqual(report["observations"][1]["matrixEvidence"]["abilityFacingCandidate"], candidate)
+        candidate["planarBearingDegreesCandidate"] = -90.
+        with self.assertRaises(CandidateCaptureRefused):
+            self.fixture.run(samples=2, include_matrix_candidate=True)
+
     def setUp(self):
         self.fixture = BurstFixture()
 

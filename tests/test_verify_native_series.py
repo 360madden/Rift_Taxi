@@ -23,7 +23,7 @@ PIN=dict(host="LEGION",pid=PID,start_ticks=TICKS,exe_path=PATH,
          exe_sha256=SHA,hwnd=HWND,owner_key="123")
 
 
-def fixture(with_options=True):
+def fixture(with_options=True, *, primary_words=None):
     """Use actual observer's receipt shape, replacing only fake decode fields."""
     h=SeriesHarness()
     original=h.decode
@@ -33,6 +33,7 @@ def fixture(with_options=True):
         if r.matrix_copy_candidate:
             m=replace(r.matrix_copy_candidate,actor_raw_bits=words,
                       position_secondary_raw_bits=words,
+                      position_primary_raw_bits=primary_words,
                       actor_planar_angle_degrees_candidate=0.,
                       position_planar_angle_degrees_candidate=0.)
             r=replace(r,matrix_copy_candidate=m)
@@ -89,6 +90,18 @@ class NativeSeriesAuditTests(unittest.TestCase):
                   "bodyHeadingVerified","publicZoneIdVerified","worldInstanceVerified",
                   "gameInputConsumptionVerified","gameInputSent","productionInputAuthorized"):
             self.assertIs(r[k],False)
+
+    def test_series_validates_new_primary_facing_and_accepts_archived_absence(self):
+        words=struct.unpack("<9I",struct.pack("<9f",0,0,-1, 0,1,0, 1,0,0))
+        doc=fixture(primary_words=words)
+        evidence=doc["observations"][0]["matrixEvidence"]["abilityFacingCandidate"]
+        self.assertEqual(evidence["planarBearingDegreesCandidate"],90.)
+        self.assertIs(self.check(doc)["productionInputAuthorized"],False)
+        evidence["bodyHeadingVerified"]=True
+        with self.assertRaises(SeriesAuditRefused):
+            self.check(doc)
+        self.assertNotIn("abilityFacingCandidate",self.source["observations"][0]["matrixEvidence"])
+        self.assertIs(self.check()["bodyHeadingVerified"],False)
 
     def test_no_optional_evidence_is_explicit(self):
         r=self.check(fixture(False))

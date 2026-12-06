@@ -13,6 +13,7 @@ import time
 from typing import Callable
 
 from .native_capture import capture_native_candidate, CandidateCaptureRefused
+from .ability_facing import verify_ability_facing
 
 
 _POSITIVE_DECIMAL = re.compile(r"[1-9][0-9]*\Z")
@@ -118,6 +119,12 @@ def _validate_matrix_evidence(doc: dict, *, requested: bool) -> dict | None:
                  != normalized["actorPlanarAngleDegreesCandidate"]):
         raise CandidateCaptureRefused("identical raw matrix bits contradict matrix interpretation")
     normalized["actorHeadingQualified"] = False
+    if "abilityFacingCandidate" in matrix:
+        try:
+            normalized["abilityFacingCandidate"] = verify_ability_facing(
+                doc["process"]["onDiskExecutableSha256"], matrix["abilityFacingCandidate"])
+        except (TypeError, ValueError) as error:
+            raise CandidateCaptureRefused(str(error)) from error
     return normalized
 
 
