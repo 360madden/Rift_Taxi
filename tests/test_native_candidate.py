@@ -439,6 +439,29 @@ class DecoderTests(unittest.TestCase):
         with self.assertRaisesRegex(NativeCandidateUnavailable, "timestamp"):
             decode_current_build_candidate(fixture, clock=lambda: float("nan"))
 
+    def test_host_window_includes_first_owner_read_and_last_validation_read(self) -> None:
+        # Advance the fake host clock with each actual fixture read. Even if the
+        # value remains stable, completion is later than its first acquisition.
+        fixture = MemoryFixture()
+        calls_at_clock = []
+
+        def clock():
+            calls_at_clock.append(fixture.calls)
+            return 90.0 + fixture.calls * 0.01
+
+        sample = decode_current_build_candidate(fixture, clock=clock)
+        self.assertEqual(calls_at_clock, [0, fixture.calls])
+        self.assertEqual(sample.native_read_started_monotonic_s, 90.0)
+        self.assertEqual(sample.observed_monotonic_s, 90.0 + fixture.calls * 0.01)
+        self.assertFalse(sample.passive_position_freshness_qualified)
+
+    def test_reversed_or_invalid_host_window_refuses_publication(self) -> None:
+        for first, last in ((2., 1.), (True, 2.), (1., float("inf")), (1., 10**400)):
+            with self.subTest(first=first, last=last):
+                times = iter((first, last))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "timestamp"):
+                    decode_current_build_candidate(MemoryFixture(), clock=lambda: next(times))
+
 
 if __name__ == "__main__":
     unittest.main()

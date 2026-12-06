@@ -408,3 +408,22 @@ Private originals are under `artifacts/m1-public-position-20261206T091445837Z/`.
 | HUD window and clock metadata | `613992733a58cbabd5c8bf39880ea3e661a815334c7ef841c5790b1b5680de7f` |
 
 The installed stationary reader's twelve decoder time windows were 4.941–12.334 ms, with a 5.800 ms median. Offline replay placed each of 44 recorded cache or Havok changes at two points in a synthetic decoder read sequence. All 44 changes between validation reads caused refusal. All 44 changes immediately after the second read allowed publication of the earlier value. The pulse recorder did not capture the installed decoder's actual subread times. Its rejection rate during movement is unknown. For follow-up work, distinguish the age of the earliest contributing read from completion time and preserve hard refusals for changing ownership. Source-pinned replay: `artifacts/m1-anchor-sensitivity-20261206T091800Z/result.json`, SHA-256 `5aea28997a4bab367418f95148e3721d963e45ac9209ae67763e2e1219a840ee`.
+
+## December 6, 17:41 SGT — measuring the age of a read before W
+
+Taxi now starts the native read clock before looking up the player and ends it after the last validation read. One-shot, burst and series outputs retain both bounds. Series replay rejects inconsistent or partially present decoder windows. The build-1179 W gate checks that the read completed by DOWN and began less than 600 ms earlier. Historical preflights remain usable as binding references. Their completion times cannot supply a missing native read start.
+
+On LEGION, foreground ownership initially refused the capture. A bounded passive wait admitted the installed wheel after RIFT regained focus. One one-shot, 12 series reads, three burst reads and four W diagnostic reads in dry-run mode all returned the same cached XYZ. The 17 captures requesting Havok evidence matched the previously sampled player binding and transform. Series decoder duration was 4.609–8.163 ms, median 6.707 ms. At the inert W edge the decoder had started 110.331 ms earlier and finished 104.630 ms earlier. All 24 series polls per key found W/A/D released. The real dry-run child finished with an empty ledger. No new movement key was sent.
+
+In a separate offline fault experiment with a real Windows release child in dry mode, a synthetic read delay and a delayed return from RENEW spanned the age limit. At the gate, the native read had started 664.449 ms earlier, finished 303.955 ms earlier, and the renewed lease still had 296.738 ms remaining. The W probe refused DOWN and completed its release cleanup. The clock and child acknowledgements were real, while foreground, pose and input were simulated.
+
+Independent offline replay also checked the start and completion clock placement against the 44 earlier observed cache/Havok changes in synthetic read schedules. Even when the value changes just after the final channel read, a later ownership validation cannot advance the start timestamp. These host measurements do not identify game write times, actual writer order, or passive game-side freshness. Production navigation remains disarmed.
+
+All 834 repository tests passed locally. All 82 installed Python modules matched the wheel and checkout byte-for-byte. A further 148 focused tests passed against the isolated installation. Hosted CI is pending. Private evidence is under `artifacts/m1-native-window-20261206T093232415Z/`.
+
+| Receipt | SHA-256 |
+|---|---|
+| Installed wheel | `3a787d0bd8c89f3c4ca7587ec2a77638f202c45cc86d1f15a405af95d18f6e0f` |
+| Installed capture comparison, with six original digests | `f6cc54d76a987f3da8ad7dcd8380f782e96189c4c2e2b5dec75db6e481452868` |
+| Delayed-renewal result, including release ledger digest | `f6441d97bc9f7dc08f4a26a83a31e4c71f41985d0c47e3bad6b1a3f623baed3c` |
+| Independent offline replay at `artifacts/m1-native-read-window-replay/result.json` | `3d2ee5556ee7d4aff04f4f0c41d7a26149b659090f36e97d9f0c5d2c326e3de4` |

@@ -28,6 +28,7 @@ from .win32_input import Win32ScanSender
 from .zone_correlation import _pinned_json
 
 _SHA = re.compile(r"[0-9a-fA-F]{64}\Z")
+_RELEASE_LEASE_TTL_S = .6
 
 
 class TurnProbeRefused(RuntimeError):
@@ -63,7 +64,10 @@ def _identity(pin: ReleaseLeasePin, inspect: Callable) -> DesktopCandidate:
 
 def _capture(pin: ReleaseLeasePin, expected_owner_key: int, read: Callable, *,
              expected_binding: dict | None = None) -> dict:
-    """Acquire a new observation. Addresses in a receipt are comparisons only."""
+    """Acquire a new observation with source timing for any binding comparison.
+
+    Historical addresses only serve as comparison values for the live chain.
+    """
     data = read(
         pid=pin.pid, start_utc_ticks=pin.start_utc_ticks,
         executable_path=pin.executable_path,
@@ -78,8 +82,13 @@ def _capture(pin: ReleaseLeasePin, expected_owner_key: int, read: Callable, *,
 
 
 def _probe_candidate(data: dict, pin: ReleaseLeasePin, expected_owner_key: int,
-                     require_binding: bool) -> dict:
-    """Apply identical process, player and evidence checks to live and saved captures."""
+                     require_binding: bool, *, allow_legacy_binding_timing: bool = False) -> dict:
+    """Validate candidate identity and evidence, including binding read bounds.
+
+    Source times are monotonic seconds from the native reader. A saved preflight
+    can identify the expected binding even if it predates the read start field.
+    Only the fresh pre-DOWN capture can meet the age check at key insertion.
+    """
     if not isinstance(data, dict) or data.get("schema") != "taxi.native-candidate/1" \
             or data.get("status") != "candidate-only":
         raise TurnProbeRefused("native turn probe source is not an unqualified candidate")
@@ -121,10 +130,26 @@ def _probe_candidate(data: dict, pin: ReleaseLeasePin, expected_owner_key: int,
             or not math.isfinite(matrix_angle)):
         raise TurnProbeRefused("native turn probe XYZ or angle candidates unavailable")
     havok = None
+    has_read_start = "nativeReadStartMonotonicSeconds" in sample
+    read_start = sample.get("nativeReadStartMonotonicSeconds")
+    observed = sample.get("observationMonotonicSeconds")
     if require_binding:
         if (process.get("foregroundAtStartAndEnd") is not True
                 or evidence.get("ownedHavokEvidenceRequested") is not True):
             raise TurnProbeRefused("foreground-bracketed owned Havok preflight evidence required")
+        if has_read_start or not allow_legacy_binding_timing:
+            # Exact int/float types exclude bool and coercible strings. A JSON
+            # integer can also exceed the range of the monotonic float clock.
+            try:
+                valid_read_bounds = (
+                    type(read_start) in (int, float) and type(observed) in (int, float)
+                    and math.isfinite(read_start) and math.isfinite(observed)
+                    and 0 <= read_start <= observed
+                )
+            except OverflowError:
+                valid_read_bounds = False
+            if not valid_read_bounds:
+                raise TurnProbeRefused("invalid forward binding native read timing")
         try:
             havok = verify_owned_havok(pin.sha256, data.get("ownedHavokEvidence"))
         except (ValueError, TypeError) as error:
@@ -134,7 +159,8 @@ def _probe_candidate(data: dict, pin: ReleaseLeasePin, expected_owner_key: int,
         "xyzCandidate": list(xyz),
         "playerSystemBearingDegreesCandidate": yaw,
         "actorMatrixPlanarAngleDegreesCandidate": matrix_angle,
-        "observedMonotonicSeconds": sample.get("observationMonotonicSeconds"),
+        "observedMonotonicSeconds": observed,
+        **({"nativeReadStartMonotonicSeconds": read_start} if has_read_start else {}),
         "actorHeadingVerified": False,
         "passivePositionFreshnessVerified": False,
         **({"ownedHavokEvidence": havok} if havok is not None else {}),
@@ -202,7 +228,8 @@ def _run_calibration_probe(
         if binding_report is None or binding_sha256 is None:
             raise ValueError("forward binding report and SHA-256 must be supplied together")
         original, binding_source = _pinned_json(binding_report, binding_sha256, "forward binding")
-        preflight = _probe_candidate(original, pin, expected_owner_key, True)
+        preflight = _probe_candidate(original, pin, expected_owner_key, True,
+                                     allow_legacy_binding_timing=True)
         expected_binding = preflight["ownedHavokEvidence"]["binding"]
     elif probe_kind == "forward" and not dry_run and pin.sha256.lower() == HAVOK_BUILD:
         raise ValueError("physical build-1179 W requires a pinned owned Havok binding report")
@@ -223,7 +250,7 @@ def _run_calibration_probe(
     release_state = None
     pre_down = None
     with release_start(
-        pin, ttl_s=.6, dry_run=dry_run, audit_path=str(audit),
+        pin, ttl_s=_RELEASE_LEASE_TTL_S, dry_run=dry_run, audit_path=str(audit),
         admit=inspect,
     ) as worker:
         if not worker.alive or worker.dry_run != dry_run:
@@ -252,10 +279,13 @@ def _run_calibration_probe(
                     raise TurnProbeRefused("forward release lease was not live at DOWN")
             down_at = float(clock())
             if pre_down is not None:
-                # Refuse a stalled or invalid observation even if the helper
-                # has just accepted RENEW. Its 600 ms lease bounds this check.
+                # The chain is as old as its earliest read. Validation and
+                # RENEW may finish recently even if the decoder stalled, so
+                # check the original start against the 600 ms lease interval
+                # at actual DOWN, and reject completion in a future clock.
+                read_start = pre_down["nativeReadStartMonotonicSeconds"]
                 observed = pre_down["observedMonotonicSeconds"]
-                if type(observed) not in (int, float) or not 0 <= down_at - observed < .6:
+                if not (observed <= down_at and down_at - read_start < _RELEASE_LEASE_TTL_S):
                     raise TurnProbeRefused("forward binding observation stale before DOWN")
             physical_down = sender.send(key, True) is True
             if not physical_down:

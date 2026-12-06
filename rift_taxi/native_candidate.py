@@ -104,6 +104,13 @@ class ZoneKeyCandidate:
 
 @dataclass(frozen=True)
 class PositionFacingCandidate:
+    """Owner-bound values read during a host-monotonic interval.
+
+    The start precedes the first owner lookup. The historical observation
+    timestamp follows the final validation read. Neither dates a game write.
+    Older injected observations can omit the start.
+    """
+
     process_id: int
     process_start_utc_ticks: int
     build_sha256: str
@@ -120,6 +127,21 @@ class PositionFacingCandidate:
     actor_translation_candidate: ActorWorldTranslationCandidate | None = None
     zone_key_candidate: ZoneKeyCandidate | None = None
     owned_havok_candidate: OwnedHavokCandidate | None = None
+    native_read_started_monotonic_s: float | None = None
+
+
+def _read_clock(clock: Callable[[], float]) -> float:
+    """Accept only finite, nonnegative monotonic seconds from the host clock."""
+    value = clock()
+    if type(value) not in (int, float):
+        raise NativeCandidateUnavailable("candidate timestamp invalid")
+    try:
+        seconds = float(value)
+    except OverflowError as error:
+        raise NativeCandidateUnavailable("candidate timestamp invalid") from error
+    if not math.isfinite(seconds) or seconds < 0:
+        raise NativeCandidateUnavailable("candidate timestamp invalid")
+    return seconds
 
 
 def _matrix_descriptor(raw: bytes) -> tuple[tuple[int, ...], float | None, str]:
@@ -250,6 +272,9 @@ def decode_current_build_candidate(
         raise NativeCandidateUnavailable("owner bucket chain exceeds eight-node limit")
 
     # Resolve every pointer from the exact module and current player system.
+    # The owner lookup also contributes to the observation. A later anchor
+    # check cannot renew the acquisition time of bytes already read.
+    read_started = _read_clock(clock)
     system = get_ptr(base + system_rva, length=0x400)
     key = _u64(read(system + 0x360, 8))
     if key == 0:
@@ -420,12 +445,13 @@ def decode_current_build_candidate(
             check_membership(read, _pointer, owned_havok.world, owned_havok.phantom)
         except ValueError as error:
             raise NativeCandidateUnavailable(str(error)) from error
-    observed = float(clock())
-    if not math.isfinite(observed) or observed < 0:
-        raise NativeCandidateUnavailable("candidate timestamp invalid")
+    observed = _read_clock(clock)
+    if observed < read_started:
+        raise NativeCandidateUnavailable("candidate timestamp moved backwards during native read")
     return PositionFacingCandidate(
         pin.pid, pin.start_utc_ticks, build_sha, key,
         xyz, yaw_rad, bearing, observed, matrix_copy_candidate=matrix_copy,
         refresh_guard_candidate=guard, actor_translation_candidate=translation,
         zone_key_candidate=zone_key, owned_havok_candidate=owned_havok,
+        native_read_started_monotonic_s=read_started,
     )

@@ -7,6 +7,8 @@ A full executable-SHA/window admission brackets the entire series.
 
 No key/mouse input, injected movement, native writes, Lua calls, auto-selection,
 or promotion to a qualified actor pose. Original samples remain candidate-only.
+Decoder timing describes acquisition in the observer's monotonic clock domain.
+Producer freshness requires independent evidence.
 """
 from __future__ import annotations
 
@@ -391,6 +393,19 @@ def observe_native_series(
                     or (previous_sample_time is not None and timestamp <= previous_sample_time)
                     or end - entered > max_total_s):
                 raise SeriesUnavailable("native source timestamp invalid or series time budget exceeded")
+            decoder_started = raw.native_read_started_monotonic_s
+            has_read_start = decoder_started is not None
+            if rows and has_read_start != ("nativeReadStartMonotonicSeconds" in rows[0]):
+                raise SeriesUnavailable("native read start timestamp availability changed during series")
+            # Production records when the first read began, independently of
+            # the enclosing HWND checks and the decoder's completion timestamp.
+            # Legacy injected readers can only order key polls by completion.
+            read_start = timestamp
+            if decoder_started is not None:
+                read_start = _valid_clock(decoder_started)
+                if not start <= read_start <= timestamp:
+                    raise SeriesUnavailable("native read start timestamp outside observation bracket")
+                record["nativeReadStartMonotonicSeconds"] = read_start
             if previous_owner is not None and record["ownerKeyDecimal"] != previous_owner:
                 raise SeriesUnavailable("player owner changed during native series")
             previous_owner = record["ownerKeyDecimal"]
@@ -404,8 +419,8 @@ def observe_native_series(
             record["captureStartMonotonicSeconds"] = start
             record["captureEndMonotonicSeconds"] = end
             if keyboard is not None:
-                if not (start <= before_keys["atMonotonicSeconds"]
-                        <= timestamp <= after_keys["atMonotonicSeconds"] <= end):
+                if not (start <= before_keys["atMonotonicSeconds"] <= read_start
+                        and timestamp <= after_keys["atMonotonicSeconds"] <= end):
                     raise SeriesUnavailable("Windows key snapshot outside native observation bracket")
                 record["manualWindowsKeyStates"] = {
                     "beforeNativeRead": before_keys,

@@ -45,6 +45,7 @@ class ForwardBindingTests(unittest.TestCase):
         self.worker = None
         self.capture_count = 0
         self.binding_by_read = {}
+        self.capture_delays = {}
         self.capture_clock_offsets = {}
         self.renew_delay = 0.
         fixture = CaptureFixture()
@@ -57,16 +58,18 @@ class ForwardBindingTests(unittest.TestCase):
                                 include_owned_havok_candidate=True)
         self.binding_sha256 = self.write_binding(receipt)
 
-    def document(self, binding, at, **options):
+    def document(self, binding, at, *, read_start=None, **options):
         """Use injected one-shot capture to build the report shape used by the CLI."""
         fixture = CaptureFixture()
-        fixture.windows = [replace(fixture.windows[0], observed_monotonic_s=at - .001),
+        bracket_start = at if read_start is None else read_start
+        fixture.windows = [replace(fixture.windows[0], observed_monotonic_s=bracket_start - .001),
                            replace(fixture.windows[1], observed_monotonic_s=at + .001)]
         fixture.matrix = replace(fixture.matrix, position_secondary_raw_bits=MATRIX_WORDS,
                                  actor_raw_bits=MATRIX_WORDS, position_planar_angle_degrees_candidate=0.,
                                  actor_planar_angle_degrees_candidate=0.,
                                  position_primary_raw_bits=MATRIX_WORDS)
-        fixture.result = replace(fixture.result, observed_monotonic_s=at)
+        fixture.result = replace(fixture.result, observed_monotonic_s=at,
+                                 native_read_started_monotonic_s=read_start)
         decode = fixture.decode
         fixture.decode = lambda session, **kwargs: replace(
             decode(session, **kwargs),
@@ -91,12 +94,14 @@ class ForwardBindingTests(unittest.TestCase):
         self.events.append(("capture", self.capture_count))
         self.assertEqual(kwargs["pid"], self.pin.pid)
         self.assertEqual(kwargs["window_handle"], self.pin.hwnd)
-        self.clock.sleep(.005)
+        read_start = self.clock()
+        self.clock.sleep(self.capture_delays.get(self.capture_count, .005))
         observed = self.clock() + self.capture_clock_offsets.get(self.capture_count, 0.)
-        return self.document(self.binding_by_read.get(self.capture_count, BINDING),
-                             observed,
-                             include_matrix_candidate=kwargs["include_matrix_candidate"],
-                             include_owned_havok_candidate=kwargs.get("include_owned_havok_candidate", False))
+        return self.document(
+            self.binding_by_read.get(self.capture_count, BINDING), observed, read_start=read_start,
+            include_matrix_candidate=kwargs["include_matrix_candidate"],
+            include_owned_havok_candidate=kwargs.get("include_owned_havok_candidate", False),
+        )
 
     def start_release(self, pin, **kwargs):
         """Record the real request order while replacing independent OS effects."""
@@ -194,8 +199,81 @@ class ForwardBindingTests(unittest.TestCase):
         self.assertNotIn(("W", True), self.sender.events)
         self.assertIn(("stop", None), self.worker.events)
 
+    def test_slow_pre_down_native_read_refuses_even_with_fresh_completion(self):
+        # A late validation result cannot re-age any earlier read in the chain.
+        # Starting at zero makes the exact 600 ms boundary representable as the
+        # same float passed to the clock, independent of the host's uptime.
+        for read_delay in (.6, .650):
+            with self.subTest(read_delay=read_delay):
+                self.clock.time = 0.
+                self.capture_count = 0
+                self.events.clear()
+                self.sender.events.clear()
+                self.capture_delays = {1: 0., 2: read_delay}
+                with self.assertRaises(TurnProbeRefused):
+                    self.forward()
+                self.assertIn(("renew", None), self.events)
+                self.assertEqual(self.sender.events, [("W", False)])
+                self.assertIn(("stop", None), self.worker.events)
+
+    def test_invalid_live_binding_timing_refuses_down_and_stops_release_worker(self):
+        # Alter the receipt after generation to exercise the consumer's own
+        # timing checks even if the one-shot producer rejects malformed clocks.
+        start = "nativeReadStartMonotonicSeconds"
+        completion = "observationMonotonicSeconds"
+        missing = object()
+        for field, value in (
+            (start, missing), (completion, missing), (start, None), (start, True),
+            (completion, "100.1"), (start, float("nan")),
+            (completion, float("inf")), (start, 10**400), (start, 100.02), (start, -.001),
+        ):
+            with self.subTest(field=field, value=value):
+                self.clock.time = 100.
+                self.capture_count = 0
+                self.events.clear()
+                self.sender.events.clear()
+
+                def malformed_capture(**kwargs):
+                    document = self.capture(**kwargs)
+                    if self.capture_count == 2:
+                        if value is missing:
+                            del document["candidate"][field]
+                        else:
+                            document["candidate"][field] = value
+                    return document
+
+                with self.assertRaises(TurnProbeRefused):
+                    self.forward(capture=malformed_capture)
+                self.assertNotIn(("renew", None), self.events)
+                self.assertEqual(self.sender.events, [("W", False)])
+                self.assertIn(("stop", None), self.worker.events)
+
+    def test_new_preflight_with_malformed_read_start_refuses_before_capture(self):
+        # A legacy receipt omits this field. A new, SHA-matching receipt that
+        # supplies invalid timing fails even though its addresses still match.
+        receipt = json.loads(self.binding_path.read_bytes())
+        receipt["candidate"]["nativeReadStartMonotonicSeconds"] = "98.9"
+        with self.assertRaises(TurnProbeRefused):
+            self.forward(binding_sha256=self.write_binding(receipt))
+        self.assertEqual(self.capture_count, 0)
+        self.assertIsNone(self.worker)
+        self.assertEqual(self.sender.events, [])
+
+    def test_pinned_preflight_timing_identifies_binding_without_authorizing_down(self):
+        # Even a correctly timed saved report cannot supply the fresh read
+        # that authorizes DOWN. Its new read must still fit the 600 ms budget.
+        receipt = self.document(BINDING, 99., read_start=98.99, include_matrix_candidate=True,
+                                include_owned_havok_candidate=True)
+        digest = self.write_binding(receipt)
+        self.capture_delays[2] = .650
+        with self.assertRaises(TurnProbeRefused):
+            self.forward(binding_sha256=digest)
+        self.assertEqual(self.capture_count, 2)
+        self.assertEqual(self.sender.events, [("W", False)])
+
     def test_pre_down_observation_from_the_future_refuses_down(self):
-        # A valid capture bracket in another clock domain cannot authorize DOWN.
+        # The start is in the past, but completion in another clock domain
+        # still cannot authorize DOWN.
         self.capture_clock_offsets[2] = .010
         with self.assertRaises(TurnProbeRefused):
             self.forward()
@@ -228,10 +306,18 @@ class ForwardBindingTests(unittest.TestCase):
         self.assertEqual(self.sender.events, [])
 
     def test_matching_binding_allows_one_fake_physical_pulse_with_source_receipt(self):
+        # The saved reference predates this pulse and lacks the native start.
+        # Fresh candidates supply their own times for both ends of the read.
         result = self.forward()
         self.assertEqual(self.sender.events, [("W", True), ("W", False)])
         self.assertEqual(result["source"]["bindingPreflight"]["originalSHA256"], self.binding_sha256)
         self.assertEqual(result["candidateBeforeDown"]["ownedHavokEvidence"]["binding"]["entity"], "0x10000")
+        for phase in ("candidateBefore", "candidateBeforeDown", "candidateAfter", "candidateSettledAfterRelease"):
+            with self.subTest(phase=phase):
+                candidate = result[phase]
+                self.assertIn("nativeReadStartMonotonicSeconds", candidate)
+                self.assertAlmostEqual(candidate["observedMonotonicSeconds"]
+                                       - candidate["nativeReadStartMonotonicSeconds"], .005)
         self.assertFalse(result["action"]["gameInputConsumptionVerified"])
 
     def test_cli_passes_receipt_and_sha_to_actual_probe(self):

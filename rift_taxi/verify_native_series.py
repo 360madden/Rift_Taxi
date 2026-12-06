@@ -94,6 +94,8 @@ def _verify_gaps(actual,expected):
 def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_key):
     """Check a parsed receipt against a separate explicit expected identity.
 
+    Decoder start and completion, if both recorded, must delimit a native
+    read inside every capture bracket. Older receipts have completion only.
     The source and its digest are historical assertions, not authentication
     of an actual process or source epoch. The public CLI also pins exact bytes.
     """
@@ -173,7 +175,16 @@ def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_k
         observed=number(r["observedMonotonicSeconds"],"capture timestamp",0.)
         end=number(r["captureEndMonotonicSeconds"],"capture end",0.)
         require(start<=observed<=end,"capture timestamp outside bracket")
+        has_read_start = "nativeReadStartMonotonicSeconds" in r
+        require(i == 1 or has_read_start == ("nativeReadStartMonotonicSeconds" in rows[0]),
+                "native read start timestamp availability changed in stored series")
+        # A legacy row can only establish key order relative to completion.
+        read_start = observed
+        if has_read_start:
+            read_start = number(r["nativeReadStartMonotonicSeconds"], "native read start timestamp", 0.)
+            require(start <= read_start <= observed, "native read start timestamp outside observation bracket")
         if starts:
+            # Disjoint capture brackets also bound the enclosed native read windows.
             require(start>=ends[-1] and observed>times[-1]
                     and start+1e-9>=starts[-1]+spacing,"sample order/cadence violation")
         same_number(r["captureBracketSeconds"],end-start,"capture bracket duration")
@@ -239,7 +250,8 @@ def audit_document(doc, *, host,pid,start_ticks,exe_path,exe_sha256,hwnd,owner_k
                         and all(type(v) is bool for v in states.values()),"key snapshot shape")
             bt=number(before["atMonotonicSeconds"],"before key poll",0.)
             at=number(after["atMonotonicSeconds"],"after key poll",0.)
-            require(start<=bt<=observed<=at<=end,"key poll outside observation bracket")
+            require(start <= bt <= read_start and observed <= at <= end,
+                    "key poll outside observation bracket")
             require(k["unchangedDuringNativeRead"] is (before["keys"]==after["keys"]),
                     "key bracket equality mismatch")
             key_polls+=2

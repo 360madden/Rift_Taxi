@@ -30,6 +30,8 @@ The presence of a supported hash in the code **does not mean** the currently ins
 
 ## Candidate interpretation
 
+One-shot, burst and series receipts preserve `nativeReadStartMonotonicSeconds` from before the decoder's first player-ownership read. The existing observation timestamp records completion of validation. Their difference measures host time spent acquiring and validating the sample. An older receipt containing only the completion timestamp has no measured decoder start. The game may have produced the observed coordinates before either timestamp. Stationary XYZ and advancing host times cannot establish a fresh game write.
+
 The source-pinned native chain resolves, on each invocation:
 
 1. Main-module-relative player-system pointer and nonzero player key.

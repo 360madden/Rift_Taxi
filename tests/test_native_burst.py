@@ -142,6 +142,29 @@ class BurstTests(unittest.TestCase):
     def setUp(self):
         self.fixture = BurstFixture()
 
+    def test_burst_keeps_native_read_windows_and_rejects_missing_or_impossible_start(self):
+        # Each underlying one-shot contributes its own interval. A completion
+        # timestamp alone cannot recover when the owner lookup actually began.
+        def timed(doc, _ordinal):
+            sample = doc["candidate"]
+            sample["nativeReadStartMonotonicSeconds"] = sample["observationMonotonicSeconds"] - .04
+
+        self.fixture.mutate = timed
+        result = self.fixture.run(samples=2)
+        for row in result["observations"]:
+            self.assertAlmostEqual(row["observationMonotonicSeconds"] - row["nativeReadStartMonotonicSeconds"], .04)
+
+        for missing in (True, False):
+            fixture = BurstFixture()
+            def broken(doc, ordinal):
+                if ordinal == 1:
+                    timed(doc, ordinal)
+                elif not missing:
+                    doc["candidate"]["nativeReadStartMonotonicSeconds"] = 0.  # outside the 100 ms bracket
+            fixture.mutate = broken
+            with self.subTest(missing=missing), self.assertRaises(CandidateCaptureRefused):
+                fixture.run(samples=2)
+
     def test_burst_reports_candidate_deltas_not_movement(self):
         report = self.fixture.run()
         self.assertEqual(report["schema"], "taxi.native-candidate-burst/1")

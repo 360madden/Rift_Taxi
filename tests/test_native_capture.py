@@ -146,6 +146,21 @@ class ReadOnlyCaptureTests(unittest.TestCase):
         with self.assertRaisesRegex(CandidateCaptureRefused, "outside OS capture bracket"):
             self.fixture.capture()
 
+    def test_native_read_start_is_preserved_and_bounded_by_the_admitted_window(self):
+        # Legacy dependency-injected candidates have only a completion time.
+        self.assertNotIn("nativeReadStartMonotonicSeconds", self.fixture.capture()["candidate"])
+        self.fixture = CaptureFixture()
+        self.fixture.result = replace(self.fixture.result, native_read_started_monotonic_s=100.125)
+        candidate = self.fixture.capture()["candidate"]
+        self.assertEqual(candidate["nativeReadStartMonotonicSeconds"], 100.125)
+        self.assertEqual(candidate["observationMonotonicSeconds"], 100.25)
+        for start in (99.9, 100.26, float("nan"), True, "100.125"):
+            with self.subTest(start=start):
+                fixture = CaptureFixture()
+                fixture.result = replace(fixture.result, native_read_started_monotonic_s=start)
+                with self.assertRaisesRegex(CandidateCaptureRefused, "read start"):
+                    fixture.capture()
+
     def test_expired_capture_bracket_aborts(self) -> None:
         self.fixture.windows[1] = replace(
             self.fixture.windows[1], observed_monotonic_s=105

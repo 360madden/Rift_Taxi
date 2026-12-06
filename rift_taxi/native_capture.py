@@ -136,9 +136,17 @@ def capture_native_candidate(
     elapsed = final.observed_monotonic_s - first.observed_monotonic_s
     if not math.isfinite(elapsed) or not 0 <= elapsed <= max_capture_s:
         raise CandidateCaptureRefused("native capture exceeded same-clock time budget")
-    if not (first.observed_monotonic_s <= raw.observed_monotonic_s
-            <= final.observed_monotonic_s):
+    if (type(raw.observed_monotonic_s) not in (int, float)
+            or not first.observed_monotonic_s <= raw.observed_monotonic_s <= final.observed_monotonic_s):
         raise CandidateCaptureRefused("candidate observation outside OS capture bracket")
+    # The decoder start brackets the earliest contributing ownership read.
+    # It must belong to the same already-admitted window as the completion.
+    # Leave it absent for old fixtures which supplied only a completion.
+    read_start = raw.native_read_started_monotonic_s
+    if read_start is not None and (type(read_start) not in (int, float)
+            or not 0 <= read_start <= raw.observed_monotonic_s
+            or read_start < first.observed_monotonic_s):
+        raise CandidateCaptureRefused("native read start outside OS capture or decoder window")
     if raw.actor_heading_qualified or raw.passive_position_freshness_qualified:
         raise CandidateCaptureRefused("candidate cannot be advertised as qualified")
     matrix = raw.matrix_copy_candidate
@@ -260,6 +268,7 @@ def capture_native_candidate(
             "playerSystemYawRadians": raw.yaw_radians_candidate,
             "playerSystemBearingDegrees": raw.yaw_bearing_deg_candidate,
             "observationMonotonicSeconds": raw.observed_monotonic_s,
+            **({"nativeReadStartMonotonicSeconds": read_start} if read_start is not None else {}),
         },
         "evidence": {
             "captureBracketSeconds": elapsed,

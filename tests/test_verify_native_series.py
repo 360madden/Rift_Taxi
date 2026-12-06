@@ -21,15 +21,25 @@ from rift_taxi.verify_native_series import audit, main, SeriesAuditRefused
 
 PIN=dict(host="LEGION",pid=PID,start_ticks=TICKS,exe_path=PATH,
          exe_sha256=SHA,hwnd=HWND,owner_key="123")
+NATIVE_READ_START = "nativeReadStartMonotonicSeconds"
 
 
-def fixture(with_options=True, *, primary_words=None):
+def fixture(with_options=True, *, primary_words=None, native_read_window=False):
     """Use actual observer's receipt shape, replacing only fake decode fields."""
     h=SeriesHarness()
     original=h.decode
     words=struct.unpack("<9I",struct.pack("<9f",1,0,0,0,1,0,0,0,1))
     def decode(session,*,clock,**options):
+        start = None
+        if native_read_window:
+            # Separate the decoder's first read from both its surrounding
+            # capture bracket and its own completion timestamp.
+            h.clock.time += .001
+            start = clock()
+            h.clock.time += .002
         r=original(session,clock=clock,**options)
+        if start is not None:
+            r = replace(r, native_read_started_monotonic_s=start)
         if r.matrix_copy_candidate:
             m=replace(r.matrix_copy_candidate,actor_raw_bits=words,
                       position_secondary_raw_bits=words,
@@ -149,6 +159,32 @@ class NativeSeriesAuditTests(unittest.TestCase):
             lambda d:d["observations"][0]["manualWindowsKeyStates"]["beforeNativeRead"]["keys"].__setitem__("W",1),
             lambda d:d["manualWindowsKeyObservation"]["observedDownPollsByKey"].__setitem__("W",0),
         ))
+
+    def test_audit_accepts_complete_native_read_windows_and_legacy_receipts(self):
+        for with_keys in (False, True):
+            legacy = fixture(with_keys)
+            timed = fixture(with_keys, native_read_window=True)
+            with self.subTest(with_keys=with_keys):
+                self.assertEqual(self.check(legacy)["samples"], 4)
+                for row in timed["observations"]:
+                    self.assertLess(row[NATIVE_READ_START], row["observedMonotonicSeconds"])
+                report = self.check(timed)
+                self.assertEqual(report["samples"], 4)
+                self.assertIs(report["passiveFreshnessVerified"], False)
+
+    def test_audit_rejects_corrupted_or_partial_native_read_windows(self):
+        # With key polls enabled, the first sample starts at 100.000, the
+        # first key poll completes at 100.001, and the capture ends at 100.002.
+        for row in self.source["observations"]:
+            row[NATIVE_READ_START] = row["observedMonotonicSeconds"]
+        mutations = [
+            lambda d, index=index: d["observations"][index].pop(NATIVE_READ_START)
+            for index in (0, 1)
+        ]
+        for invalid in (None, True, "100.001", 10**1000, -1, 99.999, 100.0005, 100.0015):
+            mutations.append(lambda d, invalid=invalid: d["observations"][0].__setitem__(
+                NATIVE_READ_START, invalid))
+        self.reject_mutations(mutations)
 
     def test_candidate_matrix_zone_and_summary_tampering_refused(self):
         self.reject_mutations((
