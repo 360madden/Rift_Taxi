@@ -298,6 +298,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     forward.add_argument("--out", required=True, help="NEW forward probe JSON report")
     forward.add_argument("--scene-image-sha256",
         help="SHA-256 of independently reviewed current clear-ground game scene")
+    forward.add_argument("--binding-report",
+        help="Standalone one-shot from scene preflight with matrix and owned Havok evidence. "
+             "Required for physical W on build 1179.")
+    forward.add_argument("--binding-sha256",
+        help="Separately retained SHA-256 of the original binding report")
     forward.add_argument("--execute-physical", action="store_true",
         help="Actually send one W DOWN/UP; otherwise dry-run only")
     camera = commands.add_parser("probe-camera-orbit",
@@ -487,6 +492,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 expected_owner_key=args.owner_key,
                 hold_ms=args.hold_ms, audit_path=args.audit,
                 scene_image_sha256=args.scene_image_sha256,
+                binding_report=args.binding_report, binding_sha256=args.binding_sha256,
                 dry_run=not args.execute_physical,
             )
             _write_or_print(report, args.out)

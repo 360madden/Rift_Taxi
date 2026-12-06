@@ -19,11 +19,13 @@ from typing import Callable, Protocol
 
 from .key_observation import Win32KeySnapshot, validate_key_snapshot
 from .native_capture import capture_native_candidate
+from .owned_havok import HAVOK_BUILD, verify_owned_havok
 from .release_supervisor import (
     ExternalReleaseSupervisor, ReleaseLeasePin, SupervisorUnavailable,
 )
 from .win32_identity import DesktopCandidate, inspect_desktop
 from .win32_input import Win32ScanSender
+from .zone_correlation import _pinned_json
 
 _SHA = re.compile(r"[0-9a-fA-F]{64}\Z")
 
@@ -59,13 +61,25 @@ def _identity(pin: ReleaseLeasePin, inspect: Callable) -> DesktopCandidate:
     return candidate
 
 
-def _capture(pin: ReleaseLeasePin, expected_owner_key: int, read: Callable) -> dict:
+def _capture(pin: ReleaseLeasePin, expected_owner_key: int, read: Callable, *,
+             expected_binding: dict | None = None) -> dict:
+    """Acquire a new observation. Addresses in a receipt are comparisons only."""
     data = read(
         pid=pin.pid, start_utc_ticks=pin.start_utc_ticks,
         executable_path=pin.executable_path,
         executable_sha256=pin.sha256, window_handle=pin.hwnd, host=pin.host,
         include_matrix_candidate=True,
+        **({"include_owned_havok_candidate": True} if expected_binding is not None else {}),
     )
+    sample = _probe_candidate(data, pin, expected_owner_key, expected_binding is not None)
+    if expected_binding is not None and sample["ownedHavokEvidence"]["binding"] != expected_binding:
+        raise TurnProbeRefused("player Havok binding changed since forward preflight")
+    return sample
+
+
+def _probe_candidate(data: dict, pin: ReleaseLeasePin, expected_owner_key: int,
+                     require_binding: bool) -> dict:
+    """Apply identical process, player and evidence checks to live and saved captures."""
     if not isinstance(data, dict) or data.get("schema") != "taxi.native-candidate/1" \
             or data.get("status") != "candidate-only":
         raise TurnProbeRefused("native turn probe source is not an unqualified candidate")
@@ -80,8 +94,10 @@ def _capture(pin: ReleaseLeasePin, expected_owner_key: int, read: Callable) -> d
             or process["startUtcTicks"] != pin.start_utc_ticks
             or type(process.get("windowHandle")) is not int
             or process["windowHandle"] != pin.hwnd
-            or process.get("host", "").casefold() != pin.host.casefold()
-            or process.get("onDiskExecutableSha256", "").casefold() != pin.sha256.casefold()
+            or not isinstance(process.get("host"), str)
+            or process["host"].casefold() != pin.host.casefold()
+            or not isinstance(process.get("onDiskExecutableSha256"), str)
+            or process["onDiskExecutableSha256"].casefold() != pin.sha256.casefold()
             or not isinstance(process.get("executablePath"), str)
             or ntpath.normcase(process["executablePath"]) != ntpath.normcase(pin.executable_path)
             or not isinstance(sample.get("ownerKeyDecimal"), str)
@@ -104,6 +120,15 @@ def _capture(pin: ReleaseLeasePin, expected_owner_key: int, read: Callable) -> d
             or not isinstance(matrix_angle, (int, float))
             or not math.isfinite(matrix_angle)):
         raise TurnProbeRefused("native turn probe XYZ or angle candidates unavailable")
+    havok = None
+    if require_binding:
+        if (process.get("foregroundAtStartAndEnd") is not True
+                or evidence.get("ownedHavokEvidenceRequested") is not True):
+            raise TurnProbeRefused("foreground-bracketed owned Havok preflight evidence required")
+        try:
+            havok = verify_owned_havok(pin.sha256, data.get("ownedHavokEvidence"))
+        except (ValueError, TypeError) as error:
+            raise TurnProbeRefused("invalid forward probe Havok binding: " + str(error)) from error
     return {
         "ownerKeyDecimal": str(expected_owner_key),
         "xyzCandidate": list(xyz),
@@ -112,6 +137,7 @@ def _capture(pin: ReleaseLeasePin, expected_owner_key: int, read: Callable) -> d
         "observedMonotonicSeconds": sample.get("observationMonotonicSeconds"),
         "actorHeadingVerified": False,
         "passivePositionFreshnessVerified": False,
+        **({"ownedHavokEvidence": havok} if havok is not None else {}),
     }
 
 
@@ -123,6 +149,7 @@ def _run_calibration_probe(
     *, probe_kind: str, pin: ReleaseLeasePin, expected_owner_key: int,
     key: str, hold_ms: int = 100, audit_path: str,
     scene_image_sha256: str | None = None,
+    binding_report: str | Path | None = None, binding_sha256: str | None = None,
     dry_run: bool = True,
     inspect: Callable = inspect_desktop,
     capture: Callable = capture_native_candidate,
@@ -165,11 +192,26 @@ def _run_calibration_probe(
             release_start, clock, sleeper)):
         raise ValueError("turn probe dependencies must be callable")
 
+    # A reconnect on build 1179 preserved even the exact process, player key
+    # and world address. Compare the complete binding from the separate
+    # preflight associated with the reviewed scene. Never read game memory
+    # using the historical addresses in this file.
+    expected_binding = None
+    binding_source = None
+    if binding_report is not None or binding_sha256 is not None:
+        if binding_report is None or binding_sha256 is None:
+            raise ValueError("forward binding report and SHA-256 must be supplied together")
+        original, binding_source = _pinned_json(binding_report, binding_sha256, "forward binding")
+        preflight = _probe_candidate(original, pin, expected_owner_key, True)
+        expected_binding = preflight["ownedHavokEvidence"]["binding"]
+    elif probe_kind == "forward" and not dry_run and pin.sha256.lower() == HAVOK_BUILD:
+        raise ValueError("physical build-1179 W requires a pinned owned Havok binding report")
+
     _identity(pin, inspect)
     key_reader = key_factory()
     if any(validate_key_snapshot(key_reader.snapshot()).values()):
         raise TurnProbeRefused("W/A/D key already down before turn probe")
-    before = _capture(pin, expected_owner_key, capture)
+    before = _capture(pin, expected_owner_key, capture, expected_binding=expected_binding)
     _identity(pin, inspect)
     sender = _DryRunSender() if dry_run else sender_factory()
     physical_down = None
@@ -179,6 +221,7 @@ def _run_calibration_probe(
     sampled_down = None
     helper_armed = False
     release_state = None
+    pre_down = None
     with release_start(
         pin, ttl_s=.6, dry_run=dry_run, audit_path=str(audit),
         admit=inspect,
@@ -193,6 +236,9 @@ def _run_calibration_probe(
         try:
             # Recheck after the release child has reserved the key. A lost
             # foreground or stale epoch must refuse the actual key DOWN.
+            if expected_binding is not None:
+                pre_down = _capture(pin, expected_owner_key, capture,
+                                    expected_binding=expected_binding)
             _identity(pin, inspect)
             if any(validate_key_snapshot(key_reader.snapshot()).values()):
                 raise TurnProbeRefused("W/A/D changed before diagnostic DOWN")
@@ -205,6 +251,12 @@ def _run_calibration_probe(
                         or key not in lease.get("possibleHeld", ())):
                     raise TurnProbeRefused("forward release lease was not live at DOWN")
             down_at = float(clock())
+            if pre_down is not None:
+                # Refuse a stalled or invalid observation even if the helper
+                # has just accepted RENEW. Its 600 ms lease bounds this check.
+                observed = pre_down["observedMonotonicSeconds"]
+                if type(observed) not in (int, float) or not 0 <= down_at - observed < .6:
+                    raise TurnProbeRefused("forward binding observation stale before DOWN")
             physical_down = sender.send(key, True) is True
             if not physical_down:
                 raise TurnProbeRefused("calibration key DOWN not accepted")
@@ -237,7 +289,7 @@ def _run_calibration_probe(
     post_key_states = validate_key_snapshot(key_reader.snapshot())
     if any(post_key_states.values()):
         raise TurnProbeRefused("W/A/D high bit remains down after calibration probe")
-    after = _capture(pin, expected_owner_key, capture)
+    after = _capture(pin, expected_owner_key, capture, expected_binding=expected_binding)
     _identity(pin, inspect)
     # Forward calibration includes an additional read after an explicit pause.
     # A delayed candidate is not proof that RIFT consumed release or updated
@@ -248,7 +300,7 @@ def _run_calibration_probe(
         _identity(pin, inspect)
         if any(validate_key_snapshot(key_reader.snapshot()).values()):
             raise TurnProbeRefused("W/A/D re-engaged after forward key release")
-        settled = _capture(pin, expected_owner_key, capture)
+        settled = _capture(pin, expected_owner_key, capture, expected_binding=expected_binding)
         _identity(pin, inspect)
     xdelta = [
         to - fr for fr, to in zip(before["xyzCandidate"], after["xyzCandidate"])
@@ -267,6 +319,7 @@ def _run_calibration_probe(
             "windowHandle": pin.hwnd,
             "ownerKeyDecimalCandidate": str(expected_owner_key),
             "reviewedSceneImageSha256": scene_image_sha256,
+            **({"bindingPreflight": binding_source} if binding_source is not None else {}),
         },
         "action": {
             "requestedKey": key, "requestedHoldMilliseconds": hold_ms,
@@ -284,6 +337,7 @@ def _run_calibration_probe(
             "physicalKeyReleaseConsumedByGameVerified": False,
         },
         "candidateBefore": before,
+        **({"candidateBeforeDown": pre_down} if pre_down is not None else {}),
         "candidateAfter": after,
         "candidateSettledAfterRelease": settled,
         "candidateChanges": {
@@ -347,6 +401,7 @@ def run_forward_probe(
     *, pin: ReleaseLeasePin, expected_owner_key: int,
     hold_ms: int = 100, audit_path: str,
     scene_image_sha256: str | None = None,
+    binding_report: str | Path | None = None, binding_sha256: str | None = None,
     dry_run: bool = True,
     inspect: Callable = inspect_desktop,
     capture: Callable = capture_native_candidate,
@@ -359,11 +414,14 @@ def run_forward_probe(
     """One W-only pulse, with external release and 200ms delayed readback.
 
     This is a candidate acquisition experiment, never a qualified LivePose
-    and never an autonomously repeated forward action.
+    and never an autonomously repeated forward action. On build 1179 a physical
+    W requires the independently pinned standalone one-shot from scene preflight.
+    Supplying it in dry mode exercises the same checks with the inert sender.
     """
     return _run_calibration_probe(
         probe_kind="forward", pin=pin, expected_owner_key=expected_owner_key,
         key="W", hold_ms=hold_ms, audit_path=audit_path,
+        binding_report=binding_report, binding_sha256=binding_sha256,
         scene_image_sha256=scene_image_sha256, dry_run=dry_run,
         inspect=inspect, capture=capture, key_factory=key_factory,
         sender_factory=sender_factory, release_start=release_start,
