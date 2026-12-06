@@ -325,3 +325,9 @@ git log -3 --oneline
 ```
 
 No live RIFT action is part of this handoff. Keep production navigation disarmed until its actual evidence gates are met. Preserve detailed code commentary and commit only related, tested work.
+
+## December 6, 15:47 SGT — build 1179 live player Havok transform on LEGION
+
+Taxi's research entry point `scripts/capture_legion_havok_1179.ps1` staged pinned read-only collector sources and verified the new static disassembly receipt (SHA-256 b59cdb30f2638e3e901e8baca777d544be558a8bc919675c39e5487b485a6a21) against the admitted build. The independently replayed disassembly covers the constructor link and translation updater. The bounded acquisition rechecked the process epoch, local player ownership, current phantom membership and inline transform link. Both live 64-byte transform samples returned an identity basis and translation (7150.37548828125, 871.7828369140625, 3059.724365234375) across 1.353 seconds. Separately sampled cached XYZ matched at both ends. Passive freshness, source frame and body heading remain open. No input was sent and production remained disarmed.
+
+Private receipt: `artifacts/havok-transform-1179-20261206T0747299767210Z/capture/report.json`, SHA-256 0f0a9edf36602fdf0baefd8b3297a2d011c32e5000861d330a6c20c615eb8cf0. All 88 retained acquisition files matched their recorded hashes.
