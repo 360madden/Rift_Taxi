@@ -380,3 +380,31 @@ The physical build-1179 W diagnostic now requires a SHA-pinned standalone one-sh
 On LEGION the normal CLI with a real release child in dry-run mode matched all six addresses, all 16 transform words and cached XYZ in four fresh reads. The last binding observation preceded the inert DOWN by 97.52 ms. No OS input was sent. The child stopped with an empty ledger. Offline comparison of the actual pre-reconnect addresses with the newly captured player triggered the binding refusal. Five addresses changed on reconnect while the world address and player key persisted. Inert tests also exercised rebind after release reservation and at each post-release read. All 821 tests passed on LEGION. Hosted CI is pending. Production navigation remains disarmed.
 
 Private originals are in `artifacts/m1-forward-binding-20261206T090617881Z/`. The preflight SHA-256 is `8f405c5c1c49784084b186f08a427c00d39f2cf73e58281c18041b1c42bf675a`, dry-run report `3fd92f1d93cdd2d1f205c1bce0c2f4bfcb25b49b85b9e844148257a45d553b80`, and dry release ledger `0550cbd2c897bce4841e9cb9ad28741594874e462878d53dfeeec028c3ad1843`.
+
+## December 6, 17:23 SGT — the published and displayed positions after reconnect
+
+The public RIFT API reported a position close to each end of the 16:47 LEGION W pulse. Both public captures identified the same player in Silverwood, with the same PID, start, executable SHA and HWND. The table compares each published position to the corresponding native pulse endpoint. The host intervals identify when the public frames were collected.
+
+| Public capture (SGT) | Publisher epoch | Unique frames / newly advancing in second pass | Public XYZ | Distance from native endpoint in 3D |
+|---|---:|---:|---|---:|
+| 16:24:29–16:24:32 | 17 | 52 / 2 | (7129.979980, 871.739990, 3075.889893) | 0.005265 |
+| 17:16:48–17:16:52 | 19 | 40 / 11 | (7129.199707, 871.739990, 3076.050049) | 0.006273 |
+
+During the pulse, Havok and cached XYZ changed from (7129.983398, 871.743164, 3075.887451) to (7129.201660, 871.744019, 3076.054443). The native horizontal displacement was 0.799375 source units at 77.9419 degrees. The horizontal displacement between the two public positions was 0.796540 at 78.4008 degrees. Their horizontal displacement vectors differ by 0.006991 source units. Each public capture contained only one distinct XYZ. The captures corroborate endpoint positions across reconnects. They cannot establish continuous movement, exclude intervening actions, date either native store, or identify the executed writer branch. The Lua getter can itself refresh cached position.
+
+The 17:14 preflight refused with no player key. The operator observed the server-disconnect dialog and re-entered with Atank selected on Deepwood. The six native ownership addresses matched across the subsequent public capture. Relative to the 17:06 acquisition, the movement component, character, proxy and phantom addresses had changed while the entity address and world address matched. The retained originals independently establish the same sampled final native XYZ at three distinct sets of player-object addresses. They do not record the position continuously through either reconnect. No new movement input was sent. The 17:20 RIFT window showed PlayerCoords (7129.20, 871.74, 3076.05). The two native reads bracketing that image reported the same binding and transform. The rendered label corroborates the value exposed to the player. Its screen-capture timestamp gives no time for the coordinate writes.
+
+The 16:47 capture retained external read brackets and release events. Its orchestrator started no instruction recorder, and no instruction trace was found among the run's files. Historical A/D and camera images showed no sufficiently resolved compass reference to certify absolute facing. Production navigation remains disarmed. Twelve Telemetry motion-audit regressions passed locally.
+
+Private originals are under `artifacts/m1-public-position-20261206T091445837Z/`. The existing RR2 public-data collector and replay script ran read-only as development references with Taxi-owned output. Their SHA-256s were `019c4d93aba4d7c2a04c8a7f3d32b6ea363fb2cff051f4aebba275783414a24b` and `3845ca9b36c631dd94a06fa1e4ad6b6ccab04329f194e7f1a402a14dc693f7b1`. The explicit prebuilt reader SHA-256 was `c224fdfc40687c36bd15531573f22bfb87c76f5552508b09131e67612b48933b`. No sibling builds or changes were required. Replaying `compare.py` from the Taxi root reproduced the comparison.
+
+| Private receipt | SHA-256 |
+|---|---|
+| Final comparison with 13 source digests (`comparison-verified.json`) | `9d1ffdebcf1cac2de64157672746b156867139d337e216a81f1ab3792a2e66e3` |
+| Offline comparison script | `c9a1a638b9c87956a593ef1125da0646bb81c31e690331530f1f88b5a957e339` |
+| Fresh public capture summary | `4245a84bcbfd72b9c6be88f7ab8f33129fa4514184bfae8237efe1e4a4731969` |
+| Fresh public replay | `ede1968c2c1907af87d4960add28db6139904ee8c47fde1dea83bf79f85c2402` |
+| Original rendered HUD JPEG | `0dab36d25963b8321d05c458025deed3ee365e07bfac7bbda4ce62b666e5aed1` |
+| HUD window and clock metadata | `613992733a58cbabd5c8bf39880ea3e661a815334c7ef841c5790b1b5680de7f` |
+
+The installed stationary reader's twelve decoder time windows were 4.941–12.334 ms, with a 5.800 ms median. Offline replay placed each of 44 recorded cache or Havok changes at two points in a synthetic decoder read sequence. All 44 changes between validation reads caused refusal. All 44 changes immediately after the second read allowed publication of the earlier value. The pulse recorder did not capture the installed decoder's actual subread times. Its rejection rate during movement is unknown. For follow-up work, distinguish the age of the earliest contributing read from completion time and preserve hard refusals for changing ownership. Source-pinned replay: `artifacts/m1-anchor-sensitivity-20261206T091800Z/result.json`, SHA-256 `5aea28997a4bab367418f95148e3721d963e45ac9209ae67763e2e1219a840ee`.
