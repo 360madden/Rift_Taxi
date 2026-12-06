@@ -19,6 +19,10 @@ The existing physical A/D turn experiment showed scene rotation and native angle
 
 ## Test qualification
 
+At the final build-1179 W check, the whole player-binding read must have begun less than 600 ms earlier and finished by the attempted DOWN. Taxi samples the start immediately before resolving the native player and the end after validating the pose and ownership. Time spent reading, checking focus and awaiting the release child all consumes this budget. Old one-shot files without a read start can still identify which player binding to compare. Only a newly measured read interval can pass the timed pre-DOWN check.
+
+On build 1179, physical W also requires a separate `inspect-native-candidate` preflight captured with `--include-owned-havok-candidate --include-matrix-candidate` when reviewing the scene. Supply the original file using `--binding-report` and its independently retained digest using `--binding-sha256`. Supplying both in default dry-run mode exercises the same ownership checks. The build-1179 probe compares the six addresses (entity, movement component, character, proxy, phantom and world) at initial admission, after release reservation before DOWN, after UP and after the 200 ms settling interval. A discrepancy refuses the diagnostic. It can only detect changes visible at a check. See the [LEGION handoff](HANDOFF_CURRENT.md) for the same-character reconnect and the subsequent dry-run evidence.
+
 New focused tests use fake senders, fake native snapshots, an expired release lease, injected DOWN/UP failure and a real Windows release child in **dry-run only**. No test transmits physical RIFT movement. Before first physical use, obtain an independently reviewed *fresh* scene, exact foreground game/actor/zone checks and a release plan. If those are unavailable, leave the diagnostic dry-run and keep collecting read-only evidence.
 
 ## CLI example — dry-run only

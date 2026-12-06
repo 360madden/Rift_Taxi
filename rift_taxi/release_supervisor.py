@@ -38,6 +38,23 @@ class SupervisorUnavailable(RuntimeError):
     """External key-release lease could not be acquired or maintained."""
 
 
+def active_release_reservation(status: object, key: str, now: float) -> bool:
+    """Test a received child reservation at a parent monotonic timestamp.
+
+    On supported Windows hosts both processes use the same monotonic clock.
+    A structurally valid ACK can arrive after its deadline. Equality already
+    counts as expired in ReleaseState. Callers also check child liveness at
+    the input boundary. Neither check can make an OS insertion atomic.
+    """
+    if not isinstance(status, dict) or status.get("stopped") is not False:
+        return False
+    deadline = status.get("deadlineMonotonicSeconds")
+    held = status.get("possibleHeld")
+    return (type(now) in (int, float) and type(deadline) in (int, float)
+            and 0 <= now < deadline <= 1e15
+            and isinstance(held, (tuple, list)) and key in _KEYS and key in held)
+
+
 @dataclass(frozen=True)
 class ReleaseLeasePin:
     host: str
@@ -97,8 +114,7 @@ class ReleaseState:
     def __init__(self, *, ttl_s: float = 0.5,
                  clock: Callable[[], float] = time.monotonic,
                  release: Callable[[str], bool]):
-        if not isinstance(ttl_s, (int, float)) or isinstance(ttl_s, bool) \
-                or not math.isfinite(ttl_s) or not 0.10 <= ttl_s <= 2.0:
+        if type(ttl_s) not in (int, float) or not 0.10 <= ttl_s <= 2.0:
             raise ValueError("release ttl must be within 0.10..2.0 seconds")
         if not callable(clock) or not callable(release):
             raise ValueError("clock and release callback required")
@@ -110,6 +126,7 @@ class ReleaseState:
         self.stopped = False
         self.reason: str | None = None
         self.release_results: list[tuple[str, bool]] = []
+        self._last_clock: float | None = None
 
     def status(self) -> dict:
         return {
@@ -143,14 +160,42 @@ class ReleaseState:
         self._release_all()
         return self.status()
 
-    def expire(self) -> bool:
-        if (not self.stopped and self.deadline is not None
-                and self.clock() >= self.deadline):
+    def _admit_clock(self) -> float | None:
+        """Validate a single monotonic sample before admitting a lease operation.
+
+        Clock failure must not suppress release or resurrect an expired lease.
+        Validate even when idle, retaining the last admitted epoch across CLEAR.
+        Leave room below the status protocol's finite deadline bound for the
+        maximum TTL. Reject bools and unrepresentable numeric inputs before
+        floating-point conversion. No clock is needed to attempt STOP/release.
+        """
+        if self.stopped:
+            return None
+        try:
+            raw = self.clock()
+            if type(raw) not in (int, float) or not 0 <= raw <= 1e15 - 2:
+                raise ValueError("invalid monotonic sample")
+            now = float(raw)
+        except Exception:
+            self.stop("clock-invalid")
+            return None
+        if self._last_clock is not None and now < self._last_clock:
+            self.stop("clock-rollback")
+            return None
+        self._last_clock = now
+        if self.deadline is not None and now >= self.deadline:
             self.stop("lease-expired")
+            return None
+        return now
+
+    def expire(self) -> bool:
+        self._admit_clock()
         return self.stopped
 
     def command(self, action: str, key: str | None = None) -> dict:
-        self.expire()
+        # Use the very same admitted timestamp for expiry and new deadline.
+        # A second unvalidated read could cross the previous lease boundary.
+        now = self._admit_clock()
         if action == "status":
             return self.status()
         if action == "stop":
@@ -176,7 +221,8 @@ class ReleaseState:
         else:
             self.stop("invalid-operation")
             raise SupervisorUnavailable("unknown supervisor operation")
-        self.deadline = self.clock() + self.ttl_s if self.held else None
+        assert now is not None  # STOP and invalid clocks were refused above.
+        self.deadline = now + self.ttl_s if self.held else None
         return self.status()
 
 
@@ -330,6 +376,10 @@ class ExternalReleaseSupervisor:
         self._process = process
         self._conn = connection
         self._timeout = ack_timeout_s
+        # Only a validated child ACK changes the parent's known deadline.
+        # None means the most recently acknowledged ledger has no active lease.
+        self._ack_deadline: float | None = None
+        self._last_lease_clock: float | None = None
         self._closed = False
         self._channel_failed = False
         self._request_lock = threading.RLock()
@@ -501,9 +551,28 @@ class ExternalReleaseSupervisor:
             if not self.alive:
                 self._invalidate_channel()
                 raise SupervisorUnavailable("release supervisor not running")
+
+            def wait_budget(deadline: float | None) -> float:
+                """Bound ACK waits on the shared monotonic clock while reserved."""
+                if deadline is None:
+                    return self._timeout
+                try:
+                    now = time.monotonic()
+                except Exception as error:
+                    raise SupervisorUnavailable("release supervisor clock unavailable") from error
+                if (type(now) not in (float, int) or not 0 <= now < deadline
+                        or self._last_lease_clock is not None and now < self._last_lease_clock):
+                    raise SupervisorUnavailable("release supervisor deadline or clock invalid")
+                self._last_lease_clock = now
+                return min(self._timeout, deadline - now)
+
             try:
+                # STOP always reaches the pipe if possible, even on an expired
+                # lease. Closing this endpoint on timeout also triggers EOF.
+                if action != "stop":
+                    wait_budget(self._ack_deadline)
                 self._conn.send({"action": action, "key": key})
-                if not self._conn.poll(self._timeout):
+                if not self._conn.poll(wait_budget(self._ack_deadline)):
                     raise SupervisorUnavailable("release supervisor response timed out")
                 reply = self._conn.recv()
                 if not isinstance(reply, dict) or reply.get("ok") is not True:
@@ -511,6 +580,12 @@ class ExternalReleaseSupervisor:
                 status = self._validate_status(reply.get("status"))
                 if action == "stop" and status["stopped"] is not True:
                     raise SupervisorUnavailable("STOP acknowledgement not latched")
+                # Delivery can be delayed after poll/recv. Do not let a fresh
+                # deadline in that reply bridge a lapse in confirmed coverage.
+                wait_budget(self._ack_deadline)
+                deadline = status.get("deadlineMonotonicSeconds")
+                wait_budget(deadline)
+                self._ack_deadline = deadline
                 return status
             except (EOFError, OSError) as error:
                 self._invalidate_channel()

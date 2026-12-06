@@ -16,6 +16,8 @@ import time
 from typing import Callable, Protocol
 
 from .native_memory import MainModule, ProcessPin
+from .ability_facing import ABILITY_FACING_BUILD, is_proper_rotation
+from .owned_havok import HAVOK_BUILD, OwnedHavokCandidate, check_membership, read_owned_havok
 
 _MIN_ADDR = 0x10000
 _MAX_ADDR = 0x00007FFF_FFFF_FFFF
@@ -55,6 +57,7 @@ class MatrixCopyCandidate:
     position_matrix_status: str
     actor_matrix_status: str
     body_heading_qualified: bool = False
+    position_primary_raw_bits: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +104,13 @@ class ZoneKeyCandidate:
 
 @dataclass(frozen=True)
 class PositionFacingCandidate:
+    """Owner-bound values read during a host-monotonic interval.
+
+    The start precedes the first owner lookup. The historical observation
+    timestamp follows the final validation read. Neither dates a game write.
+    Older injected observations can omit the start.
+    """
+
     process_id: int
     process_start_utc_ticks: int
     build_sha256: str
@@ -116,6 +126,22 @@ class PositionFacingCandidate:
     refresh_guard_candidate: RefreshGuardCandidate | None = None
     actor_translation_candidate: ActorWorldTranslationCandidate | None = None
     zone_key_candidate: ZoneKeyCandidate | None = None
+    owned_havok_candidate: OwnedHavokCandidate | None = None
+    native_read_started_monotonic_s: float | None = None
+
+
+def _read_clock(clock: Callable[[], float]) -> float:
+    """Accept only finite, nonnegative monotonic seconds from the host clock."""
+    value = clock()
+    if type(value) not in (int, float):
+        raise NativeCandidateUnavailable("candidate timestamp invalid")
+    try:
+        seconds = float(value)
+    except OverflowError as error:
+        raise NativeCandidateUnavailable("candidate timestamp invalid") from error
+    if not math.isfinite(seconds) or seconds < 0:
+        raise NativeCandidateUnavailable("candidate timestamp invalid")
+    return seconds
 
 
 def _matrix_descriptor(raw: bytes) -> tuple[tuple[int, ...], float | None, str]:
@@ -126,20 +152,11 @@ def _matrix_descriptor(raw: bytes) -> tuple[tuple[int, ...], float | None, str]:
     values = struct.unpack("<9f", raw)
     if not all(math.isfinite(v) for v in values):
         return (bits, None, "nonfinite-matrix")
-    orthogonal_error = max(
-        abs(sum(values[row * 3 + col] * values[other * 3 + col]
-                for col in range(3)) - (1 if row == other else 0))
-        for row in range(3) for other in range(3)
-    )
     v = values
-    det = (v[0] * (v[4] * v[8] - v[5] * v[7])
-           - v[1] * (v[3] * v[8] - v[5] * v[6])
-           + v[2] * (v[3] * v[7] - v[4] * v[6]))
     planar_error = max(abs(v[i]) for i in (1, 3, 5, 7))
     planar_error = max(planar_error, abs(v[4] - 1),
                        abs(v[8] - v[0]), abs(v[2] + v[6]))
-    structural = max(orthogonal_error, abs(det - 1), planar_error) < 0.01
-    if not structural:
+    if planar_error >= 0.01 or not is_proper_rotation(v):
         return (bits, None, "unqualified-matrix-shape")
     return (bits, math.degrees(math.atan2(v[6], v[0])),
             "structural-y-planar-matrix-candidate")
@@ -181,6 +198,7 @@ def decode_current_build_candidate(
     include_refresh_guard_candidate: bool = False,
     include_actor_translation_candidate: bool = False,
     include_zone_key_candidate: bool = False,
+    include_owned_havok_candidate: bool = False,
 ) -> PositionFacingCandidate:
     """Read an exact-known-build owner/XYZ/yaw candidate without game actions.
 
@@ -195,12 +213,16 @@ def decode_current_build_candidate(
         raise ValueError("include_actor_translation_candidate must be bool")
     if type(include_zone_key_candidate) is not bool:
         raise ValueError("include_zone_key_candidate must be bool")
+    if type(include_owned_havok_candidate) is not bool:
+        raise ValueError("include_owned_havok_candidate must be bool")
     if not isinstance(source.pin, ProcessPin) or not isinstance(source.module, MainModule):
         raise NativeCandidateUnavailable("pinned process and module identity required")
     pin = source.pin
     base = source.module.base
     size = source.module.size
     build_sha = pin.executable_sha256.lower()
+    if include_owned_havok_candidate and build_sha != HAVOK_BUILD:
+        raise NativeCandidateUnavailable("owned Havok transform unavailable for this executable")
     layout = _BUILD_LAYOUTS.get(build_sha)
     if layout is None:
         raise NativeCandidateUnavailable("unqualified executable build; no offsets available")
@@ -250,6 +272,9 @@ def decode_current_build_candidate(
         raise NativeCandidateUnavailable("owner bucket chain exceeds eight-node limit")
 
     # Resolve every pointer from the exact module and current player system.
+    # The owner lookup also contributes to the observation. A later anchor
+    # check cannot renew the acquisition time of bytes already read.
+    read_started = _read_clock(clock)
     system = get_ptr(base + system_rva, length=0x400)
     key = _u64(read(system + 0x360, 8))
     if key == 0:
@@ -348,9 +373,17 @@ def decode_current_build_candidate(
             position_bits, position_angle, position_status = _matrix_descriptor(
                 payload[0x94:0xB8])
             actor_bits, actor_angle, actor_status = _matrix_descriptor(actor_pose_raw[:36])
+            # Build 1179 ability direction getter RVA 0x698820 loads the third
+            # column of the PRIMARY matrix. It is independent of the historical
+            # secondary/actor copy comparison. The entire 0x110-byte owner-typed
+            # position payload is already sampled and rechecked in this capture.
+            primary_bits = None
+            if build_sha == ABILITY_FACING_BUILD:
+                primary_bits = struct.unpack_from("<9I", payload, 0x60)
             matrix_copy = MatrixCopyCandidate(
                 position_bits, actor_bits, position_bits == actor_bits,
-                position_angle, actor_angle, position_status, actor_status)
+                position_angle, actor_angle, position_status, actor_status,
+                position_primary_raw_bits=primary_bits)
 
         if include_actor_translation_candidate:
             # Source-pinned RR2 0x687320 writer: actor stored XYZ is assembled
@@ -395,17 +428,30 @@ def decode_current_build_candidate(
                 reconstructed, reconstruction_error, primary_secondary_error,
                 flags, status, render, render_error)
 
+    owned_havok = None
+    if include_owned_havok_candidate:
+        try:
+            owned_havok = read_owned_havok(source, entity, entity_bytes, table, read, get_ptr, _pointer)
+        except ValueError as error:
+            raise NativeCandidateUnavailable(str(error)) from error
+
     # A changing pose or owner is refused rather than silently coalesced.
     for address, original in anchors:
         later = read(address, len(original), anchor=False)
         if later != original:
             raise NativeCandidateUnavailable("native owner or pose payload changed during capture")
-    observed = float(clock())
-    if not math.isfinite(observed) or observed < 0:
-        raise NativeCandidateUnavailable("candidate timestamp invalid")
+    if owned_havok is not None:
+        try:
+            check_membership(read, _pointer, owned_havok.world, owned_havok.phantom)
+        except ValueError as error:
+            raise NativeCandidateUnavailable(str(error)) from error
+    observed = _read_clock(clock)
+    if observed < read_started:
+        raise NativeCandidateUnavailable("candidate timestamp moved backwards during native read")
     return PositionFacingCandidate(
         pin.pid, pin.start_utc_ticks, build_sha, key,
         xyz, yaw_rad, bearing, observed, matrix_copy_candidate=matrix_copy,
         refresh_guard_candidate=guard, actor_translation_candidate=translation,
-        zone_key_candidate=zone_key,
+        zone_key_candidate=zone_key, owned_havok_candidate=owned_havok,
+        native_read_started_monotonic_s=read_started,
     )

@@ -36,8 +36,9 @@ class FakeClock:
 
 
 class FakeWorker:
-    def __init__(self, *, dry_run):
+    def __init__(self, *, dry_run, clock):
         self.dry_run = dry_run
+        self.clock = clock
         self.alive = True
         self.keys = set()
         self.events = []
@@ -55,7 +56,8 @@ class FakeWorker:
 
     def renew(self):
         self.events.append(("renew", None))
-        return {"stopped": False, "possibleHeld": list(self.keys)}
+        return {"stopped": False, "possibleHeld": list(self.keys),
+                "deadlineMonotonicSeconds": self.clock() + .6}
 
     def clear(self, key):
         self.events.append(("clear", key))
@@ -145,7 +147,7 @@ class TurnHarness:
 
     def release_start(self, pin, **kwargs):
         assert pin == self.pin
-        self.worker = FakeWorker(dry_run=kwargs["dry_run"])
+        self.worker = FakeWorker(dry_run=kwargs["dry_run"], clock=self.clock)
         return self.worker
 
     def run(self, **args):
@@ -178,7 +180,7 @@ class TurnProbeTests(unittest.TestCase):
         self.assertEqual(result["candidateChanges"]["actorMatrixAngleDeltaDegrees"], 6.)
         self.assertEqual(result["candidateChanges"]["playerSystemYawDeltaDegrees"], -6.)
         self.assertEqual(self.h.worker.events, [
-            ("reserve", "A"), ("clear", "A"), ("stop", None)
+            ("reserve", "A"), ("renew", None), ("clear", "A"), ("stop", None)
         ])
         self.assertEqual(self.h.reads, 2)
         self.assertFalse(result["candidateChanges"]["gameMotionIndependentlyVerified"])
@@ -193,6 +195,21 @@ class TurnProbeTests(unittest.TestCase):
                 h.run(**args)
             self.assertEqual(h.reads, 0)
             self.assertIsNone(h.worker)
+
+    def test_failed_renewal_after_identity_check_blocks_either_turn(self):
+        # Identity/hash and key checks happen after RESERVE. Expiry during
+        # either check invalidates a turn even though RESERVE once succeeded.
+        class ExpiredWorker(FakeWorker):
+            def renew(self):
+                raise SupervisorUnavailable("release child expired")
+
+        for key in ("A", "D"):
+            with self.subTest(key=key):
+                self.h.sender.events.clear()
+                with self.assertRaises(TurnProbeRefused):
+                    self.h.run(key=key, dry_run=False, release_start=lambda *args, **kw:
+                               ExpiredWorker(dry_run=False, clock=self.h.clock))
+                self.assertEqual(self.h.sender.events, [(key, False)])
 
     def test_wrong_owner_after_action_refuses_candidate_promotion(self):
         self.h.after_owner = OWNER + 1
@@ -212,7 +229,7 @@ class TurnProbeTests(unittest.TestCase):
             self.h.run(dry_run=False)
         self.assertEqual(self.h.sender.events, [("A", True), ("A", False)])
         self.assertEqual(self.h.worker.events, [
-            ("reserve", "A"), ("clear", "A"), ("stop", None)
+            ("reserve", "A"), ("renew", None), ("clear", "A"), ("stop", None)
         ])
 
     def test_injected_up_failure_refuses_finished_receipt(self):
@@ -221,7 +238,7 @@ class TurnProbeTests(unittest.TestCase):
             self.h.run(dry_run=False)
         self.assertEqual(self.h.sender.events, [("A", True), ("A", False)])
         self.assertEqual(self.h.worker.events, [
-            ("reserve", "A"), ("stop", None)
+            ("reserve", "A"), ("renew", None), ("stop", None)
         ])
 
     def test_before_probe_all_keys_up_is_mandatory(self):
@@ -348,12 +365,173 @@ class ForwardProbeTests(unittest.TestCase):
                 self.events.append(("renew", None))
                 return {"stopped": True, "possibleHeld": []}
         def start(pin, **kwargs):
-            self.h.worker = ExpiredWorker(dry_run=kwargs["dry_run"])
+            self.h.worker = ExpiredWorker(dry_run=kwargs["dry_run"], clock=self.h.clock)
             return self.h.worker
         with self.assertRaisesRegex(TurnProbeRefused, "lease was not live"):
             self.forward(dry_run=False, release_start=start)
         self.assertNotIn(("W", True), self.h.sender.events)
         self.assertIn(("W", False), self.h.sender.events)
+
+    def test_delayed_or_dead_renew_ack_cannot_authorize_full_pulse(self):
+        # The response was healthy when created. Delivery can be late or
+        # the child can exit before the parent consumes the acknowledgement.
+        class DelayedWorker(FakeWorker):
+            def renew(self):
+                ack = super().renew()
+                if fault == "exit":
+                    self.alive = False
+                else:
+                    self.clock.time = ack["deadlineMonotonicSeconds"] - remaining
+                return ack
+
+        for fault, remaining in (("deadline", 0.), ("short-lease", .05), ("exit", .6)):
+            with self.subTest(fault=fault):
+                self.h.sender.events.clear()
+                worker = DelayedWorker(dry_run=False, clock=self.h.clock)
+                with self.assertRaises(TurnProbeRefused):
+                    self.forward(dry_run=False, release_start=lambda *a, **kw: worker)
+                self.assertEqual(self.h.sender.events, [("W", False)])
+
+    def test_child_loss_or_expiry_during_down_releases_before_hold(self):
+        # A delayed insertion can finish after the child already released, or
+        # the process can exit before its deadline. The first parent action
+        # after a late success must be UP, with no sleep or held-key sample.
+        for key in ("W", "A", "D"):
+            for failure in ("deadline", "exit", "hold-elapsed"):
+                with self.subTest(key=key, failure=failure):
+                    events = []
+
+                    def send(pressed_key, down):
+                        self.assertEqual(pressed_key, key)
+                        events.append("down" if down else "up")
+                        if down and failure == "deadline":
+                            self.h.clock.sleep(.650)
+                        if down and failure == "exit":
+                            self.h.worker.alive = False
+                        if down and failure == "hold-elapsed":
+                            self.h.clock.sleep(.150)
+                        return True
+
+                    self.h.sender.send = send
+                    options = dict(dry_run=False, sleeper=lambda _: events.append("sleep"))
+                    with self.assertRaises(TurnProbeRefused):
+                        if key == "W":
+                            self.forward(**options)
+                        else:
+                            self.h.run(key=key, **options)
+                    self.assertEqual(events, ["down", "up"])
+
+    def test_slow_accepted_down_uses_only_remaining_requested_hold(self):
+        # A sender taking 70 ms leaves 30 ms of the 100 ms action. An inert
+        # clock and sender keep elapsed time independent of host scheduling.
+        def send(key, down):
+            if down:
+                self.h.clock.sleep(.070)
+            return True
+
+        self.h.sender.send = send
+        action = self.forward(dry_run=False)["action"]
+        self.assertAlmostEqual(action["keyUpAtMonotonicSeconds"] -
+                               action["keyDownAtMonotonicSeconds"], .100)
+
+    def test_unqualified_hold_skips_held_snapshot_and_still_releases(self):
+        # The instant sleep returns, the parent may already know that the
+        # clock froze, the pulse overran, the child expired or it exited.
+        # Reading the held-key state in these cases only delays the UP.
+        for failure, elapsed in (("frozen", 0.), ("overslept", .400),
+                                 ("expired", .650), ("exited", .100)):
+            with self.subTest(failure=failure):
+                self.h.sender.events.clear()
+                held_reads = []
+                sender = self.h.sender
+
+                class Reader(FakeReader):
+                    def snapshot(self):
+                        if sender.events and sender.events[-1] == ("W", True):
+                            held_reads.append(True)
+                        return super().snapshot()
+
+                def sleep(_):
+                    self.h.clock.sleep(elapsed)
+                    if failure == "exited":
+                        self.h.worker.alive = False
+
+                with self.assertRaises(TurnProbeRefused):
+                    self.forward(dry_run=False, key_factory=Reader, sleeper=sleep)
+                self.assertEqual(held_reads, [])
+                self.assertEqual(sender.events, [("W", True), ("W", False)])
+                self.assertIn(("stop", None), self.h.worker.events)
+
+    def test_slow_held_snapshot_cannot_qualify_oversized_release_time(self):
+        # The held read starts at 100 ms and returns at 400 ms. It is still
+        # inside the 600 ms release lease but outside physical pulse evidence.
+        clock = self.h.clock
+        sender = self.h.sender
+
+        class Reader(FakeReader):
+            def snapshot(self):
+                if sender.events and sender.events[-1] == ("W", True):
+                    clock.sleep(.300)
+                return super().snapshot()
+
+        with self.assertRaises(TurnProbeRefused):
+            self.forward(dry_run=False, key_factory=Reader)
+        self.assertEqual(sender.events, [("W", True), ("W", False)])
+        self.assertIn(("stop", None), self.h.worker.events)
+
+    def test_audit_clock_failure_at_release_still_sends_up_and_stops(self):
+        # The release timestamp is diagnostic metadata. Force its clock to
+        # fail immediately after the held read, while the fake W is still down.
+        held_sampled = False
+        sender = self.h.sender
+
+        class Reader(FakeReader):
+            def snapshot(self):
+                nonlocal held_sampled
+                if sender.events and sender.events[-1] == ("W", True):
+                    held_sampled = True
+                return super().snapshot()
+
+        def clock():
+            if held_sampled:
+                raise RuntimeError("audit clock failed")
+            return self.h.clock()
+
+        with self.assertRaises(TurnProbeRefused):
+            self.forward(dry_run=False, clock=clock, key_factory=Reader)
+        self.assertEqual(self.h.sender.events, [("W", True), ("W", False)])
+        self.assertIn(("stop", None), self.h.worker.events)
+
+    def test_stop_recovery_cannot_stand_in_for_observed_parent_clear(self):
+        # A child may discharge its own uncertain reservation on STOP even
+        # if CLEAR failed. That does not establish the normal parent ledger.
+        class UnclearWorker(FakeWorker):
+            def clear(self, key):
+                raise SupervisorUnavailable("no CLEAR acknowledgement")
+
+        worker = UnclearWorker(dry_run=False, clock=self.h.clock)
+        with self.assertRaises(TurnProbeRefused):
+            self.forward(dry_run=False, release_start=lambda *a, **kw: worker)
+        self.assertEqual(self.h.sender.events, [("W", True), ("W", False)])
+        self.assertIn(("stop", None), worker.events)
+
+    def test_slow_up_sender_cannot_produce_a_bounded_release_receipt(self):
+        # The call to UP starts on time. Its return is the first time the
+        # parent knows the sender accepted the release. CLEAR and STOP still
+        # run even if that return took the overall gesture past the limit.
+        send = self.h.sender.send
+
+        def late_up(key, down):
+            if not down:
+                self.h.clock.sleep(.30)
+            return send(key, down)
+
+        self.h.sender.send = late_up
+        with self.assertRaises(TurnProbeRefused):
+            self.forward(dry_run=False)
+        self.assertEqual(self.h.sender.events, [("W", True), ("W", False)])
+        self.assertIn(("clear", "W"), self.h.worker.events)
+        self.assertIn(("stop", None), self.h.worker.events)
 
     def test_sender_up_failure_refuses_finished_receipt(self):
         self.h.sender = FakeSender(accept_up=False)

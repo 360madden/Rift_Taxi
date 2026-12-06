@@ -222,8 +222,15 @@ class WindowsScanKeyBackend:
                 raise ControlRefused("pose stale or focus changed while admitting Windows input")
             self._armed = True
 
-    def write_key(self, key: str, is_down: bool) -> bool:
-        """Return OS insertion acceptance only, never game-consumption proof."""
+    def write_key(self, key: str, is_down: bool, *,
+                  down_guard: Callable[[], bool] | None = None) -> bool:
+        """Return OS insertion acceptance; a supervisor can veto DOWN after target checks.
+
+        The foreground/process checks may take longer than a release lease.
+        Evaluate a supplied guard under the same lock, immediately before
+        recording uncertainty and handing DOWN to the sender. UP remains
+        available regardless of the guard or foreground.
+        """
         if type(key) is not str or key not in _SCANS or type(is_down) is not bool:
             return False
         with self._lock:
@@ -236,6 +243,14 @@ class WindowsScanKeyBackend:
                 if not self._armed or not self._quick_exact_target():
                     self._armed = False
                     return False
+                if down_guard is not None:
+                    try:
+                        permitted = down_guard() is True
+                    except Exception:
+                        permitted = False
+                    if not permitted:
+                        self._armed = False
+                        return False
                 self._uncertain.add(key)  # mark uncertainty BEFORE OS call
                 try:
                     return self._sender.send(key, True) is True

@@ -5,6 +5,7 @@ from dataclasses import replace
 import math
 import struct
 import unittest
+from rift_taxi.ability_facing import describe_ability_facing
 
 from rift_taxi.native_candidate import (
     NativeCandidateUnavailable, bucket_index, decode_current_build_candidate,
@@ -107,6 +108,52 @@ class MemoryFixture:
 
 
 class DecoderTests(unittest.TestCase):
+    def test_ability_facing_uses_primary_third_column_in_source_xz(self):
+        # Distract with the historical fixture's +30-degree actor/secondary
+        # matrix; the tilted primary column alone indicates a -90-degree bearing.
+        fixture = MemoryFixture()
+        fixture.overwrite(fixture.component + 0x60, struct.pack("<9f", 0,.8,.6, 0,-.6,.8, 1,0,0))
+        matrix = decode_current_build_candidate(fixture, include_matrix_candidate=True).matrix_copy_candidate
+        evidence = describe_ability_facing(NEW, matrix.position_primary_raw_bits)
+        self.assertAlmostEqual(matrix.actor_planar_angle_degrees_candidate, 30, places=4)
+        self.assertAlmostEqual(evidence["forwardXYZCandidate"][1], 0.8, places=6)
+        self.assertEqual(evidence["planarBearingDegreesCandidate"], -90.)
+        self.assertIs(evidence["bodyHeadingVerified"], False)
+        self.assertIs(evidence["navigationAuthorized"], False)
+        self.assertIsNone(decode_current_build_candidate(fixture).matrix_copy_candidate)
+
+    def test_ability_facing_layout_is_build_specific(self):
+        # The historical layout still supplies its independently supported
+        # actor/secondary evidence. Its ability forward offsets are unknown.
+        matrix = decode_current_build_candidate(MemoryFixture(OLD), include_matrix_candidate=True).matrix_copy_candidate
+        self.assertIsNone(matrix.position_primary_raw_bits)
+        for unknown in (OLD, "f" * 64):
+            with self.subTest(build=unknown), self.assertRaises(ValueError):
+                describe_ability_facing(unknown, (0,) * 9)
+
+    def test_ability_facing_invalid_or_near_vertical_keeps_original_words(self):
+        for vector, status in (((0., 0., 4.), "nonunit-forward-vector"),
+                               ((0., 0., 0.), "nonunit-forward-vector"),
+                               ((1e-8, 1., 0.), "near-vertical-forward-vector"),
+                               ((float("inf"), 0., 0.), "nonfinite-forward-vector")):
+            with self.subTest(status=status):
+                x, y, z = vector
+                bits = struct.unpack("<9I", struct.pack("<9f", 1,0,x, 0,0,y, 0,-1,z))
+                evidence = describe_ability_facing(NEW, bits)
+                self.assertEqual(evidence["status"], status)
+                self.assertEqual(evidence["positionPrimaryRawBits"], list(bits))
+                self.assertIsNone(evidence["planarBearingDegreesCandidate"])
+                if not all(map(math.isfinite, vector)):
+                    self.assertIsNone(evidence["forwardXYZCandidate"])
+
+    def test_ability_facing_refuses_scale_reflection_and_nonfinite_other_axis(self):
+        for first in (-1., 3., float("nan")):
+            with self.subTest(first=first):
+                bits = struct.unpack("<9I", struct.pack("<9f", first,0,0, 0,1,0, 0,0,1))
+                evidence = describe_ability_facing(NEW, bits)
+                self.assertEqual(evidence["status"], "invalid-primary-matrix")
+                self.assertIsNone(evidence["planarBearingDegreesCandidate"])
+
     def test_updated_and_historical_builds_remain_candidates(self) -> None:
         for build in (OLD, NEW):
             with self.subTest(build=build[:8]):
@@ -391,6 +438,29 @@ class DecoderTests(unittest.TestCase):
         fixture = MemoryFixture()
         with self.assertRaisesRegex(NativeCandidateUnavailable, "timestamp"):
             decode_current_build_candidate(fixture, clock=lambda: float("nan"))
+
+    def test_host_window_includes_first_owner_read_and_last_validation_read(self) -> None:
+        # Advance the fake host clock with each actual fixture read. Even if the
+        # value remains stable, completion is later than its first acquisition.
+        fixture = MemoryFixture()
+        calls_at_clock = []
+
+        def clock():
+            calls_at_clock.append(fixture.calls)
+            return 90.0 + fixture.calls * 0.01
+
+        sample = decode_current_build_candidate(fixture, clock=clock)
+        self.assertEqual(calls_at_clock, [0, fixture.calls])
+        self.assertEqual(sample.native_read_started_monotonic_s, 90.0)
+        self.assertEqual(sample.observed_monotonic_s, 90.0 + fixture.calls * 0.01)
+        self.assertFalse(sample.passive_position_freshness_qualified)
+
+    def test_reversed_or_invalid_host_window_refuses_publication(self) -> None:
+        for first, last in ((2., 1.), (True, 2.), (1., float("inf")), (1., 10**400)):
+            with self.subTest(first=first, last=last):
+                times = iter((first, last))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "timestamp"):
+                    decode_current_build_candidate(MemoryFixture(), clock=lambda: next(times))
 
 
 if __name__ == "__main__":

@@ -101,6 +101,9 @@ class KeyBackend(Protocol):
 
     Insertion is NOT a verified in-game key transition. Production must supply
     an independently supervised, tested Windows-specific implementation.
+    A supervised backend may also provide guard_available() to report local
+    release-child liveness. This watchdog hook must return promptly, without
+    issuing an IPC request or extending either the child or parent lease.
     """
 
     def write_key(self, key: str, is_down: bool) -> bool: ...
@@ -254,15 +257,39 @@ class HeldInputController:
         if self._stop_latched:
             return
         try:
-            self._expire_locked(self._read_clock_locked())
+            now = self._read_clock_locked()
         except ControlRefused as error:
             self._stop_locked(str(error), self._last_clock if self._last_clock is not None else 0.0)
+            return
+        self._expire_locked(now)
+        if self._stop_latched or not self._potentially_held:
+            return
+        # If steering stalls, child exit can precede both timeouts. Poll only
+        # local availability here; renewing would hide the missing pose stream.
+        try:
+            available = getattr(self._backend, "guard_available", None)
+            if available is None or available() is True:
+                return
+        except Exception:
+            # An unavailable process handle is also a loss of release coverage.
+            pass
+        self._stop_locked("external release guard unavailable", now)
 
     def stop(self, reason: str = "explicit-stop") -> ControlStatus:
-        """STOP stays latched. Repeated STOP retries any unaccepted key-ups."""
-        _nonempty(reason, "reason")
+        """Latch STOP and retry uncertain releases, even with bad metadata.
+
+        The reason is diagnostic text, not authorization for release.
+        Preserve the ValueError contract for invalid labels, but only
+        raise after making the unconditional release attempt. Never run
+        a caller-defined str subclass method during emergency handling.
+        """
         with self._lock:
-            self._stop_locked(reason, self._stop_time_locked())
+            invalid = (type(reason) is not str or not reason.strip()
+                       or reason != reason.strip())
+            self._stop_locked("invalid-stop-reason" if invalid else reason,
+                              self._stop_time_locked())
+            if invalid:
+                raise ValueError("reason must be nonempty trimmed text")
             return self.status
 
     def _expire_locked(self, now: float) -> None:
@@ -341,11 +368,19 @@ class HeldInputController:
                 # Reject strings, unbounded generators and custom iterables, even
                 # if they happen to contain valid characters. Never let malformed
                 # steering requests leave previously held keys active.
-                if not isinstance(requested_keys, (list, tuple, set, frozenset)):
+                if type(requested_keys) not in (list, tuple, set, frozenset):
                     raise ControlRefused("requested movement keys must be a finite collection")
-                if any(type(key) is not str or key not in _ORDER for key in requested_keys):
+                # W/A/D has at most three entries. Bound work before taking
+                # a single immutable snapshot, then validate that snapshot
+                # rather than iterating caller-owned mutable state twice.
+                if len(requested_keys) > len(_ORDER):
+                    raise ControlRefused("requested movement key collection exceeds bound")
+                snapshot = tuple(requested_keys)
+                if len(snapshot) > len(_ORDER):
+                    raise ControlRefused("requested movement key collection exceeds bound")
+                if any(type(key) is not str or key not in _ORDER for key in snapshot):
                     raise ControlRefused("unsupported movement key")
-                desired = set(requested_keys)
+                desired = set(snapshot)
                 if "A" in desired and "D" in desired:
                     raise ControlRefused("invalid or contradictory movement keys")
                 self._validate_pose(pose, now)
