@@ -7,6 +7,9 @@ The production WindowsScanKeyBackend still requires independently qualified
 LivePose. This diagnostic does not fake one. It requires exact OS PID/epoch/
 exe/hash/HWND, source-owned self actor, a current scene-image SHA and a live
 external release-only child before attempting any physical key DOWN.
+Both pulse types renew that child's monotonic lease after the final identity
+and key checks. Parent-side checks bound the requested hold and can release
+on a late sender return. They cannot interrupt a blocked OS insertion.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from .native_capture import capture_native_candidate
 from .owned_havok import HAVOK_BUILD, verify_owned_havok
 from .release_supervisor import (
     ExternalReleaseSupervisor, ReleaseLeasePin, SupervisorUnavailable,
+    active_release_reservation,
 )
 from .win32_identity import DesktopCandidate, inspect_desktop
 from .win32_input import Win32ScanSender
@@ -171,6 +175,19 @@ def _wrap(delta: float) -> float:
     return (delta + 180) % 360 - 180
 
 
+def _qualified_hold_time(lease: dict, key: str, now: float, down_at: float,
+                         earliest: float) -> bool:
+    """Validate a held sample or UP timestamp in parent monotonic seconds.
+
+    The 40–350 ms measured pulse window comes from forward_bearing._check_action.
+    The 600 ms independent release TTL is a recovery deadline. It does not
+    qualify the duration of a calibration. The caller supplies the earliest
+    allowed timestamp to reject a premature wake or a rollback during sampling.
+    """
+    return (active_release_reservation(lease, key, now) and now >= earliest
+            and .040 <= now - down_at <= .350)
+
+
 def _run_calibration_probe(
     *, probe_kind: str, pin: ReleaseLeasePin, expected_owner_key: int,
     key: str, hold_ms: int = 100, audit_path: str,
@@ -245,8 +262,9 @@ def _run_calibration_probe(
     physical_up = None
     down_at = None
     up_at = None
+    up_returned_at = None
     sampled_down = None
-    helper_armed = False
+    clear_observed = False
     release_state = None
     pre_down = None
     with release_start(
@@ -259,7 +277,6 @@ def _run_calibration_probe(
         if (not isinstance(reserved, dict) or reserved.get("stopped") is not False
                 or key not in reserved.get("possibleHeld", ())):
             raise TurnProbeRefused("external key release reservation not acknowledged")
-        helper_armed = True
         try:
             # Recheck after the release child has reserved the key. A lost
             # foreground or stale epoch must refuse the actual key DOWN.
@@ -269,15 +286,21 @@ def _run_calibration_probe(
             _identity(pin, inspect)
             if any(validate_key_snapshot(key_reader.snapshot()).values()):
                 raise TurnProbeRefused("W/A/D changed before diagnostic DOWN")
-            if probe_kind == "forward":
-                try:
-                    lease = worker.renew()
-                except SupervisorUnavailable as error:
-                    raise TurnProbeRefused("forward release lease expired before DOWN") from error
-                if (not isinstance(lease, dict) or lease.get("stopped") is not False
-                        or key not in lease.get("possibleHeld", ())):
-                    raise TurnProbeRefused("forward release lease was not live at DOWN")
-            down_at = float(clock())
+            # RESERVE predates the potentially expensive checks above. Even
+            # a fresh RENEW response can sit in the pipe until the child
+            # has expired. Compare its actual deadline to the parent's
+            # monotonic clock, shared across Windows processes.
+            try:
+                lease = worker.renew()
+            except SupervisorUnavailable as error:
+                raise TurnProbeRefused("diagnostic release lease expired before DOWN") from error
+            child_alive = worker.alive
+            down_at = clock()
+            if not child_alive or not active_release_reservation(lease, key, down_at):
+                raise TurnProbeRefused("diagnostic release lease was not live at DOWN")
+            hold_until = down_at + hold_ms / 1000.
+            if hold_until >= lease["deadlineMonotonicSeconds"]:
+                raise TurnProbeRefused("release lease cannot cover the requested hold")
             if pre_down is not None:
                 # The chain is as old as its earliest read. Validation and
                 # RENEW may finish recently even if the decoder stalled, so
@@ -290,31 +313,63 @@ def _run_calibration_probe(
             physical_down = sender.send(key, True) is True
             if not physical_down:
                 raise TurnProbeRefused("calibration key DOWN not accepted")
-            sleeper(hold_ms / 1000.)
+            # A DOWN may complete after the child's emergency UP. Use the
+            # existing deadline and a local liveness check so no blocking
+            # IPC is needed with the key held. Charge insertion time against
+            # the pulse duration, including any delay before this thread ran.
+            child_alive = worker.alive
+            after_send = clock()
+            if (not child_alive or not active_release_reservation(lease, key, after_send)
+                    or not down_at <= after_send < hold_until):
+                raise TurnProbeRefused("DOWN returned outside the supervised pulse")
+            sleeper(hold_until - after_send)
+            # The scheduler can resume us well after the requested wake time.
+            # Check before taking even a read-only sample while still holding
+            # the key. On any fault go straight to unconditional release.
+            child_alive = worker.alive
+            held_at = clock()
+            if not child_alive or not _qualified_hold_time(lease, key, held_at, down_at, hold_until):
+                raise TurnProbeRefused("held sample outside the supervised pulse")
             sampled_down = validate_key_snapshot(key_reader.snapshot())
         finally:
-            if helper_armed:
-                # Always attempt explicit UP, even if sender DOWN threw.
-                # The external child also attempts UP on EOF/TTL.
-                up_at = float(clock())
+            # Reading receipt metadata must never suppress the parent's UP,
+            # even when an insertion failed or the child has already exited.
+            try:
+                up_at = clock()
+            except Exception:
+                up_at = None
+            try:
+                physical_up = sender.send(key, False) is True
+            except Exception:
+                physical_up = False
+            if physical_up:
+                # A timely UP call can return late. The sender's actual point
+                # of insertion is inside that call. Never skip ledger cleanup
+                # if the clock used to bound the call fails.
                 try:
-                    physical_up = sender.send(key, False) is True
+                    up_returned_at = clock()
                 except Exception:
-                    physical_up = False
+                    pass
+            try:
                 if physical_up:
-                    try:
-                        worker.clear(key)
-                    except SupervisorUnavailable:
-                        pass  # child STOP/expiry is a fallback
+                    clear = worker.clear(key)
+                    clear_observed = (isinstance(clear, dict) and clear.get("stopped") is False
+                                      and clear.get("possibleHeld") == [])
+            except SupervisorUnavailable:
+                pass  # STOP/expiry may still release, without a CLEAR receipt.
+            finally:
                 try:
                     release_state = worker.stop()
                 except SupervisorUnavailable:
                     release_state = None
     if not physical_up:
         raise TurnProbeRefused("turn key UP not accepted; release state uncertain")
-    if not isinstance(release_state, dict) or release_state.get("stopped") is not True \
+    if not clear_observed or not isinstance(release_state, dict) or release_state.get("stopped") is not True \
             or release_state.get("possibleHeld") != []:
         raise TurnProbeRefused("external turn release has not confirmed a clear ledger")
+    if (not _qualified_hold_time(lease, key, up_at, down_at, held_at)
+            or not _qualified_hold_time(lease, key, up_returned_at, down_at, up_at)):
+        raise TurnProbeRefused("release timestamp outside the supervised pulse")
     _identity(pin, inspect)
     post_key_states = validate_key_snapshot(key_reader.snapshot())
     if any(post_key_states.values()):

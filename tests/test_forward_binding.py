@@ -120,7 +120,7 @@ class ForwardBindingTests(unittest.TestCase):
                 clock.sleep(renew_delay)
                 return super().renew()
 
-        self.worker = RecordingWorker(dry_run=kwargs["dry_run"])
+        self.worker = RecordingWorker(dry_run=kwargs["dry_run"], clock=self.clock)
         return self.worker
 
     def forward(self, **overrides):

@@ -101,6 +101,9 @@ class KeyBackend(Protocol):
 
     Insertion is NOT a verified in-game key transition. Production must supply
     an independently supervised, tested Windows-specific implementation.
+    A supervised backend may also provide guard_available() to report local
+    release-child liveness. This watchdog hook must return promptly, without
+    issuing an IPC request or extending either the child or parent lease.
     """
 
     def write_key(self, key: str, is_down: bool) -> bool: ...
@@ -254,9 +257,23 @@ class HeldInputController:
         if self._stop_latched:
             return
         try:
-            self._expire_locked(self._read_clock_locked())
+            now = self._read_clock_locked()
         except ControlRefused as error:
             self._stop_locked(str(error), self._last_clock if self._last_clock is not None else 0.0)
+            return
+        self._expire_locked(now)
+        if self._stop_latched or not self._potentially_held:
+            return
+        # If steering stalls, child exit can precede both timeouts. Poll only
+        # local availability here; renewing would hide the missing pose stream.
+        try:
+            available = getattr(self._backend, "guard_available", None)
+            if available is None or available() is True:
+                return
+        except Exception:
+            # An unavailable process handle is also a loss of release coverage.
+            pass
+        self._stop_locked("external release guard unavailable", now)
 
     def stop(self, reason: str = "explicit-stop") -> ControlStatus:
         """Latch STOP and retry uncertain releases, even with bad metadata.

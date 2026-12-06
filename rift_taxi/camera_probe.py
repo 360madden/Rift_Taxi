@@ -16,8 +16,11 @@ from typing import Callable
 
 from .key_observation import Win32KeySnapshot, validate_key_snapshot
 from .native_capture import capture_native_candidate
-from .release_supervisor import ExternalReleaseSupervisor, ReleaseLeasePin, SupervisorUnavailable
-from .turn_probe import TurnProbeRefused, _identity, _capture, _wrap
+from .release_supervisor import (
+    ExternalReleaseSupervisor, ReleaseLeasePin, SupervisorUnavailable,
+    active_release_reservation,
+)
+from .turn_probe import TurnProbeRefused, _identity, _capture, _qualified_hold_time, _wrap
 from .win32_identity import inspect_desktop
 from .win32_mouse import Win32MouseSender
 
@@ -125,10 +128,10 @@ def run_camera_orbit_probe(
     click_x = left + round(width * cursor_x_fraction)
     click_y = top + round(height * cursor_y_fraction)
 
-    down_at = up_at = None
+    down_at = up_at = up_returned_at = None
     os_down = os_up = None
     moved = []
-    state = None
+    clear = state = None
     moved_cursor = False
     restore_ok = True
     try:
@@ -153,43 +156,74 @@ def run_camera_orbit_probe(
                     lease = worker.renew()
                 except SupervisorUnavailable as error:
                     raise CameraProbeRefused("mouse release lease expired") from error
-                if (not isinstance(lease, dict) or lease.get("stopped") is not False
-                        or "MOUSE_LEFT" not in lease.get("possibleHeld", ())):
-                    raise CameraProbeRefused("mouse lease not live before DOWN")
+                last_sample = None
+
+                def checked_time() -> float:
+                    """Read the parent's monotonic clock against the child's renewed deadline."""
+                    nonlocal last_sample
+                    if not worker.alive:
+                        raise CameraProbeRefused("independent mouse release process unavailable")
+                    now = clock()
+                    if (not active_release_reservation(lease, "MOUSE_LEFT", now)
+                            or (last_sample is not None and now < last_sample)):
+                        raise CameraProbeRefused("mouse release lease or clock no longer valid")
+                    last_sample = now
+                    return now
+
                 _identity(pin, inspect)
                 if mouse.right_pressed():
                     raise CameraProbeRefused("right-mouse steering held at camera DOWN")
-                down_at = float(clock())
+                down_at = checked_time()
+                hold_end = down_at + hold_ms / 1000.
+                if hold_end >= lease["deadlineMonotonicSeconds"]:
+                    raise CameraProbeRefused("mouse lease cannot cover requested hold")
                 os_down = mouse.send("MOUSE_LEFT", True) is True
                 if not os_down:
                     raise CameraProbeRefused("left mouse DOWN not accepted")
                 steps = [horizontal_drag_px // 3, horizontal_drag_px // 3]
                 steps.append(horizontal_drag_px - sum(steps))
-                for step in steps:
+                for index, step in enumerate(steps):
+                    # A delayed DOWN or wake-up may consume the entire hold.
+                    # Check before each move, also catching child loss while held.
+                    if checked_time() >= hold_end:
+                        raise CameraProbeRefused("camera drag interval elapsed before motion")
                     if not mouse.move_relative(step, 0):
                         raise CameraProbeRefused("relative mouse motion not accepted")
                     moved.append(step)
                     if mouse.right_pressed():
                         raise CameraProbeRefused("right mouse co-pressed during camera orbit")
-                    sleeper(.02)
-                sleeper(max(0., hold_ms / 1000. - .06))
+                    remaining = hold_end - checked_time()
+                    if remaining > 0:
+                        # Preserve inter-packet pacing and charge sender latency
+                        # to the same hold budget. The final packet needs no gap.
+                        sleeper(remaining if index == len(steps) - 1 else min(.02, remaining))
+                # Record timing while still inside try. Even a failing clock
+                # at this boundary must transfer control directly to mouse UP.
+                up_at = checked_time()
             finally:
                 # Always send UP, even if DOWN or motion fails, and retain the
                 # separate process release reservation until UP was accepted.
-                up_at = float(clock())
                 try:
                     os_up = mouse.send("MOUSE_LEFT", False) is True
                 except Exception:
                     os_up = False
-                if os_up:
+                if os_up and up_at is not None:
+                    # Bound the complete parent-side insertion, including
+                    # latency in the UP sender. Timing is optional for cleanup.
                     try:
-                        worker.clear("MOUSE_LEFT")
-                    except SupervisorUnavailable:
+                        up_returned_at = clock()
+                    except Exception:
                         pass
                 try:
-                    state = worker.stop()
+                    if os_up:
+                        clear = worker.clear("MOUSE_LEFT")
                 except SupervisorUnavailable:
-                    state = None
+                    pass
+                finally:
+                    try:
+                        state = worker.stop()
+                    except SupervisorUnavailable:
+                        state = None
     finally:
         if moved_cursor:
             try:
@@ -199,11 +233,19 @@ def run_camera_orbit_probe(
 
     if not os_up:
         raise CameraProbeRefused("left mouse UP not accepted; release uncertain")
-    if (not isinstance(state, dict) or state.get("stopped") is not True
+    if (not isinstance(clear, dict) or clear.get("stopped") is not False
+            or clear.get("possibleHeld") != []
+            or not isinstance(state, dict) or state.get("stopped") is not True
             or state.get("possibleHeld") != []):
         raise CameraProbeRefused("independent mouse release ledger not clear")
     if not restore_ok:
         raise CameraProbeRefused("original cursor position could not be restored")
+    # Reject early/frozen wakeups and any edge insertion interval exceeding
+    # the existing 350 ms M1 pulse-receipt ceiling (forward_bearing._check_action).
+    # These are parent monotonic bounds, not timestamps of game consumption.
+    if (not _qualified_hold_time(lease, "MOUSE_LEFT", up_at, down_at, hold_end)
+            or not _qualified_hold_time(lease, "MOUSE_LEFT", up_returned_at, down_at, up_at)):
+        raise CameraProbeRefused("camera hold or release timing outside measured bounds")
     _identity(pin, inspect)
     if mouse.left_pressed() or mouse.right_pressed():
         raise CameraProbeRefused("mouse button remains held after camera orbit")

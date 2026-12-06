@@ -11,6 +11,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from rift_taxi.control import ControlRefused, HeldInputController, LivePose, SessionBinding
 from rift_taxi.release_supervisor import ExternalReleaseSupervisor
@@ -176,6 +177,90 @@ class SupervisedIntegrationTests(unittest.TestCase):
         b.disarm()
         with self.assertRaisesRegex(ControlRefused, "armed"):
             SupervisedKeyBackend(b, None)
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_child_exits_during_final_focus_check_no_down_reaches_sender(self):
+        # The child really acknowledged the reservation. The fake foreground
+        # check models time passing before the OS insertion boundary. Only
+        # this test's dry-run child is stopped and joined.
+        backend = self.backend()
+        with self.spawn() as worker:
+            combined = SupervisedKeyBackend(backend, worker)
+
+            def foreground_after_exit():
+                worker._process.terminate()
+                worker._process.join(timeout=2)
+                self.assertFalse(worker.alive)
+                return self.session.window_handle
+
+            self.probe.foreground_root = foreground_after_exit
+            with HeldInputController(self.session, combined) as controller:
+                with self.assertRaises(ControlRefused):
+                    controller.apply(("W",), self.pose(1))
+                self.assertTrue(controller.status.stop_latched)
+                self.assertEqual(self.sender.events, [])
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_delayed_heartbeat_cannot_preserve_held_key(self):
+        # Model a delayed ACK without relying on a sleep racing child exit.
+        # This real dry-run child still owns its reservation. Backdate only
+        # the returned deadline, to isolate the parent's consumption of it.
+        backend = self.backend()
+        with self.spawn() as worker:
+            combined = SupervisedKeyBackend(backend, worker)
+            with HeldInputController(self.session, combined) as controller:
+                controller.apply(("W",), self.pose(1))
+                renew = worker.renew
+
+                def stale_ack():
+                    status = renew()
+                    return dict(status, deadlineMonotonicSeconds=time.monotonic())
+
+                with patch.object(worker, "renew", side_effect=stale_ack):
+                    with self.assertRaises(ControlRefused):
+                        controller.apply(("W",), self.pose(2))
+                self.assertTrue(controller.status.stop_latched)
+                self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_late_sender_releases_before_another_ipc_wait(self):
+        # Keep the real dry-run child alive. The injected parent clock jumps
+        # once the inert DOWN returns. Waiting for a heartbeat now could hold
+        # a late key through the entire pipe timeout if the child had stalled.
+        backend = self.backend()
+        with self.spawn() as worker, patch("rift_taxi.supervised_input.time") as parent_clock:
+            parent_clock.monotonic.return_value = time.monotonic()
+            send = self.sender.send
+
+            def insertion_returns_late(key, down):
+                result = send(key, down)
+                if down:
+                    parent_clock.monotonic.return_value += 5
+                return result
+
+            self.sender.send = insertion_returns_late
+            with patch.object(worker, "renew", wraps=worker.renew) as renew:
+                combined = SupervisedKeyBackend(backend, worker)
+                with HeldInputController(self.session, combined) as controller:
+                    with self.assertRaises(ControlRefused):
+                        controller.apply(("W",), self.pose(1))
+                    self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+                    self.assertEqual(renew.call_count, 1)  # Only the idle preflight.
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_watchdog_releases_on_expired_ack_even_if_child_process_is_alive(self):
+        # Only the supervisor-side parent clock advances. The steering pose and
+        # controller deadline remain valid, isolating a live but stalled child.
+        backend = self.backend()
+        with self.spawn() as worker, patch("rift_taxi.supervised_input.time") as parent_clock:
+            parent_clock.monotonic.return_value = time.monotonic()
+            combined = SupervisedKeyBackend(backend, worker)
+            with HeldInputController(self.session, combined) as controller:
+                controller.apply(("W",), self.pose(1))
+                parent_clock.monotonic.return_value += 5
+                self.assertTrue(worker.alive)
+                self.assertTrue(controller.check_expiry().stop_latched)
+                self.assertEqual(self.sender.events, [("W", True), ("W", False)])
 
 
 if __name__ == "__main__":

@@ -83,6 +83,8 @@ At the original prototype stage, the production sender and release child had **n
 
 ## Validation
 
+On December 6, a real dry-run child exited after it acknowledged a W reservation. The original parent still called its inert DOWN sender. The corrected parent rejected that same sequence before insertion. The parent watchdog also attempted release when the child exited during a hold, and the transport bounded waits when a living test child withheld its heartbeat reply. These are LEGION process and timing measurements with synthetic game identity and inert inputs. [Release fault experiments and receipt hashes](HANDOFF_CURRENT.md#december-6-1826-sgt--release-child-exit-and-stall-on-legion)
+
 **187/187 tests passed on LEGION** (previously 169; **13** new supervisor-policy/actual Windows child-process tests, including an abrupt parent `os._exit(37)` test, and **5** integrated controller/supervisor tests, including a delayed-DOWN compensation test).
 
 Run in PowerShell under `C:\work\Rift_Taxi`:

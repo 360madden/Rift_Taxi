@@ -466,3 +466,29 @@ Private originals and offline image scripts are in `artifacts/m1-camera-map-2026
 | All-angle rim scan and synthetic rotation checks (`blinded-rim.json`) | `3d1b5f6207934c5625a9b89ec1799c6ac438c50f5bfc025e466ff7bcec3fb5a9` |
 | Physical orbit (`orbit.json`) | `f7855c63ae9a709bef6b65525d98099f46b3ba1dbdaad0fa8b65b66afd66ab4c` |
 | Independent release ledger (`release.jsonl`) | `9d0cd996b6e51699d25c4846ea1f8c222436fd8b8a14fcd6ac292c8ccffa20dd` |
+
+## December 6, 18:26 SGT — release-child exit and stall on LEGION
+
+With a synthetic player and an inert sender, the original supervisor allowed W DOWN after its dedicated dry-run child had acknowledged the reservation, exited, and been joined. The sender recorded DOWN 43.8 µs after join, then a compensating UP 32.2 µs later. Under the same fault, the revised controller latched STOP and the sender recorded zero edges. A separate regression killed the test child inside the final foreground check. The revised sender refused DOWN in that window as well.
+
+| Dry-run fault | Original parent | Revised parent |
+|---|---|---|
+| Child exited before the first request | Zero sender events | Zero sender events |
+| Child exited after acknowledging W reserve | Late DOWN, then local UP | Zero sender events |
+| Child exited with W held, then steering requested another key | Local UP 0.086 ms after join | Local UP 0.108 ms after join, further DOWN refused |
+| Child exited with W held, then steering went quiet | Watchdog UP 508.43 ms after join | Watchdog UP 25.22 ms after join |
+
+For a separate fault, a dedicated Windows test process stayed alive and withheld its reply to a held-W heartbeat. It used Taxi's release state with a synthetic handler and the production parent transport. In three trials, parent UP reached the inert sender 6.7, 10.0 and 9.6 ms after the last acknowledged 240 ms lease expired. The configured generic IPC timeout was 1.8 seconds. All three trials latched STOP. The missing CLEAR acknowledgment left W marked uncertain, even after local UP was accepted. These measurements include Windows scheduling and establish no maximum release latency.
+
+The parent now carries the acknowledged deadline to the input boundary, rechecks it before waiting for another heartbeat, and limits pending replies by the existing lease. The held-key watchdog observes local child availability without renewing the lease. Bounded W/A/D and camera probes charge insertion time to the requested hold, attempt UP on clock or guard failure, and require a confirmed normal release before reporting success. The separate A-only crash probe requires both guards through the deliberate exit and attempts local UP if admission fails after a possible DOWN. Its original successful-path marker and exit code are preserved. A child can still exit between a parent check and the OS insertion. The probes cannot interrupt a blocked OS call.
+
+No physical key, mouse input or game access occurred in these fault experiments. The original 16:47 W and release receipts passed the offline forward-bearing analyzer with their recorded hashes. Their writer branch and store delay remain unresolved. Physical fault release and M1 admission remain open. Production navigation remains disarmed.
+
+| Private evidence | SHA-256 |
+|---|---|
+| Original exit experiment, `m1-release-fault-20261206T181044-legion/run-20261206T101142091563Z/receipt.json` | `85bba1ee65ad92a4cc77ed4a50bad4b2b23c57fc922f5c8989c0b3c652cdc1fa` |
+| Revised exit experiment, same folder, `run-20261206T102451386293Z/receipt.json` | `b0c17fea1041d361dc9b2e519f53a20103a55d8aa1ba9cebe70aa17f98e7a0fb` |
+| Withheld heartbeats, `m1-release-fault-withheld-heartbeat-20261206T182311-legion/run-20261206T102408050401Z/receipt.json` | `04e7f2ec3182ded907391128929fdd03e35ff20117a53d03f53b2b275f18cb1b` |
+| Standalone wheel, `m1-release-wheel-20261206T1025Z/wheel/` | `528713109626a2dd5c6b2ab9e7b57734cda1d46a65531bf67162b6ad79993469` |
+
+The private paths above are relative to `artifacts/`. The experiments recorded the source-file digests from the working tree on base `e694b76`. All 866 repository tests passed on LEGION. All 82 packaged Python modules matched the checkout and the isolated installation byte-for-byte. The first installed-test launcher ran from standard input, which Windows child processes could not reopen. With an on-disk, main-guarded launcher, all 188 installed tests passed. Hosted CI is pending.

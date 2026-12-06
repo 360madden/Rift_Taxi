@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from rift_taxi.control import LivePose, SessionBinding
 from rift_taxi.release_supervisor import (
@@ -203,6 +204,7 @@ class ChannelTests(unittest.TestCase):
     class Pipe:
         def __init__(self):
             self.sent = []
+            self.poll_timeouts = []
             self.closed = False
             self.ready = True
             self.reply = None
@@ -213,6 +215,7 @@ class ChannelTests(unittest.TestCase):
             self.sent.append(message)
 
         def poll(self, timeout):
+            self.poll_timeouts.append(timeout)
             return self.ready
 
         def recv(self):
@@ -257,6 +260,81 @@ class ChannelTests(unittest.TestCase):
             self.worker.renew()
         self.assertEqual(self.pipe.sent, [{"action": "reserve", "key": "W"}])
         self.assertEqual(self.pipe.receive_count, 0)
+
+    def test_held_deadline_bounds_wait_until_last_key_clears(self):
+        # These are synthetic parent/child timestamps on the same clock.
+        # RESERVE and CLEAR can also change the deadline for remaining keys.
+        clock = FakeClock()
+        with patch("rift_taxi.release_supervisor.time.monotonic", clock):
+            self.pipe.reply = self.status(held=["W"], deadline=25.5)
+            self.worker.reserve("W")
+            clock.now = 25.25
+            self.pipe.reply = self.status(held=["D", "W"], deadline=25.75)
+            self.worker.reserve("D")
+            clock.now = 25.625
+            self.pipe.reply = self.status(held=["W"], deadline=26.)
+            self.worker.clear("D")
+            clock.now = 25.9375
+            self.pipe.reply = self.status()
+            self.worker.clear("W")
+            clock.now = 27.
+            self.worker.status()
+        self.assertEqual(self.pipe.poll_timeouts, [1.5, .25, .125, .0625, 1.5])
+
+    def test_renew_ack_delivered_at_old_deadline_poisons_channel(self):
+        # poll can signal just before expiry and the reader can be scheduled
+        # too late. A renewed deadline in that reply cannot bridge the gap.
+        clock = FakeClock()
+        with patch("rift_taxi.release_supervisor.time.monotonic", clock):
+            self.pipe.reply = self.status(held=["W"], deadline=25.5)
+            self.worker.reserve("W")
+            recv = self.pipe.recv
+            def delayed_reply():
+                clock.now = 25.5
+                return recv()
+            self.pipe.recv = delayed_reply
+            self.pipe.reply = self.status(held=["W"], deadline=26.)
+            with self.assertRaises(SupervisorUnavailable):
+                self.worker.renew()
+            self.assertTrue(self.pipe.closed)
+            with self.assertRaises(SupervisorUnavailable):
+                self.worker.reserve("D")
+        self.assertEqual(len(self.pipe.sent), 2)
+
+    def test_first_reserve_reply_already_expired_at_delivery(self):
+        clock = FakeClock()
+        with patch("rift_taxi.release_supervisor.time.monotonic", clock):
+            self.pipe.reply = self.status(held=["W"], deadline=clock.now)
+            with self.assertRaises(SupervisorUnavailable):
+                self.worker.reserve("W")
+        self.assertTrue(self.pipe.closed)
+
+    def test_parent_clock_failure_with_held_keys_invalidates_channel(self):
+        clock = FakeClock()
+        with patch("rift_taxi.release_supervisor.time.monotonic", clock):
+            self.pipe.reply = self.status(held=["W"], deadline=25.5)
+            self.worker.reserve("W")
+            clock.now = float("nan")
+            with self.assertRaises(SupervisorUnavailable):
+                self.worker.renew()
+        self.assertTrue(self.pipe.closed)
+
+    def test_expired_reservation_refuses_renew_but_stop_still_requests_release(self):
+        for action in ("renew", "stop"):
+            with self.subTest(action=action):
+                self.setUp()
+                clock = FakeClock()
+                with patch("rift_taxi.release_supervisor.time.monotonic", clock):
+                    self.pipe.reply = self.status(held=["W"], deadline=25.5)
+                    self.worker.reserve("W")
+                    clock.now = 25.5
+                    self.pipe.ready = False
+                    with self.assertRaises(SupervisorUnavailable):
+                        getattr(self.worker, action)()
+                expected = ["reserve", "stop"] if action == "stop" else ["reserve"]
+                self.assertEqual([m["action"] for m in self.pipe.sent], expected)
+                self.assertEqual(self.pipe.poll_timeouts, [1.5])
+                self.assertTrue(self.pipe.closed)
 
     def test_missing_status_poisoned_instead_of_keyerror(self):
         self.pipe.reply = {"ok": True}

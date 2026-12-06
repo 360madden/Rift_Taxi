@@ -170,6 +170,43 @@ class GateTests(unittest.TestCase):
         self.clock.advance(.21)
         self.assertEqual(self.controller.check_expiry().stop_reason, "pose-expired")
 
+    def test_watchdog_releases_on_lost_or_unreadable_guard_before_expiry(self) -> None:
+        # Frozen monotonic time rules out pose/lease timeout. The watchdog
+        # must react to local process availability without renewing the lease.
+        for mode in ("exited", "unreadable"):
+            with self.subTest(mode=mode):
+                clock, backend = Clock(), RecordingBackend()
+                renewals = []
+                def renew():
+                    renewals.append(clock())
+                    return True
+
+                def unavailable():
+                    if mode == "unreadable":
+                        raise OSError("synthetic child handle unavailable")
+                    return False
+
+                backend.renew_guard = renew
+                with HeldInputController(session(), backend, clock=clock) as gate:
+                    gate.apply(("W", "A"), pose(clock))
+                    backend.guard_available = unavailable
+                    status = gate.check_expiry()
+                    self.assertTrue(status.stop_latched)
+                    self.assertEqual(status.potentially_held_keys, ())
+                    self.assertEqual(backend.events, [
+                        ("W", True), ("A", True), ("A", False), ("W", False),
+                    ])
+                    self.assertEqual(renewals, [100.0])
+                    with self.assertRaises(ControlRefused):
+                        gate.apply(("D",), pose(clock))
+
+    def test_idle_watchdog_checks_never_latch_for_an_absent_child(self) -> None:
+        # Loss matters to the watchdog once an input could be held. The
+        # ordinary fresh-pose admission path owns the first DOWN decision.
+        self.backend.guard_available = lambda: False
+        self.assertFalse(self.controller.check_expiry().stop_latched)
+        self.assertEqual(self.backend.events, [])
+
     def test_stale_pose_refuses_and_releases(self) -> None:
         self.controller.apply(("W",), pose(self.clock))
         stale = pose(self.clock, sequence=2)
