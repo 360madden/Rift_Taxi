@@ -1,6 +1,6 @@
 # Offline exclusion recovery review
 
-This CLI-only product feature complements `detours`. Detours test adding an
+This CLI and desktop product feature complements `detours`. Detours test adding an
 exclusion on a working route; exclusion review tests removing exactly one
 existing exclusion when a route is unavailable. It never changes the graph,
 saved selection, or exclusions and never authorizes game input.
@@ -25,3 +25,18 @@ Four fictional pinned-package tests cover topology, ranking, retention of
 other restrictions, partial coverage, multiple-removal requirements,
 invalid input and exclusive CLI output. Hosted exact-head CI is required;
 no physical qualification or live test is claimed.
+
+## Desktop review
+
+With a destination selected, choose **Review exclusions**. The same dialog
+used for detours displays the reason for no route and the bounded removal
+candidates. It makes no changes on open. Select a row and choose **Remove
+selected exclusion** to remove exactly that one review restriction. The
+viewer refuses stale selections and recomputes the full candidate before
+changing a widget; remaining restrictions are preserved. If the reachable-
+only filter has hidden the failed destination, turn that filter off and
+explicitly select the destination again. No physical obstruction is cleared.
+
+Two headless tests plus the installed Windows widget smoke cover these
+boundaries. The prior CLI checkpoint `f9fed7b` passed all four hosted jobs
+(run 48876751732). New desktop checkpoint validation remains pending.

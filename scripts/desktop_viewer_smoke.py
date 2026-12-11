@@ -17,7 +17,7 @@ from unittest.mock import patch
 from rift_taxi.app import choose
 from rift_taxi.local_taxi import demo_graph
 from rift_taxi.local_taxi_gui import launch as launch_synthetic
-from rift_taxi.world_route_graph import load_world_graph, review_detours
+from rift_taxi.world_route_graph import load_world_graph, review_detours, review_exclusions
 from rift_taxi.world_route_viewer import launch as launch_world
 from rift_taxi.world_route_viewer import review_scene, map_pick
 
@@ -199,6 +199,7 @@ def exercise(launch, graph, *, world_route=None):
             saved_plan_checked = False
             detour_dialog_checked = False
             detour_applied_checked = False
+            exclusion_recovery_checked = False
             map_pick_checked = False
             position_review_checked = False
             if world_route is not None:
@@ -346,6 +347,69 @@ def exercise(launch, graph, *, world_route=None):
                     controls["Close"].invoke()
                     root.update()
                 detour_dialog_checked=True
+                # Disconnect the source by excluding its outgoing edges.
+                # In the invented fixture this leaves two possible removals;
+                # one explicit removal must preserve the other restriction.
+                source_node=graph.aliases[world_route+":0"]
+                blocked=sorted(edge.id for edge in graph.graph.edges.values()
+                               if edge.source==source_node)
+                expected=review_exclusions(graph,start=world_route+":0",
+                                           destination=world_route,blocked_edges=blocked)
+                edge_list=exclusions[0]
+                def set_blocked(ids):
+                    edge_list.selection_clear(0,"end")
+                    for i in range(edge_list.size()):
+                        if edge_list.get(i) in ids:
+                            edge_list.selection_set(i)
+                    edge_list.event_generate("<<ListboxSelect>>")
+                    root.update()
+                def selected_edges():
+                    return [edge_list.get(i) for i in edge_list.curselection()]
+                def open_recovery():
+                    actions["Review exclusions"].invoke()
+                    root.update()
+                    window=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+                    widgets=list(descendants(window))
+                    rows=next(w for w in widgets if isinstance(w,tk.Listbox))
+                    controls={w.cget("text"):w for w in widgets if isinstance(w,ttk.Button)}
+                    apply=controls["Remove selected exclusion"]
+                    if (rows.size()!=len(expected["alternatives"])
+                            or not apply.instate(["disabled"])
+                            or selected_edges()!=blocked):
+                        raise RuntimeError("exclusion review changed selection or inventory")
+                    return window,rows,controls
+                set_blocked(blocked)
+                dialog,rows,controls=open_recovery()
+                if expected["alternatives"]:
+                    rows.selection_set(0)
+                    rows.event_generate("<<ListboxSelect>>")
+                    root.update()
+                    if controls["Remove selected exclusion"].instate(["disabled"]):
+                        raise RuntimeError("explicit removal selection unavailable")
+                    # Newer selection wins over the stale nonmodal dialog.
+                    set_blocked([])
+                    controls["Remove selected exclusion"].invoke()
+                    root.update()
+                    if not dialog.winfo_exists() or selected_edges():
+                        raise RuntimeError("stale exclusion dialog changed selection")
+                    controls["Close"].invoke()
+                    set_blocked(blocked)
+                    dialog,rows,controls=open_recovery()
+                    rows.selection_set(0)
+                    rows.event_generate("<<ListboxSelect>>")
+                    root.update()
+                    controls["Remove selected exclusion"].invoke()
+                    root.update()
+                    remaining=expected["alternatives"][0]["plan"]["blockedEdges"]
+                    if dialog.winfo_exists() or selected_edges()!=remaining:
+                        raise RuntimeError("exclusion recovery changed the wrong edges")
+                    if not any("route-found" in str(w.cget("text"))
+                               for w in children if isinstance(w,ttk.Label)):
+                        raise RuntimeError("exclusion recovery did not replan")
+                    exclusion_recovery_checked=True
+                else:
+                    controls["Close"].invoke()
+                set_blocked([])
                 if errors:
                     raise RuntimeError("Tk callbacks failed: " + "; ".join(errors))
                 search_checked = True
@@ -445,6 +509,7 @@ def exercise(launch, graph, *, world_route=None):
                            savedReviewPlanChecked=saved_plan_checked,
                            detourDialogChecked=detour_dialog_checked,
                            detourAppliedChecked=detour_applied_checked,
+                           exclusionRecoveryChecked=exclusion_recovery_checked,
                            mapSourceSelectionChecked=map_pick_checked,
                            positionReviewChecked=position_review_checked,
                            title=root.title(), tkVersion=str(root.tk.call("info", "patchlevel")),

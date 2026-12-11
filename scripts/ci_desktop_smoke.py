@@ -124,6 +124,7 @@ def run(output, *, wheel, source_commit):
             and result["importedWorld"]["savedReviewPlanChecked"]
             and result["importedWorld"]["detourDialogChecked"]
             and result["importedWorld"]["detourAppliedChecked"]
+            and result["importedWorld"]["exclusionRecoveryChecked"]
             and result["importedWorld"]["mapSourceSelectionChecked"]
             and result["importedWorld"]["positionReviewChecked"]
             and not any(result[key]["callbackErrors"] for key in

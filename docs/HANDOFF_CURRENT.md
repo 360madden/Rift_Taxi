@@ -1,5 +1,19 @@
 # Current RIFT Taxi handoff — November 28, 2026
 
+## December 12 — desktop exclusion recovery
+
+Predecessor `f9fed7b` passed all four hosted jobs in exact-head run
+48876751732. PR #26 is conflict-blocked against independent journey
+development; isolated draft validation PR #27 uses the previously passing
+product head as its base. No merge or force push. Added desktop Review
+exclusions through the shared alternate-route dialog, with explicit
+single-removal selection, stale-query refusal and fresh planner comparison.
+Two headless tests cover independent selection changes and invalid/tampered
+candidates. Expanded actual installed Windows widget smoke and required
+receipt to exercise no implicit change, stale refusal, exact removal,
+preservation of other restrictions and automatic replanning. No new
+dependencies, game access or LEGION edits. Exact-head validation pending.
+
 ## December 12 — cloud-only exclusion recovery review
 
 Resumed from consolidated product PR #26 at `846931b`, with all four jobs
