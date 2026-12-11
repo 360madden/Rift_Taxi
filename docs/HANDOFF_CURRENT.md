@@ -1,5 +1,19 @@
 # Current RIFT Taxi handoff — November 28, 2026
 
+## December 12 — cloud-only exclusion recovery review
+
+Resumed from consolidated product PR #26 at `846931b`, with all four jobs
+successful in exact-head PR run 46816283837. LEGION is unavailable per user;
+the December 6 journey-automation handoff records unfinished local
+position-verification work, which is deliberately not overwritten or
+reconstructed. Main remains unchanged. Added offline `review-exclusions`
+CLI to distinguish disconnected topology from user exclusions and test
+bounded single-exclusion removal candidates without changing selections.
+Four fictional pinned-package regressions added; see
+[exclusion review](WORLD_EXCLUSION_REVIEW.md). No direct local execution
+available; exact-head hosted CI pending. No game input, private captures,
+sibling edits, or M1 authority changes.
+
 ## December 2, 13:16 PHT — bounded alternate-route review
 
 Prior e52a2a9 passed exact-head hosted run 46644603214. Continued offline through GitHub, without touching live client, installed addons or sibling repositories. Added review_detours: one A* trial per checked primary edge, preserving existing exclusions and grouping identical directed edge sequences. Default 32 checks, maximum 64; rank distinct results by source 3D distance and stable edge IDs, report checked and untested coverage explicitly. Not exhaustive k-shortest routing. CLI detours supports exact alias/XYZ and exclusive report output. Desktop Review detours dialog requires explicit selection and recomputes the alternative before applying exactly one additional exclusion; stale selection refuses. Four new headless tests cover ranking, deduplication, base exclusions, partial/empty states, invalid bounds and CLI output. Installed desktop CI fixture now has a fictional alternative; smoke requires stale refusal and successful explicit application. No private geometry or physical qualification. Exact-head hosted CI pending; local execution not performed. Continue consolidated PR #26.
