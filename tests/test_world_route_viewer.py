@@ -7,7 +7,9 @@ import io
 import test_world_route_graph as fixtures
 from rift_taxi.contracts import TraceError
 from rift_taxi.world_route_viewer import review_scene, scene_svg, main, search_destinations, map_pick
-from rift_taxi.world_route_graph import save_review_plan, load_review_plan, plan_world_route, review_detours
+from rift_taxi.world_route_graph import (save_review_plan, load_review_plan,
+                                         plan_world_route, review_detours, review_exclusions)
+from rift_taxi.world_route_viewer import validate_exclusion_restoration
 
 
 class WorldViewerTests(unittest.TestCase):
@@ -239,3 +241,40 @@ class WorldViewerTests(unittest.TestCase):
             world_main(args)
         self.assertEqual(err.exception.code,2)
         self.assertEqual(path.read_bytes(),original)
+
+    def test_exclusion_restoration_revalidates_exact_selection(self):
+        # Block both branches after the common entry. One removal restores
+        # a route but must retain the other exclusion, even on an equal goal.
+        blocked = ("detour:edge:0", "direct:edge:0")
+        selection = ("first:0", "direct", blocked)
+        report = review_exclusions(self.world, start=selection[0],
+                                   destination=selection[1], blocked_edges=blocked)
+        candidate = report["alternatives"][0]
+        fresh = validate_exclusion_restoration(self.world, original=selection,
+                                               current=selection, candidate=candidate)
+        self.assertEqual(fresh, candidate["plan"])
+        self.assertEqual(fresh["blockedEdges"], ["detour:edge:0"])
+        self.assertFalse(fresh["gameInputSent"])
+        self.assertEqual(selection[2], blocked)
+
+        # Each query dimension can change independently while the dialog is
+        # open. Refuse stale results instead of silently reverting the query.
+        for newer in (("first:1", "direct", blocked),
+                      ("first:0", "detour", blocked),
+                      ("first:0", "direct", ("direct:edge:0",))):
+            with self.subTest(newer=newer), self.assertRaisesRegex(TraceError, "selection changed"):
+                validate_exclusion_restoration(self.world, original=selection,
+                                               current=newer, candidate=candidate)
+
+    def test_exclusion_restoration_refuses_invalid_or_changed_candidate(self):
+        selection = ("first:0", "direct", ("first:edge:0",))
+        report = review_exclusions(self.world, start=selection[0],
+                                   destination=selection[1], blocked_edges=selection[2])
+        candidate = report["alternatives"][0]
+        for altered in (
+                {**candidate, "removeExclusion": "direct:edge:0"},
+                {**candidate, "plan": {**candidate["plan"], "distance": 0}},
+                {**candidate, "plan": {**candidate["plan"], "physicalQualification": True}}):
+            with self.subTest(altered=altered), self.assertRaises(TraceError):
+                validate_exclusion_restoration(self.world, original=selection,
+                                               current=selection, candidate=altered)
