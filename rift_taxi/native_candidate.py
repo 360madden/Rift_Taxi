@@ -24,7 +24,12 @@ _MAX_ADDR = 0x00007FFF_FFFF_FFFF
 # CurrentBuildPositionSampleCommand.cs and CurrentBuildFacingCandidateReader.cs.
 # SHA pinning does NOT prove the current installed game is one of these builds.
 # Entries: manager, player system, position selector, position vtable, actor selector.
+_BUILD_1182 = "de789d4cbff7cad24f2dc8e065454e25401acaa5774a6dd3e68eb69f50378a79"
 _BUILD_LAYOUTS = {
+    # RR2 PlayerLookup and PositionSampleCommand, LEGION 2026-12-19.
+    # Only self position has a matching component type. None is intentional:
+    # actor transforms require their own independent build evidence.
+    _BUILD_1182: (0x335FB28, 0x335FA60, 0x2F588A0, 0x26B68B0, None),
     "1935a05c9db6d468e34e0055014a4a99c1b5afceb1695884e24600f5c20a4be8": (
         0x33624A8, 0x33623E0, 0x2F588A0, 0x26B4FB0, 0x2F58490),
     "df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01": (
@@ -205,6 +210,12 @@ def decode_current_build_candidate(
     if layout is None:
         raise NativeCandidateUnavailable("unqualified executable build; no offsets available")
     manager_rva, system_rva, position_selector_rva, position_vptr_rva, actor_selector_rva = layout
+    if actor_selector_rva is None and (include_matrix_candidate or include_actor_translation_candidate):
+        raise NativeCandidateUnavailable("actor component unavailable for this executable")
+    # The old zone field yielded an uncorroborated value on 1182. Reject
+    # the whole requested observation instead of labeling that value a zone.
+    if build_sha == _BUILD_1182 and include_zone_key_candidate:
+        raise NativeCandidateUnavailable("zone key unavailable for this executable")
     if size <= max(manager_rva + 8, system_rva + 8, position_selector_rva + 4,
                    position_vptr_rva + 8,
                    (actor_selector_rva + 4 if (include_matrix_candidate or include_actor_translation_candidate) else 0)):

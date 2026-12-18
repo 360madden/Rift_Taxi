@@ -1,4 +1,27 @@
-# Current RIFT Taxi handoff — November 28, 2026
+# Current RIFT Taxi handoff
+
+## December 19, 2026 — build 1182 native position recovery
+
+The exact executable SHA now selects a Taxi-owned self-position layout.
+Use `inspect-native-candidate` or `observe-native-series` with fresh process,
+window and build pins. Only the refresh-guard option was exercised with XYZ.
+The two older layouts remain separate. Keep matrix, actor translation and
+zone options off for 1182. The historical raw zone field produced an
+uncorroborated value, so the reader rejects the request before reading.
+Player-system yaw is diagnostic only. Navigation remains disarmed.
+
+Reference snapshots from RR2 on LEGION (SHA-256 of source bytes at review):
+- CurrentBuildPlayerLookup.cs `41d46a4af37a9e8f51255d2c7ac5e8df7dd32f251ec53829674301bf096fc866`
+- CurrentBuildPositionSampleCommand.cs `11054a5483bd74aa626c84bec8eb2d10af7033b96f313814cd4f0fba2fd1ab0d`
+
+Taxi has no runtime dependency on RR2. A 12-sample CLI series on each of
+the product and local journey checkouts passed independent receipt audits.
+All samples agreed at float32 precision with the earlier two RR2 readings
+from the same process and owner. The player was stationary in the samples.
+Freshness during motion, body heading, public zone and restart continuity
+remain open. No movement input was sent. Keep private receipts local.
+Six added tests exercise acceptance, historical type confusion, owner
+mismatch, pose drift and refusal of unsupported options.
 
 ## December 12 — desktop exclusion recovery
 
