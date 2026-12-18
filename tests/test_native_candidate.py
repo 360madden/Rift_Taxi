@@ -108,6 +108,57 @@ class MemoryFixture:
 
 
 class DecoderTests(unittest.TestCase):
+    def _build1182(self):
+        """Move the fixture roots independently. No legacy globals remain mapped."""
+        f = MemoryFixture(OLD)
+        f.pin = replace(f.pin, executable_sha256="de789d4cbff7cad24f2dc8e065454e25401acaa5774a6dd3e68eb69f50378a79")
+        for old, current in ((0x33624A8, 0x335FB28), (0x33623E0, 0x335FA60)):
+            f.regions[f.base + current] = f.regions.pop(f.base + old)
+        f.overwrite(f.component, struct.pack("<Q", f.base + 0x26B68B0))
+        return f
+
+    def test_1182_zone_is_not_inferred_from_an_older_layout(self):
+        f = self._build1182()
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "zone key"):
+            decode_current_build_candidate(f, include_zone_key_candidate=True)
+        self.assertEqual(f.calls, 0)
+
+    def test_1182_wrong_process_owner_is_refused(self):
+        f = self._build1182()
+        f.overwrite(f.system + 0x3F8, struct.pack("<Q", f.entity + 8))
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "backlink"):
+            decode_current_build_candidate(f)
+
+    def test_1182_self_position_and_guards(self):
+        f = self._build1182()
+        sample = decode_current_build_candidate(f, include_refresh_guard_candidate=True)
+        self.assertEqual((sample.owner_key, sample.xyz_candidate), (f.key, (12.5, 3., -9.25)))
+        self.assertIsNotNone(sample.refresh_guard_candidate)
+        self.assertFalse(sample.actor_heading_qualified)
+        self.assertFalse(sample.passive_position_freshness_qualified)
+
+    def test_1182_rejects_old_types_even_with_plausible_xyz(self):
+        for old in (OLD, NEW):
+            with self.subTest(old=old):
+                f = self._build1182()
+                f.overwrite(f.component, struct.pack("<Q", f.base + LAYOUTS[old][3]))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "dispatch"):
+                    decode_current_build_candidate(f)
+
+    def test_1182_rechecks_observed_pose(self):
+        f = self._build1182()
+        f.mutate_on_yaw = True
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
+            decode_current_build_candidate(f)
+
+    def test_1182_unverified_actor_modes_fail_before_reads(self):
+        for option in ("include_matrix_candidate", "include_actor_translation_candidate"):
+            with self.subTest(option=option):
+                f = self._build1182()
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "actor"):
+                    decode_current_build_candidate(f, **{option: True})
+                self.assertEqual(f.calls, 0)
+
     def test_ability_facing_uses_primary_third_column_in_source_xz(self):
         # Distract with the historical fixture's +30-degree actor/secondary
         # matrix; the tilted primary column alone indicates a -90-degree bearing.
