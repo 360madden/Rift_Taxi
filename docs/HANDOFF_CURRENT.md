@@ -1,5 +1,27 @@
 # Current RIFT Taxi handoff
 
+## December 19, 2026 — build 1182 raw zone recovery
+
+This supersedes the zone restriction in the position checkpoint below.
+On the exact 1182 executable, both native observation commands now accept
+`--include-zone-key-candidate` with `--include-refresh-guard-candidate`.
+Taxi checks the current owner, type, getter and stable key before returning
+a raw key. The optional offline comparison also checks both words of the
+zone ID against the RR2 typed child. Taxi alone does not derive the full ID.
+
+After a client restart, two 12-sample stationary series passed independent
+audits. Each checkout's separate single sample matched two earlier RR2
+records. Offline replay of Telemetry from that same process and player
+agreed on Silverwood across 46 unique source sequences. These captures
+were taken at different times. There is no zone transition, world instance,
+heading or movement validation here. Keep actor options and navigation off.
+
+Reference snapshots from RR2 at review (SHA-256)
+
+- CurrentBuildZoneSeedSampleCommand.cs `6e36745bf70652b38b1f8b6c66aefba3ca86e153932c83bc282ecdc66c7f08a7`
+- CurrentBuildPlayerContextCandidateReader.cs `86c9fceb5d3bba283e6fd1b07ff9684ee66d078fc00d3641d1d59ed719e2edba`
+- CurrentBuildAbilityRecordsCandidateReader.cs `d3c0940240cc7f7895cef2422d9af9f186d72a3d7a74b28410dde5d092a100d6`
+
 ## December 19, 2026 — build 1182 native position recovery
 
 The exact executable SHA now selects a Taxi-owned self-position layout.
