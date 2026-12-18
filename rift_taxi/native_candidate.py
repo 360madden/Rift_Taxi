@@ -185,6 +185,16 @@ def bucket_index(key: int, count: int) -> int:
         raise ValueError("unit key must be a nonzero unsigned 64-bit integer")
     if type(count) is not int or not 1 <= count <= (1 << 24):
         raise ValueError("bucket count invalid")
+    return native_key_hash(key) % count
+
+
+def native_key_hash(key: int) -> int:
+    """Mirror RR2's signed 32-bit key mixer before any bucket reduction.
+
+    Owner lookup uses the low word of a 64-bit key. Offline zone replay
+    also mixes a uint32 child key, including zero. Match C# division toward
+    zero for words with the high bit set.
+    """
     low = key & 0xFFFFFFFF
     if low >= 0x80000000:
         low -= 0x100000000
@@ -192,7 +202,7 @@ def bucket_index(key: int, count: int) -> int:
     remainder = low - quotient * 127773
     signed = (remainder * 16807 - quotient * 2836 + 0x80000000) % (1 << 32) - 0x80000000
     adjusted = signed if signed >= 0 else signed + 2147483647
-    return (adjusted & 0xFFFFFFFF) % count
+    return adjusted & 0xFFFFFFFF
 
 
 def decode_current_build_candidate(
@@ -234,10 +244,8 @@ def decode_current_build_candidate(
     manager_rva, system_rva, position_selector_rva, position_vptr_rva, actor_selector_rva = layout
     if actor_selector_rva is None and (include_matrix_candidate or include_actor_translation_candidate):
         raise NativeCandidateUnavailable("actor component unavailable for this executable")
-    # The old zone field yielded an uncorroborated value on 1182. Reject
-    # the whole requested observation instead of labeling that value a zone.
-    if build_sha == _BUILD_1182 and include_zone_key_candidate:
-        raise NativeCandidateUnavailable("zone key unavailable for this executable")
+    # Zone observations use their own type checks below. No actor data
+    # is needed to bind the raw zone key to the current player.
     if size <= max(manager_rva + 8, system_rva + 8, position_selector_rva + 4,
                    position_vptr_rva + 8,
                    (actor_selector_rva + 4 if (include_matrix_candidate or include_actor_translation_candidate) else 0)):
@@ -328,8 +336,17 @@ def decode_current_build_candidate(
         # CandidateReader and CurrentBuildZoneSeedSampleCommand. This reuses
         # our *already resolved* self key/entity/component table rather than
         # implementing the upstream TLS registry/zone ID resolver.
-        updated = build_sha == "df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01"
-        health_selector_rva = 0x2F68850 if updated else 0x2F57850
+        # RR2 CurrentBuildZoneSeedSampleCommand and PlayerContext (Dec 19).
+        # The health selector is shared between 1182 and the oldest build,
+        # but their owner dispatch tables differ. Never fall back on a miss.
+        if build_sha == _BUILD_1182:
+            health_selector_rva, owner_vptr_rva, owner_getter_rva = 0x2F57850, 0x2922FB8, 0x19C9170
+        elif build_sha == "df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01":
+            health_selector_rva, owner_vptr_rva, owner_getter_rva = 0x2F68850, 0x2933218, 0x19D2020
+        elif build_sha == "1935a05c9db6d468e34e0055014a4a99c1b5afceb1695884e24600f5c20a4be8":
+            health_selector_rva, owner_vptr_rva, owner_getter_rva = 0x2F57850, 0x2927448, 0x19D21E0
+        else:
+            raise NativeCandidateUnavailable("zone key unavailable for this executable")
         health_selector = struct.unpack("<i", read(base + health_selector_rva, 4))[0]
         if not 0 <= health_selector < 0x60:
             raise NativeCandidateUnavailable("invalid self health component selector")
@@ -342,8 +359,7 @@ def decode_current_build_candidate(
         if _u64(read(health + 0x10, 8)) != entity:
             raise NativeCandidateUnavailable("health component owner backlink mismatch")
         self_owner = get_ptr(health + 0x40, length=0x154)
-        owner_vptr_rva = 0x2933218 if updated else 0x2927448
-        owner_getter_rva = 0x19D2020 if updated else 0x19D21E0
+        # Both the type and its getter must match before reading the key.
         if (_u64(read(self_owner, 8)) != base + owner_vptr_rva
                 or _u64(read(base + owner_vptr_rva + 0x40, 8)) != base + owner_getter_rva):
             raise NativeCandidateUnavailable("self-owner type/getter fingerprint mismatch")

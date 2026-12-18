@@ -117,11 +117,54 @@ class DecoderTests(unittest.TestCase):
         f.overwrite(f.component, struct.pack("<Q", f.base + 0x26B68B0))
         return f
 
-    def test_1182_zone_is_not_inferred_from_an_older_layout(self):
+    def _zone1182(self, raw):
+        """Build the separate self-owner chain without using any runtime constants."""
         f = self._build1182()
-        with self.assertRaisesRegex(NativeCandidateUnavailable, "zone key"):
+        health, owner = 0x20100000, 0x20110000
+        f.put(f.base + 0x2F57850, struct.pack("<i", 6))
+        f.overwrite(f.entity + 0x18 + 6, bytes([7]))
+        f.put(f.components + 7 * 8, struct.pack("<Q", health))
+        for addr, value in ((health + 0x10, f.entity), (health + 0x40, owner),
+                            (owner, f.base + 0x2922FB8),
+                            (f.base + 0x2922FB8 + 0x40, f.base + 0x19C9170)):
+            f.put(addr, struct.pack("<Q", value))
+        f.put(owner + 0x150, struct.pack("<I", raw))
+        return f, health, owner
+
+    def test_1182_zone_is_raw_and_never_implies_world_identity(self):
+        # Exercise low and high keys so support cannot special-case one map.
+        for key in (0, 12, 0xFFFFFFFF):
+            f, _, _ = self._zone1182(key)
+            self.assertIsNone(decode_current_build_candidate(f).zone_key_candidate)
+            z = decode_current_build_candidate(f, include_zone_key_candidate=True).zone_key_candidate
+            self.assertEqual(z.raw_zone_key, key)
+            self.assertFalse(z.authoritative_zone_qualified)
+            self.assertEqual(z.world_instance_status, "unavailable")
+
+    def test_1182_zone_requires_current_type_getter_and_backlink(self):
+        for part in ("owner", "getter", "entity"):
+            with self.subTest(part=part):
+                f, health, owner = self._zone1182(12)
+                addr, value = {"owner": (owner, f.base + 0x2933218),
+                               "getter": (f.base + 0x2922FB8 + 0x40, f.base + 0x19D2020),
+                               "entity": (health + 0x10, f.entity + 8)}[part]
+                f.overwrite(addr, struct.pack("<Q", value))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "fingerprint|backlink"):
+                    decode_current_build_candidate(f, include_zone_key_candidate=True)
+
+    def test_1182_zone_change_during_capture_is_refused(self):
+        f, _, owner = self._zone1182(12)
+        original = f.read_exact
+
+        def read(address, size):
+            raw = original(address, size)
+            if address == owner + 0x150:
+                f.overwrite(address, struct.pack("<I", 13))
+            return raw
+
+        f.read_exact = read
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
             decode_current_build_candidate(f, include_zone_key_candidate=True)
-        self.assertEqual(f.calls, 0)
 
     def test_1182_wrong_process_owner_is_refused(self):
         f = self._build1182()
