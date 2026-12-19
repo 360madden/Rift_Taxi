@@ -1,5 +1,26 @@
 # Current RIFT Taxi handoff
 
+## December 19, 2026 — offline controller integration
+
+Product base `0d67248` now includes the five controller, supervisor, input
+and synthetic replay modules and four test modules from `3ac71ed`.
+The same paths include the earlier release deadline checks from `9abb556`.
+All nine files matched the recovery commit byte for byte. No journey
+branch merge was needed. Product probes and the 1182 reader were retained.
+
+A new observation cannot renew the age of cached XYZ. The controller passes
+the qualified pose for each press. The supervisor rechecks the child's
+release deadline after the controller callback, and checks again before
+renewal. A late accepted press gets a compensating release attempt.
+An unsuccessful release remains eligible for retry even after focus loss.
+
+The 130 focused Windows tests passed with inert input and dry-run workers.
+Run `python -B scripts/ci_patch_recovery_rehearsal.py --minimum-tests 937`
+from a fresh, clean Windows checkout for the combined offline check.
+Only synthetic replay supplies the position timestamp in the application.
+Live qualification of position freshness, body heading and key release
+remains open. Keep navigation disarmed.
+
 ## December 19, 2026 — build 1182 raw zone recovery
 
 This supersedes the zone restriction in the position checkpoint below.

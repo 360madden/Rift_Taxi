@@ -136,8 +136,12 @@ def replay(frames, profile):
             for capture in arrivals.get(tick, []):
                 latest_delivered_capture = capture
                 source = frames[capture]
+                # These observations come from the simulation's own state at
+                # capture time. A delayed delivery or repeated poll must not
+                # make the synthetic position newer than its source frame.
                 pose = LivePose(SESSION, capture+1, source["t"],
-                                tuple(source["xyz"]), source["yawDegrees"], True, True)
+                                tuple(source["xyz"]), source["yawDegrees"], True, True,
+                                position_verified_monotonic_s=source["t"])
                 before = gate.status
                 try:
                     # Constant fictional demand isolates the gate from steering.

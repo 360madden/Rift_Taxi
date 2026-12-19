@@ -38,6 +38,23 @@ class SupervisorUnavailable(RuntimeError):
     """External key-release lease could not be acquired or maintained."""
 
 
+def active_release_reservation(status: object, key: str, now: float) -> bool:
+    """Test a received child reservation at a parent monotonic timestamp.
+
+    On supported Windows hosts both processes use the same monotonic clock.
+    A structurally valid ACK can arrive after its deadline. Equality already
+    counts as expired in ReleaseState. Callers also check child liveness at
+    the input boundary. Neither check can make an OS insertion atomic.
+    """
+    if not isinstance(status, dict) or status.get("stopped") is not False:
+        return False
+    deadline = status.get("deadlineMonotonicSeconds")
+    held = status.get("possibleHeld")
+    return (type(now) in (int, float) and type(deadline) in (int, float)
+            and 0 <= now < deadline <= 1e15
+            and isinstance(held, (tuple, list)) and key in _KEYS and key in held)
+
+
 @dataclass(frozen=True)
 class ReleaseLeasePin:
     host: str
@@ -50,13 +67,24 @@ class ReleaseLeasePin:
     @classmethod
     def from_live_pose(cls, pose: LivePose, executable_path: str) -> "ReleaseLeasePin":
         if (not isinstance(pose, LivePose) or pose.actor_yaw_verified is not True
-                or pose.foreground_verified is not True):
+                or pose.foreground_verified is not True or pose.position_verified_monotonic_s is None):
             raise SupervisorUnavailable("independently qualified live actor pose required")
         s = pose.session
         if not isinstance(executable_path, str) or not ntpath.isabs(executable_path):
             raise SupervisorUnavailable("absolute executable path required")
         return cls(s.host, s.process_id, s.start_ticks, s.window_handle,
                    executable_path, s.executable_sha256)
+
+
+def _require_current_release_pose(pose: LivePose) -> None:
+    """Require current clock evidence when admitting a real release worker.
+
+    A pin identifies an epoch. It cannot extend XYZ verification across an
+    expensive OS check or child startup. Active emergency UP has no pose gate.
+    """
+    now = time.monotonic()
+    if pose.observed_monotonic_s > now or not pose.position_verified_within(now, 0.35):
+        raise SupervisorUnavailable("native release requires current qualified pose")
 
 
 class _TaxiSessionMutex:
@@ -359,6 +387,10 @@ class ExternalReleaseSupervisor:
         self._process = process
         self._conn = connection
         self._timeout = ack_timeout_s
+        # Only a validated child ACK changes the parent's known deadline.
+        # None means the most recently acknowledged ledger has no active lease.
+        self._ack_deadline: float | None = None
+        self._last_lease_clock: float | None = None
         self._closed = False
         self._channel_failed = False
         self._request_lock = threading.RLock()
@@ -378,9 +410,7 @@ class ExternalReleaseSupervisor:
             if target.exists() or not target.parent.is_dir():
                 raise SupervisorUnavailable("audit path must be new, with existing parent")
         if not dry_run:
-            now = time.monotonic()
-            if now < pose.observed_monotonic_s or now - pose.observed_monotonic_s > 0.35:
-                raise SupervisorUnavailable("native release requires current qualified pose")
+            _require_current_release_pose(pose)
             s = pose.session
             # Require the same real OS target before permitting a child that
             # can issue release-only SendInput. No input is sent here.
@@ -393,6 +423,7 @@ class ExternalReleaseSupervisor:
             )
             if not desktop.foreground:
                 raise SupervisorUnavailable("release supervisor target not foreground")
+            _require_current_release_pose(pose)
         ctx = mp.get_context("spawn")
         parent, child = ctx.Pipe(duplex=True)
         process = ctx.Process(target=_worker_entry,
@@ -407,6 +438,10 @@ class ExternalReleaseSupervisor:
             if not isinstance(reply, dict) or reply.get("ok") is not True \
                     or reply.get("ready") is not True or reply.get("dryRun") is not dry_run:
                 raise SupervisorUnavailable(f"supervisor initialization refused: {reply}")
+            if not dry_run:
+                # The ready worker holds no reservations. Closing the pipe on
+                # expiry lets it exit through the existing EOF cleanup path.
+                _require_current_release_pose(pose)
             return cls(process, parent, pin, dry_run, ack_timeout_s=ack_timeout_s)
         except Exception:
             parent.close()
@@ -530,9 +565,28 @@ class ExternalReleaseSupervisor:
             if not self.alive:
                 self._invalidate_channel()
                 raise SupervisorUnavailable("release supervisor not running")
+
+            def wait_budget(deadline: float | None) -> float:
+                """Bound ACK waits on the shared monotonic clock while reserved."""
+                if deadline is None:
+                    return self._timeout
+                try:
+                    now = time.monotonic()
+                except Exception as error:
+                    raise SupervisorUnavailable("release supervisor clock unavailable") from error
+                if (type(now) not in (float, int) or not 0 <= now < deadline
+                        or self._last_lease_clock is not None and now < self._last_lease_clock):
+                    raise SupervisorUnavailable("release supervisor deadline or clock invalid")
+                self._last_lease_clock = now
+                return min(self._timeout, deadline - now)
+
             try:
+                # STOP always reaches the pipe if possible, even on an expired
+                # lease. Closing this endpoint on timeout also triggers EOF.
+                if action != "stop":
+                    wait_budget(self._ack_deadline)
                 self._conn.send({"action": action, "key": key})
-                if not self._conn.poll(self._timeout):
+                if not self._conn.poll(wait_budget(self._ack_deadline)):
                     raise SupervisorUnavailable("release supervisor response timed out")
                 reply = self._conn.recv()
                 if not isinstance(reply, dict) or reply.get("ok") is not True:
@@ -540,6 +594,12 @@ class ExternalReleaseSupervisor:
                 status = self._validate_status(reply.get("status"))
                 if action == "stop" and status["stopped"] is not True:
                     raise SupervisorUnavailable("STOP acknowledgement not latched")
+                # Delivery can be delayed after poll/recv. Do not let a fresh
+                # deadline in that reply bridge a lapse in confirmed coverage.
+                wait_budget(self._ack_deadline)
+                deadline = status.get("deadlineMonotonicSeconds")
+                wait_budget(deadline)
+                self._ack_deadline = deadline
                 return status
             except (EOFError, OSError) as error:
                 self._invalidate_channel()
