@@ -1,5 +1,27 @@
 # Current RIFT Taxi handoff
 
+## December 19, 2026 — offline pose and release checks
+
+`LivePose` producers must supply both `position_verified_monotonic_s` and
+`actor_yaw_verified_monotonic_s` to authorize movement. Use conservative
+host monotonic times for the separate XYZ and actor body observations.
+A heading flag without a time no longer qualifies. Do not use camera yaw,
+the time of a repeated poll, or a release acknowledgement as body evidence.
+The synthetic producer uses the original frame capture time for both.
+
+The controller refuses a source time that moves backward or a changed
+value that reuses a source time. Equivalent full turns compare equally.
+New position data alone cannot extend steering. Expired heading evidence
+latches STOP even if position and the key lease remain current.
+
+The parent now reconciles each release worker reply with every acknowledged
+reservation. A failed release must remain on the list until accepted.
+Inconsistent replies close the channel so the child can use its EOF fallback.
+The Windows dry-run regression exercises expired heading, refused key-up,
+retained uncertainty and a successful retry. All 145 focused Windows tests
+passed. No test establishes game-consumed release, live source freshness or
+body orientation. Keep navigation disarmed.
+
 ## December 19, 2026 — offline controller integration
 
 Product base `0d67248` now includes the five controller, supervisor, input

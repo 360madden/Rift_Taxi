@@ -363,7 +363,63 @@ class ChannelTests(unittest.TestCase):
                 with self.assertRaisesRegex(SupervisorUnavailable, "malformed"):
                     self.worker._validate_status(reply)
 
+    def reserve_w(self):
+        self.pipe.reply = self.status(held=["W"], deadline=time.monotonic() + 2.)
+        self.worker.reserve("W")
+
+    def test_reserve_reply_cannot_silently_add_another_key(self):
+        self.pipe.reply = self.status(held=["W", "D"], deadline=time.monotonic() + 2.)
+        with self.assertRaises(SupervisorUnavailable):
+            self.worker.reserve("W")
+        self.assertTrue(self.pipe.closed)
+
+    def test_heartbeat_cannot_drop_an_existing_reservation(self):
+        self.reserve_w()
+        self.pipe.reply = self.status()
+        with self.assertRaises(SupervisorUnavailable):
+            self.worker.renew()
+        self.assertTrue(self.pipe.closed)
+
+    def test_clear_cannot_discard_other_keys(self):
+        self.reserve_w()
+        self.pipe.reply = self.status(held=["D", "W"], deadline=time.monotonic() + 2.)
+        self.worker.reserve("D")
+        self.pipe.reply = self.status()
+        with self.assertRaises(SupervisorUnavailable):
+            self.worker.clear("D")
+        self.assertFalse(self.worker.alive)
+
+    def test_stop_cannot_claim_success_without_accounting_for_w(self):
+        self.reserve_w()
+        self.pipe.reply = self.status(stopped=True)
+        with self.assertRaises(SupervisorUnavailable):
+            self.worker.stop()
+        self.assertTrue(self.pipe.closed)
+
+    def test_stopped_ledger_must_agree_with_release_attempts(self):
+        for accepted, remaining in ((False, []), (True, ["W"])):
+            with self.subTest(accepted=accepted):
+                self.setUp()
+                self.reserve_w()
+                self.pipe.reply = self.status(stopped=True, held=remaining, attempts=[
+                    {"key": "W", "releaseHandlerAccepted": accepted}])
+                with self.assertRaises(SupervisorUnavailable):
+                    self.worker.stop()
+                self.assertTrue(self.pipe.closed)
+
+    def test_failed_then_successful_retry_is_not_game_proof(self):
+        self.reserve_w()
+        self.pipe.reply = self.status(stopped=True, attempts=[
+            {"key": "W", "releaseHandlerAccepted": False},
+            {"key": "W", "releaseHandlerAccepted": True}])
+        status = self.worker.stop()
+        self.assertFalse(status["gameResponseVerified"])
+        self.assertEqual(status["possibleHeld"], [])
+
     def test_stop_ack_preserves_partial_release_uncertainty(self):
+        self.reserve_w()
+        self.pipe.reply = self.status(held=["D", "W"], deadline=time.monotonic() + 2.)
+        self.worker.reserve("D")
         self.pipe.reply = self.status(
             stopped=True, held=["D"],
             attempts=[
@@ -417,7 +473,7 @@ def _fake_qualified_pose() -> LivePose:
     )
     observed = time.monotonic()
     return LivePose(binding, 1, observed, (1., 2., 3.), 0., True, True,
-                    position_verified_monotonic_s=observed)
+                    position_verified_monotonic_s=observed, actor_yaw_verified_monotonic_s=observed)
 
 
 class ChildProcessTests(unittest.TestCase):
@@ -510,7 +566,7 @@ class ChildProcessTests(unittest.TestCase):
             "456789,'FAKE-TEST-ONLY','FAKE-ZONE')\n"
             "observed=time.monotonic()\n"
             "p=LivePose(s,1,observed,(1.,2.,3.),0.,True,True,"
-            "position_verified_monotonic_s=observed)\n"
+            "position_verified_monotonic_s=observed, actor_yaw_verified_monotonic_s=observed)\n"
             f"log={quoted_path}\n"
             "w=ExternalReleaseSupervisor.start(p,r'C:\\Fake\\rift_x64.exe',"
             "dry_run=True,ttl_s=.5,ack_timeout_s=4.0,audit_path=log)\n"
@@ -544,6 +600,7 @@ class ChildProcessTests(unittest.TestCase):
     def test_unqualified_pose_cannot_start_supervisor(self):
         for bogus in (
             replace(self.pose, actor_yaw_verified=False),
+            replace(self.pose, actor_yaw_verified_monotonic_s=None),
             replace(self.pose, foreground_verified=False),
             replace(self.pose, position_verified_monotonic_s=None),
         ):
@@ -552,10 +609,20 @@ class ChildProcessTests(unittest.TestCase):
         with self.assertRaisesRegex(SupervisorUnavailable, "absolute"):
             ExternalReleaseSupervisor.start(self.pose, "rift_x64.exe", dry_run=True)
 
+    def test_stale_heading_refused_before_release_worker_start(self):
+        pose = replace(self.pose, observed_monotonic_s=10., actor_yaw_verified_monotonic_s=9.,
+                       position_verified_monotonic_s=10.)
+        with patch("rift_taxi.release_supervisor.time.monotonic", return_value=10.), patch(
+                "rift_taxi.release_supervisor.inspect_desktop") as inspect:
+            with self.assertRaisesRegex(SupervisorUnavailable, "current"):
+                ExternalReleaseSupervisor.start(pose, self.path, dry_run=False)
+            inspect.assert_not_called()
+
     def test_fresh_read_of_expired_xyz_cannot_request_native_admission(self):
         # A fresh observation of an old verified position must fail before
         # inspecting a desktop or launching a child.
-        pose = replace(self.pose, observed_monotonic_s=10., position_verified_monotonic_s=9.)
+        pose = replace(self.pose, observed_monotonic_s=10., actor_yaw_verified_monotonic_s=10.,
+                       position_verified_monotonic_s=9.)
         with patch("rift_taxi.release_supervisor.time.monotonic", return_value=10.), \
              patch("rift_taxi.release_supervisor.inspect_desktop") as inspect, \
              patch("rift_taxi.release_supervisor.mp.get_context") as spawn:
@@ -567,7 +634,8 @@ class ChildProcessTests(unittest.TestCase):
     def test_native_admission_rechecks_xyz_evidence_after_target_inspection(self):
         # Fake every native and process-launch boundary. The later OS result
         # still has the right foreground, but the XYZ source expired meanwhile.
-        pose = replace(self.pose, observed_monotonic_s=10., position_verified_monotonic_s=9.7)
+        pose = replace(self.pose, observed_monotonic_s=10., actor_yaw_verified_monotonic_s=10.,
+                       position_verified_monotonic_s=9.7)
         clock = FakeClock()
         clock.now = 10.
         with patch("rift_taxi.release_supervisor.time.monotonic", clock), \
@@ -586,7 +654,8 @@ class ChildProcessTests(unittest.TestCase):
     def test_native_admission_rechecks_xyz_evidence_after_ready_ack(self):
         # Startup may consume the remaining 50 ms even after OS admission.
         # Simulate the child reply so this never creates a native worker.
-        pose = replace(self.pose, observed_monotonic_s=10., position_verified_monotonic_s=9.7)
+        pose = replace(self.pose, observed_monotonic_s=10., actor_yaw_verified_monotonic_s=10.,
+                       position_verified_monotonic_s=9.7)
         clock = FakeClock()
         clock.now = 10.
         with patch("rift_taxi.release_supervisor.time.monotonic", clock), \

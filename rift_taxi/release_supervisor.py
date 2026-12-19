@@ -67,7 +67,8 @@ class ReleaseLeasePin:
     @classmethod
     def from_live_pose(cls, pose: LivePose, executable_path: str) -> "ReleaseLeasePin":
         if (not isinstance(pose, LivePose) or pose.actor_yaw_verified is not True
-                or pose.foreground_verified is not True or pose.position_verified_monotonic_s is None):
+                or pose.foreground_verified is not True or pose.position_verified_monotonic_s is None
+                or pose.actor_yaw_verified_monotonic_s is None):
             raise SupervisorUnavailable("independently qualified live actor pose required")
         s = pose.session
         if not isinstance(executable_path, str) or not ntpath.isabs(executable_path):
@@ -83,7 +84,8 @@ def _require_current_release_pose(pose: LivePose) -> None:
     expensive OS check or child startup. Active emergency UP has no pose gate.
     """
     now = time.monotonic()
-    if pose.observed_monotonic_s > now or not pose.position_verified_within(now, 0.35):
+    if (pose.observed_monotonic_s > now or not pose.position_verified_within(now, 0.35)
+            or not pose.actor_yaw_verified_within(now, 0.35)):
         raise SupervisorUnavailable("native release requires current qualified pose")
 
 
@@ -390,6 +392,7 @@ class ExternalReleaseSupervisor:
         # Only a validated child ACK changes the parent's known deadline.
         # None means the most recently acknowledged ledger has no active lease.
         self._ack_deadline: float | None = None
+        self._ack_held: frozenset[str] = frozenset()
         self._last_lease_clock: float | None = None
         self._closed = False
         self._channel_failed = False
@@ -560,6 +563,45 @@ class ExternalReleaseSupervisor:
             raise SupervisorUnavailable("malformed release status")
         return status
 
+    def _check_transition(self, action: str, key: str | None, status: dict) -> frozenset[str]:
+        """Reconcile the reply with the last confirmed child reservations.
+
+        A well-formed list can still omit a key. Check the complete ledger
+        while holding the request lock. Only commit it after clock checks.
+        """
+        held = frozenset(status["possibleHeld"])
+        expected = set(self._ack_held)
+        attempts = status["releaseAttempts"]
+        if status["stopped"]:
+            if action not in ("stop", "status"):
+                raise SupervisorUnavailable("release worker stopped during active request")
+            # A failed release must stay reserved until a later successful
+            # attempt for that key. An empty ledger alone proves nothing.
+            attempted = set()
+            for attempt in attempts:
+                released = attempt["key"]
+                if released not in expected:
+                    raise SupervisorUnavailable("release attempt for an unreserved key")
+                attempted.add(released)
+                if attempt["releaseHandlerAccepted"]:
+                    expected.remove(released)
+            if attempted != self._ack_held:
+                raise SupervisorUnavailable("missing release attempt for reserved key")
+        elif attempts:
+            raise SupervisorUnavailable("unexpected release attempts on active lease")
+        elif action == "reserve":
+            if type(key) is not str or key not in _KEYS or key in expected:
+                raise SupervisorUnavailable("unexpected reservation acknowledgement")
+            expected.add(key)
+        elif action == "clear":
+            if type(key) is not str or key not in expected:
+                raise SupervisorUnavailable("unexpected clear acknowledgement")
+            expected.remove(key)
+        # A heartbeat or status query cannot silently add or drop keys.
+        if held != expected:
+            raise SupervisorUnavailable("inconsistent release ledger")
+        return held
+
     def _request(self, action: str, key: str | None = None) -> dict:
         with self._request_lock:
             if not self.alive:
@@ -594,12 +636,14 @@ class ExternalReleaseSupervisor:
                 status = self._validate_status(reply.get("status"))
                 if action == "stop" and status["stopped"] is not True:
                     raise SupervisorUnavailable("STOP acknowledgement not latched")
+                held = self._check_transition(action, key, status)
                 # Delivery can be delayed after poll/recv. Do not let a fresh
                 # deadline in that reply bridge a lapse in confirmed coverage.
                 wait_budget(self._ack_deadline)
                 deadline = status.get("deadlineMonotonicSeconds")
                 wait_budget(deadline)
                 self._ack_deadline = deadline
+                self._ack_held = held
                 return status
             except (EOFError, OSError) as error:
                 self._invalidate_channel()

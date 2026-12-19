@@ -141,7 +141,8 @@ def replay(frames, profile):
                 # make the synthetic position newer than its source frame.
                 pose = LivePose(SESSION, capture+1, source["t"],
                                 tuple(source["xyz"]), source["yawDegrees"], True, True,
-                                position_verified_monotonic_s=source["t"])
+                                position_verified_monotonic_s=source["t"],
+                                actor_yaw_verified_monotonic_s=source["t"])
                 before = gate.status
                 try:
                     # Constant fictional demand isolates the gate from steering.

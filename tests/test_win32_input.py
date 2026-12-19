@@ -87,6 +87,7 @@ class ScanInputTests(unittest.TestCase):
         base = LivePose(
             self.binding, 1, observed, (1.0, 2.0, 3.0), 43.0,
             True, True, position_verified_monotonic_s=observed,
+            actor_yaw_verified_monotonic_s=observed,
         )
         return replace(base, **kwargs)
 
@@ -133,6 +134,7 @@ class ScanInputTests(unittest.TestCase):
         b = self.backend()
         for bad in (
             self.pose(actor_yaw_verified=False),
+            self.pose(actor_yaw_verified_monotonic_s=None),
             self.pose(foreground_verified=False),
             self.pose(position_verified_monotonic_s=None),
             self.pose(position_verified_monotonic_s=self.clock.value - 1),
@@ -142,6 +144,17 @@ class ScanInputTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ControlRefused):
                 b.arm(bad)
         self.assertFalse(b.armed)
+        self.assertEqual(self.sender.events, [])
+
+    def test_older_heading_expires_during_direct_press_guard(self):
+        backend = self.backend()
+        backend.arm(self.pose())
+        old_yaw = self.pose(actor_yaw_verified_monotonic_s=self.clock() - .30)
+        def delayed():
+            self.clock.value += .10
+            return True
+        self.assertFalse(backend.press_if("A", delayed, pose=old_yaw))
+        self.assertFalse(backend.armed)
         self.assertEqual(self.sender.events, [])
 
     def test_xyz_evidence_expires_during_final_process_check(self):

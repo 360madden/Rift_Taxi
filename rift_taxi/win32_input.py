@@ -198,7 +198,8 @@ class WindowsScanKeyBackend:
         """Only a true independently qualified current pose may enable DOWN."""
         if not isinstance(pose, LivePose) or pose.session != self.session \
                 or not pose.actor_yaw_verified or not pose.foreground_verified \
-                or pose.position_verified_monotonic_s is None:
+                or pose.position_verified_monotonic_s is None \
+                or pose.actor_yaw_verified_monotonic_s is None:
             raise ControlRefused("qualified same-session actor pose required before arming")
         with self._lock:
             if self._uncertain:
@@ -236,6 +237,7 @@ class WindowsScanKeyBackend:
             if (not isinstance(pose, LivePose) or pose.session != self.session
                     or not pose.actor_yaw_verified or not pose.foreground_verified
                     or not pose.position_verified_within(now, self._max_age)
+                    or not pose.actor_yaw_verified_within(now, self._max_age)
                     or pose.observed_monotonic_s > now
                     or (self._last_time is not None and now < self._last_time)):
                 return False

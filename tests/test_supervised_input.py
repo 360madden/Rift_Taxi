@@ -73,6 +73,7 @@ class SupervisedIntegrationTests(unittest.TestCase):
         return LivePose(
             self.session, sequence, observed, (1., 2., 3.),
             90., True, True, position_verified_monotonic_s=observed,
+            actor_yaw_verified_monotonic_s=observed,
         )
 
     def backend(self):
@@ -204,7 +205,7 @@ class SupervisedIntegrationTests(unittest.TestCase):
         with self.spawn(ttl_s=.8) as worker:
             combined = SupervisedKeyBackend(backend, worker)
             now = time.monotonic()
-            pose = replace(self.pose(1), observed_monotonic_s=now,
+            pose = replace(self.pose(1), observed_monotonic_s=now, actor_yaw_verified_monotonic_s=now,
                            position_verified_monotonic_s=now - .15)
 
             def slow_foreground():
@@ -221,6 +222,37 @@ class SupervisedIntegrationTests(unittest.TestCase):
                 self.assertEqual(self.sender.events, [])
             audit = [json.loads(line) for line in self.path.read_text().splitlines()]
             self.assertIn("reserve", [row.get("action") for row in audit])
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_expired_heading_retains_failed_release_until_retry(self):
+        # The real dry-run child uses its own clock. Advance only controller
+        # time so XYZ stays fresh while the original yaw expires.
+        backend = self.backend()
+        with self.spawn(ttl_s=.8) as worker:
+            combined = SupervisedKeyBackend(backend, worker)
+            first = self.pose(1)
+            now = first.observed_monotonic_s
+            backend._clock = lambda: now
+            with HeldInputController(self.session, combined, clock=lambda: now,
+                                     max_pose_age_s=.20, max_hold_s=.5) as gate:
+                gate.apply(("W",), first)
+                now += .125
+                updated = replace(first, sequence=2, observed_monotonic_s=now,
+                                  xyz=(2., 2., 3.), position_verified_monotonic_s=now)
+                gate.apply(("W",), updated)
+                self.sender.refuse.add(("W", False))
+                now += .10
+                stopped = gate.check_expiry()
+                self.assertEqual(stopped.stop_reason, "yaw-evidence-expired")
+                self.assertEqual(stopped.potentially_held_keys, ("W",))
+                self.assertEqual(worker.status()["possibleHeld"], ["W"])
+                self.sender.refuse.clear()
+                final = gate.stop("retry")
+                self.assertEqual(final.potentially_held_keys, ())
+                self.assertTrue(final.backend_release_fault_observed)
+                self.assertFalse(final.game_response_verified)
+                self.assertEqual(worker.status()["possibleHeld"], [])
+                self.assertEqual(self.sender.events, [("W", True), ("W", False), ("W", False)])
 
     @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
     def test_slow_true_veto_cannot_extend_release_lease(self):
@@ -257,7 +289,7 @@ class SupervisedIntegrationTests(unittest.TestCase):
         self.sender.send = late_sender
         with self.spawn(ttl_s=.8) as worker, patch.object(worker, "renew", wraps=worker.renew) as renew:
             combined = SupervisedKeyBackend(backend, worker)
-            pose = replace(self.pose(1), observed_monotonic_s=now,
+            pose = replace(self.pose(1), observed_monotonic_s=now, actor_yaw_verified_monotonic_s=now,
                            position_verified_monotonic_s=now - .12)
             with HeldInputController(self.session, combined, clock=lambda: now,
                                      max_pose_age_s=.2, max_hold_s=.5) as controller:

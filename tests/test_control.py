@@ -54,6 +54,7 @@ def pose(clock: Clock, *, sequence: int = 1, session_id: SessionBinding | None =
         # This inert fixture models independent position verification at each
         # synthetic observation. Tests can retain the old time across polls.
         foreground_verified=foreground, position_verified_monotonic_s=clock(),
+        actor_yaw_verified_monotonic_s=clock(),
     )
 
 
@@ -243,6 +244,69 @@ class GateTests(unittest.TestCase):
     def test_unqualified_actor_yaw_fails_closed(self) -> None:
         with self.assertRaisesRegex(ControlRefused, "yaw"):
             self.controller.apply(("W",), pose(self.clock, yaw_verified=False))
+        self.assertEqual(self.backend.events, [])
+
+    def test_yaw_flag_alone_cannot_authorize_down(self):
+        # Older pose producers had an XYZ timestamp but no heading timestamp.
+        legacy = LivePose(session(), 1, self.clock(), (1., 2., 3.), 90., True, True, self.clock())
+        with self.assertRaisesRegex(ControlRefused, "yaw"):
+            self.controller.apply(("W",), legacy)
+        self.assertEqual(self.backend.events, [])
+
+    def test_repolling_xyz_does_not_renew_heading(self):
+        first = pose(self.clock)
+        self.controller.apply(("W", "A"), first)
+        self.clock.advance(.15)
+        cached = replace(pose(self.clock, sequence=2),
+                         actor_yaw_verified_monotonic_s=first.observed_monotonic_s)
+        self.controller.apply(("W", "A"), cached)
+        self.clock.advance(.06)
+        status = self.controller.check_expiry()
+        self.assertEqual(status.stop_reason, "yaw-evidence-expired")
+        self.assertEqual(self.backend.events[-2:], [("A", False), ("W", False)])
+        self.assertFalse(status.game_response_verified)
+
+    def test_heading_evidence_has_its_own_bounded_time(self):
+        for bad in (True, "100", math.nan, math.inf, -1, self.clock() + .01):
+            with self.subTest(value=bad), self.assertRaisesRegex(ValueError, "actor_yaw_verified"):
+                replace(pose(self.clock), actor_yaw_verified_monotonic_s=bad)
+        p = replace(pose(self.clock), actor_yaw_verified_monotonic_s=0.)
+        self.assertTrue(p.actor_yaw_verified_within(.25, .25))
+        self.assertFalse(p.actor_yaw_verified_within(.251, .25))
+        self.assertFalse(replace(p, actor_yaw_verified=False).actor_yaw_verified_within(0., .25))
+        self.assertFalse(p.actor_yaw_verified_within(True, .25))
+
+    def test_fresh_poll_cannot_reassign_or_roll_back_evidence(self):
+        for changed in (
+            dict(position_verified_monotonic_s=100., xyz=(7., 2., 3.)),
+            dict(actor_yaw_verified_monotonic_s=100., actor_yaw_deg=91.),
+            dict(position_verified_monotonic_s=99.99),
+            dict(actor_yaw_verified_monotonic_s=99.99),
+        ):
+            clock, backend = Clock(), RecordingBackend()
+            with self.subTest(changed=changed), HeldInputController(session(), backend, clock=clock) as gate:
+                gate.apply(("W",), pose(clock))
+                clock.advance(.05)
+                with self.assertRaises(ControlRefused):
+                    gate.apply(("W", "D"), replace(pose(clock, sequence=2), **changed))
+                self.assertTrue(gate.status.stop_latched)
+                self.assertEqual(backend.events, [("W", True), ("W", False)])
+
+    def test_wrapped_equivalent_yaw_can_keep_its_capture_time(self):
+        self.controller.apply(("W",), pose(self.clock))
+        self.clock.advance(.05)
+        later = replace(pose(self.clock, sequence=2), xyz=(2., 2., 3.),
+                        actor_yaw_deg=-270., actor_yaw_verified_monotonic_s=100.)
+        self.assertFalse(self.controller.apply(("W",), later).stop_latched)
+
+    def test_heading_expires_during_renewal_without_sending_down(self):
+        current = replace(pose(self.clock), actor_yaw_verified_monotonic_s=self.clock() - .19)
+        def renew():
+            self.clock.advance(.02)
+            return True
+        self.backend.renew_guard = renew
+        with self.assertRaisesRegex(ControlRefused, "yaw"):
+            self.controller.apply(("W",), current)
         self.assertEqual(self.backend.events, [])
 
     def test_legacy_position_without_verification_refuses_first_down(self) -> None:

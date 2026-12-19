@@ -78,6 +78,10 @@ class LivePose:
     time if it is bracketed. A recent host poll or a change in coordinate
     storage alone cannot establish that time. Legacy and candidate producers
     omit the field. Independent verification can renew it for stationary XYZ.
+
+    actor_yaw_verified_monotonic_s separately dates the actor body heading.
+    The flag records source qualification. Neither a newer XYZ sample nor
+    fresh camera orientation can renew an earlier body heading.
     """
 
     session: SessionBinding
@@ -88,6 +92,7 @@ class LivePose:
     actor_yaw_verified: bool
     foreground_verified: bool
     position_verified_monotonic_s: float | None = None
+    actor_yaw_verified_monotonic_s: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.session, SessionBinding):
@@ -96,11 +101,14 @@ class LivePose:
         _finite(self.observed_monotonic_s, "observed_monotonic_s")
         if self.observed_monotonic_s < 0:
             raise ValueError("observed_monotonic_s cannot be negative")
-        verified = self.position_verified_monotonic_s
-        if verified is not None:
-            _finite(verified, "position_verified_monotonic_s")
-            if not 0 <= verified <= self.observed_monotonic_s:
-                raise ValueError("position_verified_monotonic_s must be between zero and observation time")
+        for name, verified in (
+            ("position_verified_monotonic_s", self.position_verified_monotonic_s),
+            ("actor_yaw_verified_monotonic_s", self.actor_yaw_verified_monotonic_s),
+        ):
+            if verified is not None:
+                _finite(verified, name)
+                if not 0 <= verified <= self.observed_monotonic_s:
+                    raise ValueError(f"{name} must be between zero and observation time")
         if not isinstance(self.xyz, tuple) or len(self.xyz) != 3:
             raise ValueError("xyz must contain X/Y/Z")
         for axis, value in zip("xyz", self.xyz):
@@ -115,12 +123,20 @@ class LivePose:
         The age window includes both endpoints. Missing evidence, an invalid
         clock or budget, or verification in the future cannot authorize input.
         """
+        return self._within(self.position_verified_monotonic_s, now, max_age_s)
+
+    def actor_yaw_verified_within(self, now: float, max_age_s: float) -> bool:
+        """Only a separately qualified and dated actor heading is current."""
+        return self.actor_yaw_verified and self._within(
+            self.actor_yaw_verified_monotonic_s, now, max_age_s)
+
+    @staticmethod
+    def _within(verified: float | None, now: float, max_age_s: float) -> bool:
         try:
             _finite(now, "now")
             _finite(max_age_s, "max_age_s")
         except ValueError:
             return False
-        verified = self.position_verified_monotonic_s
         return verified is not None and 0 <= now - verified <= max_age_s
 
 
@@ -338,6 +354,8 @@ class HeldInputController:
             self._stop_locked("pose-expired", now)
         elif not self._last_pose.position_verified_within(now, self._pose_age):
             self._stop_locked("position-evidence-expired", now)
+        elif not self._last_pose.actor_yaw_verified_within(now, self._pose_age):
+            self._stop_locked("yaw-evidence-expired", now)
         elif self._lease_deadline is None or now >= self._lease_deadline:
             self._stop_locked("lease-expired", now)
 
@@ -370,6 +388,8 @@ class HeldInputController:
             raise ControlRefused("pose is stale or from a different clock")
         if not pose.position_verified_within(now, self._pose_age):
             raise ControlRefused("independent position verification missing or outside its age limit")
+        if not pose.actor_yaw_verified_within(now, self._pose_age):
+            raise ControlRefused("independent actor yaw verification missing or outside its age limit")
         if self._last_pose is not None:
             previous = self._last_pose
             if pose.sequence < previous.sequence:
@@ -379,6 +399,20 @@ class HeldInputController:
             if (pose.sequence > previous.sequence
                     and pose.observed_monotonic_s <= previous.observed_monotonic_s):
                 raise ControlRefused("pose timestamp failed to advance")
+            # A producer can independently refresh just one measurement.
+            # A repeated source time must still describe the same measurement.
+            # Compare yaw modulo a full turn so -180 and +180 agree.
+            for name, prior, current, same in (
+                ("position", previous.position_verified_monotonic_s,
+                 pose.position_verified_monotonic_s, previous.xyz == pose.xyz),
+                ("actor yaw", previous.actor_yaw_verified_monotonic_s,
+                 pose.actor_yaw_verified_monotonic_s,
+                 previous.actor_yaw_deg % 360 == pose.actor_yaw_deg % 360),
+            ):
+                if prior is None or current is None or current < prior:
+                    raise ControlRefused(f"{name} verification time moved backward")
+                if current == prior and not same:
+                    raise ControlRefused(f"{name} changed without newer verification")
 
     def _check_action_time_locked(self, pose: LivePose, deadline: float) -> float:
         now = self._read_clock_locked()
