@@ -19,6 +19,7 @@ import re
 
 from .contracts import (MovementTrace, Point, PoseSample, TraceError,
                         _read_bounded, _strict_json, _number)
+from .steering import _angle_delta
 from .synthetic_constrained_journey import run_constrained_journey
 
 SCHEMA = "taxi.local-route-graph/1"
@@ -265,6 +266,56 @@ def bind_edge_start(graph: Graph, edge_id: str, fraction, *, blocked_edges=()):
                               "startNode": node_id, "suffixEdgeId": suffix_id}
 
 
+def _bearing(a, b):
+    """Synthetic plant heading in the XZ plane, with zero facing +X."""
+    return math.degrees(math.atan2(b[2]-a[2], b[0]-a[0]))
+
+
+def _smooth_shortest_tie(graph, neighbors, cost, nodes, edges):
+    """Prefer lower angular travel on the shortest prefixes discovered by A*.
+
+    Never relax distance, infer links, or alter the original required stops.
+    Each positive-length edge increases prefix cost, so process the available
+    shortest paths once in distance order. Keep one best prefix per incoming
+    edge: two arrivals at a junction can favor different outgoing headings.
+    """
+    if len(nodes) < 3 or graph.classification != "SYNTHETIC_MODEL_ONLY":
+        return nodes, edges
+    start, goal = nodes[0], nodes[-1]
+    barriers = [node for node in nodes[1:-1] if graph.nodes[node].kind != "guide"]
+    barriers.append(goal)
+    # State is (total turn, edge sequence, arrival bearing). The initial
+    # direction is free because plan_route has no measured starting yaw.
+    states = {start: [(0., (), None)]}
+    for source in sorted(cost, key=lambda n: (cost[n], n)):
+        if source not in states or cost[source] >= cost[goal]:
+            continue
+        boundary = next(node for node in barriers if cost[node] > cost[source])
+        for edge in neighbors[source]:
+            target = edge.target
+            end = cost[source] + edge.length
+            if cost.get(target) != end or end <= cost[source]:
+                continue
+            # The next binding vertex must be reached at its original arc.
+            # Reject jumps across it and detours adding a different obligation.
+            if target != boundary and (
+                    end >= cost[boundary] or graph.nodes[target].kind != "guide"):
+                continue
+            bearing = _bearing(graph.nodes[source].xyz, graph.nodes[target].xyz)
+            turn, prefix = min(
+                (total + (0. if previous is None else abs(_angle_delta(bearing, previous))), path)
+                for total, path, previous in states[source])
+            states.setdefault(target, []).append((turn, prefix + (edge.id,), bearing))
+    if goal not in states:
+        return nodes, edges
+    turn, best, _ = min(states[goal])
+    headings = [_bearing(graph.nodes[a].xyz, graph.nodes[b].xyz) for a, b in zip(nodes, nodes[1:])]
+    original = sum(abs(_angle_delta(b, a)) for a, b in zip(headings, headings[1:]))
+    if turn >= original - 1e-9:
+        return nodes, edges
+    return [start] + [graph.edges[e].target for e in best], list(best)
+
+
 def plan_route(graph: Graph, start: str, destination: str, *, blocked_edges=()):
     """Compute shortest available directed path by A* with a Euclidean heuristic.
 
@@ -306,6 +357,8 @@ def plan_route(graph: Graph, start: str, destination: str, *, blocked_edges=()):
                 node = prev
             path_nodes.reverse()
             path_edges.reverse()
+            path_nodes, path_edges = _smooth_shortest_tie(
+                graph, neighbors, cost, path_nodes, path_edges)
             points = []
             for index, node in enumerate(path_nodes):
                 record = graph.nodes[node]
@@ -321,6 +374,103 @@ def plan_route(graph: Graph, start: str, destination: str, *, blocked_edges=()):
                 parent[edge.target] = (node, edge.id)
                 heapq.heappush(queue, (new + heuristic(edge.target), new, edge.target))
     return {**base, "status": "no-route", "nodes": [], "edges": [], "points": [], "distance": None}
+
+
+def _steering_metrics(journey):
+    """Measure the applied trajectory, including delayed turns and final corrections."""
+    turn = peak = 0.
+    reversals = 0
+    for leg in journey["legs"]:
+        report = leg["journey"]
+        approach = report["approach"]
+        peak = max(peak, approach["metrics"]["maxCrossTrackErrorXZ"])
+        # Phase boundaries repeat the same pose. Zero changes are harmless.
+        # Each model step turns less than 180 degrees, so wrap is unambiguous.
+        previous = leg["initialYawDegrees"]
+        direction = 0
+        for phase in (approach["frames"], report["passiveDrain"].get("observations", ()),
+                      (report["terminalCorrection"] or {}).get("frames", ())):
+            for frame in phase:
+                yaw = frame["yawDegrees"]
+                change = _angle_delta(yaw, previous)
+                previous = yaw
+                turn += abs(change)
+                # Ignore sub-degree-per-second jitter when counting switches,
+                # but retain every increment in total angular travel.
+                if abs(change) > .1:
+                    sign = 1 if change > 0 else -1
+                    if direction and sign != direction:
+                        reversals += 1
+                    direction = sign
+    return {"lookahead": journey["model"]["lookahead"], "speed": journey["model"]["speed"],
+            "settledWithObligations": journey["allObligationsObserved"],
+            "steadyHeading": journey["model"].get("steadyHeading", False),
+            "seconds": journey["totalElapsedSeconds"], "turnDegrees": turn,
+            "turnReversals": reversals, "maxApproachErrorXZ": peak}
+
+
+def _follow_guides(trace, policy, delay_steps):
+    """Select a verified synthetic replay without deleting route geometry.
+
+    The model projects actual displacement onto the ordered path. Changing
+    the steering horizon can look beyond several guides, but never changes
+    that progress calculation, graph connectivity or required witnesses.
+    """
+    chosen = run_constrained_journey(trace, policy, delay_steps=delay_steps)
+    baseline = selected = _steering_metrics(chosen)
+    # Short or perfectly straight trips cannot improve on zero turning.
+    if (any(point.kind == "guide" for point in trace.points[1:-1])
+            and (not baseline["settledWithObligations"] or baseline["turnDegrees"] > 1e-9)):
+        # Shorter horizons are recovery options only. A slower model can
+        # handle tightly spaced reversals where a broad lookahead stalls.
+        # Bound the search to these fixed profiles, all with the same budgets.
+        profiles = [(2.25, 3.), (3., 3.), (4., 3.)]
+        if not baseline["settledWithObligations"]:
+            profiles.extend(((.5, 3.), (.75, 1.5), (.5, 1.5)))
+        for horizon, speed in profiles:
+            trial = run_constrained_journey(trace, policy, delay_steps=delay_steps,
+                                            lookahead=horizon, speed=speed)
+            if not trial["allObligationsObserved"]:
+                continue
+            metrics = _steering_metrics(trial)
+            # Do not trade a wide corner cut for a smoother score. This is
+            # a synthetic tracking limit, never evidence of free terrain.
+            if metrics["maxApproachErrorXZ"] > trace.arrival_tolerance_xz:
+                continue
+            if baseline["settledWithObligations"] and (
+                    metrics["seconds"] > baseline["seconds"] + 1e-9
+                    or metrics["turnReversals"] > baseline["turnReversals"]):
+                continue
+            if (not selected["settledWithObligations"]
+                    or metrics["turnDegrees"] < selected["turnDegrees"] - 1e-9):
+                chosen, selected = trial, metrics
+    # Compare against the best existing replay, including on a single
+    # straight edge where an initially biased heading can oscillate.
+    if selected["turnDegrees"] > 1e-9:
+        # Hold the reference fixed so candidate order cannot make a
+        # low-angle but wobbly trial disqualify a steadier one.
+        reference = selected
+        def rank(row):
+            return row["turnReversals"], row["turnDegrees"], row["seconds"]
+
+        for horizon in dict.fromkeys((reference["lookahead"], 4., 3., 1.5)):
+            trial = run_constrained_journey(trace, policy, delay_steps=delay_steps,
+                                            lookahead=horizon, speed=reference["speed"],
+                                            steady_heading=True)
+            if not trial["allObligationsObserved"]:
+                continue
+            metrics = _steering_metrics(trial)
+            if metrics["maxApproachErrorXZ"] > trace.arrival_tolerance_xz:
+                continue
+            if reference["settledWithObligations"] and (
+                    metrics["seconds"] > reference["seconds"] + 1e-9
+                    or metrics["turnDegrees"] > reference["turnDegrees"] + 1e-9):
+                continue
+            if not selected["settledWithObligations"] or rank(metrics) < rank(selected):
+                chosen, selected = trial, metrics
+                if selected["turnDegrees"] <= 1e-9:
+                    break
+    return chosen, {"baseline": baseline, "selected": selected}
 
 
 def run_local_journey(graph: Graph, start: str, destination: str, *, blocked_edges=(),
@@ -343,10 +493,11 @@ def run_local_journey(graph: Graph, start: str, destination: str, *, blocked_edg
     points = tuple(Point(p["name"], p["kind"], tuple(p["xyz"])) for p in plan["points"])
     require(sum(p.kind in ("hard_stop", "destination") for p in points) <= 8,
             "selected route exceeds current controller stop budget")
-    # RIFT's synthetic heading convention uses atan2(-dx, dz).
+    # The ideal plant moves along (cos(yaw), sin(yaw)) in XZ. Match
+    # that convention only for default synthetic starts.
     if initial_yaw is None:
         a, b = points[0].xyz, points[1].xyz
-        initial_yaw = math.degrees(math.atan2(-(b[0]-a[0]), b[2]-a[2]))
+        initial_yaw = _bearing(a, b)
     yaw = _number(initial_yaw, "initial yaw")
     require(abs(yaw) <= 1e6, "initial yaw exceeds model bounds")
     trace_hash = hashlib.sha256(json.dumps(
@@ -364,9 +515,9 @@ def run_local_journey(graph: Graph, start: str, destination: str, *, blocked_edg
     policy = {"schema": "taxi.synthetic-route-constraints/1", "traceSHA256": trace_hash,
               "maxSampleGapSeconds": .2, "stopDwellSeconds": .3, "stopYTolerance": .1,
               "passageRegions": regions}
-    journey = run_constrained_journey(trace, policy, delay_steps=delay_steps)
+    journey, steering = _follow_guides(trace, policy, delay_steps)
     return {**result, "status": "model-arrived" if journey["allObligationsObserved"] else "model-blocked",
-            "journey": journey}
+            "journey": journey, "steering": steering}
 
 
 def main(argv=None):
@@ -447,6 +598,7 @@ def main(argv=None):
                           "destination": plan["destinationLabel"], "nodes": plan["nodes"],
                           "edges": plan["edges"], "distance": plan["distance"],
                           "classification": "SYNTHETIC_MODEL_ONLY",
+                          **({"steering": result["steering"]} if "steering" in result else {}),
                           **({"startSelection": selection} if selection is not None else {})},
                          indent=2, allow_nan=False))
         return 1 if result["status"] in ("no-route", "model-blocked") else 0

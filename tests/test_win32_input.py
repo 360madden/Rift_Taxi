@@ -83,9 +83,11 @@ class ScanInputTests(unittest.TestCase):
         )
 
     def pose(self, **kwargs) -> LivePose:
+        observed = kwargs.pop("observed_monotonic_s", self.clock())
         base = LivePose(
-            self.binding, 1, self.clock(), (1.0, 2.0, 3.0), 43.0,
-            True, True,
+            self.binding, 1, observed, (1.0, 2.0, 3.0), 43.0,
+            True, True, position_verified_monotonic_s=observed,
+            actor_yaw_verified_monotonic_s=observed,
         )
         return replace(base, **kwargs)
 
@@ -132,7 +134,10 @@ class ScanInputTests(unittest.TestCase):
         b = self.backend()
         for bad in (
             self.pose(actor_yaw_verified=False),
+            self.pose(actor_yaw_verified_monotonic_s=None),
             self.pose(foreground_verified=False),
+            self.pose(position_verified_monotonic_s=None),
+            self.pose(position_verified_monotonic_s=self.clock.value - 1),
             self.pose(session=replace(self.binding, zone_id="OTHER")),
             self.pose(observed_monotonic_s=self.clock.value - 1),
         ):
@@ -140,6 +145,166 @@ class ScanInputTests(unittest.TestCase):
                 b.arm(bad)
         self.assertFalse(b.armed)
         self.assertEqual(self.sender.events, [])
+
+    def test_older_heading_expires_during_direct_press_guard(self):
+        backend = self.backend()
+        backend.arm(self.pose())
+        old_yaw = self.pose(actor_yaw_verified_monotonic_s=self.clock() - .30)
+        def delayed():
+            self.clock.value += .10
+            return True
+        self.assertFalse(backend.press_if("A", delayed, pose=old_yaw))
+        self.assertFalse(backend.armed)
+        self.assertEqual(self.sender.events, [])
+
+    def test_xyz_evidence_expires_during_final_process_check(self):
+        # The read is current; the independent source has only 50 ms left.
+        # Advance the clock inside the last foreground check, without waiting.
+        backend = self.backend()
+        pose = self.pose(position_verified_monotonic_s=self.clock.value - .30)
+
+        def foreground():
+            if self.admits:
+                self.clock.value += .10
+            return self.binding.window_handle
+
+        self.probe.foreground_root = foreground
+        with self.assertRaises(ControlRefused):
+            backend.arm(pose)
+        self.assertFalse(backend.armed)
+        self.assertEqual(self.sender.events, [])
+
+    def test_final_press_predicate_observes_time_spent_checking_foreground(self):
+        # Arm the fixture before introducing the simulated OS delay. With W
+        # already held, a canceled second DOWN must still permit ordinary UP.
+        backend = self.backend()
+        backend.arm(self.pose())
+        self.assertTrue(backend.write_key("W", True))
+        deadline = self.clock() + .01
+
+        def slow_foreground():
+            self.clock.value += .02
+            return self.binding.window_handle
+
+        self.probe.foreground_root = slow_foreground
+        self.assertFalse(backend.press_if("D", lambda: self.clock() < deadline))
+        self.assertTrue(backend.write_key("W", False))
+        self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+
+    def test_bare_down_and_true_predicates_cannot_extend_arm_evidence(self):
+        # The most recent read starts current, but its independent XYZ source
+        # is already near expiry. Exercise each public direct-DOWN entry point.
+        for method in ("write", "guarded_write", "press"):
+            with self.subTest(method=method):
+                backend = self.backend()
+                backend.arm(self.pose(position_verified_monotonic_s=self.clock() - .30))
+                self.clock.value += .10
+                if method == "write":
+                    result = backend.write_key("W", True)
+                elif method == "guarded_write":
+                    result = backend.write_key("W", True, down_guard=lambda: True)
+                else:
+                    result = backend.press_if("W", lambda: True)
+                self.assertFalse(result)
+                self.assertFalse(backend.armed)
+                self.assertEqual(self.sender.events, [])
+
+    def test_fresh_explicit_pose_can_authorize_one_press_after_arm_pose_expires(self):
+        backend = self.backend()
+        backend.arm(self.pose())
+        self.clock.value += 1
+        self.assertTrue(backend.press_if("W", lambda: True, pose=self.pose(sequence=2)))
+        self.assertTrue(backend.write_key("W", False))
+        # The explicit authorization was for W; it never refreshes the
+        # fallback used by a direct D with no current pose supplied.
+        self.assertFalse(backend.write_key("D", True))
+        self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+
+    def test_explicit_pose_must_be_qualified_bound_and_current_after_predicate(self):
+        unbound = replace(self.binding, actor_id="different actor")
+        for bad in (self.pose(session=unbound), self.pose(actor_yaw_verified=False),
+                    self.pose(foreground_verified=False), self.pose(position_verified_monotonic_s=None),
+                    self.pose(observed_monotonic_s=self.clock() + 1), self.pose()):
+            with self.subTest(bad=bad):
+                backend = self.backend()
+                backend.arm(self.pose())
+                def slow_allowed():
+                    self.clock.value += .4
+                    return True
+
+                self.assertFalse(backend.press_if("W", slow_allowed, pose=bad))
+                self.assertEqual(self.sender.events, [])
+
+    def test_invalid_explicit_pose_never_falls_back_to_valid_arm_pose(self):
+        # Keep the clock fixed. A delayed callback could hide a missing
+        # qualification check by expiring the fallback pose too.
+        for bad in (False, object(), self.pose(actor_yaw_verified=False),
+                    self.pose(foreground_verified=False),
+                    self.pose(session=replace(self.binding, zone_id="elsewhere")),
+                    self.pose(position_verified_monotonic_s=None),
+                    self.pose(observed_monotonic_s=self.clock() + .01)):
+            with self.subTest(pose=bad):
+                backend = self.backend()
+                backend.arm(self.pose())
+                self.assertFalse(backend.press_if("W", lambda: True, pose=bad))
+                self.assertFalse(backend.armed)
+                self.assertEqual(self.sender.events, [])
+
+    def test_reentrant_disarm_during_veto_cannot_authorize_down(self):
+        backend = self.backend()
+        backend.arm(self.pose())
+
+        def cancel():
+            backend.disarm()
+            return True
+
+        self.assertFalse(backend.press_if("D", cancel))
+        self.assertEqual(self.sender.events, [])
+
+    def test_sender_outlives_backend_position_budget_without_controller(self):
+        backend = self.backend()
+        backend.arm(self.pose())
+        send = self.sender.send
+
+        def delayed(key, down):
+            if down:
+                self.clock.value += .4
+            return send(key, down)
+
+        self.sender.send = delayed
+        self.assertFalse(backend.write_key("W", True))
+        self.assertFalse(backend.armed)
+        self.assertEqual(backend.possibly_held, ())
+        self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+
+    def test_rollback_after_arm_refuses_even_an_otherwise_fresh_pose(self):
+        backend = self.backend()
+        pose = self.pose()
+        self.clock.value += .1
+        backend.arm(pose)
+        self.clock.value -= .05  # Within the age budget but before admission.
+        self.assertFalse(backend.press_if("W", lambda: True, pose=pose))
+        self.assertFalse(backend.armed)
+        self.assertEqual(self.sender.events, [])
+
+    def test_late_down_keeps_uncertainty_when_compensating_up_fails(self):
+        backend = self.backend()
+        backend.arm(self.pose())
+        send = self.sender.send
+        self.sender.fail.add(("D", False))
+
+        def delayed(key, down):
+            if down:
+                self.clock.value += .4
+            return send(key, down)
+
+        self.sender.send = delayed
+        self.assertFalse(backend.write_key("D", True))
+        self.assertEqual(backend.possibly_held, ("D",))
+        self.sender.fail.clear()
+        self.assertEqual(backend.release_all(), {"D": True})
+        self.assertEqual(backend.possibly_held, ())
+        self.assertEqual(self.sender.events, [("D", True), ("D", False), ("D", False)])
 
     def test_successful_arm_press_and_release_is_only_os_acceptance(self):
         b = self.backend()

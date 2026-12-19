@@ -17,7 +17,7 @@ from .synthetic_terminal_finish import finish_after_drain
 
 def journey(trace, *, dt=.1, speed=3., yaw_rate=115., delay_steps=0,
             approach_budget=40., terminal_budget=5., lookahead=1.5,
-            approach_mode="baseline", prediction_delay_steps=None):
+            approach_mode="baseline", prediction_delay_steps=None, steady_heading=False):
     """Run bounded synthetic phases; experimental approach modes are opt-in.
 
     Prediction modes model nonzero transport delay. The zero-delay rejoin
@@ -40,7 +40,7 @@ def journey(trace, *, dt=.1, speed=3., yaw_rate=115., delay_steps=0,
         predict_command_application=predicting,
         prediction_rejoin_policy="near-stall" if approach_mode == "predict-near-stall" else "near-goal",
         recover_terminal_progress=approach_mode == "zero-delay-rejoin",
-        prediction_delay_steps=prediction_delay_steps)
+        prediction_delay_steps=prediction_delay_steps, steady_heading=steady_heading)
     verify_synthetic_trajectory(approach, trace)
     drain = drain_after_arrival(approach, trace)
     correction = None

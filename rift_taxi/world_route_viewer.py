@@ -17,7 +17,8 @@ from .contracts import TraceError, _number
 from .world_candidate_review import require
 from .world_route_graph import (CLASSIFICATION, load_world_graph, plan_world_route,
                                 review_position, destination_availability,
-                                save_review_plan, load_review_plan, review_detours)
+                                save_review_plan, load_review_plan, review_detours,
+                                review_exclusions)
 
 COLORS = {"network": "#65788d", "blocked": "#ed7777", "route": "#54d6a1",
           "start": "#70b4ff", "goal": "#ffd477", "start-goal": "#ffd477"}
@@ -249,35 +250,76 @@ def position_review_dialog(parent, world, initial_alias, on_select):
     return dialog
 
 
-def detour_review_dialog(parent, report, on_apply):
-    """Review computed detours without changing the current source or route.
+def validate_exclusion_restoration(world, *, original, current, candidate):
+    """Recompute a selected removal before the desktop changes its widgets.
 
-    The parent owns the original selection and revalidates it on apply.
-    No automatic exclusion, connector, or live movement is performed.
+    Selections are (source alias, destination ID, tuple of excluded edge
+    IDs). A nonmodal dialog may outlive its original selection; do not let
+    it overwrite newer choices. The fresh result must still be available
+    and match the displayed candidate. This function never mutates UI,
+    graph, or exclusions and cannot authorize physical movement.
+    """
+    require(current == original, "selection changed; review exclusions again")
+    source, destination, blocked = original
+    edge = candidate["removeExclusion"]
+    require(isinstance(edge, str) and edge in blocked,
+            "selected removal is not an existing exclusion")
+    fresh = plan_world_route(world, start=source, destination=destination,
+                             blocked_edges=[item for item in blocked if item != edge])
+    require(fresh["status"] == "route-found" and fresh == candidate["plan"],
+            "restored route no longer matches local recomputation")
+    return fresh
+
+
+def detour_review_dialog(parent, report, on_apply, *, restoration=False):
+    """Review either adding or removing one exclusion, with explicit apply.
+
+    Both reports use the same local planner and list/confirmation mechanics.
+    In restoration mode the report explains a failed route and the selected
+    row removes one existing review exclusion, not a physical obstruction.
+    The parent rechecks the original selection and candidate before edits.
     """
     import tkinter as tk
     from tkinter import ttk
     dialog = tk.Toplevel(parent)
-    dialog.title("RIFT Taxi | Review alternate routes")
+    dialog.title("RIFT Taxi | Review exclusions" if restoration else
+                 "RIFT Taxi | Review alternate routes")
     dialog.geometry("680x400")
     dialog.minsize(520,300)
     dialog.transient(parent)
     panel = ttk.Frame(dialog,padding=12)
     panel.pack(fill="both",expand=True)
-    primary = report["primary"]
-    ttk.Label(panel,text=f"Primary: {primary['status']} | {primary['distance']} source units").pack(anchor="w")
-    ttk.Label(panel,text=f"{report['checkedCount']}/{report['primaryEdgeCount']} primary edges checked; "
-              f"{report['alternativeCount']} distinct alternatives found.\n"
-              "Single-edge exclusion review only; physical clearance unverified.",
-              wraplength=620).pack(anchor="w",pady=(4,8))
+    if restoration:
+        primary = report["current"]
+        explanation = {
+            "route-already-available": "A route is already available; no removal needed.",
+            "topology-disconnected": "No route even without exclusions: graph disconnected.",
+            "single-removal-restores-route": "Removing one listed exclusion restores a review route.",
+            "no-single-removal-in-checked-edges":
+                "No single removal found; multiple or unchecked exclusions may matter.",
+        }[report["status"]]
+        summary = (f"{report['checkedCount']}/{report['exclusionCount']} exclusions checked; "
+                   f"{report['restoringRemovalCount']} restoring removals found.\n"
+                   + explanation + "\nPhysical clearance unverified; review only.")
+    else:
+        primary = report["primary"]
+        explanation = "No alternate route found in the checked edges."
+        summary = (f"{report['checkedCount']}/{report['primaryEdgeCount']} primary edges checked; "
+                   f"{report['alternativeCount']} distinct alternatives found.\n"
+                   "Single-edge exclusion review only; physical clearance unverified.")
+    ttk.Label(panel,text=f"Current: {primary['status']} | {primary['distance']} source units").pack(anchor="w")
+    ttk.Label(panel,text=summary,wraplength=620).pack(anchor="w",pady=(4,8))
     rows = tk.Listbox(panel,exportselection=False)
     rows.pack(fill="both",expand=True)
     for candidate in report["alternatives"]:
-        rows.insert("end",f"{candidate['plan']['distance']:.4f} units | "
-                    f"+{candidate['distanceIncrease']:.4f} | exclude {candidate['excludeEdge']}")
+        if restoration:
+            rows.insert("end", f"{candidate['plan']['distance']:.4f} units | "
+                        f"remove exclusion {candidate['removeExclusion']}")
+        else:
+            rows.insert("end",f"{candidate['plan']['distance']:.4f} units | "
+                        f"+{candidate['distanceIncrease']:.4f} | exclude {candidate['excludeEdge']}")
     status = tk.StringVar(master=dialog,value=(
-        "Choose an alternative explicitly." if report["alternatives"] else
-        "No alternate route found in the checked edges."))
+        "Choose an alternative explicitly." if report["alternatives"] else explanation))
     ttk.Label(panel,textvariable=status,wraplength=620).pack(anchor="w",pady=4)
     controls=ttk.Frame(panel)
     controls.pack(fill="x")
@@ -294,11 +336,12 @@ def detour_review_dialog(parent, report, on_apply):
         try:
             on_apply(report["alternatives"][selected[0]])
         except (TraceError,ValueError,OverflowError) as exc:
-            status.set("Detour refused: "+str(exc))
+            status.set(("Removal refused: " if restoration else "Detour refused: ")+str(exc))
             return
         dialog.destroy()
 
-    apply=ttk.Button(controls,text="Use selected detour",command=accept,state="disabled")
+    apply=ttk.Button(controls,text=("Remove selected exclusion" if restoration else
+                                    "Use selected detour"),command=accept,state="disabled")
     apply.pack(side="left")
     ttk.Button(controls,text="Close",command=dialog.destroy).pack(side="right")
     rows.bind("<<ListboxSelect>>",select)
@@ -437,13 +480,15 @@ def launch(world):
         filter_destinations()
         status.set(status.get()+"\nReopened verified review plan.")
 
+    def selection():
+        """Snapshot the exact current desktop query, shared by both dialogs."""
+        return (start.get(),destination.get(),
+                tuple(edge_ids[i] for i in excluded.curselection()))
+
     def find_detours():
         if not destination.get():
             status.set("Choose a destination before reviewing detours.")
             return
-        def selection():
-            return (start.get(),destination.get(),
-                    tuple(edge_ids[i] for i in excluded.curselection()))
         snapshot=selection()
         try:
             report=review_detours(world,start=snapshot[0],destination=snapshot[1],
@@ -463,7 +508,34 @@ def launch(world):
         detour_review_dialog(root,report,apply_detour)
 
     ttk.Button(panel,text="Preview route",command=draw).pack(fill="x",pady=(8,4))
-    ttk.Button(panel,text="Review detours",command=find_detours).pack(fill="x",pady=(0,4))
+    # Reuse the same alternate-route dialog rather than introducing another
+    # GUI subsystem. Both buttons operate on the current explicit selection.
+    def find_exclusion_recovery():
+        if not destination.get():
+            status.set("Choose a destination before reviewing exclusions.")
+            return
+        snapshot = selection()
+        try:
+            report = review_exclusions(world,start=snapshot[0],destination=snapshot[1],
+                                       blocked_edges=snapshot[2])
+        except (TraceError,ValueError,OverflowError) as exc:
+            status.set("Exclusion review refused: "+str(exc))
+            return
+
+        def apply_removal(candidate):
+            # No widget changes before the exact same selection and fresh
+            # planner result have passed the shared, headless-testable gate.
+            validate_exclusion_restoration(world, original=snapshot,
+                                           current=selection(), candidate=candidate)
+            excluded.selection_clear(edge_ids.index(candidate["removeExclusion"]))
+            filter_destinations()
+
+        detour_review_dialog(root,report,apply_removal,restoration=True)
+
+    route_options=ttk.Frame(panel)
+    route_options.pack(fill="x",pady=(0,4))
+    ttk.Button(route_options,text="Review detours",command=find_detours).pack(side="left",fill="x",expand=True)
+    ttk.Button(route_options,text="Review exclusions",command=find_exclusion_recovery).pack(side="left",fill="x",expand=True)
     ttk.Button(panel,text="Save review plan",command=save_plan).pack(fill="x",pady=(0,4))
     ttk.Button(panel,text="Reopen review plan",command=reopen_plan).pack(fill="x",pady=(0,8))
     ttk.Label(panel,textvariable=status,wraplength=230,justify="left").pack(anchor="w")

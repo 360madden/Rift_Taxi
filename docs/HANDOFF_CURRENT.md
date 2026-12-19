@@ -1,4 +1,177 @@
-# Current RIFT Taxi handoff — November 28, 2026
+# Current RIFT Taxi handoff
+
+## December 19, 2026 — hold a steady heading
+
+Continuous observation should not mean continuous turning. On a straight
+run the desired result is a stable heading, even when successive guide
+coordinates alternate slightly left and right. Correct meaningful drift
+and turn for a true bend. Never relax stop, passage or final arrival checks.
+
+The local synthetic replay now also tries steady heading. A leg with
+strictly forward projections, no sharp gates and every vertex within
+75% of the arrival tolerance of its endpoint line can aim at the leg end.
+The original path still supplies progress and all required witnesses.
+On bends the controller uses its ordinary bounded lookahead. Separate
+thresholds for entering and leaving heading hold prevent rapid toggling.
+Delayed runs account for turns already queued in the ideal plant.
+
+Compare steady trials with the previous best replay. Preserve arrival,
+elapsed time and total turning, then prefer fewer steering reversals.
+Replacement approach error stays within 0.3 model units. See
+`steering.selected.steadyHeading` and the applied yaw in the saved frames.
+The local tests cover alternating guides, a biased initial heading, a
+real bend under delay and the geometric limits of aiming at the leg end.
+
+Offline comparison against c4f8c5d on 540 synthetic trips (seeds 1182
+and 719449) gave 2,835 to 1,748 steering reversals with all trips settled.
+The controller assumes known model delay. No game input, measured
+actuator behavior, physical clearance or live acceptance is implied.
+After a required stop, a large heading change on a straight leg is
+made before moving off. This adds no stop at an ordinary guide.
+
+## December 19, 2026 — destination-first local steering
+
+The destination takes priority. Ordinary guide points shape the route.
+The actor can aim past several at once and should not turn back to hit
+a missed coordinate. Mandatory regions, ordered sharp corners, hard stops,
+blocked edges and final settlement still govern the synthetic journey.
+
+Local A* prefers lower total turning on equal-distance synthetic routes
+with the same ordered obligations. It never adds a missing link. Default
+model yaw now follows the first segment in the plant's XZ frame. Explicit
+initial yaw is preserved.
+
+The local journey command and desktop replay compare applied turning
+through approach, queue drain and correction. Against the 1.5-unit
+lookahead, the 2.25, 3 and 4-unit alternatives must reach every obligation
+without taking longer or adding turn reversals. A replacement must stay
+within 0.3 model units of the path during approach. When the reference
+trip fails, three shorter or slower combinations are also evaluated.
+The CLI reports baseline and selected metrics under `steering`.
+All candidates start from the same original pose and use the same route.
+No simulated pass certifies physical clearance or enables game input.
+
+On the dense-guide regression with no delay, the first steering target
+lies beyond two guides. Total applied turning fell from 41.05 to 9.34
+degrees in the same 4.3 modeled seconds. The route and stop obligations
+were unchanged. Run `python -B -m unittest discover -s tests -p test_local_taxi.py`
+to exercise the local journey regressions.
+
+## December 19, 2026 — offline pose and release checks
+
+`LivePose` producers must supply both `position_verified_monotonic_s` and
+`actor_yaw_verified_monotonic_s` to authorize movement. Use conservative
+host monotonic times for the separate XYZ and actor body observations.
+A heading flag without a time no longer qualifies. Do not use camera yaw,
+the time of a repeated poll, or a release acknowledgement as body evidence.
+The synthetic producer uses the original frame capture time for both.
+
+The controller refuses a source time that moves backward or a changed
+value that reuses a source time. Equivalent full turns compare equally.
+New position data alone cannot extend steering. Expired heading evidence
+latches STOP even if position and the key lease remain current.
+
+The parent now reconciles each release worker reply with every acknowledged
+reservation. A failed release must remain on the list until accepted.
+Inconsistent replies close the channel so the child can use its EOF fallback.
+The Windows dry-run regression exercises expired heading, refused key-up,
+retained uncertainty and a successful retry. All 145 focused Windows tests
+passed. No test establishes game-consumed release, live source freshness or
+body orientation. Keep navigation disarmed.
+
+## December 19, 2026 — offline controller integration
+
+Product base `0d67248` now includes the five controller, supervisor, input
+and synthetic replay modules and four test modules from `3ac71ed`.
+The same paths include the earlier release deadline checks from `9abb556`.
+All nine files matched the recovery commit byte for byte. No journey
+branch merge was needed. Product probes and the 1182 reader were retained.
+
+A new observation cannot renew the age of cached XYZ. The controller passes
+the qualified pose for each press. The supervisor rechecks the child's
+release deadline after the controller callback, and checks again before
+renewal. A late accepted press gets a compensating release attempt.
+An unsuccessful release remains eligible for retry even after focus loss.
+
+The 130 focused Windows tests passed with inert input and dry-run workers.
+Run `python -B scripts/ci_patch_recovery_rehearsal.py --minimum-tests 937`
+from a fresh, clean Windows checkout for the combined offline check.
+Only synthetic replay supplies the position timestamp in the application.
+Live qualification of position freshness, body heading and key release
+remains open. Keep navigation disarmed.
+
+## December 19, 2026 — build 1182 raw zone recovery
+
+This supersedes the zone restriction in the position checkpoint below.
+On the exact 1182 executable, both native observation commands now accept
+`--include-zone-key-candidate` with `--include-refresh-guard-candidate`.
+Taxi checks the current owner, type, getter and stable key before returning
+a raw key. The optional offline comparison also checks both words of the
+zone ID against the RR2 typed child. Taxi alone does not derive the full ID.
+
+After a client restart, two 12-sample stationary series passed independent
+audits. Each checkout's separate single sample matched two earlier RR2
+records. Offline replay of Telemetry from that same process and player
+agreed on Silverwood across 46 unique source sequences. These captures
+were taken at different times. There is no zone transition, world instance,
+heading or movement validation here. Keep actor options and navigation off.
+
+Reference snapshots from RR2 at review (SHA-256)
+
+- CurrentBuildZoneSeedSampleCommand.cs `6e36745bf70652b38b1f8b6c66aefba3ca86e153932c83bc282ecdc66c7f08a7`
+- CurrentBuildPlayerContextCandidateReader.cs `86c9fceb5d3bba283e6fd1b07ff9684ee66d078fc00d3641d1d59ed719e2edba`
+- CurrentBuildAbilityRecordsCandidateReader.cs `d3c0940240cc7f7895cef2422d9af9f186d72a3d7a74b28410dde5d092a100d6`
+
+## December 19, 2026 — build 1182 native position recovery
+
+The exact executable SHA now selects a Taxi-owned self-position layout.
+Use `inspect-native-candidate` or `observe-native-series` with fresh process,
+window and build pins. Only the refresh-guard option was exercised with XYZ.
+The two older layouts remain separate. Keep matrix, actor translation and
+zone options off for 1182. The historical raw zone field produced an
+uncorroborated value, so the reader rejects the request before reading.
+Player-system yaw is diagnostic only. Navigation remains disarmed.
+
+Reference snapshots from RR2 on LEGION (SHA-256 of source bytes at review):
+- CurrentBuildPlayerLookup.cs `41d46a4af37a9e8f51255d2c7ac5e8df7dd32f251ec53829674301bf096fc866`
+- CurrentBuildPositionSampleCommand.cs `11054a5483bd74aa626c84bec8eb2d10af7033b96f313814cd4f0fba2fd1ab0d`
+
+Taxi has no runtime dependency on RR2. A 12-sample CLI series on each of
+the product and local journey checkouts passed independent receipt audits.
+All samples agreed at float32 precision with the earlier two RR2 readings
+from the same process and owner. The player was stationary in the samples.
+Freshness during motion, body heading, public zone and restart continuity
+remain open. No movement input was sent. Keep private receipts local.
+Six added tests exercise acceptance, historical type confusion, owner
+mismatch, pose drift and refusal of unsupported options.
+
+## December 12 — desktop exclusion recovery
+
+Predecessor `f9fed7b` passed all four hosted jobs in exact-head run
+48876751732. PR #26 is conflict-blocked against independent journey
+development; isolated draft validation PR #27 uses the previously passing
+product head as its base. No merge or force push. Added desktop Review
+exclusions through the shared alternate-route dialog, with explicit
+single-removal selection, stale-query refusal and fresh planner comparison.
+Two headless tests cover independent selection changes and invalid/tampered
+candidates. Expanded actual installed Windows widget smoke and required
+receipt to exercise no implicit change, stale refusal, exact removal,
+preservation of other restrictions and automatic replanning. No new
+dependencies, game access or LEGION edits. Exact-head validation pending.
+
+## December 12 — cloud-only exclusion recovery review
+
+Resumed from consolidated product PR #26 at `846931b`, with all four jobs
+successful in exact-head PR run 46816283837. LEGION is unavailable per user;
+the December 6 journey-automation handoff records unfinished local
+position-verification work, which is deliberately not overwritten or
+reconstructed. Main remains unchanged. Added offline `review-exclusions`
+CLI to distinguish disconnected topology from user exclusions and test
+bounded single-exclusion removal candidates without changing selections.
+Four fictional pinned-package regressions added; see
+[exclusion review](WORLD_EXCLUSION_REVIEW.md). No direct local execution
+available; exact-head hosted CI pending. No game input, private captures,
+sibling edits, or M1 authority changes.
 
 ## December 2, 13:16 PHT — bounded alternate-route review
 

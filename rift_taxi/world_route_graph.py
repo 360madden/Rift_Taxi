@@ -255,6 +255,68 @@ def review_detours(world, *, destination, start=None, start_xyz=None,
             "gameInputSent": False}
 
 
+def review_exclusions(world, *, destination, start=None, start_xyz=None,
+                      blocked_edges=(), max_checks=32, limit=5):
+    """Explain a failed offline route without relaxing exclusions automatically.
+
+    First distinguish disconnected topology from a route made unavailable by
+    the caller's exclusions. When a route exists in the unfiltered graph,
+    test removal of ONE existing exclusion at a time. The deterministic
+    sorted prefix is bounded; a negative result is not proof that multiple
+    removals cannot restore a route. Keep only the best requested number of
+    candidate plans in memory. All distances are source-space 3D lengths.
+    Neither this diagnostic nor its candidate plans authorize movement.
+    """
+    require(type(max_checks) is int and 1 <= max_checks <= 64,
+            "exclusion checks must be 1..64")
+    require(type(limit) is int and 1 <= limit <= 10,
+            "exclusion review limit must be 1..10")
+    # Delegate all source, destination and exclusion validation to the same
+    # planner used by the desktop and CLI. Its exclusions are canonical.
+    current = plan_world_route(world, destination=destination, start=start,
+                               start_xyz=start_xyz, blocked_edges=blocked_edges)
+    base = current["blockedEdges"]
+    checked, alternatives = [], []
+    restored_count = 0
+    unfiltered_status = None
+    if current["status"] != "no-route":
+        status = "route-already-available"
+    else:
+        unfiltered = (plan_world_route(world, destination=destination, start=start,
+                                       start_xyz=start_xyz, blocked_edges=[])
+                      if base else current)
+        unfiltered_status = unfiltered["status"]
+        if unfiltered_status == "no-route":
+            # Removing restrictions cannot connect disconnected components.
+            status = "topology-disconnected"
+        else:
+            for removed in base[:max_checks]:
+                # Preserve every other restriction, even if removing several
+                # would produce a shorter route. Never edit the caller's list.
+                remaining = [edge for edge in base if edge != removed]
+                plan = plan_world_route(world, destination=destination, start=start,
+                                        start_xyz=start_xyz, blocked_edges=remaining)
+                checked.append({"removedExclusion": removed, "status": plan["status"]})
+                if plan["status"] != "route-found":
+                    continue
+                restored_count += 1
+                alternatives.append({"removeExclusion": removed, "plan": plan})
+                alternatives.sort(key=lambda row: (row["plan"]["distance"],
+                                                   row["removeExclusion"]))
+                del alternatives[limit:]
+            status = ("single-removal-restores-route" if restored_count else
+                      "no-single-removal-in-checked-edges")
+    return {"schema": "taxi.world-exclusion-review/1", "classification": CLASSIFICATION,
+            "graphSHA256": world.graph.sha256, "current": current,
+            "unfilteredStatus": unfiltered_status, "status": status,
+            "checked": checked, "checkedCount": len(checked),
+            "exclusionCount": len(base), "allExclusionsChecked": len(checked) == len(base),
+            "restoringRemovalCount": restored_count, "alternatives": alternatives,
+            "maxChecks": max_checks, "limit": limit,
+            "exclusionsChanged": False, "physicalQualification": False,
+            "productionInputAuthorized": False, "gameInputSent": False}
+
+
 def _canonical_plan(report):
     """Compare JSON semantics while distinguishing booleans and numbers."""
     return json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -398,6 +460,15 @@ def main(argv=None):
     detour.add_argument("--max-checks", type=int, default=32)
     detour.add_argument("--limit", type=int, default=5)
     detour.add_argument("--out", type=Path)
+    exclusions = sub.add_parser("review-exclusions", help="diagnose a blocked review route")
+    exclusions.add_argument("--destination", required=True)
+    es = exclusions.add_mutually_exclusive_group(required=True)
+    es.add_argument("--start")
+    es.add_argument("--start-xyz", nargs=3, type=float)
+    exclusions.add_argument("--blocked-edge", action="append", default=[])
+    exclusions.add_argument("--max-checks", type=int, default=32)
+    exclusions.add_argument("--limit", type=int, default=5)
+    exclusions.add_argument("--out", type=Path)
     route = sub.add_parser("plan")
     route.add_argument("--destination", required=True, help="route ID from destinations")
     source = route.add_mutually_exclusive_group(required=True)
@@ -420,6 +491,10 @@ def main(argv=None):
             result = review_detours(world, destination=args.destination, start=args.start,
                                     start_xyz=args.start_xyz, blocked_edges=args.blocked_edge,
                                     max_checks=args.max_checks, limit=args.limit)
+        elif args.operation == "review-exclusions":
+            result = review_exclusions(world, destination=args.destination, start=args.start,
+                                       start_xyz=args.start_xyz, blocked_edges=args.blocked_edge,
+                                       max_checks=args.max_checks, limit=args.limit)
         elif args.operation == "locate":
             result = review_position(world, position=args.xyz, max_xz=args.max_xz,
                                      max_y=args.max_y, limit=args.limit)
@@ -431,7 +506,9 @@ def main(argv=None):
                 json.dump(result, stream, indent=2, allow_nan=False)
                 stream.write("\n")
         print(json.dumps(result, indent=2, allow_nan=False))
-        return 1 if result.get("status") in ("no-route", "no-candidates", "no-detour-in-checked-edges") else 0
+        return 1 if result.get("status") in (
+            "no-route", "no-candidates", "no-detour-in-checked-edges",
+            "topology-disconnected", "no-single-removal-in-checked-edges") else 0
     except (TraceError, OSError, ValueError, OverflowError, RecursionError) as exc:
         p.exit(2, f"World Taxi planning refused: {exc}\n")
 
