@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Rift Taxi · Watch rehearsal</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#e8f2f4;background:#0b1219;font:15px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1170px;margin:auto;padding:26px}
+header,.row,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(20px,3vw,31px);letter-spacing:-.7px;font-weight:600;margin:6px 0}
+small,b{font-size:12px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;color:#79e4c2}
+p,footer,span{font-size:14px;color:#a7bbc7}
+p{margin:4px 0}
+button,select,kbd{font:inherit;background:#1e303e;color:#eee;border:1px solid #365060;border-radius:7px;padding:8px 12px}
+button,select,input{cursor:pointer}
+button:hover,select:hover{border-color:#79e4c2}
+#play,kbd.on{background:#79e4c2;color:#0b1219;font-weight:600}
+#play{min-width:88px}
+#state{font-size:16px;font-weight:600}
+#controls{margin:16px 0}
+.grid{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(0,1fr);gap:12px}
+section{border:1px solid #263947;background:#101e29;border-radius:12px;overflow:hidden}
+.row{padding:12px 16px}
+canvas{display:block;width:100%;height:268px}
+#profile{height:84px}
+#profileBox{margin:12px 0}
+input{accent-color:#79e4c2;width:100%;margin:4px 0 16px}
+nav{justify-content:flex-start;gap:7px}
+kbd{display:inline-block;font-weight:600;color:#91a0ac}
+footer{margin:20px 0 0;padding:16px 0;border-top:1px solid #263947}
+#keys{display:flex;gap:5px;margin-left:auto}
+@media(max-width:760px){.grid{grid-template-columns:1fr}canvas{height:205px}main{padding:14px}#keys{margin:0}nav{margin:8px 0}}
+</style>
+<main>
+<header><div><small>Rift Taxi &nbsp; / &nbsp; Offline simulator</small>
+<h1>Sanctum Watch → Tavril Plaza</h1>
+<p id="setup"></p></div>
+<select id="scenario" aria-label="Route"><option>Automatic detour</option><option>Original line</option></select></header>
+<div class="row" id="controls" style="padding:0">
+<div id="state"></div><span id="stats"></span></div>
+<div class="grid">
+<section><div class="row"><b>Full route</b><span>+X east · +Z down</span></div>
+<canvas id="overview" aria-label="Top view of course geometry, planned path and traveled line"></canvas></section>
+<section><div class="row"><b>Follow</b><span id="body"></span></div>
+<canvas id="detail" aria-label="Local footprint, direction, and nearby surfaces"></canvas></section>
+</div>
+<section id="profileBox"><div class="row"><b>Elevation</b><span id="coords"></span></div>
+<canvas id="profile" aria-label="Sampled support height over horizontal route progress"></canvas></section>
+<input type="range" min="0" value="0" id="scrub" aria-label="Replay time">
+<nav><button id="play">Play</button><button id="reset">Restart</button>
+<select id="rate" aria-label="Playback speed"><option value=".25">¼×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option></select>
+<span id="clock"></span><div id="keys"><kbd>A</kbd><kbd>W</kbd><kbd>D</kbd></div></nav>
+<nav id="jumps" style="margin-top:14px"></nav>
+<footer><span>Mint · simulated travel &nbsp; / &nbsp; dashed · plan &nbsp; / &nbsp; coral · cylinder bounds</span>
+<span>Historical build 1179 · Unverified collision · No game input</span></footer>
+</main>
+<script>
+// A static playback of stored 50 Hz observations. No browser steering,
+// interpolation through obstacles, external requests or local file reads.
+const data=__WATCH_DATA__;
+const el=id=>document.getElementById(id), scrub=el('scrub');
+let run, frame, time=0, last=0, playing=false, scheduled=0;
+const faces=[];
+for(const [name,triangles] of Object.entries(data.meshes)){
+  for(const tri of triangles){
+    const ys=tri.map(p=>p[1]),xs=tri.map(p=>p[0]),zs=tri.map(p=>p[2]);
+    faces.push({name,tri,y:Math.max(...ys),l:Math.min(...xs),r:Math.max(...xs),t:Math.min(...zs),b:Math.max(...zs)});
+  }
+}
+faces.sort((a,b)=>a.y-b.y);
+function canvas(id){
+  const c=el(id),w=c.clientWidth,h=c.clientHeight,d=window.devicePixelRatio||1;
+  c.width=w*d;c.height=h*d;
+  const g=c.getContext('2d');g.scale(d,d);g.fillStyle='#0c1822';g.fillRect(0,0,w,h);
+  return {g,w,h};
+}
+function map(detail){
+  const {g,w,h}=canvas(detail?'detail':'overview');
+  const [x,y,z]=frame.xyz, cx=detail?x:7300,cz=detail?z:3050;
+  const scale=detail?Math.min(w,h)/15:Math.min((w-38)/164,(h-50)/40);
+  const X=a=>w/2+(a-cx)*scale,Z=a=>h/2+(a-cz)*scale;
+  function line(pts,color,width){
+    g.beginPath();for(const p of pts)g.lineTo(X(p[0]),Z(p[2]));
+    g.strokeStyle=color;g.lineWidth=width;g.stroke();
+  }
+  // Height-shaded source triangles. The camera follows the recorded pose.
+  for(const f of faces){
+    if(X(f.r)<0||X(f.l)>w||Z(f.b)<0||Z(f.t)>h)continue;
+    g.fillStyle=f.name==='terrain'?'#203442':f.name==='p0384-body02'?'#466577':'#344c5a';
+    g.beginPath();for(const p of f.tri)g.lineTo(X(p[0]),Z(p[2]));g.closePath();g.fill();
+    g.lineWidth=.55;g.strokeStyle='#90adbb36';g.stroke();
+  }
+  for(const [lo,hi] of Object.values(data.boxes)){
+    g.fillStyle='#f48268';g.fillRect(X(lo[0]),Z(lo[2]),scale*(hi[0]-lo[0]),scale*(hi[2]-lo[2]));
+  }
+  g.setLineDash([5,4]);line(run.route.map(p=>p.xyz),'#f4db9a',2);g.setLineDash([]);
+  line(run.samples.slice(0,+scrub.value+1).map(f=>f.xyz),'#77f2c7',3);
+  if(!detail){
+    g.fillStyle='#f2f7fa';g.font='600 13px Segoe UI';
+    g.fillText('Watch',X(7221)-6,Z(3030)-9);
+    g.textAlign='center';g.fillText('Guardian Bridge',X(7284),Z(3052)-31);
+    g.textAlign='right';g.fillText('Tavril Plaza',X(7378)+5,Z(3069)+20);
+  }
+  g.translate(X(x),Z(z));g.rotate(frame.yaw*Math.PI/180);
+  g.fillStyle='#081619';g.strokeStyle='#77f2c7';g.lineWidth=2;
+  g.beginPath();g.arc(0,0,Math.max(6,run.model.radius*scale),0,2*Math.PI);g.fill();g.stroke();
+  g.fillStyle='#fff';g.beginPath();g.moveTo(12,0);g.lineTo(-3,-4);g.lineTo(-3,4);g.fill();
+}
+function draw(){
+  frame=run.samples[+scrub.value];
+  map(false);map(true);
+  const {g,w,h}=canvas('profile');
+  const X=p=>16+(w-32)*p.progress/run.metrics.routeXZ,Y=p=>h-10-(p.xyz[1]-871.4)*(h-24)/5.4;
+  g.beginPath();for(const p of run.samples)g.lineTo(X(p),Y(p));g.strokeStyle='#95b5c9';g.lineWidth=2;g.stroke();
+  g.fillStyle='#77f2c7';g.beginPath();g.arc(X(frame),Y(frame),5,0,2*Math.PI);g.fill();
+  el('clock').textContent=(frame.tick*run.model.dt).toFixed(2)+' / '+run.metrics.seconds.toFixed(2)+' s';
+  el('coords').textContent='XYZ   '+frame.xyz.map(n=>n.toFixed(2)).join('   ·   ');
+  el('body').textContent=frame.body==='p0384-body02'?'Bridge deck':frame.body==='p0223-body00'?'Temple':frame.body;
+  for(const k of document.querySelectorAll('kbd'))k.classList.toggle('on',frame.keys.includes(k.textContent));
+}
+function pause(){
+  playing=false;cancelAnimationFrame(scheduled);el('play').textContent='Play';
+}
+function seek(i){
+  pause();scrub.value=i;time=+scrub.value*run.model.dt;draw();
+}
+function step(now){
+  if(!playing)return;
+  time+=(now-last)/1000*Number(el('rate').value);last=now;
+  scrub.value=Math.floor(time/run.model.dt);
+  if(time>=run.metrics.seconds){scrub.value=scrub.max;pause();}
+  draw();
+  if(playing)scheduled=requestAnimationFrame(step);
+}
+function select(){
+  run=data.runs[el('scenario').selectedIndex];
+  const m=run.metrics,p=run.model;
+  el('setup').textContent=p.speed+' units/s   ·   '+p.turn+'°/s   ·   '+p.delayMs+' ms delay   ·   50 Hz';
+  el('state').textContent=run.reason?'Stopped · '+run.reason:'Model arrived · '+m.finalXZ.toFixed(3)+' units from target in XZ';
+  el('state').style.color=run.reason?'#ff9b80':'#77f2c7';
+  el('stats').textContent=m.seconds.toFixed(2)+' s   /   '+(100*m.forwardDuty).toFixed(1)+'% forward   /   '+m.turnPresses+' turns';
+  scrub.max=run.samples.length-1;
+  el('jumps').replaceChildren();
+  for(const [label,i] of [['Approach',run.samples.findIndex(s=>s.progress>=12)],...run.witnesses.map(a=>[a.section,a.tick]),['End',scrub.max]]){
+    if(i<0)continue;
+    const b=document.createElement('button');b.textContent=label[0].toUpperCase()+label.slice(1);
+    b.onclick=()=>seek(i);el('jumps').append(b);
+  }
+  seek(0);
+}
+el('play').onclick=()=>{
+  if(playing)return pause();
+  if(scrub.value===scrub.max)seek(0);
+  playing=true;last=performance.now();el('play').textContent='Pause';scheduled=requestAnimationFrame(step);
+};
+el('reset').onclick=()=>seek(0);scrub.oninput=()=>seek(scrub.value);
+el('scenario').onchange=select;window.onresize=draw;select();
+</script>
+</html>

@@ -1,6 +1,6 @@
 """User-facing offline Taxi launcher.
 
-One desktop entry point opens either existing viewer. A world catalog must
+One desktop entry point opens the viewers or offline Watch rehearsal. A world catalog must
 be selected explicitly and accompanied by its expected byte SHA-256. The
 launcher lists only validated catalog route IDs; the selected anchor is
 reopened through the existing world-graph admission boundary before launch.
@@ -32,6 +32,56 @@ def catalog_choices(path, expected_sha256):
                  for row in sorted(rows, key=lambda item: item["routeId"]))
 
 
+def watch_panel(root, course):
+    """Offer bounded offline model settings and save the replay beside its course.
+
+    The local browser is opened only after Run, on the new generated file.
+    No arbitrary input is interpolated into a shell command or URL.
+    """
+    from datetime import datetime
+    import tkinter as tk
+    from tkinter import ttk
+    import webbrowser
+    from .watch_sim import Blocked, Model, rehearse
+
+    root.title("RIFT Taxi | Watch simulator")
+    panel = ttk.Frame(root, padding=20)
+    panel.pack(fill="both", expand=True)
+    panel.columnconfigure(1, weight=1)
+    ttk.Label(panel, text="Sanctum Watch → Tavril Plaza", font=("Segoe UI", 16, "bold")).grid(
+        row=0, column=0, columnspan=2, sticky="w")
+    ttk.Label(panel, text="Offline keyboard model · Build 1179 geometry · No game input").grid(
+        row=1, column=0, columnspan=2, sticky="w", pady=(3, 14))
+    fields = []
+    for row, (label, default) in enumerate((
+        ("Forward speed (3–9 units/s)", "6.4"),
+        ("Turn rate (90–240 °/s)", "180"),
+        ("Key delay (0–400 ms, steps of 20)", "60"),
+        ("Starting heading offset (±180°)", "0"),
+    ), 2):
+        field = tk.StringVar(value=default)
+        fields.append(field)
+        ttk.Label(panel, text=label).grid(row=row, column=0, sticky="w", padx=(0, 16))
+        ttk.Entry(panel, textvariable=field, width=12).grid(row=row, column=1, sticky="ew", pady=4)
+    status = tk.StringVar(value=f"Runs are saved beside {course.name} in a new folder.")
+
+    def start():
+        try:
+            speed, turn, delay, offset = (f.get() for f in fields)
+            model = Model(float(speed), float(turn), int(delay), float(offset))
+            output = course.parent / datetime.now().strftime("watch-%Y%m%d-%H%M%S-%f")
+            _, result, _ = rehearse(course, model, output)
+            replay = output / "replay.html"
+            status.set(f"{result['status']} · {replay}")
+            webbrowser.open(replay.resolve().as_uri())
+        except (OSError, ValueError, Blocked, webbrowser.Error) as exc:
+            status.set(str(exc))
+
+    ttk.Button(panel, text="Run and open replay", command=start).grid(
+        row=6, column=0, columnspan=2, sticky="ew", pady=12)
+    ttk.Label(panel, textvariable=status, wraplength=410).grid(row=7, column=0, columnspan=2, sticky="w")
+
+
 def choose():
     """Return an explicitly selected (mode, graph) or None on window close."""
     import tkinter as tk
@@ -39,8 +89,8 @@ def choose():
 
     root = tk.Tk()
     root.title("RIFT Taxi | Local application")
-    root.geometry("680x440")
-    root.minsize(570,420)
+    root.geometry("680x500")
+    root.minsize(570,480)
     panel = ttk.Frame(root,padding=20)
     panel.pack(fill="both",expand=True)
     panel.columnconfigure(0,weight=1)
@@ -58,7 +108,15 @@ def choose():
         selected = ("demo",demo_graph())
         root.destroy()
 
+    def open_watch():
+        chosen = filedialog.askopenfilename(parent=root, title="Choose Watch course",
+                                            filetypes=[("Watch package", "*.json")])
+        if chosen:
+            watch_panel(tk.Toplevel(root), Path(chosen))
+
     ttk.Button(panel,text="Open synthetic demo",command=open_demo).grid(row=2,column=0,sticky="ew",pady=(12,10))
+    ttk.Button(panel,text="Simulate Sanctum Watch to Tavril Plaza…",command=open_watch).grid(
+        row=13,column=0,sticky="ew",pady=8)
     ttk.Separator(panel).grid(row=3,column=0,sticky="ew",pady=4)
     ttk.Label(panel,text="Imported world catalog (review only)").grid(row=4,column=0,sticky="w")
     path_row=ttk.Frame(panel)
@@ -135,6 +193,8 @@ def main(argv=None):
     parser=argparse.ArgumentParser(prog="rift-taxi-app",description=__doc__)
     commands=parser.add_subparsers(dest="mode")
     commands.add_parser("demo",help="open the bundled synthetic route viewer")
+    watch=commands.add_parser("watch",help="rehearse a local Watch course in the offline simulator")
+    watch.add_argument("course",type=Path)
     world=commands.add_parser("world",help="open a pinned imported-world viewer")
     world.add_argument("catalog",type=Path)
     world.add_argument("--catalog-sha256",required=True)
@@ -147,6 +207,10 @@ def main(argv=None):
     try:
         if args.mode == "demo":
             launch_demo(demo_graph())
+        elif args.mode == "watch":
+            root = tk.Tk()
+            watch_panel(root, args.course)
+            root.mainloop()
         elif args.mode == "world":
             launch_world(load_world_graph(args.catalog,catalog_sha256=args.catalog_sha256,
                                           anchor_route=args.anchor_route))

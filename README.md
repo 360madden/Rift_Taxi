@@ -39,6 +39,14 @@ RIFT Taxi is being built to treat the **destination** as the objective—not eac
 
 **Development workflow:** [AI-first autonomous execution](docs/AUTONOMY_POLICY.md) is the default. The AI should carry out coding, investigation, Windows/game inspection, evidence collection, testing and GitHub synchronization with minimal user intervention while preserving accurate live-game qualification.
 
+## Rehearse Sanctum Watch to Tavril Plaza
+
+The [offline Watch simulator](docs/WATCH_SIMULATOR.md) uses a private,
+hash-pinned RiftWorld course and a delayed W/A/D model. Open it from the
+desktop launcher or run `python -m rift_taxi.app watch artifacts/watch.json`.
+Compare the original line with an automatic detour and inspect the bridge
+crossing, elevation and key states. No game input or live qualification.
+
 ## Open the standalone desktop application
 
 With Python 3.11+ and Tk available, open the local launcher:

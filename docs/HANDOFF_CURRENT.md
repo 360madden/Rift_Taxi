@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## December 20, LEGION — offline Watch simulator
+
+The [integrated Watch simulator](WATCH_SIMULATOR.md) completed a continuous
+modeled crossing on the historical local course, including a planned
+bypass around a core box. Original-line control blocked. Installed and
+source reports matched for the default trip and 81-case development grid.
+Next test response mismatch and delayed observations against this baseline.
+Keep the private course and HTML local. M1 remains open and live input
+remains disarmed.
+
 ## December 19, 2026 — hold a steady heading
 
 Continuous observation should not mean continuous turning. On a straight
