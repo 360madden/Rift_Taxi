@@ -73,6 +73,30 @@ def _sharp_vertices(points, cumulative) -> list[tuple[int, float]]:
     return result
 
 
+def _straight_leg(points, tolerance):
+    """Can one XZ heading follow this entire synthetic leg in route order?
+
+    Every segment must advance along the endpoint chord and stay in a
+    narrow strip. Its signed offset is linear, so testing the vertices is
+    sufficient. Leave a quarter of the tolerance for initial alignment.
+    This is a steering hint only. Keep the original projection, corridor
+    error checks, mandatory witnesses, stop boundaries and arrival tests.
+    """
+    a, b = points[0].xyz, points[-1].xyz
+    length = _xz_distance(a, b)
+    if length <= tolerance:
+        return False
+    dx, dz = (b[0]-a[0])/length, (b[2]-a[2])/length
+    last = 0.
+    for point in points[1:-1]:
+        x, z = point.xyz[0]-a[0], point.xyz[2]-a[2]
+        along = x*dx + z*dz
+        if not last < along < length or abs(x*dz-z*dx) > .75*tolerance:
+            return False
+        last = along
+    return True
+
+
 def _predict_pending_pose(
     position: tuple[float, float, float], yaw: float,
     pending: Iterable[tuple[float, float]], dt: float,
@@ -103,9 +127,12 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
                    predict_command_application: bool = False,
                    prediction_rejoin_policy: str = "near-goal",
                    recover_terminal_progress: bool = False,
-                   prediction_delay_steps: int | None = None) -> dict[str, Any]:
+                   prediction_delay_steps: int | None = None,
+                   steady_heading: bool = False) -> dict[str, Any]:
     """Run a deterministic ideal kinematic plant with feedback, no OS input.
 
+    With steady_heading the ordered controller can hold its course through
+    small offsets. This option changes steering only in the synthetic plant.
     Units, speed, yaw rate, turn response and stopping are explicitly synthetic.
     No physical actuator, obstacle, collision, elevation or coasting model.
     Optional delay_steps is an ideal FIFO transport delay of both requested
@@ -139,6 +166,8 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
         raise TraceError("unknown synthetic speed policy")
     if type(delay_steps) is not int or not 0 <= delay_steps <= 10:
         raise TraceError("delay_steps must be an integer within 0..10")
+    if type(steady_heading) is not bool or (steady_heading and speed_policy != "turn-limited-ordered"):
+        raise TraceError("steady heading requires a boolean and the ordered synthetic policy")
     if type(predict_command_application) is not bool:
         raise TraceError("predict_command_application must be boolean")
     if predict_command_application and speed_policy != "turn-limited-ordered":
@@ -213,6 +242,10 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
     ordered = speed_policy == "turn-limited-ordered"
     sharp = _sharp_vertices(trace.points, cumulative) if ordered else []
     sharp_cursor = 0
+    # Acquire the narrow heading band on every new leg before allowing
+    # the wider hold band. Even a tiny initial bias can drift over a long run.
+    holding = False
+    straight = steady_heading and not sharp and _straight_leg(trace.points, tolerance)
     # Keep actual model-space witnesses instead of reporting only a count.
     # The comparator can independently check every passage radius and arc.
     sharp_passages = []
@@ -272,7 +305,7 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
         if prediction_active:
             control_position, control_yaw = _predict_pending_pose(position, yaw, assumed_pending, dt)
             control_distance = _xz_distance(control_position, goal)
-        target_arc = min(total, progress+lookahead)
+        target_arc = total if straight else min(total, progress+lookahead)
         if ordered and sharp_cursor < len(sharp):
             target_arc = min(target_arc, sharp[sharp_cursor][1])
         target = _lookahead_point(trace.points, cumulative, target_arc)
@@ -322,7 +355,33 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
         # Proportional heading feedback, rate-limited. An ideal actuator,
         # not RIFT A/D or a physical steering calibration.
         yaw_rate = max(-max_yaw_rate, min(max_yaw_rate, 5.*heading_error))
+        if steady_heading:
+            # Test both angle and lateral miss. A small angle at a distant
+            # target can still cause drift. A target behind us can have
+            # zero lateral miss but must never suppress the actual turn.
+            miss = chord * abs(math.sin(math.radians(heading_error)))
+            # Hysteresis avoids alternating between turn and hold right at
+            # a threshold. Fractions are synthetic tuning, not terrain bounds.
+            angle_limit, miss_limit = (7., .75) if holding else (1.25, .25)
+            # When the final approach already intersects the stop circle,
+            # its bearing can change rapidly as the chord shrinks. Avoid
+            # chasing the center through an unnecessary last-second turn.
+            if target_arc == total and holding:
+                angle_limit = 45.
+            holding = (not rejoining and not terminal_rejoin
+                       and abs(heading_error) <= angle_limit
+                       and miss <= miss_limit * tolerance)
+            if holding:
+                yaw_rate = 0.
         velocity = speed if abs(heading_error) < 85. else 0.
+        # A straight leg can start with a large heading change after a
+        # required stop. Align before moving off, otherwise steering at a
+        # distant endpoint can take a wide arc out of the narrow strip.
+        # Use the predicted pose so delayed commands cannot halt an
+        # already moving leg. No new stop is introduced at an interior guide.
+        if (straight and progress == 0. and control_position == initial.xyz
+                and abs(heading_error) > 10.):
+            velocity = 0.
         if speed_policy in ("turn-limited", "turn-limited-rejoin", "turn-limited-ordered") and velocity > 0.:
             velocity = _turn_limited_speed(velocity, heading_error, chord, max_yaw_rate)
         # Terminal approach bounds the ideal step by remaining Euclidean
@@ -337,7 +396,11 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
             # already-near endpoint. Only applied motion earns progress.
             velocity = min(velocity, chord/step)
         elif total-progress <= lookahead:
-            velocity = min(velocity, max(.15, 2.*control_distance), control_distance/step)
+            # Retain observed-distance braking to avoid slowing twice
+            # for transport latency. Clip by the predicted remaining
+            # distance so the new command cannot overshoot on its own.
+            brake_distance = distance if steady_heading else control_distance
+            velocity = min(velocity, max(.15, 2.*brake_distance), control_distance/step)
         # Record both requested and applied commands for nonzero delay.
         # Motion metrics and projection budget use the applied values only.
         requested_velocity, requested_yaw_rate = velocity, yaw_rate
@@ -363,7 +426,8 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
         if speed_policy in ("turn-limited-rejoin", "turn-limited-ordered"):
             frames[-1]["targetMode"] = (
                 "terminal-progress-rejoin" if terminal_rejoin else
-                "local-projection-rejoin" if rejoining else "lookahead")
+                "local-projection-rejoin" if rejoining else
+                "straight-leg" if straight else "lookahead")
         if ordered:
             frames[-1]["orderedSharpCornersPassed"] = sharp_cursor
         # Midpoint integration of an ideal planar velocity/turn plant.
@@ -439,6 +503,7 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
                   "lookaheadSyntheticUnits": lookahead, "maxYawRateDegreesPerSecond": max_yaw_rate,
                   "maxSeconds": max_seconds, "maxCrossTrackSyntheticUnits": max_cross_track,
                   "headingGainPerSecond": 5., "projectionAdvanceBudgetFactor": 2.,
+                  **({"steadyHeading": True} if steady_heading else {}),
                   "speedPolicy": speed_policy},
         "metrics": {"elapsedSeconds": time, "simulatedDistanceXZ": traveled,
                     "forwardSeconds": forward_time,

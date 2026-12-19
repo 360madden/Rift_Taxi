@@ -404,6 +404,7 @@ def _steering_metrics(journey):
                     direction = sign
     return {"lookahead": journey["model"]["lookahead"], "speed": journey["model"]["speed"],
             "settledWithObligations": journey["allObligationsObserved"],
+            "steadyHeading": journey["model"].get("steadyHeading", False),
             "seconds": journey["totalElapsedSeconds"], "turnDegrees": turn,
             "turnReversals": reversals, "maxApproachErrorXZ": peak}
 
@@ -443,6 +444,32 @@ def _follow_guides(trace, policy, delay_steps):
             if (not selected["settledWithObligations"]
                     or metrics["turnDegrees"] < selected["turnDegrees"] - 1e-9):
                 chosen, selected = trial, metrics
+    # Compare against the best existing replay, including on a single
+    # straight edge where an initially biased heading can oscillate.
+    if selected["turnDegrees"] > 1e-9:
+        # Hold the reference fixed so candidate order cannot make a
+        # low-angle but wobbly trial disqualify a steadier one.
+        reference = selected
+        def rank(row):
+            return row["turnReversals"], row["turnDegrees"], row["seconds"]
+
+        for horizon in dict.fromkeys((reference["lookahead"], 4., 3., 1.5)):
+            trial = run_constrained_journey(trace, policy, delay_steps=delay_steps,
+                                            lookahead=horizon, speed=reference["speed"],
+                                            steady_heading=True)
+            if not trial["allObligationsObserved"]:
+                continue
+            metrics = _steering_metrics(trial)
+            if metrics["maxApproachErrorXZ"] > trace.arrival_tolerance_xz:
+                continue
+            if reference["settledWithObligations"] and (
+                    metrics["seconds"] > reference["seconds"] + 1e-9
+                    or metrics["turnDegrees"] > reference["turnDegrees"] + 1e-9):
+                continue
+            if not selected["settledWithObligations"] or rank(metrics) < rank(selected):
+                chosen, selected = trial, metrics
+                if selected["turnDegrees"] <= 1e-9:
+                    break
     return chosen, {"baseline": baseline, "selected": selected}
 
 

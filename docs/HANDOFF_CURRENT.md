@@ -1,5 +1,34 @@
 # Current RIFT Taxi handoff
 
+## December 19, 2026 — hold a steady heading
+
+Continuous observation should not mean continuous turning. On a straight
+run the desired result is a stable heading, even when successive guide
+coordinates alternate slightly left and right. Correct meaningful drift
+and turn for a true bend. Never relax stop, passage or final arrival checks.
+
+The local synthetic replay now also tries steady heading. A leg with
+strictly forward projections, no sharp gates and every vertex within
+75% of the arrival tolerance of its endpoint line can aim at the leg end.
+The original path still supplies progress and all required witnesses.
+On bends the controller uses its ordinary bounded lookahead. Separate
+thresholds for entering and leaving heading hold prevent rapid toggling.
+Delayed runs account for turns already queued in the ideal plant.
+
+Compare steady trials with the previous best replay. Preserve arrival,
+elapsed time and total turning, then prefer fewer steering reversals.
+Replacement approach error stays within 0.3 model units. See
+`steering.selected.steadyHeading` and the applied yaw in the saved frames.
+The local tests cover alternating guides, a biased initial heading, a
+real bend under delay and the geometric limits of aiming at the leg end.
+
+Offline comparison against c4f8c5d on 540 synthetic trips (seeds 1182
+and 719449) gave 2,835 to 1,748 steering reversals with all trips settled.
+The controller assumes known model delay. No game input, measured
+actuator behavior, physical clearance or live acceptance is implied.
+After a required stop, a large heading change on a straight leg is
+made before moving off. This adds no stop at an ordinary guide.
+
 ## December 19, 2026 — destination-first local steering
 
 The destination takes priority. Ordinary guide points shape the route.
