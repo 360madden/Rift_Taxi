@@ -226,3 +226,120 @@ class LocalTaxiTests(unittest.TestCase):
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                     main(["plan", *invalid, "--destination","bank"])
                 self.assertEqual(error.exception.code,2)
+
+    @staticmethod
+    def _course(xz, *, stops=(), gates=()):
+        nodes = []
+        for i, (x, z) in enumerate(xz):
+            row = {"id": f"n{i}", "xyz": [x, 0, z],
+                   "kind": "hard_stop" if i in stops else "guide"}
+            if i in gates:
+                row.update(kind="mandatory_passage",
+                           region={"minXYZ": [x-.15, -.1, z-.15],
+                                   "maxXYZ": [x+.15, .1, z+.15]})
+            nodes.append(row)
+        return decode_graph(json.dumps({
+            "schema": SCHEMA, "mapId": "guides", "classification": "SYNTHETIC_MODEL_ONLY",
+            "nodes": nodes,
+            "edges": [{"id": f"e{i}", "from": f"n{i}", "to": f"n{i+1}"}
+                      for i in range(len(nodes)-1)],
+            "destinations": [{"id": "goal", "node": nodes[-1]["id"], "label": "Goal"}],
+        }).encode())
+
+    def test_default_yaw_matches_plant_on_all_axes_and_preserves_manual_heading(self):
+        for endpoint in ((5,0), (0,5), (-5,0), (0,-5)):
+            with self.subTest(endpoint=endpoint):
+                graph = self._course([(0,0), endpoint])
+                result = run_local_journey(graph, "n0", "goal")
+                first = result["journey"]["legs"][0]["journey"]["approach"]["frames"][0]
+                self.assertAlmostEqual(first["headingErrorDegrees"], 0.)
+                self.assertGreater(first["speed"], 0.)
+                self.assertEqual(result["status"], "model-arrived")
+        explicit = run_local_journey(graph, "n0", "goal", initial_yaw=17.)
+        self.assertEqual(explicit["journey"]["legs"][0]["initialYawDegrees"], 17.)
+
+    def test_dense_guides_reduce_turning_without_costing_arrival_or_time(self):
+        graph = self._course([(0,0),(2,0),(3,.18),(4,-.18),(5,.18),(6,-.18),(7,0),(11,0)])
+        for delay in (0,2):
+            with self.subTest(delay=delay):
+                result = run_local_journey(graph, "n0", "goal", delay_steps=delay)
+                self.assertEqual(result["status"], "model-arrived")
+                selection = result["steering"]
+                base, chosen = selection["baseline"], selection["selected"]
+                self.assertGreater(chosen["lookahead"], base["lookahead"])
+                self.assertLess(chosen["turnDegrees"], .7 * base["turnDegrees"])
+                self.assertLessEqual(chosen["turnReversals"], base["turnReversals"])
+                self.assertLessEqual(chosen["seconds"], base["seconds"] + 1e-9)
+                self.assertLessEqual(chosen["maxApproachErrorXZ"], .3)
+                self.assertEqual(chosen["lookahead"], result["journey"]["model"]["lookahead"])
+                self.assertEqual(result["plan"]["nodes"], [f"n{i}" for i in range(8)])
+                self.assertEqual(result["journey"]["completedLegs"], 1)
+                # The first guide is at X=2. Look through it without
+                # dropping its edges or advancing the observed route arc.
+                first = result["journey"]["legs"][0]["journey"]["approach"]["frames"][0]
+                self.assertGreater(first["lookaheadXYZ"][0], 2.)
+                self.assertEqual(first["progress"], 0.)
+                self.assertFalse(result["journey"]["corridorClearanceVerified"])
+
+    def test_wider_lookahead_must_not_cut_a_tight_bend(self):
+        graph = self._course([(0,0),(5,0),(5,5),(10,5)])
+        result = run_local_journey(graph, "n0", "goal")
+        self.assertEqual(result["status"], "model-arrived")
+        self.assertEqual(result["steering"]["selected"]["lookahead"], 1.5)
+
+    def test_destination_cannot_override_missed_region_or_required_stop(self):
+        graph = self._course([(0,0),(5,0),(5,5),(10,5)], gates=(1,), stops=(2,))
+        result = run_local_journey(graph, "n0", "goal")
+        self.assertEqual(result["status"], "model-blocked")
+        self.assertFalse(result["journey"]["allObligationsObserved"])
+        self.assertEqual(len(result["journey"]["legs"]), 1)
+        self.assertEqual(result["journey"]["obligations"][-1]["status"], "not-attempted")
+
+    def test_equal_distances_prefer_less_turning_without_skipping_obligations(self):
+        # Both paths have length 12. The first route reaches its last bend
+        # earlier, so first-parent A* would keep the 180-degree zigzag.
+        for kind in ("guide", "hard_stop", "mandatory_passage"):
+            with self.subTest(kind=kind):
+                via = {"id":"a", "xyz":[1,0,0], "kind":kind}
+                if kind == "mandatory_passage":
+                    via["region"] = {"minXYZ":[.8,-1,-.2], "maxXYZ":[1.2,1,.2]}
+                nodes = [via] + [{"id":name,"xyz":[x,0,z],"kind":"guide"}
+                                 for name,x,z in (("s",0,0), ("b",1,4), ("c",8,0), ("g",8,4))]
+                graph = decode_graph(json.dumps({
+                    "schema": SCHEMA, "classification":"SYNTHETIC_MODEL_ONLY", "mapId":"tie",
+                    "nodes": nodes, "edges":[{"id":a+b,"from":a,"to":b}
+                                             for a,b in ("sa","ab","bg","sc","cg")],
+                    "destinations":[{"id":"goal","node":"g","label":"Goal"}],
+                }).encode())
+                plan = plan_route(graph, "s", "goal")
+                self.assertEqual(plan["distance"], 12.)
+                zig = ["s", "a", "b", "g"]
+                self.assertEqual(plan["nodes"], ["s","c","g"] if kind=="guide" else zig)
+                blocked = plan_route(graph, "s", "goal", blocked_edges=["sc"])
+                self.assertEqual(blocked["nodes"], zig)
+
+    def test_tight_reversals_recover_only_after_baseline_fails(self):
+        graph = self._course([(0,0),(2,0),(2.4,-1.16),(2.8,.64),(3.2,-.84),(3.6,1.19),
+                              (4,-1.27),(4.4,1.03),(4.8,-.34),(5.2,.95),(8.2,0)])
+        result = run_local_journey(graph, "n0", "goal", delay_steps=1)
+        base = result["steering"]["baseline"]
+        selected = result["steering"]["selected"]
+        self.assertFalse(base["settledWithObligations"])
+        self.assertTrue(selected["settledWithObligations"])
+        self.assertLess(selected["lookahead"], base["lookahead"])
+        self.assertLessEqual(selected["maxApproachErrorXZ"], .3)
+        self.assertEqual(result["journey"]["model"]["delaySteps"], 1)
+        self.assertEqual(result["journey"]["obligations"][-1]["kind"], "destination")
+        self.assertFalse(result["gameInputSent"])
+        self.assertFalse(result["physicalQualification"])
+
+    def test_cli_reports_selected_steering_and_same_model_as_saved_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "trip.json"
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(["journey", "--start", "entrance", "--destination",
+                                       "bank", "--out", str(receipt)]), 0)
+            saved = json.loads(receipt.read_text())
+            self.assertEqual(json.loads(output.getvalue())["steering"], saved["steering"])
+            self.assertEqual(saved["steering"]["selected"]["turnDegrees"], 0.)
+            self.assertEqual(saved["journey"]["completedLegs"], 2)

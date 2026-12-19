@@ -1,5 +1,33 @@
 # Current RIFT Taxi handoff
 
+## December 19, 2026 — destination-first local steering
+
+The destination takes priority. Ordinary guide points shape the route.
+The actor can aim past several at once and should not turn back to hit
+a missed coordinate. Mandatory regions, ordered sharp corners, hard stops,
+blocked edges and final settlement still govern the synthetic journey.
+
+Local A* prefers lower total turning on equal-distance synthetic routes
+with the same ordered obligations. It never adds a missing link. Default
+model yaw now follows the first segment in the plant's XZ frame. Explicit
+initial yaw is preserved.
+
+The local journey command and desktop replay compare applied turning
+through approach, queue drain and correction. Against the 1.5-unit
+lookahead, the 2.25, 3 and 4-unit alternatives must reach every obligation
+without taking longer or adding turn reversals. A replacement must stay
+within 0.3 model units of the path during approach. When the reference
+trip fails, three shorter or slower combinations are also evaluated.
+The CLI reports baseline and selected metrics under `steering`.
+All candidates start from the same original pose and use the same route.
+No simulated pass certifies physical clearance or enables game input.
+
+On the dense-guide regression with no delay, the first steering target
+lies beyond two guides. Total applied turning fell from 41.05 to 9.34
+degrees in the same 4.3 modeled seconds. The route and stop obligations
+were unchanged. Run `python -B -m unittest discover -s tests -p test_local_taxi.py`
+to exercise the local journey regressions.
+
 ## December 19, 2026 — offline pose and release checks
 
 `LivePose` producers must supply both `position_verified_monotonic_s` and
