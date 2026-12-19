@@ -70,7 +70,15 @@ class SessionBinding:
 
 @dataclass(frozen=True)
 class LivePose:
-    """One same-clock, actor-qualified pose; it does not prove motion."""
+    """One observation and the evidence supplied by its same-session producer.
+
+    position_verified_monotonic_s is the conservative time in host monotonic
+    seconds when a trusted source independently verified the complete supplied
+    XYZ for this actor and session. Use the earliest plausible verification
+    time if it is bracketed. A recent host poll or a change in coordinate
+    storage alone cannot establish that time. Legacy and candidate producers
+    omit the field. Independent verification can renew it for stationary XYZ.
+    """
 
     session: SessionBinding
     sequence: int
@@ -79,6 +87,7 @@ class LivePose:
     actor_yaw_deg: float
     actor_yaw_verified: bool
     foreground_verified: bool
+    position_verified_monotonic_s: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.session, SessionBinding):
@@ -87,6 +96,11 @@ class LivePose:
         _finite(self.observed_monotonic_s, "observed_monotonic_s")
         if self.observed_monotonic_s < 0:
             raise ValueError("observed_monotonic_s cannot be negative")
+        verified = self.position_verified_monotonic_s
+        if verified is not None:
+            _finite(verified, "position_verified_monotonic_s")
+            if not 0 <= verified <= self.observed_monotonic_s:
+                raise ValueError("position_verified_monotonic_s must be between zero and observation time")
         if not isinstance(self.xyz, tuple) or len(self.xyz) != 3:
             raise ValueError("xyz must contain X/Y/Z")
         for axis, value in zip("xyz", self.xyz):
@@ -94,6 +108,20 @@ class LivePose:
         _finite(self.actor_yaw_deg, "actor_yaw_deg")
         if type(self.actor_yaw_verified) is not bool or type(self.foreground_verified) is not bool:
             raise ValueError("qualification flags must be bool")
+
+    def position_verified_within(self, now: float, max_age_s: float) -> bool:
+        """Return whether independent XYZ evidence is current at host monotonic `now`.
+
+        The age window includes both endpoints. Missing evidence, an invalid
+        clock or budget, or verification in the future cannot authorize input.
+        """
+        try:
+            _finite(now, "now")
+            _finite(max_age_s, "max_age_s")
+        except ValueError:
+            return False
+        verified = self.position_verified_monotonic_s
+        return verified is not None and 0 <= now - verified <= max_age_s
 
 
 class KeyBackend(Protocol):
@@ -104,6 +132,12 @@ class KeyBackend(Protocol):
     A supervised backend may also provide guard_available() to report local
     release-child liveness. This watchdog hook must return promptly, without
     issuing an IPC request or extending either the child or parent lease.
+    A backend with blocking admission may implement press_if(key, allowed, *,
+    pose=None). For each DOWN the controller supplies the exact current LivePose
+    so the backend can validate it against its own binding and age limits.
+    The backend must call allowed() synchronously at its last cancellable point
+    before insertion, require True, and discard the callback on return. UP
+    always uses write_key and remains available even when admission has expired.
     """
 
     def write_key(self, key: str, is_down: bool) -> bool: ...
@@ -202,12 +236,17 @@ class HeldInputController:
                 backend_release_fault_observed=self._release_fault,
             )
 
-    def _write_edge(self, key: str, down: bool, now: float) -> bool:
+    def _write_edge(self, key: str, down: bool, now: float,
+                    allowed: Callable[[], bool] | None = None, *, pose: LivePose | None = None) -> bool:
         if down:
             # Assume uncertainty before attempting DOWN, including exceptions.
             self._potentially_held.add(key)
         try:
-            accepted = self._backend.write_key(key, down) is True
+            press_if = getattr(self._backend, "press_if", None) if down else None
+            if press_if is None:
+                accepted = self._backend.write_key(key, down) is True
+            else:
+                accepted = allowed is not None and pose is not None and press_if(key, allowed, pose=pose) is True
         except Exception:
             accepted = False
         self._edges.append(KeyEdge(now, key, down, accepted))
@@ -233,7 +272,7 @@ class HeldInputController:
         self._wake.set()
 
     def _read_clock_locked(self) -> float:
-        """Reject unusable/rollback time; never use it to extend a lease."""
+        """Record each valid sample, including checks made inside the sender."""
         try:
             raw = self._clock()
             _finite(raw, "controller clock")
@@ -297,6 +336,8 @@ class HeldInputController:
             return
         if self._last_pose is None or now - self._last_pose.observed_monotonic_s > self._pose_age:
             self._stop_locked("pose-expired", now)
+        elif not self._last_pose.position_verified_within(now, self._pose_age):
+            self._stop_locked("position-evidence-expired", now)
         elif self._lease_deadline is None or now >= self._lease_deadline:
             self._stop_locked("lease-expired", now)
 
@@ -327,6 +368,8 @@ class HeldInputController:
         age = now - pose.observed_monotonic_s
         if age < -0.05 or age > self._pose_age:
             raise ControlRefused("pose is stale or from a different clock")
+        if not pose.position_verified_within(now, self._pose_age):
+            raise ControlRefused("independent position verification missing or outside its age limit")
         if self._last_pose is not None:
             previous = self._last_pose
             if pose.sequence < previous.sequence:
@@ -394,6 +437,21 @@ class HeldInputController:
                 self._last_pose = pose
                 # Establish a finite deadline before attempting any DOWN.
                 self._lease_deadline = deadline
+
+                def press_allowed() -> bool:
+                    # Called while the synchronous backend may own its own input
+                    # or release lock. Never release, renew or call it recursively.
+                    try:
+                        # A successful check advances the time floor. Otherwise
+                        # a rollback inside the sender could evade the next read.
+                        at_sender = self._read_clock_locked()
+                        self._validate_pose(pose, at_sender)
+                    except ControlRefused:
+                        return False
+                    return (not self._stop_latched and not self._closed
+                            and self._last_pose is pose and self._lease_deadline == deadline
+                            and at_sender < deadline)
+
                 # Release obsolete inputs before allowing any new direction.
                 for key in ("A", "D", "W"):
                     if key in self._potentially_held and key not in desired:
@@ -404,7 +462,7 @@ class HeldInputController:
                 for key in _ORDER:
                     if key in desired and key not in self._potentially_held:
                         now = self._check_action_time_locked(pose, deadline)
-                        if not self._write_edge(key, True, now):
+                        if not self._write_edge(key, True, now, press_allowed, pose=pose):
                             raise ControlRefused("backend-press-rejected")
                         # A slow accepted DOWN is still uncertain until it has
                         # been released when its pose/lease became stale.

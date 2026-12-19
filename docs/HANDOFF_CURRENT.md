@@ -1,5 +1,31 @@
 # Current RIFT Taxi handoff
 
+## December 19, 2026 — offline controller recovery for build 1182
+
+This recovery branch extends journey commit `5d71c30`. It carries the nine
+saved controller and test edits from the local checkout plus the completed
+repair. The original checkout was left alone. Do not reapply its saved patch
+on this branch. Product integration is separate.
+
+A controller request now carries one qualified pose through the supervisor
+and Windows backend. Each key press checks the age of independently verified
+XYZ, even when the observation timestamp is fresh. An explicit pose applies
+only to that press. Direct callers cannot refresh the original arm time by
+returning true from a callback. Clock rollback, an expired release reservation
+or an invalid pose vetoes the press. A late accepted press gets a local
+release attempt before any further heartbeat. A failed release remains
+uncertain and can be retried without foreground or a fresh pose.
+
+Original offline reproduction on Windows had 10 failures and 12 errors in
+124 tests. The repaired four-module suite passed all 130 on Windows and
+113 on Linux with 17 Windows-only skips. Tests use inert senders and dry-run
+workers. The synthetic replay uses the original capture timestamp.
+The full offline Windows suite passed all 905 tests on Python 3.14.10.
+
+Build 1182 native samples still provide candidate observations only.
+No live input or client session is required for this work. Keep navigation
+disarmed pending independent position freshness, body yaw and release proof.
+
 ## December 6, 01:32 SGT — shared disk recovery on LEGION
 
 Two independently verified Update Helper inventories matched the December 5 baseline. All **266 files were unchanged**, including the RIFT build 1179 executable. RiftWorld replayed the shared cycle and found zero affected dependencies. The existing Taxi postcheck remains tied to the earlier December 5 cycle. Production navigation remains disarmed. [Recovery handoff and evidence pins](PATCH_RECOVERY_HANDOFF_2026-12-06.md).

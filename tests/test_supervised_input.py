@@ -69,9 +69,10 @@ class SupervisedIntegrationTests(unittest.TestCase):
         self.sender = InertSender()
 
     def pose(self, sequence):
+        observed = time.monotonic()
         return LivePose(
-            self.session, sequence, time.monotonic(), (1., 2., 3.),
-            90., True, True,
+            self.session, sequence, observed, (1., 2., 3.),
+            90., True, True, position_verified_monotonic_s=observed,
         )
 
     def backend(self):
@@ -172,11 +173,98 @@ class SupervisedIntegrationTests(unittest.TestCase):
         self.assertIn("simulated-key-up", [row["event"] for row in audit])
         self.assertNotIn("native-key-up-attempt", [row["event"] for row in audit])
 
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_post_send_veto_exception_releases_without_renewing(self):
+        backend = self.backend()
+        with self.spawn(ttl_s=.8) as worker, patch.object(worker, "renew", wraps=worker.renew) as renew:
+            combined = SupervisedKeyBackend(backend, worker)
+
+            def check():
+                if self.sender.events:
+                    raise RuntimeError("pose clock lost")
+                return True
+
+            self.assertFalse(combined.press_if("W", check, pose=self.pose(1)))
+            self.assertTrue(combined.failed)
+            self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+            renew.assert_not_called()
+
     def test_cannot_use_composer_without_armed_backend(self):
         b = self.backend()
         b.disarm()
         with self.assertRaisesRegex(ControlRefused, "armed"):
             SupervisedKeyBackend(b, None)
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_xyz_expires_inside_final_foreground_check_before_insertion(self):
+        # The release lease uses real time. Advance only the controller clock
+        # inside the focus check: the read and hold stay current for 100 ms,
+        # while the independent XYZ source has just 50 ms to live.
+        backend = self.backend()
+        with self.spawn(ttl_s=.8) as worker:
+            combined = SupervisedKeyBackend(backend, worker)
+            now = time.monotonic()
+            pose = replace(self.pose(1), observed_monotonic_s=now,
+                           position_verified_monotonic_s=now - .15)
+
+            def slow_foreground():
+                nonlocal now
+                now += .10
+                return self.session.window_handle
+
+            self.probe.foreground_root = slow_foreground
+            with HeldInputController(self.session, combined, clock=lambda: now,
+                                     max_pose_age_s=.2, max_hold_s=.5) as controller:
+                with self.assertRaises(ControlRefused):
+                    controller.apply(("W",), pose)
+                self.assertTrue(controller.status.stop_latched)
+                self.assertEqual(self.sender.events, [])
+            audit = [json.loads(line) for line in self.path.read_text().splitlines()]
+            self.assertIn("reserve", [row.get("action") for row in audit])
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_slow_true_veto_cannot_extend_release_lease(self):
+        backend = self.backend()
+        with self.spawn() as worker, patch("rift_taxi.supervised_input.time") as lease_clock:
+            lease_clock.monotonic.return_value = time.monotonic()
+            combined = SupervisedKeyBackend(backend, worker)
+
+            def slow_allowed():
+                lease_clock.monotonic.return_value += 5
+                return True
+
+            self.assertFalse(combined.press_if("W", slow_allowed))
+            self.assertEqual(self.sender.events, [])
+
+    @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
+    def test_late_accepted_down_releases_before_renew_when_xyz_expires(self):
+        # The external lease and host observation stay current. Advancing the
+        # shared synthetic pose clock in the sender expires only XYZ evidence.
+        backend = self.backend()
+        # Freeze the clock only after arm() records its admission time.
+        # Freezing it before construction would simulate an unrelated rollback.
+        now = time.monotonic()
+        backend._clock = lambda: now
+        send = self.sender.send
+
+        def late_sender(key, down):
+            nonlocal now
+            accepted = send(key, down)
+            if down:
+                now += .15
+            return accepted
+
+        self.sender.send = late_sender
+        with self.spawn(ttl_s=.8) as worker, patch.object(worker, "renew", wraps=worker.renew) as renew:
+            combined = SupervisedKeyBackend(backend, worker)
+            pose = replace(self.pose(1), observed_monotonic_s=now,
+                           position_verified_monotonic_s=now - .12)
+            with HeldInputController(self.session, combined, clock=lambda: now,
+                                     max_pose_age_s=.2, max_hold_s=.5) as controller:
+                with self.assertRaises(ControlRefused):
+                    controller.apply(("W",), pose)
+                self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+                self.assertEqual(renew.call_count, 1)  # Idle preflight only.
 
     @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
     def test_child_exits_during_final_focus_check_no_down_reaches_sender(self):

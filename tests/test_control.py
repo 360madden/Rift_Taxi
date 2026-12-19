@@ -51,7 +51,9 @@ def pose(clock: Clock, *, sequence: int = 1, session_id: SessionBinding | None =
         session=session_id or session(), sequence=sequence,
         observed_monotonic_s=clock(), xyz=(1.0, 2.0, 3.0),
         actor_yaw_deg=90.0, actor_yaw_verified=yaw_verified,
-        foreground_verified=foreground,
+        # This inert fixture models independent position verification at each
+        # synthetic observation. Tests can retain the old time across polls.
+        foreground_verified=foreground, position_verified_monotonic_s=clock(),
     )
 
 
@@ -242,6 +244,162 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(ControlRefused, "yaw"):
             self.controller.apply(("W",), pose(self.clock, yaw_verified=False))
         self.assertEqual(self.backend.events, [])
+
+    def test_legacy_position_without_verification_refuses_first_down(self) -> None:
+        # A legacy caller supplies the original seven arguments. Its fresh
+        # observation and independent yaw still cannot qualify position.
+        legacy = LivePose(session(), 1, self.clock(), (1., 2., 3.), 90., True, True)
+        with self.assertRaisesRegex(ControlRefused, "position"):
+            self.controller.apply(("W",), legacy)
+        self.assertTrue(self.controller.status.stop_latched)
+        self.assertEqual(self.backend.events, [])
+
+    def test_old_position_evidence_refuses_first_down_on_a_fresh_poll(self) -> None:
+        current = replace(pose(self.clock), position_verified_monotonic_s=self.clock() - .21)
+        with self.assertRaisesRegex(ControlRefused, "position"):
+            self.controller.apply(("W",), current)
+        self.assertEqual(self.backend.events, [])
+
+    def test_future_position_verification_refused_within_pose_clock_tolerance(self) -> None:
+        later = self.clock() + .01
+        future = replace(pose(self.clock), observed_monotonic_s=later,
+                         position_verified_monotonic_s=later)
+        with self.assertRaisesRegex(ControlRefused, "position"):
+            self.controller.apply(("W",), future)
+        self.assertEqual(self.backend.events, [])
+
+    def test_position_evidence_expires_during_guard_renewal_before_first_down(self) -> None:
+        # Guard renewal blocks briefly. The pose poll and lease remain current
+        # while its older independent verification crosses the age limit.
+        current = replace(pose(self.clock), position_verified_monotonic_s=self.clock() - .19)
+        def renew():
+            self.clock.advance(.02)
+            return True
+        self.backend.renew_guard = renew
+        with self.assertRaisesRegex(ControlRefused, "position"):
+            self.controller.apply(("W",), current)
+        self.assertEqual(self.backend.events, [])
+
+    def test_final_guard_can_cancel_after_backend_admission_delays(self) -> None:
+        # Model the last cancellable point before a sender inserts a DOWN.
+        # A denied or failed sender remains uncertain to the controller, so
+        # it attempts one recovery UP after the backend returns.
+        for fault in ("source-age", "hold-boundary", "clock-rollback", "invalid-clock"):
+            with self.subTest(fault=fault):
+                clock, backend = Clock(), RecordingBackend()
+                original = pose(clock)
+                if fault == "source-age":
+                    original = replace(original, position_verified_monotonic_s=clock() - .1875)
+                final_checks = []
+
+                def press_if(key, allowed, *, pose=None):
+                    clock.t = {
+                        "source-age": 100.125, "hold-boundary": 100.125,
+                        "clock-rollback": 99.99, "invalid-clock": math.nan,
+                    }[fault]
+                    authorized = allowed()
+                    final_checks.append((authorized, tuple(backend.events)))
+                    return authorized and backend.write_key(key, True)
+
+                backend.press_if = press_if
+                hold = .125 if fault == "hold-boundary" else .5
+                with HeldInputController(session(), backend, clock=clock,
+                                         max_pose_age_s=.25, max_hold_s=hold) as gate:
+                    with self.assertRaisesRegex(ControlRefused, "backend-press-rejected"):
+                        gate.apply(("W", "D"), original)
+                    self.assertEqual(final_checks, [(False, ())])
+                    self.assertEqual(backend.events, [("W", False)])
+                    self.assertTrue(gate.status.stop_latched)
+
+    def test_final_guard_allows_source_at_exact_age_limit(self) -> None:
+        clock, backend = Clock(), RecordingBackend()
+        checked = []
+        def press_if(key, allowed, *, pose=None):
+            clock.t = 100.125
+            checked.append(allowed())
+            return checked[-1] and backend.write_key(key, True)
+        backend.press_if = press_if
+        with HeldInputController(session(), backend, clock=clock,
+                                 max_pose_age_s=.25, max_hold_s=.5) as gate:
+            current = replace(pose(clock), position_verified_monotonic_s=99.875)
+            gate.apply(("W", "D"), current)
+            gate.stop()
+            self.assertEqual(checked, [True, True])
+            self.assertEqual(backend.events, [("W", True), ("D", True), ("D", False), ("W", False)])
+
+    def test_final_guard_receives_exact_pose_for_each_new_press(self) -> None:
+        # The controller keeps W held across fresh observations. The inert
+        # backend needs the current evidence when the later turn starts.
+        received = []
+
+        def press_if(key, allowed, *, pose=None):
+            received.append(pose)
+            return allowed() and self.backend.write_key(key, True)
+
+        self.backend.press_if = press_if
+        initial = pose(self.clock)
+        self.controller.apply(("W",), initial)
+        self.clock.advance(.125)
+        current = pose(self.clock, sequence=2)
+        self.controller.apply(("W", "D"), current)
+        self.assertEqual(len(received), 2)
+        self.assertIs(received[0], initial)
+        self.assertIs(received[1], current)
+
+    def test_clock_rollback_after_successful_sender_check_releases_uncertain_down(self) -> None:
+        def press_if(key, allowed, *, pose=None):
+            self.clock.t = 100.125
+            if not allowed():
+                return False
+            accepted = self.backend.write_key(key, True)
+            # Still later than apply() started, but earlier than the sender
+            # just observed. The post-insertion check must detect this rollback.
+            self.clock.t = 100.0625
+            return accepted
+
+        self.backend.press_if = press_if
+        with self.assertRaisesRegex(ControlRefused, "controller-clock-invalid"):
+            self.controller.apply(("W", "D"), pose(self.clock))
+        self.assertTrue(self.controller.status.stop_latched)
+        self.assertEqual(self.backend.events, [("W", True), ("W", False)])
+
+    def test_repoll_does_not_reset_watchdog_position_expiry(self) -> None:
+        verified_at = self.clock()
+        self.controller.apply(("W",), pose(self.clock))
+        self.clock.advance(.15)
+        repeated = replace(pose(self.clock, sequence=2), position_verified_monotonic_s=verified_at)
+        self.controller.apply(("W",), repeated)
+        self.clock.advance(.06)
+        status = self.controller.check_expiry()
+        self.assertEqual(status.stop_reason, "position-evidence-expired")
+        self.assertEqual(status.potentially_held_keys, ())
+        self.assertEqual(self.backend.events, [("W", True), ("W", False)])
+
+    def test_stationary_position_with_renewed_verification_stays_current(self) -> None:
+        # An independent source can verify unchanged XYZ across several
+        # age windows. Artificially requiring displacement loses this case.
+        for sequence in range(1, 5):
+            self.controller.apply(("W",), pose(self.clock, sequence=sequence))
+            self.clock.advance(.15)
+        self.assertFalse(self.controller.check_expiry().stop_latched)
+        self.assertEqual(self.backend.events, [("W", True)])
+
+    def test_position_verification_time_is_bounded_by_observation(self) -> None:
+        for invalid in (True, "100", -1., math.nan, math.inf, self.clock() + .001):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "position_verified"):
+                replace(pose(self.clock), position_verified_monotonic_s=invalid)
+
+    def test_position_verification_age_predicate_is_inclusive_and_fail_closed(self) -> None:
+        # Exact binary fractions make the boundary comparison independent of
+        # decimal rounding. Zero is a valid timestamp on a synthetic epoch.
+        origin = replace(pose(self.clock), position_verified_monotonic_s=0.)
+        self.assertTrue(origin.position_verified_within(.25, .25))
+        self.assertFalse(origin.position_verified_within(.251, .25))
+        self.assertFalse(pose(self.clock).position_verified_within(99., .25))
+        self.assertFalse(replace(origin, position_verified_monotonic_s=None).position_verified_within(0., .25))
+        for now, budget in ((True, .25), (math.nan, .25), (0., math.inf), (0., -1.), (0., False)):
+            with self.subTest(now=now, budget=budget):
+                self.assertFalse(origin.position_verified_within(now, budget))
 
     def test_duplicate_sample_reuse_allowed_only_within_age(self) -> None:
         first = pose(self.clock)

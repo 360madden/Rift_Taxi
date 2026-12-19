@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import ntpath
 import time
-from typing import Protocol
+from typing import Callable, Protocol
 
-from .control import ControlRefused, SessionBinding
+from .control import ControlRefused, LivePose, SessionBinding
 from .release_supervisor import (
     ExternalReleaseSupervisor, SupervisorUnavailable, active_release_reservation,
 )
@@ -103,40 +103,57 @@ class SupervisedKeyBackend:
             return False
         return True
 
+    def press_if(self, key: str, allowed: Callable[[], bool], *,
+                 pose: LivePose | None = None) -> bool:
+        """Check a repeatable local veto at insertion and before renewal."""
+        if type(key) is not str or key not in _KEYS or not callable(allowed):
+            return False
+        if not self.backend.armed or not self.guard_available():
+            self.failed = True
+            return False
+        try:
+            reserved = self.supervisor.reserve(key)
+        except SupervisorUnavailable:
+            self.failed = True
+            return False
+        if not self._accept_lease(reserved, (*self.backend.possibly_held, key)):
+            self.failed = True
+            return False
+
+        # Either the lease or the independent pose can expire during Windows
+        # process/focus inspection. Both checks run after it, without IPC.
+        def allowed_at_insertion() -> bool:
+            try:
+                # The predicate can itself take time. Recheck the local ACK
+                # after it returns, including when the predicate says True.
+                return self.guard_available() and allowed() is True and self.guard_available()
+            except Exception:
+                return False
+
+        if not self.backend.press_if(key, allowed_at_insertion, pose=pose):
+            return False  # parent gate STOP still attempts the paired UP
+        # Check the old deadline before any further IPC. A late sender
+        # can return after the child's emergency UP. A stalled but still
+        # running child must not delay our compensating UP by an IPC wait.
+        after = None
+        try:
+            # The controller may have a shorter position age budget than
+            # Windows. Recheck it before blocking on a child heartbeat.
+            if allowed_at_insertion():
+                after = self.supervisor.renew()
+        except SupervisorUnavailable:
+            pass
+        if not self._accept_lease(after, self.backend.possibly_held):
+            self.failed = True
+            self.backend.write_key(key, False)  # best-effort late-DOWN release
+            return False
+        return True
+
     def write_key(self, key: str, is_down: bool) -> bool:
         if type(key) is not str or key not in _KEYS or type(is_down) is not bool:
             return False
         if is_down:
-            if not self.backend.armed or not self.guard_available():
-                self.failed = True
-                return False
-            try:
-                reserved = self.supervisor.reserve(key)
-            except SupervisorUnavailable:
-                self.failed = True
-                return False
-            if not self._accept_lease(reserved, (*self.backend.possibly_held, key)):
-                self.failed = True
-                return False
-            # Checking immediately after reserve would still leave a window
-            # for the child to exit during Windows process/focus inspection.
-            inserted = self.backend.write_key(key, True, down_guard=self.guard_available) is True
-            if not inserted:
-                return False  # parent gate STOP still attempts the paired UP
-            # Check the old deadline before any further IPC. A late sender
-            # can return after the child's emergency UP. A stalled but still
-            # running child must not delay our compensating UP by an IPC wait.
-            after = None
-            try:
-                if self.guard_available():
-                    after = self.supervisor.renew()
-            except SupervisorUnavailable:
-                pass
-            if not self._accept_lease(after, self.backend.possibly_held):
-                self.failed = True
-                self.backend.write_key(key, False)  # best-effort late-DOWN release
-                return False
-            return True
+            return self.press_if(key, lambda: True)
 
         # Key-up must remain available even after lease failure/focus loss.
         # The child forgets uncertainty ONLY after accepted OS key-up.
