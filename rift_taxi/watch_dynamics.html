@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Watch · Journey replay</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#76f0c6;--lilac:#d2b4ff;--gold:#f9cc7f;--coral:#ff9177;--dim:#a7becd;--line:#2b4556}
+body{margin:0;background:#0a141d;color:#edf6f9;font:15px/1.45 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1240px;padding:22px 24px;margin:auto}
+header,.bar,nav,.legend,.keys{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.bar{justify-content:space-between}
+header{margin-bottom:16px}h1{font-size:clamp(21px,3vw,30px);letter-spacing:-.8px;font-weight:600;margin:4px 0}
+small,h2{font-size:12px;letter-spacing:1.6px;text-transform:uppercase;font-weight:650;margin:0;color:var(--mint)}
+p,span,summary,footer{color:var(--dim);margin:0;font-size:13px}
+button,select,kbd{padding:8px 12px;border:1px solid #3b586a;background:#18303e;color:#eaf2f7;border-radius:7px;font:inherit}
+button,select,summary{cursor:pointer}button:hover,select:hover{border-color:var(--mint)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+#play{background:var(--mint);font-weight:650;color:#0b1e23;min-width:84px;border:none}
+.grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px}
+section{padding:14px 16px;background:#10212e;border:1px solid var(--line);border-radius:12px;min-width:0}
+canvas{display:block;width:100%;height:244px;border-radius:6px;margin:10px 0;background:#0b1720}
+#graph{height:75px;margin-top:6px;margin-bottom:2px;cursor:crosshair}
+.legend{gap:13px}.legend span:before{display:inline-block;content:"";width:9px;height:9px;background:currentColor;border-radius:50%;margin-right:6px}
+.green{color:var(--mint)}.amber{color:var(--gold)}.purple{color:var(--lilac)}.red{color:var(--coral)}
+#result{font-weight:600}#outcome{text-align:right;margin-top:6px}
+.readings{display:grid;grid-template-columns:1.2fr 1.2fr 1fr 1fr 1fr 1fr;gap:12px;margin:12px 0;padding:11px 16px}
+.readings>div+div{border-left:1px solid var(--line);padding-left:16px}
+.readings b{font-size:20px;font-weight:550;display:block;white-space:nowrap}
+.keys{margin-top:4px;gap:5px}kbd{padding:1px 7px;font-weight:600;color:#809bac;border-radius:5px}
+kbd.on{background:var(--mint);border-color:var(--mint);color:#09201c}
+#asked kbd.on{background:var(--gold);border-color:var(--gold)}
+#scrub{width:100%;accent-color:var(--mint);cursor:pointer;margin:0 0 9px}
+#clock{font-size:15px;color:#d8ebf6}#mode{color:var(--mint);font-weight:600}
+#jumps{gap:7px;margin:14px 0}#jumps button{font-size:13px;padding:6px 10px}
+#jumps button.active{color:var(--mint);border-color:var(--mint)}
+label{font-size:13px;color:#d4e5ef;white-space:nowrap;cursor:pointer}label input{accent-color:var(--mint);vertical-align:middle}
+footer{margin-top:14px}details{padding:10px 0;border-bottom:1px solid var(--line)}details p{margin-top:6px}
+@media(max-width:860px){
+.grid{grid-template-columns:minmax(0,1fr)}canvas{height:216px}#overview{height:155px}
+.readings{grid-template-columns:1fr 1fr 1fr}.readings>div:nth-child(4){border:none;padding:0}
+main{padding:14px}.readings b{font-size:17px}#outcome{text-align:left}section{padding:12px}
+}
+@media(max-width:510px){
+main{padding:10px}.readings{gap:9px;padding:9px}.readings>div+div{padding-left:7px}
+kbd{font-size:13px;padding:2px 5px}.keys{gap:3px}span,p,summary{font-size:12px}
+.legend{gap:8px}button,select{font-size:14px}.bar{gap:6px}
+}
+</style>
+<main>
+<header>
+<div><small>Rift Taxi &nbsp; / &nbsp; Offline dynamics</small>
+<h1>Sanctum Watch → Tavril Plaza</h1><p id="setup"></p></div>
+<div><select id="scenario" aria-label="Traffic response">
+<option>Automatic obstacle recovery</option><option>Control · Ignore traffic</option>
+</select><div id="outcome"><span id="result"></span></div></div>
+</header>
+<div class="grid">
+<section><div class="bar"><h2>Journey</h2><span id="progress"></span></div>
+<canvas id="overview" aria-label="Full route on historical geometry with actual traveled path"></canvas>
+<div class="bar"><span id="coords"></span><span id="body"></span></div></section>
+<section><div class="bar"><h2>Follow</h2><span id="sight"></span>
+<label><input type="checkbox" id="close"> Close view</label></div>
+<canvas id="detail" aria-label="Current body, last measured pose, predicted position and nearby traffic"></canvas>
+<div class="legend"><span class="green">Actual</span><span class="purple">Delayed read</span>
+<span class="amber">Forecast</span><span class="red">Traffic</span></div></section>
+</div>
+<section class="readings">
+<div><span>Requested</span><div class="keys" id="asked"><kbd>A</kbd><kbd>W</kbd><kbd>D</kbd></div></div>
+<div><span>Applied</span><div class="keys" id="applied"><kbd>A</kbd><kbd>W</kbd><kbd>D</kbd></div></div>
+<div><span>Speed · u/s</span><b id="speed"></b></div><div><span>Turn · °/s</span><b id="omega"></b></div>
+<div><span>Read age</span><b id="age" class="purple"></b></div><div><span>Est. key lag</span><b id="lag"></b></div>
+</section>
+<section>
+<div class="bar"><div class="legend"><span class="green">Speed</span><span class="purple">Read age</span>
+<span class="amber">Requested W</span><span>Applied W</span></div>
+<label><input type="checkbox" id="window"> 2 s window</label><span id="mode"></span></div>
+<canvas id="graph" aria-label="Speed, read age and requested versus applied forward intervals"></canvas>
+<input type="range" min="0" value="0" id="scrub" aria-label="Replay time">
+<div class="bar"><nav><button id="play">Play</button><button id="reset">Restart</button>
+<select id="rate" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option>
+<option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option></select>
+<span id="clock"></span></nav><span id="event"></span></div>
+</section>
+<nav id="jumps" aria-label="Jump to a recorded event"></nav>
+<div class="bar"><span id="stats"></span><span id="timing"></span></div>
+<details><summary>Model, timing and chart scales</summary><p id="parameters"></p>
+<p>Forecast predicts position when the next command takes effect. Purple outlines show the last delivered snapshot.
+Orange boxes are current simulated traffic. Dashed lines show the static course and any active bypass.
+Read age is measured at decision time, before the next 20 ms of motion. The lag estimate includes turn response.</p>
+<p id="scales"></p></details>
+<footer>Historical build 1179 · Source coordinates, +X right and +Z down · Synthetic traffic and timing · No game input or live clearance</footer>
+</main>
+<script>
+// Local playback of saved samples. No browser steering, simulation clock,
+// external requests, or interpolation through gaps in a measured path.
+const data=__DYNAMICS_DATA__;
+const el=id=>document.getElementById(id), scrub=el('scrub');
+const mint='#76f0c6',gold='#f9cc7f',lilac='#d2b4ff',coral='#ff9177';
+let run,frame,index=0,time=0,playing=false,last=0,animation=0,chart,background;
+const faces=[];
+for(const [name,triangles] of Object.entries(data.meshes)){
+  for(const tri of triangles){
+    const ys=tri.map(p=>p[1]),xs=tri.map(p=>p[0]),zs=tri.map(p=>p[2]);
+    faces.push({name,tri,y:Math.max(...ys),l:Math.min(...xs),r:Math.max(...xs),t:Math.min(...zs),b:Math.max(...zs)});
+  }
+}
+faces.sort((a,b)=>a.y-b.y);
+function surface(id){
+  const canvas=el(id),w=canvas.clientWidth,h=canvas.clientHeight,d=window.devicePixelRatio||1;
+  if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){
+    canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
+  }
+  const g=canvas.getContext('2d');
+  g.setTransform(d,0,0,d,0,0);g.fillStyle='#0b1720';g.fillRect(0,0,w,h);
+  return {g,w,h};
+}
+function copy(g){
+  const c=document.createElement('canvas');c.width=g.canvas.width;c.height=g.canvas.height;
+  c.getContext('2d').drawImage(g.canvas,0,0);return c;
+}
+// Select the plan active at this decision, never a future detection.
+function alternate(){
+  let active=null;
+  for(const event of run.events){
+    if(event.tick>decision())break;
+    if(event.kind==='bypass')active=event.points;
+    if(['invalidate','rejoin'].includes(event.kind))active=null;
+  }
+  return active;
+}
+function decision(){
+  return index===run.samples.length-1?frame.tick:frame.tick-1;
+}
+function age(i,s){
+  const elapsed=s.tick-(i===run.samples.length-1?0:1);
+  return s.observedTick==null?null:(elapsed-s.observedTick)*20;
+}
+
+// The overview is fixed, so cache its projected source triangles. The
+// follow view clips and redraws the same triangles near the current pose.
+function map(detail){
+  const {g,w,h}=surface(detail?'detail':'overview');
+  const [x,y,z]=frame.xyz, yaw=frame.yaw*Math.PI/180;
+  const close=el('close').checked;
+  const scale=detail?(close?Math.min(w/6,h/4):Math.min(w/21,h/14)):Math.min((w-38)/164,(h-42)/42);
+  const offset=close?0:2.2;
+  const cx=detail?x+Math.cos(yaw)*offset:7300,cz=detail?z+Math.sin(yaw)*offset:3050;
+  const X=a=>w/2+(a-cx)*scale,Z=a=>h/2+(a-cz)*scale;
+  function line(pts,color,width,dash=[]){
+    g.beginPath();for(const p of pts)g.lineTo(X(p[0]),Z(p[2]));
+    g.setLineDash(dash);g.strokeStyle=color;g.lineWidth=width;g.lineJoin='round';g.stroke();g.setLineDash([]);
+  }
+  function box(lo,hi,color,delayed=false){
+    const r=[X(lo[0]),Z(lo[2]),Math.max(2,scale*(hi[0]-lo[0])),Math.max(2,scale*(hi[2]-lo[2]))];
+    if(!delayed){g.fillStyle=color+'b8';g.fillRect(...r);}
+    g.strokeStyle=color;g.lineWidth=delayed?2:1;g.setLineDash(delayed?[4,3]:[]);
+    g.strokeRect(...r);g.setLineDash([]);
+  }
+  function dot(p,r,c,fill=false){
+    g.beginPath();g.arc(X(p[0]),Z(p[2]),r,0,Math.PI*2);
+    if(fill){g.fillStyle='#0a1e27';g.fill();}
+    g.lineWidth=2;g.strokeStyle=c;g.stroke();
+  }
+  function label(text,x,y,color='#eff9ff',alignment='center'){
+    g.font='600 12px Segoe UI, sans-serif';g.textAlign=alignment;
+    g.lineWidth=3;g.strokeStyle='#0a1723';g.strokeText(text,x,y);
+    g.fillStyle=color;g.fillText(text,x,y);
+  }
+  if(!detail&&background)g.drawImage(background,0,0,w,h);
+  else{
+    for(const f of faces){
+      if(X(f.r)<0||X(f.l)>w||Z(f.b)<0||Z(f.t)>h)continue;
+      g.fillStyle=f.name==='terrain'?'#1a3040':f.name==='p0384-body02'?'#39586b':'#30485a';
+      g.beginPath();for(const p of f.tri)g.lineTo(X(p[0]),Z(p[2]));g.closePath();g.fill();
+      g.strokeStyle=detail?'#abc6d32b':'#abc6d317';g.lineWidth=.7;g.stroke();
+    }
+    for(const [lo,hi] of Object.values(data.boxes))box(lo,hi,'#df935b');
+    line(run.route.map(p=>p.xyz),'#f4da9a',1.6,[5,4]);
+    if(!detail){
+      label('Watch',X(7221)-4,Z(3031)-9,'#edf5fa','left');
+      label('Guardian Bridge',X(7285),Z(3052)-26);
+      label('Tavril Plaza',X(7378)+4,Z(3069)+18,'#edf5fa','right');
+      background=copy(g);
+    }
+  }
+  const plan=alternate();
+  if(plan)line(plan,lilac,detail?2.5:2,[6,4]);
+  const history=run.samples.slice(detail?Math.max(0,index-280):0,index+1);
+  line(history.map(p=>p.xyz),mint,detail?3:2.6);
+  for(const [name,lo,hi] of frame.traffic){
+    box(lo,hi,coral);
+    if(detail)label(name,X((lo[0]+hi[0])/2),Math.max(14,Z(lo[2])-7),coral);
+  }
+  if(detail&&frame.observed){
+    // Draw only the boxes which actually arrived with the measured pose.
+    for(const [name,lo,hi] of run.samples[frame.observedTick].traffic){
+      if(frame.seen.includes(name))box(lo,hi,lilac,true);
+    }
+    line([frame.observed,frame.xyz],lilac,1.4,[3,2]);
+    dot(frame.observed,scale*run.model.radius+3,lilac);
+  }
+  const radius=Math.max(detail?6:4,scale*run.model.radius);
+  dot(frame.xyz,radius,frame.hit?coral:mint,!detail);
+  g.save();g.translate(X(x),Z(z));g.rotate(yaw);
+  g.fillStyle='#fff';g.beginPath();g.moveTo(radius+7,0);g.lineTo(-2,-4);g.lineTo(-2,4);g.fill();g.restore();
+  if(detail){
+    if(frame.forecast){
+      // The projected point can be inside the current footprint. Draw it
+      // last so the close view can still distinguish it from the body.
+      const a=X(frame.forecast[0]),b=Z(frame.forecast[2]);
+      g.beginPath();g.moveTo(a-5,b);g.lineTo(a+5,b);g.moveTo(a,b-5);g.lineTo(a,b+5);
+      g.strokeStyle='#15222a';g.lineWidth=4;g.stroke();g.strokeStyle=gold;g.lineWidth=2;g.stroke();
+    }
+    g.strokeStyle='#c6d6df';g.lineWidth=1;
+    g.beginPath();g.moveTo(14,h-14);g.lineTo(14+scale*2,h-14);g.stroke();
+    label('2 u',14,h-20,'#bacedd','left');
+  }
+}
+function bounds(){
+  const end=run.samples.length-1;
+  if(!el('window').checked||end<=100)return [0,end];
+  const start=Math.max(0,Math.min(end-100,index-50));
+  return [start,start+100];
+}
+function graph(){
+  const {g,w,h}=surface('graph');
+  const [start,end]=bounds(),X=i=>w*(i-start)/(end-start);
+  if(chart&&!el('window').checked)g.drawImage(chart,0,0,w,h);
+  else{
+    const top=h-19;
+    for(const e of run.events){
+      if(!['yield','resume','bypass','invalidate','brake','stop'].includes(e.kind))continue;
+      g.fillStyle='#55748970';g.fillRect(X(e.tick),0,1,h);
+    }
+    for(const [color,key] of [[lilac,'age'],[mint,'speed']]){
+      g.strokeStyle=color;g.lineWidth=key==='age'?1:2;g.globalAlpha=key==='age' ? .58 : 1;
+      g.beginPath();
+      for(let i=start;i<=end;i++){
+        const s=run.samples[i];
+        const ratio=key==='age'?Math.min(1,age(i,s)/300):s.speed/run.scenario.response.speed;
+        g.lineTo(X(i),top-ratio*(top-5));
+      }
+      g.stroke();g.globalAlpha=1;
+    }
+    for(let i=start+1;i<=end&&i<run.samples.length-1;i++){
+      const s=run.samples[i],step=Math.max(.65,X(i+1)-X(i));
+      if(s.request.includes('W')){g.fillStyle=gold;g.fillRect(X(i-1),h-12,step,4);}
+      if(s.keys.includes('W')){g.fillStyle='#adbfce';g.fillRect(X(i-1),h-5,step,4);}
+    }
+    if(!el('window').checked)chart=copy(g);
+  }
+  g.fillStyle='#fff';g.fillRect(Math.max(0,Math.min(w-2,X(index)-1)),0,2,h);
+}
+function keys(id,value){
+  for(const k of el(id).children)k.classList.toggle('on',value.includes(k.textContent));
+}
+const names={bypass:'Bypass',invalidate:'Plan canceled',rejoin:'Rejoin',yield:'Yield',resume:'Resume',
+             brake:'Brake',correct:'Realign',trim:'Short W',stop:'Stop',confirmed:'Arrived',
+             realign:'Realign around',continue:'Continue past',detected:'Detected',approach:'Approach'};
+function describe(e){
+  if(e.kind==='trim')return 'Short W · '+(e.shortenedFrom?e.shortenedFrom*20+' → ':'')+e.ticks*20+' ms';
+  const suffix=e.name?' '+e.name:e.reason?' · '+e.reason:e.attempt?' '+e.attempt:'';
+  return (names[e.kind]||e.kind)+suffix;
+}
+function draw(){
+  index=+scrub.value;frame=run.samples[index];
+  // A minimized or rapidly resizing window may briefly have no usable
+  // drawing area. Never try to cache a zero-sized canvas.
+  if(!['graph','overview','detail'].every(k=>el(k).clientWidth>80&&el(k).clientHeight>50))return;
+  map(false);map(true);graph();
+  const ms=age(index,frame);
+  el('speed').textContent=frame.speed.toFixed(2);
+  el('omega').textContent=frame.omega.toFixed(1);
+  el('age').textContent=ms==null?'—':ms+' ms';
+  el('lag').textContent=frame.estimatedLagMs+' ms';
+  el('mode').textContent=frame.hit?'Contact · '+frame.hit:frame.mode[0].toUpperCase()+frame.mode.slice(1);
+  el('sight').textContent=frame.seen.length?'Read · '+frame.seen.join(', '):'No traffic reported';
+  el('progress').textContent=frame.progress.toFixed(1)+' / '+run.metrics.routeXZ.toFixed(1)+' units';
+  el('coords').textContent='XYZ   '+frame.xyz.map(n=>n.toFixed(2)).join(' · ');
+  el('body').textContent=frame.body==='p0384-body02'?'Bridge deck':frame.body==='p0223-body00'?'Temple':frame.body;
+  el('clock').textContent=(frame.tick*run.model.dt).toFixed(2)+' / '+run.metrics.seconds.toFixed(2)+' s';
+  keys('asked',frame.request);keys('applied',frame.keys);
+  const e=run.events.filter(e=>e.tick<=decision()).at(-1);
+  el('event').textContent=e?(e.tick*run.model.dt).toFixed(2)+' s · '+describe(e):'';
+  let active=null;
+  for(const button of el('jumps').children){
+    if(index>=Number(button.dataset.at))active=button;
+    button.classList.remove('active');
+  }
+  if(active)active.classList.add('active');
+}
+function pause(){
+  playing=false;cancelAnimationFrame(animation);el('play').textContent='Play';
+}
+function seek(i){
+  pause();scrub.value=i;time=+scrub.value*run.model.dt;draw();
+}
+function step(now){
+  if(!playing)return;
+  time+=(now-last)/1000*Number(el('rate').value);last=now;
+  scrub.value=Math.floor(time/run.model.dt);
+  if(time>=run.metrics.seconds){scrub.value=scrub.max;pause();}
+  if(index!==+scrub.value)draw();
+  if(playing)animation=requestAnimationFrame(step);
+}
+function play(){
+  if(playing)return pause();
+  if(scrub.value===scrub.max)seek(0);
+  playing=true;last=performance.now();el('play').textContent='Pause';animation=requestAnimationFrame(step);
+}
+function jump(label,tick){
+  const b=document.createElement('button');b.textContent=label;
+  b.dataset.at=tick;b.onclick=()=>seek(tick);el('jumps').append(b);
+}
+
+function select(){
+  run=data.runs[el('scenario').selectedIndex];chart=background=null;
+  const m=run.metrics,p=run.scenario.response,t=run.scenario.timing;
+  const delay=(base,jitter)=>base+(jitter?' ± '+jitter:'')+' ms';
+  el('setup').textContent=run.scenario.scene+' · Seed '+run.scenario.seed+' · Keys '+delay(t.key_ms,t.key_jitter_ms)+
+    ' · Reads '+delay(t.read_ms,t.read_jitter_ms)+' · Sample '+delay(t.sample_ms,t.sample_jitter_ms);
+  el('result').textContent=run.reason?'Stopped · '+run.reason:'Arrived · '+m.finalXZ.toFixed(3)+' XZ error in '+m.seconds.toFixed(2)+' s';
+  el('result').style.color=run.reason?coral:mint;
+  el('stats').textContent=(100*m.forwardDuty).toFixed(1)+'% W · '+m.turnPresses+' turns · '+m.waitSeconds.toFixed(2)+
+    ' s yielding · '+m.contactEpisodes+' contacts';
+  el('timing').textContent='95th percentile · Key delay '+(m.keyP95Ms??'—')+' ms · Read age '+(m.ageP95Ms??'—')+' ms';
+  el('parameters').textContent=p.speed+' units/s · '+p.turn+'°/s · Acceleration '+p.accel_ms+' ms · Braking '+p.brake_ms+
+    ' ms · Turn ramp '+p.spin_ms+' ms · Offset '+run.scenario.offset+'° · Noise ±'+t.noise+' units · Loss '+
+    t.loss_pct+'% · Spikes '+t.spike_pct+'% · '+run.telemetry.dropped+' dropped · '+run.telemetry.discarded+' late';
+  el('scales').textContent='Trace scales are 0–'+p.speed+' units/s and 0–300 ms. The two bottom bands show W. '+
+    'The driver used '+m.corrections+' final corrections. Distance while W was released was '+m.coastDistance.toFixed(2)+' units.';
+  scrub.max=run.samples.length-1;
+  el('jumps').replaceChildren();jump('Start',0);
+  const marks=[];
+  for(const e of run.events){
+    if(['approach','detected','confirmed'].includes(e.kind))continue;
+    marks.push([describe(e),Math.min(e.tick+1,+scrub.max)]);
+  }
+  for(const w of run.witnesses)marks.push([w.section[0].toUpperCase()+w.section.slice(1),w.tick]);
+  for(const c of run.contacts)marks.push(['Contact '+c.name,c.tick]);
+  for(const [label,tick] of marks.sort((a,b)=>a[1]-b[1]))jump(label,tick);
+  jump('End',+scrub.max);seek(0);
+}
+el('play').onclick=play;el('reset').onclick=()=>seek(0);scrub.oninput=()=>seek(scrub.value);
+el('graph').onclick=e=>{
+  const [a,b]=bounds();seek(Math.round(a+e.offsetX/el('graph').clientWidth*(b-a)));
+};
+el('window').onchange=el('close').onchange=draw;
+el('scenario').onchange=select;
+window.addEventListener('keydown',e=>{
+  if(e.target.closest('button,input,select,summary'))return;
+  if(e.code==='Space'){e.preventDefault();play();}
+  if(['ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();seek(index+(e.code==='ArrowRight'?1:-1));}
+});
+window.onresize=()=>{chart=background=null;draw();};select();
+</script>
+</html>

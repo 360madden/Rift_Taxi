@@ -1,12 +1,30 @@
 # Current RIFT Taxi handoff
 
+## December 20, LEGION — Watch dynamics and recovery
+
+The [Watch dynamics lab](WATCH_DYNAMICS.md) runs the previous private
+course with a separate delayed controller, bounded acceleration, coasting
+and moving traffic. Launch with `python -B -m rift_taxi.app lab artifacts/watch.json`.
+The reviewed default combines the 64-proposal search selection with
+settled overshoot and detour rechecks. On reserved series 4 it passed
+1,023 of 1,024 trips, all 192 expected stops, 797 of 1,024 stress cases
+and 493 of 500 long-coast cases. All 64 contacts were intentional blind
+wall faults. The normal-trip miss means benchmark exit 1. Reproduce seed
+4300843 for the four-tap miss, 1301105 for an overshoot recovery or
+3400041 for the detour realignment. With the same settings and traffic
+response disabled, 758 trips had contact. The series 5 optimizer found
+a candidate with five more stress passes but one lost ordinary trip.
+The installed default stayed in place. Preserve the 300 ms freshness
+bound and final stop gates. Use series 6 or later for fresh evaluation.
+No live input, new native calibration or M1 change.
+
 ## December 20, LEGION — offline Watch simulator
 
 The [integrated Watch simulator](WATCH_SIMULATOR.md) completed a continuous
 modeled crossing on the historical local course, including a planned
 bypass around a core box. Original-line control blocked. Installed and
 source reports matched for the default trip and 81-case development grid.
-Next test response mismatch and delayed observations against this baseline.
+The fixed-delay model remains available as a separate baseline.
 Keep the private course and HTML local. M1 remains open and live input
 remains disarmed.
 

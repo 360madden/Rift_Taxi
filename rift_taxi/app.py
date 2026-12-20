@@ -79,7 +79,13 @@ def watch_panel(root, course):
 
     ttk.Button(panel, text="Run and open replay", command=start).grid(
         row=6, column=0, columnspan=2, sticky="ew", pady=12)
-    ttk.Label(panel, textvariable=status, wraplength=410).grid(row=7, column=0, columnspan=2, sticky="w")
+    def dynamics():
+        from .watch_lab_gui import panel as dynamics_panel
+        dynamics_panel(tk.Toplevel(root), course)
+
+    ttk.Button(panel, text="Open dynamics, traffic and optimization…", command=dynamics).grid(
+        row=7, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+    ttk.Label(panel, textvariable=status, wraplength=410).grid(row=8, column=0, columnspan=2, sticky="w")
 
 
 def choose():
@@ -195,6 +201,8 @@ def main(argv=None):
     commands.add_parser("demo",help="open the bundled synthetic route viewer")
     watch=commands.add_parser("watch",help="rehearse a local Watch course in the offline simulator")
     watch.add_argument("course",type=Path)
+    lab=commands.add_parser("lab",help="run the offline Watch dynamics lab")
+    lab.add_argument("course",type=Path)
     world=commands.add_parser("world",help="open a pinned imported-world viewer")
     world.add_argument("catalog",type=Path)
     world.add_argument("--catalog-sha256",required=True)
@@ -210,6 +218,11 @@ def main(argv=None):
         elif args.mode == "watch":
             root = tk.Tk()
             watch_panel(root, args.course)
+            root.mainloop()
+        elif args.mode == "lab":
+            from .watch_lab_gui import panel
+            root = tk.Tk()
+            panel(root, args.course)
             root.mainloop()
         elif args.mode == "world":
             launch_world(load_world_graph(args.catalog,catalog_sha256=args.catalog_sha256,

@@ -41,6 +41,13 @@ RIFT Taxi is being built to treat the **destination** as the objective—not eac
 
 ## Rehearse Sanctum Watch to Tavril Plaza
 
+Open the [Watch dynamics lab](docs/WATCH_DYNAMICS.md) with
+`python -B -m rift_taxi.app lab artifacts/watch.json`. Drive on the private
+RiftWorld course with acceleration, coasting, variable key latency and
+delayed position reads. Compare obstacle recovery against ignoring traffic.
+Run matched tests or search steering settings from the panel. The report
+links each scenario to an offline replay and preserves failed seeds.
+
 The [offline Watch simulator](docs/WATCH_SIMULATOR.md) uses a private,
 hash-pinned RiftWorld course and a delayed W/A/D model. Open it from the
 desktop launcher or run `python -m rift_taxi.app watch artifacts/watch.json`.

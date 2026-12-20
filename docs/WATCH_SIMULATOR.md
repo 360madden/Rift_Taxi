@@ -1,5 +1,9 @@
 # Rehearse the Watch crossing offline
 
+For variable latency, inertia, delayed reads, dynamic traffic and automated
+experiments, open the [Watch dynamics lab](WATCH_DYNAMICS.md) with this
+same course. The instructions below describe the original fixed-delay model.
+
 The Watch simulator follows one continuous course from the Watch temple over
 Guardian Bridge to Tavril Plaza east. The local package is private. Neither
 the package nor generated replay belongs in Git, public CI or a shared viewer.

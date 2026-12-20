@@ -13,6 +13,7 @@ dependencies = []
 rift-taxi = "rift_taxi.cli:main"
 rift-taxi-app = "rift_taxi.app:main"
 rift-taxi-watch = "rift_taxi.watch_sim:main"
+rift-taxi-lab = "rift_taxi.watch_lab:main"
 rift-taxi-local = "rift_taxi.local_taxi:main"
 rift-taxi-local-viewer = "rift_taxi.local_taxi_gui:main"
 rift-taxi-world = "rift_taxi.world_route_graph:main"
@@ -24,4 +25,4 @@ where = ["."]
 include = ["rift_taxi*"]
 
 [tool.setuptools.package-data]
-rift_taxi = ["watch_replay.html"]
+rift_taxi = ["watch_replay.html", "watch_dynamics.html"]
