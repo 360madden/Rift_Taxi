@@ -45,6 +45,34 @@ class LocalTaxiTests(unittest.TestCase):
         self.assertEqual(detour["journey"]["completedLegs"], 2)
         self.assertNotIn("main-west-to-main-east", detour["plan"]["edges"])
 
+    def test_default_yaw_moves_along_each_cardinal_edge_immediately(self):
+        # All four single-edge trips used to arrive despite first turning in
+        # place. Check the first applied command and its resulting position.
+        graph = demo_graph()
+        for start, end, dx, dz in (("junction", "bank", 1, 0),
+                                   ("main-west", "entrance", -1, 0),
+                                   ("junction", "inn", 0, 1),
+                                   ("north-west", "entrance", 0, -1)):
+            with self.subTest(start=start, end=end):
+                result = run_local_journey(graph, start, end)
+                self.assertEqual(result["status"], "model-arrived")
+                leg = result["journey"]["legs"][0]
+                first, second = leg["journey"]["approach"]["frames"][:2]
+                self.assertAlmostEqual(first["yawRateDegreesPerSecond"], 0.)
+                step = first["speed"] * first["stepSeconds"]
+                self.assertGreater(step, 0.)
+                self.assertAlmostEqual(second["xyz"][0] - first["xyz"][0], dx * step)
+                self.assertAlmostEqual(second["xyz"][2] - first["xyz"][2], dz * step)
+
+    def test_explicit_zero_yaw_still_faces_positive_x(self):
+        # The +Z leg requires a positive turn from an explicitly supplied
+        # zero. Treating zero as an omitted angle would skip that turn.
+        result = run_local_journey(demo_graph(), "junction", "inn", initial_yaw=0.)
+        first = result["journey"]["legs"][0]["journey"]["approach"]["frames"][0]
+        self.assertEqual(first["yawDegrees"], 0.)
+        self.assertEqual(first["headingErrorDegrees"], 90.)
+        self.assertGreater(first["yawRateDegreesPerSecond"], 0.)
+
     def test_directed_edges_no_implicit_reverse_and_mandatory_region(self):
         graph_doc = {"schema": SCHEMA, "classification": "SYNTHETIC_MODEL_ONLY", "mapId": "one-way",
                      "nodes": [{"id": "a", "xyz": [0,0,0], "kind": "guide"},

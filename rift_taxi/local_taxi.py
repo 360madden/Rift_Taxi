@@ -240,6 +240,8 @@ def run_local_journey(graph: Graph, start: str, destination: str, *, blocked_edg
     A route's internal hard stops and mandatory regions are preserved. The
     start is an exact named graph node (no unverified position connector).
     A failed controller leg is retained, never relabeled as arrival.
+    Supply initial_yaw in model degrees from +X toward +Z, or omit it
+    to start facing along the first planned edge.
     """
     # Source-world candidate routes must not enter the ideal synthetic plant.
     require(graph.classification == "SYNTHETIC_MODEL_ONLY", "only synthetic graphs can execute the model")
@@ -253,10 +255,11 @@ def run_local_journey(graph: Graph, start: str, destination: str, *, blocked_edg
     points = tuple(Point(p["name"], p["kind"], tuple(p["xyz"])) for p in plan["points"])
     require(sum(p.kind in ("hard_stop", "destination") for p in points) <= 8,
             "selected route exceeds current controller stop budget")
-    # RIFT's synthetic heading convention uses atan2(-dx, dz).
+    # simulation.simulate_route advances X by cosine and Z by sine.
+    # The native candidate bearing uses a different zero axis (+Z).
     if initial_yaw is None:
         a, b = points[0].xyz, points[1].xyz
-        initial_yaw = math.degrees(math.atan2(-(b[0]-a[0]), b[2]-a[2]))
+        initial_yaw = math.degrees(math.atan2(b[2] - a[2], b[0] - a[0]))
     yaw = _number(initial_yaw, "initial yaw")
     require(abs(yaw) <= 1e6, "initial yaw exceeds model bounds")
     trace_hash = hashlib.sha256(json.dumps(
@@ -292,7 +295,8 @@ def main(argv=None):
         command.add_argument("--destination", required=True)
         command.add_argument("--blocked-edge", action="append", default=[])
         if action == "journey":
-            command.add_argument("--initial-yaw", type=float)
+            command.add_argument("--initial-yaw", type=float,
+                                 help="model degrees from +X toward +Z (default follows the first edge)")
             command.add_argument("--delay-steps", type=int, default=0)
         command.add_argument("--out", type=Path, help="exclusive new full JSON report")
     args = parser.parse_args(argv)
