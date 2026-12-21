@@ -41,6 +41,8 @@ class WatchGuideTests(unittest.TestCase):
             end = [n * 2 + 2, n + 1, 4]
             model = {
                 "origin": start, "goalXYZ": end, "centerlineXYZ": [start, crest, end, crest, start],
+                "envelopeXZ": [[n * 2 - 1.75, 3], [n * 2 - 1.75, 5],
+                               [n * 2 + 3.75, 3], [n * 2 + 3.75, 5]],
                 "lateral": 1.0, "radial": .01, "yError": .020327, "marginRequired": .30,
                 "minimumObstacleXZ": .40 if n == 6 else .55,
                 "modeledFloorLowerBound": .03 if n == 10 else .04,
@@ -139,3 +141,38 @@ class WatchGuideTests(unittest.TestCase):
         for data in (b'{"build":1182,' + raw[1:], b'{"stages":[NaN]}', b" " * (512 * 1024 + 1)):
             with self.assertRaises(TraceError):
                 self.load(data)
+
+    def test_strip_union_and_stop_plane_reserve_survive_stationary_holds(self):
+        guide = self.load()
+        # Cross all 36 rectangles in one segment, including stationary holds.
+        path = [(0, 0, 4), (0, 0, 4), [71.99, 36, 4], [71.99, 36, 4]]
+        self.assertTrue(watch.verify_coverage(guide, iter(path)))
+        for p in ((72, 36, 4), (71.991, 36, 4), (72.5, 36, 4), (2, 1, 4.991), (-1.741, 0, 4)):
+            with self.subTest(xyz=p):
+                self.assertFalse(watch.verify_coverage(guide, [path[0], p, path[0]]))
+
+    def test_two_rotated_strips_overlap_but_do_not_cover_a_corner_cut(self):
+        # An isolated L rotated 45 degrees. The straight shortcut exits the
+        # concave corner, although both ends lie well within a source strip.
+        def rotate(x, z):
+            return [x - z - 20, x + z - 20]
+
+        def pose(x, z):
+            a, b = rotate(x, z)
+            return a, 0., b
+
+        self.stages[0]["terrain"]["envelopeXZ"] = [rotate(x, z) for x in (0, 6) for z in (0, 2)]
+        self.stages[1]["terrain"]["envelopeXZ"] = [rotate(x, z) for z in (0, 6) for x in (4, 6)]
+        with patch.object(watch, "_MODEL_ROOT", model_root(self.stages)):
+            guide = self.load()
+        a, b = pose(1, 1), pose(5, 5)
+        self.assertTrue(watch.verify_coverage(guide, [a, pose(5, 1), b]))
+        self.assertTrue(watch.verify_coverage(guide, [pose(3.5, 1), pose(5, 2.5)]))
+        self.assertFalse(watch.verify_coverage(guide, [a, b]))
+
+    def test_coverage_requires_nonempty_finite_xyz_including_a_single_point(self):
+        guide = self.load()
+        self.assertTrue(watch.verify_coverage(guide, [guide.points[0]]))
+        for positions in ([], None, [[1, 4]], [[1, float("nan"), 4]], [[False, 1, 4]], [[1, 0, 6]]):
+            with self.subTest(positions=positions):
+                self.assertFalse(watch.verify_coverage(guide, positions))

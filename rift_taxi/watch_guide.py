@@ -11,9 +11,11 @@ and does not verify actor response, unknown anchor extents or live collision.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from pathlib import Path, PureWindowsPath
 
 from .contracts import TraceError, _dict, _list, _read_bounded, _require_keys, _strict_json, _xyz
@@ -37,6 +39,9 @@ _HEADER = {
     "includesBridge": False,
 }
 XYZ = tuple[float, float, float]
+# Each band bounds an XZ projection onto one unit vector by [lower, upper].
+_Band = tuple[float, float, float, float]
+_Strip = tuple[_Band, _Band]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +53,7 @@ class WatchGuide:
     sha256: str
     source_sha256: tuple[str, ...]
     model_sha256: tuple[str, ...]
+    _strips: tuple[_Strip, ...]
     half_width: float
     radial: float
     y_error: float
@@ -151,6 +157,7 @@ def load_watch_guide(path: str | Path, *, expected_sha256: str) -> WatchGuide:
     return WatchGuide(
         points=tuple(points), profile=tuple(profile), sha256=pin,
         source_sha256=sources, model_sha256=pins,
+        _strips=tuple(_strip(m["envelopeXZ"], m["radial"]) for m in models),
         half_width=min(m["lateral"] for m in models),
         radial=max(m["radial"] for m in models),
         y_error=max(m["yError"] for m in models),
@@ -159,3 +166,74 @@ def load_watch_guide(path: str | Path, *, expected_sha256: str) -> WatchGuide:
         modeled_floor_lower_bound=min(m["modeledFloorLowerBound"] for m in models),
         max_disk_height_change=max(m["maxDiskHeightChange"] for m in models),
     )
+
+
+def _strip(corners, reserve: float) -> _Strip:
+    """Use the authenticated rectangle, including its longitudinal padding."""
+    # The first corner's two neighbors span orthogonal edges. Precompute the
+    # two projection ranges once, inset on *both* axes by the observation disk.
+    (x, z), across, along, _ = corners
+
+    def band(p):
+        dx, dz = p[0] - x, p[1] - z
+        size = math.hypot(dx, dz)
+        u, v = dx / size, dz / size
+        base = u * x + v * z
+        return u, v, base + reserve, base + size - reserve
+
+    return band(across), band(along)
+
+
+def _clip(strip: _Strip, a: XYZ, b: XYZ) -> tuple[float, float] | None:
+    """Find the full interval of segment parameters lying in one strip."""
+    lo, hi = 0., 1.
+    for u, v, lower, upper in strip:
+        start = u * a[0] + v * a[2]
+        finish = u * b[0] + v * b[2]
+        if max(start, finish) < lower or min(start, finish) > upper:
+            return None
+        delta = finish - start
+        if delta:
+            t0, t1 = (lower - start) / delta, (upper - start) / delta
+            lo, hi = max(lo, min(t0, t1)), min(hi, max(t0, t1))
+            if lo > hi:
+                return None
+    return lo, hi
+
+
+def verify_coverage(guide: WatchGuide, positions: Iterable[XYZ]) -> bool:
+    """Check an observed XYZ polyline against the inset XZ union and stop plane.
+
+    This independent check requires no source paths or progress estimates.
+    A positive result covers straight segments between supplied samples only.
+    Height, motion between observations and physical clearance remain unverified.
+    """
+    # A signed projection is affine on each segment. Its maximum occurs at
+    # an endpoint. The last strip's padding never extends the terminal plane.
+    start, end = guide.points[-2:]
+    dx, dz = end[0] - start[0], end[2] - start[2]
+    length = math.hypot(dx, dz)
+    u, v = dx / length, dz / length
+    limit = u * end[0] + v * end[2] - guide.radial
+    previous = None
+    try:
+        for item in positions:
+            if not isinstance(item, (list, tuple)) or len(item) != 3:
+                return False
+            point = _xyz(list(item), "Watch observation")
+            if max(map(abs, point)) > 1e6 or u * point[0] + v * point[2] > limit:
+                return False
+            # A single observation or a stationary hold must also be covered.
+            a = point if previous is None else previous
+            intervals = [_clip(strip, a, point) for strip in guide._strips]
+            covered = 0.
+            for lo, hi in sorted(iv for iv in intervals if iv is not None):
+                if lo > covered:
+                    return False  # Gap at a bend, even when both ends are inside.
+                covered = max(covered, hi)
+            if covered < 1.:
+                return False
+            previous = point
+    except (TypeError, TraceError):
+        return False
+    return previous is not None
