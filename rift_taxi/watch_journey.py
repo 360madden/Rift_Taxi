@@ -16,9 +16,10 @@ from pathlib import Path
 from .contracts import TraceError
 from .corridor_follow import Corridor, CorridorFollower, bearing
 from .journey_safety import HealthSample
+from .journey_entry import entry_station
 from .simulation import _bounded_number
 from .steering import _angle_delta, _xz_distance
-from .watch_guide import load_watch_guide
+from .watch_guide import load_watch_guide, verify_coverage
 
 
 GUIDE_SHA256 = "8cb0d7df4c657a3684eac52fda35cde74dd1ba159b79d5d387ee8bfe87859190"
@@ -45,7 +46,7 @@ def _health(tick, attack_age, outcome, released):
 
 
 def rehearse(path: Corridor, *, attack_at=(), outcome="recovered", speed=6., yaw_rate=172.,
-             initial_yaw=None, trace=False):
+             initial_yaw=None, start_xyz=None, trace=False):
     """Drive the local policy from a midpoint plant, never advancing by guide index.
 
     `attack_at` is an ordered sequence of along-route XZ distances. An
@@ -63,7 +64,16 @@ def rehearse(path: Corridor, *, attack_at=(), outcome="recovered", speed=6., yaw
     dt, xyz = follower.dt, path.guides[0]
     yaw = (bearing(xyz, path.guides[1]) if initial_yaw is None else
            _bounded_number(initial_yaw, "initial yaw", -180., 180.))
-    projected = distance = 0.
+    if start_xyz is not None:
+        if initial_yaw is None:
+            raise TraceError("a mid-route start requires its measured Taxi heading")
+        station = entry_station(path, start_xyz, yaw, max_lateral=min(path.width, .30), max_elevation=.10)
+        if attacks and attacks[0] < station:
+            raise TraceError("attack station precedes the selected start")
+        follower.progress = station
+        xyz = tuple(start_xyz)
+    projected = start_station = follower.progress
+    distance = 0.
     samples, events = [], []
     attack_tick = None
     injected = resumes = eligible = held = turn_changes = 0
@@ -119,7 +129,7 @@ def rehearse(path: Corridor, *, attack_at=(), outcome="recovered", speed=6., yaw
     # A scheduled event after arrival was not exercised. Never describe an
     # uneventful arrival as a successful recovery test.
     result = dict(schema="taxi.corridor-rehearsal/1", classification="OFFLINE_MODEL_ONLY",
-                  status=status, reason=reason, routeXZ=path.length, traveledXZ=distance,
+                  status=status, reason=reason, routeXZ=path.length, startStationXZ=start_station, traveledXZ=distance,
                   progressXZ=projected, actualEndXYZ=xyz, destinationXYZ=path.guides[-1],
                   finalErrorXZ=_xz_distance(xyz, path.guides[-1]),
                   finalErrorY=abs(xyz[1]-path.guides[-1][1]), maxCrossTrack=follower.peak_error,
@@ -146,13 +156,17 @@ def main(argv=None):
     p.add_argument("--speed", type=float, default=6.)
     p.add_argument("--yaw-rate", type=float, default=172.)
     p.add_argument("--initial-yaw", type=float)
+    p.add_argument("--start-xyz", type=float, nargs=3, metavar=("X", "Y", "Z"))
     p.add_argument("--out", type=Path, help="new file for a detailed local replay")
     args = p.parse_args(argv)
     try:
         guide = load_watch_guide(args.guide, expected_sha256=args.sha256)
         path = Corridor(guide.points, guide.half_width-guide.radial, profile=guide.profile)
         result = rehearse(path, attack_at=args.attack_at, outcome=args.outcome, speed=args.speed,
-                          yaw_rate=args.yaw_rate, initial_yaw=args.initial_yaw, trace=args.out is not None)
+                          yaw_rate=args.yaw_rate, initial_yaw=args.initial_yaw, start_xyz=args.start_xyz, trace=True)
+        result["insideModeledStrips"] = verify_coverage(guide, (s["xyz"] for s in result["samples"]))
+        if result["status"] == "arrived" and not result["insideModeledStrips"]:
+            result.update(status="blocked", reason="outside-modeled-strips")
         result.update(guideSha256=guide.sha256, build=guide.build, zoneCandidate=guide.zone_candidate,
                       includesBridge=guide.includes_bridge, profileKnots=len(guide.profile))
         if args.out is not None:

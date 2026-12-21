@@ -136,7 +136,7 @@ class CorridorFollower:
 
         last = self._previous
         elapsed = sample.tick-last[0] if last else 0.
-        if not last and math.dist(xyz, self.path.guides[0]) > .30:
+        if not last and math.dist(xyz, self.path.at(self.progress)) > .30:
             return self._end("blocked", "wrong-start")
         if last and _xz_distance(last[1], xyz) > 1.35*self.speed*elapsed+.04:
             return self._end("stopped", "pose-jump")
@@ -178,7 +178,7 @@ class CorridorFollower:
         end = self.path.guides[-1]
         remaining = self.path.length-self.progress
         on_final = self.progress >= self.path.stations[-2]
-        if on_final and self.path.end_room(xyz) < .01:
+        if (on_final or remaining <= .30) and self.path.end_room(xyz) < .01:
             return self._end("blocked", "past-stop-plane")
         if remaining <= .30 and _xz_distance(xyz, end) <= .30 and abs(xyz[1]-end[1]) <= .10:
             # The first arrival sample may still represent the last W step.
