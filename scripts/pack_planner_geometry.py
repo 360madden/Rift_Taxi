@@ -1,0 +1,208 @@
+"""Build one private offline Watch map from retained RiftWorld exports.
+
+From the Taxi root run python -B scripts/pack_planner_geometry.py WORLD PATCH
+where WORLD is a RiftWorld artifacts directory and PATCH is the retained
+patch-20261219-01 directory containing the western RiftWorld exports.
+No sibling code is imported or run. Only the new ignored Taxi file
+artifacts/route-planner/geometry.json is written. This review layer cannot
+certify terrain support, collision behavior, a safe route or a bridge crossing.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+
+
+OUTPUT = Path(__file__).resolve().parents[1] / "artifacts/route-planner/geometry.json"
+
+# The ignored private files stay external. These hashes pin both the Watch
+# body index and its per-mesh digests, two western source-body inventories,
+# and the corresponding build 1182 placement names. All geometry is already
+# in source XYZ, Y up. Do not apply a model transform or mirror the Z axis.
+WATCH = "ad094d4e28b5fd1d54741df9296aebe53a4165b66e73748ba9761cf5ff28bbcb"
+REVIEW = "e57108f68596e29d34779b2b06fc726a6a68fd177e2b5cbda330548a0f39b8c6"
+WEST = {
+    2816: ("b8d167249c9b566e5748ed730811c17f7608040a2e2b90426bac489d39fad7de",
+           "a941fb60a27d85188a5920c8ea13fe6c17a9d7abf540b8a3db838d5f68803145"),
+    3072: ("4771efc90450e91c17fb97008c797a1bcba0c94bed141b9ab3e891e86632d3f6",
+           "7588ac6ce51e3ea79498bffbbed41d103083efddf082ce0d0a16b58d34e8d9e5"),
+}
+RESIDUAL = "6ec2518b7474f5234a868229ef695c0a2b15565c7f873fb200643e13ff44b432"
+SCENES = (
+    ("watch-west-two-tile-terrain-20261127-r1",
+     "6aff856de1dfe9b4ae06d59c1e4acf6e7d4506b3f1c5f87b2f00e05e1a9581c3"),
+    ("watch-four-tile-terrain-20261126-r1",
+     "30b8dd5aeea577aa439f154aa7f17701b23561ba6d401e0ca877eede845c468e"),
+    ("livecheck-terrain-01/map",
+     "b9b3ff7d3abe764e30df65d255f4c40b68b26991945c0ef8cdbbb8d847219efc"),
+)
+
+
+def checked(path: Path, pin: str) -> bytes:
+    """Use the same bytes for verification and parsing, never a second read."""
+    with path.open("rb") as stream:
+        raw = stream.read(8 * 1024 * 1024 + 1)
+    if len(raw) > 8 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != pin.lower():
+        raise ValueError(f"changed or oversized map input {path.name}")
+    return raw
+
+
+def vertices(raw):
+    """Read only XYZ from pinned, world-space OBJ meshes."""
+    for line in raw.splitlines():
+        if line.startswith(b"v "):
+            _, x, y, z = line.split()
+            yield float(x), float(y), float(z)
+
+
+def terrain(world, patch):
+    """Return a complete 257 by 257 grid, plus disagreement on duplicate edges.
+
+    The western two-tile export owns shared vertices. Four far western seam
+    heights in the third export differ by at most 0.000123 source units.
+    Keep the original first value, then round once for display. Never fill
+    gaps with fabricated height or infer the floor of an elevated structure.
+    """
+    grid, seams = {}, []
+    for folder, pin in SCENES:
+        root = patch if folder == "livecheck-terrain-01/map" else world
+        scene, = (root / folder / "scenes").glob("*/scene.obj")
+        for x, y, z in vertices(checked(scene, pin)):
+            if not (6912 <= x <= 7424 and 2816 <= z <= 3328):
+                continue
+            if x % 2 or z % 2:
+                raise ValueError("unexpected terrain grid spacing")
+            first = grid.setdefault((x, z), y)
+            if first != y:
+                seams.append(abs(first - y))
+    if len(grid) != 257 * 257 or max(seams, default=0.) > .000123:
+        raise ValueError("incomplete or inconsistent terrain")
+    heights = [round(grid[x, z], 4) for z in range(2816, 3329, 2) for x in range(6912, 7425, 2)]
+    return dict(xMin=6912, zMin=2816, step=2, cols=257, rows=257, heights=heights), seams
+
+
+def hull(points):
+    """Monotone chain around each individual body's projected vertices.
+
+    A convex outline can cover empty space in an arch, doorway or canopy.
+    Keep different bodies of a placement separate, especially on the bridge.
+    """
+    points = sorted(set(points))
+
+    def chain(sequence):
+        side = []
+        for x, z in sequence:
+            while len(side) >= 2:
+                (ax, az), (bx, bz) = side[-2:]
+                if (bx - ax) * (z - az) > (bz - az) * (x - ax):
+                    break
+                side.pop()
+            side.append((x, z))
+        return side[:-1]
+
+    return chain(points) + chain(reversed(points))
+
+
+def feature(root, placement, body):
+    """Use the source name for display class only. Never infer a blocker."""
+    key = placement["placementKey"]
+    name = placement["entityName"]
+    words = set(name.lower().split("_"))
+    kind = ("bridge" if "bridge" in words else
+            "tree" if words & {"tree", "fallen", "stump"} else
+            "rock" if words & {"boulder", "rock", "rocks"} else
+            "building" if name.startswith("A_") else "other")
+    (x0, y0, z0), (x1, y1, z1) = body["boundsXYZ"]
+    mesh = body.get("mesh")
+    if mesh:
+        # Mesh paths are relative to a pinned index, never arbitrary inputs.
+        file = (root / mesh["path"]).resolve()
+        if not file.is_relative_to(root.resolve()):
+            raise ValueError("mesh escapes archive")
+        xyz = list(vertices(checked(file, mesh["sha256"])))
+        if len(xyz) != mesh["vertices"]:
+            raise ValueError("mesh vertex count changed")
+        polygon = hull((x, z) for x, _, z in xyz)
+    else:
+        # Analytic cylinders and western residual bodies provide conservative
+        # source bounds. Do not extrapolate a radius from placement origins.
+        polygon = [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+    if len(polygon) < 3:
+        raise ValueError(f"degenerate map outline {key}")
+    return dict(id=f"{key}@{body['bodyOffset']}", name=" ".join(name.split("_")[2:]).title(),
+                kind=kind, polygon=polygon, ymin=y0, ymax=y1)
+
+
+def pack(world: Path, patch: Path):
+    """Validate the three body inventories and both halves of the western seam."""
+    archive = world / "watch-source-geometry-restored-20261128-r1"
+    current = world / "post-update-20261219-legion"
+    western = patch / "livecheck-archive-02"
+    review = json.loads(checked(current / "source-review.json", REVIEW))
+    watch = json.loads(checked(archive / "index.json", WATCH))
+    if (watch["frame"] != "rift-source-xyz" or review["placementDifferences"]
+            or watch["provenance"]["sourceCensusSha256"].lower() != review["oldCensusSha256"]):
+        raise ValueError("Watch census or coordinate frame mismatch")
+
+    layer, seams = terrain(world, patch)
+    rows = [feature(archive / "geometry", watch["placements"][b["ordinal"]], b)
+            for b in watch["bodies"] if b.get("boundsXYZ")]
+    # Fifteen western shapes were missing from the mesh export. Their typed
+    # bounds carry the same placement, asset and body identifiers.
+    residual = json.loads(checked(western / "typed-residual-bounds.json", RESIDUAL))
+    extra = {(b["placementKey"], b["bodyOffset"], b["hkxSha256"]): b for b in residual["rows"]}
+    for z, (names_pin, body_pin) in WEST.items():
+        names = json.loads(checked(current / f"west-1182-01/{z}.json", names_pin))
+        source = json.loads(checked(western / f"world_6912_{z}.cdr.bodies.json", body_pin))
+        if source["sourceCdrSha256"] != names["sourceCdrSha256"]:
+            raise ValueError("western placement source mismatch")
+        for b in source["bodies"]:
+            placement = names["placements"][b["ordinal"]]
+            if placement["placementKey"] != b["placementKey"]:
+                raise ValueError("western placement order mismatch")
+            if not b.get("boundsXYZ"):
+                b = extra.pop((b["placementKey"], b["bodyOffset"], b["hkxSha256"]))
+            rows.append(feature(western, placement, b))
+    if extra or len({row["id"] for row in rows}) != len(rows):
+        raise ValueError("unmatched or duplicate source bodies")
+
+    provenance = dict(
+        source="RiftWorld", frame=watch["frame"], yUp=True, zFlipped=False,
+        buildReview=review["version"], sourceReviewSha256=REVIEW,
+        sceneSha256=dict(SCENES), watchIndexSha256=WATCH, westernSha256=WEST,
+        residualSha256=RESIDUAL, seamDifferences=len(seams), maxSeamDifferenceY=max(seams, default=0.),
+        bodyTilesXZ=[[6912, 2816], [6912, 3072], [7168, 2816]], tileSize=256,
+        unrepresentedWatchBodies=sum(not b.get("boundsXYZ") for b in watch["bodies"]),
+        featureCounts=Counter(row["kind"] for row in rows), terrainHeightDecimals=4,
+        limits=["Source render heights only. Bridges and other structures have separate outlines.",
+                "Per-body convex hulls or analytic bounds may cover open space. No collision inference.",
+                "Origins without represented geometry omitted. Cell 7168,3072 has terrain only."],
+        offlineOnly=True, worldCollisionVerified=False, navigationQualified=False,
+        executionEligible=False, STOP=True)
+    return dict(schema="taxi.planner-geometry/1", terrain=[layer], features=rows, provenance=provenance)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("world", type=Path)
+    parser.add_argument("patch", type=Path)
+    args = parser.parse_args()
+    try:
+        # Never follow a redirected output directory into a source archive.
+        if OUTPUT.parent.resolve() != OUTPUT.parent or OUTPUT.is_symlink() or OUTPUT.exists():
+            raise ValueError("private geometry.json already exists or its path is redirected")
+        data = pack(args.world, args.patch)
+        raw = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+        OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+        with OUTPUT.open("xb") as stream:
+            stream.write(raw)
+    except (OSError, ValueError, KeyError) as exc:
+        parser.exit(2, f"Planner map refused: {exc}\n")
+    print(OUTPUT, len(raw), hashlib.sha256(raw).hexdigest(), len(data["features"]))
+
+
+if __name__ == "__main__":
+    main()
