@@ -9,6 +9,7 @@ import math
 
 from .contracts import TraceError
 from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz
+from .corridor_rejoin import RejoinPolicy
 from .journey_safety import HealthSample, TravelSafety
 from .route_plan import load_plan, validate_plan
 from .simulation import _bounded_number
@@ -59,6 +60,9 @@ class SavedRoute:
         self.surface_profile = surface_profile
         self.height_at = height_at
         self.validate_sweep = validate_sweep
+        self.rejoin = (RejoinPolicy(surface_profile, height_at, validate_sweep)
+                       if all(callable(f) for f in (surface_profile,height_at,validate_sweep)) else None)
+        self.station_return = self.landing = None
         self.points = document["points"]
         self.defend = document["intent"] == "travel_and_defend"
         self.width = _bounded_number(half_width, "half width", .25, 4.)
@@ -110,12 +114,20 @@ class SavedRoute:
             raise TraceError("outside-ground-support")
         return height
 
+    @property
+    def rejoin_anchor(self):
+        """The interrupted XYZ while actively driving a correction."""
+        if self.station_return is not None:
+            return self.station
+        return self.follower.rejoin_anchor if self.follower is not None else None
+
     def _forward(self, xyz, yaw, motion, start_height):
-        travel = self.follower.speed*motion.forward_seconds
+        active = self.station_return or self.follower.active
+        travel = active.speed*motion.forward_seconds
         mid = math.radians(yaw+motion.turn_degrees/2)
         x, z = xyz[0]-travel*math.sin(mid), xyz[2]+travel*math.cos(mid)
-        path = self.follower.path
-        arc, _ = path.project((x,xyz[1],z), self.follower.progress, travel)
+        path = active.path
+        arc, _ = path.project((x,xyz[1],z), active.progress, travel)
         end = (x, self._ground(x, path.at(arc)[1], z), z)
         if self.height_at is not None and self.validate_sweep is None:
             # Check the actual swept segment between supported endpoints.
@@ -126,6 +138,51 @@ class SavedRoute:
             if result is not None and result is not True:
                 raise TraceError("unsafe-sweep")
         return end
+
+    def _return_to_station(self, xyz, yaw, sample, combat, gate, start_height):
+        """Recover a fight stop without re-counting it or advancing its cursor."""
+        path = self.follower.path
+        if path.end_room(xyz) < .01:
+            return self._end("blocked", "past-stop-plane")
+        if self.station_return is None:
+            if not self.rejoin or not sample.released:
+                return self._end("blocked", "displaced-at-stop")
+            if self.landing is None or math.dist(self.landing,xyz) > .10:
+                if not (sample.combat or sample.attacked):
+                    return self._end("blocked", "displaced-at-stop")
+                if self.landing is not None and math.dist(self.landing[::2],xyz[::2]) > 3.:
+                    return self._end("blocked", "rejoin-too-far")
+                # Check the measured knock immediately. Build the follower
+                # again after quiet so stale clearance cannot authorize W.
+                self.rejoin.plan(path, self.follower.progress, self.station, xyz)
+                self.landing = xyz
+            if gate == "hold":
+                ability = self._strike(sample, combat, self.waiting)
+                self.engaged |= ability is not None
+                return Decision(Intent("holding", self.guard.reason), self.target, ability)
+            if self.waiting and not (self.engaged or combat.area_clear):
+                return self._end("blocked", "area-unconfirmed")
+            self.waiting = self.spent = False
+            self.station_return = self.rejoin.follower(
+                path, self.follower.progress, self.station, xyz, self.identity)
+        motion = self.station_return.update(xyz, yaw, sample)
+        if motion.state in ("blocked","stopped"):
+            return self._end(motion.state, motion.reason)
+        if motion.state == "holding":
+            ability = self._strike(sample, combat, False)
+            self.was_moving = False
+            return Decision(motion, self.target, ability)
+        if gate != "move":
+            return self._end("stopped", "safety-disagreement")
+        self.was_moving = bool(motion.forward or motion.turn_degrees)
+        self.spent = False
+        if motion.state == "arrived":
+            self.station_return = self.landing = None
+            return Decision(Intent("quiet", "station-rejoined"), self.target)
+        end = self._forward(xyz, yaw, motion, start_height) if motion.forward else None
+        if end is not None and path.end_room(end) < .01:
+            return self._end("blocked", "past-stop-plane")
+        return Decision(motion, self.target, next_xyz=end)
 
     def _strike(self, sample, combat, planned):
         """Require a confirmed release frame before issuing the one-shot intent."""
@@ -180,10 +237,13 @@ class SavedRoute:
             self.cleared = True
 
         if self.station is not None:
+            if self.landing is not None or math.dist(xyz, self.station) > .10:
+                try:
+                    return self._return_to_station(xyz, yaw, sample, combat, gate, start_height)
+                except TraceError as exc:
+                    return self._end("blocked", str(exc) or "unsafe-station-return")
             if not sample.released:
                 return self._end("stopped", "release-failed")
-            if math.dist(xyz, self.station) > .10:
-                return self._end("blocked", "displaced-at-stop")
             end = self.points[self.target]["xyz"]
             if (self.follower.path.end_room(xyz) < .01 or math.dist(xyz[::2], end[::2]) > .30
                     or abs(end[1]-xyz[1]) > .10):
@@ -222,7 +282,8 @@ class SavedRoute:
             if not self.previous and math.dist(xyz, start) > .30:
                 return self._end("blocked", "wrong-start")
             try:
-                self.follower = CorridorFollower(self._corridor(guides), self.identity)
+                self.follower = CorridorFollower(self._corridor(guides), self.identity,
+                                                 rejoin=self.rejoin)
             except TraceError as exc:
                 return self._end("blocked", str(exc).strip() or "invalid-surface-profile")
 

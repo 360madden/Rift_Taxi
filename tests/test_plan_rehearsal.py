@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from rift_taxi import plan_rehearsal as model
+from rift_taxi.contracts import TraceError
 from rift_taxi.route_plan import save_plan
 
 
@@ -31,6 +32,86 @@ class PlanRehearsalTests(unittest.TestCase):
             dict(name="Finish", kind="destination", xyz=[5, 10, 10], action="travel", radius=None),
         ])
         save_plan(self.path, self.plan)
+
+    def terrain_run(self, **options):
+        """A flat synthetic field, with a real feedback loop and no keys."""
+        return model.rehearse_plan(self.path, surface_profile=lambda guides: guides,
+                                   height_at=lambda x,z: 10., validate_sweep=lambda a,b: True,
+                                   **options)
+
+    def test_group_survivors_require_separate_confirmed_actions(self):
+        for count in range(2,7):
+            with self.subTest(count=count):
+                result = self.terrain_run(scenario="recovered", hostiles=count)
+                self.assertEqual(result["status"], "arrived")
+                actions = result["simulatedActions"]
+                self.assertEqual([a["attackers"] for a in actions], list(range(count,0,-2)))
+                self.assertEqual(actions[-1]["remaining"], 0)
+                self.assertEqual(len({key for a in actions for key in a["targets"]}), count)
+                for a,b in zip(actions,actions[1:]):
+                    self.assertGreaterEqual(b["time"]-a["time"], .999999)
+                self.assertTrue(all(not s["movement"] for s in result["samples"]
+                                    if s["combat"] or s["health"] < 100))
+                self.assertFalse(result["gameInputSent"])
+
+    def test_unconfirmed_group_cannot_consume_more_actions(self):
+        result = self.terrain_run(scenario="persistent", hostiles=6)
+        self.assertEqual(result["reason"], "recovery-timeout")
+        self.assertEqual(len(result["simulatedActions"]), 1)
+        self.assertEqual(result["simulatedActions"][0]["remaining"], 6)
+        self.assertTrue(result["releasedAtEnd"])
+
+    def test_rejoin_at_required_fight_does_not_duplicate_or_skip_the_stop(self):
+        clean = self.terrain_run(scenario="recovered", hostiles=4)
+        when = clean["simulatedActions"][0]["time"]+.25
+        report = self.terrain_run(scenario="recovered", hostiles=4, displacements=[(when,0,2)])
+        self.assertEqual(report["status"], "arrived", report["reason"])
+        self.assertEqual(report["settledStops"], [2,3,4])
+        self.assertEqual(len(report["simulatedActions"]), 2)
+        self.assertEqual(len(report["rejoins"]), 1)
+        self.assertEqual(report["rejoins"][0]["pointIndex"], 3)
+        self.assertEqual(report["rejoins"][0]["xyz"], report["displacements"][0]["xyz"])
+        self.assertLessEqual(report["rejoins"][0]["missXZ"], .05)
+
+    def test_two_knocks_at_one_stop_keep_original_anchor_and_one_encounter(self):
+        clean = self.terrain_run(scenario="recovered", hostiles=6)
+        when = clean["simulatedActions"][0]["time"]
+        result = self.terrain_run(scenario="recovered", hostiles=6,
+                                  displacements=[(when+.2,0,1),(when+1.2,0,1)])
+        self.assertEqual(result["status"], "arrived", result["reason"])
+        self.assertEqual(len(result["simulatedActions"]), 3)
+        self.assertEqual(len(result["rejoins"]), 1)
+        self.assertEqual(result["rejoins"][0]["anchor"], result["displacements"][0]["fromXYZ"])
+        self.assertLessEqual(result["rejoins"][0]["missXZ"], .05)
+
+    def test_second_fight_interrupts_return_without_advancing_target(self):
+        result = self.terrain_run(scenario="recovered", hostiles=4, attack_at=[.35,4.8],
+                                  displacements=[(.6,2,0)])
+        self.assertEqual(result["status"], "arrived", result["reason"])
+        self.assertEqual(len(result["rejoins"]), 1)
+        self.assertEqual(result["resumes"], 3)
+        self.assertGreater(result["rejoins"][0]["settledAt"], 4.8+3.)
+        self.assertEqual(result["settledStops"], [2,3,4])
+
+    def test_displaced_ambush_returns_to_original_span_before_fight(self):
+        result = self.terrain_run(scenario="recovered", hostiles=4, attack_at=[.35],
+                                  displacements=[(.6,2,0)])
+        self.assertEqual(result["status"], "arrived", result["reason"])
+        self.assertEqual(result["settledStops"], [2,3,4])
+        self.assertEqual(result["resumes"], 2)
+        self.assertEqual(len(result["rejoins"]), 1)
+        self.assertEqual(result["rejoins"][0]["pointIndex"], 2)
+        self.assertEqual(result["rejoins"][0]["anchor"], result["displacements"][0]["fromXYZ"])
+        self.assertEqual(len(result["simulatedActions"]), 4)
+
+    def test_unmapped_or_noncombat_knocks_and_invalid_groups_are_refused(self):
+        with self.assertRaises(TraceError):
+            model.rehearse_plan(self.path, displacements=[(.5,2,0)])
+        with self.assertRaises(TraceError):
+            self.terrain_run(displacements=[(.5,2,0)])
+        for bad in (True,0,7,2.5):
+            with self.assertRaises(TraceError):
+                self.terrain_run(hostiles=bad)
 
     def test_default_pauses_at_the_fight_and_hashes_exact_bytes(self):
         # Whitespace must also change the pin used by an importing editor.
