@@ -1,7 +1,7 @@
 """Rehearse the remaining quest hub areas on the pinned offline world map.
 
 Run `python -B -m scripts.adventure_hubs`, optionally with `--zone Silverwood`.
-Use `--passages` to check the selected longer links on their own survey.
+Use `--passages` to check longer links, including installed island pairs.
 Repeating a survey rechecks existing proposals before searching. Use
 `--refresh` to replace even a zone or passage with accepted pairs.
 Requires the private hub survey installed beside the earlier planner layers.
@@ -52,7 +52,12 @@ def _groups(data):
     return groups
 
 
-def _key(data, rows, pending, *, passage=False):
+def _passage_source(island):
+    """Keep earlier proposals reusable when an optional island survey arrives."""
+    return "islandSha256" if island else "passageSha256"
+
+
+def _key(data, rows, pending, *, passage=False, island=False):
     """Bind the whole index space, including older endpoints in this zone.
 
     Optional polygon refinements can arrive later. Rehearsals always
@@ -60,10 +65,11 @@ def _key(data, rows, pending, *, passage=False):
     """
     layers = {k: data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256", "waterReviewY",
                                       "adventureSha256", "regionSha256", "linkSha256", "hubSha256")}
-    if passage:
-        if not data.get("passageSha256"):
+    if passage or island:
+        source = _passage_source(island)
+        if not data.get(source):
             raise TraceError("missing passage survey")
-        layers["passageSha256"] = data["passageSha256"]
+        layers[source] = data[source]
     sources = dict(schema=SCHEMA, places=rows, targets=pending, layers=layers)
     return hashlib.sha256(json.dumps(sources, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -135,7 +141,7 @@ def _partners(rows, pending):
     return [(i, j) for _, i, j in sorted(pairs)]
 
 
-def _retained(data, surface, rows, pending, folder, *, passage, footprints):
+def _retained(data, surface, rows, pending, folder, *, passage, footprints, island=False):
     """Count only selected hubs reached by freshly confirmed reversible trips.
 
     A longer individually authored path can be difficult to recover with
@@ -146,7 +152,7 @@ def _retained(data, surface, rows, pending, folder, *, passage, footprints):
         return 0
     covered = set()
     try:
-        _read(data, surface, rows, pending, folder, passage=passage,
+        _read(data, surface, rows, pending, folder, passage=passage, island=island,
               footprints=footprints, covered=covered)
     except (TraceError, KeyError, IndexError, TypeError, OverflowError):
         return 0
@@ -202,9 +208,10 @@ def _write(data, surface, rows, pending, folder=CACHE, *, footprints=False, refr
     return count
 
 
-def _read(data, surface, rows, pending, folder, *, passage=False, footprints=False, covered=None):
+def _read(data, surface, rows, pending, folder, *, passage=False, island=False, footprints=False, covered=None):
     """Regenerate all names, heights and outcomes from the current map."""
-    key = _key(data, rows, pending, passage=passage)
+    key = _key(data, rows, pending, passage=passage, island=island)
+    footprints = footprints or island
     raw = _read_bounded(folder / (key+".json"), 256 << 10, "hub trails")
     digest = hashlib.sha256(raw).digest()
     memo = _RECHECKED.setdefault(surface, {})
@@ -214,10 +221,11 @@ def _read(data, surface, rows, pending, folder, *, passage=False, footprints=Fal
             covered.update(memo[identity][2])
         return deepcopy(memo[identity][1])
     report = _strict_json(raw, "hub trails")
-    allowed = {(0, 1)} if passage else set(_partners(rows, pending)) | {(i, i) for i in pending}
+    allowed = {(0, 1)} if passage or island else set(_partners(rows, pending)) | {(i, i) for i in pending}
+    source = _passage_source(island)
     if (type(report) is not dict or report.get("schema") != SCHEMA or report.get("binding") != key
             or report.get("hubSha256") != data["hubSha256"] or report.get("zone") != rows[0]["zone"]
-            or passage and report.get("passageSha256") != data["passageSha256"]
+            or (passage or island) and report.get(source) != data[source]
             or type(report.get("proposals")) is not list or len(report["proposals"]) > len(allowed)):
         raise TraceError("unexpected hub proposal set")
     output, seen, accepted = [], set(), set()
@@ -259,16 +267,20 @@ def plans(data, surface, *, folder=CACHE, footprints=False):
     return result
 
 
-def _passage_pairs(data):
+def _passage_pairs(data, *, island=False):
     """Require two original hub rows per link, preserving each one's zone."""
-    if (not data.get("passageSha256") or not data.get("hubSha256") or not data.get("adventureSha256")
+    source = _passage_source(island)
+    if (not data.get(source) or not data.get("hubSha256") or not data.get("adventureSha256")
             or data.get("mapId") != "telara-world" or data.get("alternatingTriangles") is not True):
         return []
-    from scripts import passage_targets
+    if island:
+        from scripts import island_targets as targets
+    else:
+        from scripts import passage_targets as targets
 
     sites = hub_targets.all_hubs(data["places"])
     pairs, seen = [], set()
-    for a, b in passage_targets.pairs(data["places"]):
+    for a, b in targets.pairs(data["places"]):
         identity = frozenset((p["zoneId"], p["name"]) for p in (a, b))
         if (len(identity) != 2 or identity in seen or not 24 <= _distance(a, b) <= 1800
                 or any(p not in sites.get(p["zone"], ()) for p in (a, b))):
@@ -278,10 +290,22 @@ def _passage_pairs(data):
     return pairs
 
 
-def _write_passage(data, surface, rows, folder=CACHE, *, footprints=False, refresh=False):
+def _surveys(data):
+    """An absent or invalid optional island layer cannot suppress older trips."""
+    for island in (False, True):
+        try:
+            for rows in _passage_pairs(data, island=island):
+                yield rows, island
+        except (TraceError, ValueError, KeyError, TypeError):
+            continue
+
+
+def _write_passage(data, surface, rows, folder=CACHE, *, footprints=False, refresh=False, island=False):
     """Keep the whole leg continuous. No substitute local trail or loading step."""
-    key = _key(data, rows, [0], passage=True)
-    if not refresh and _retained(data, surface, rows, [0], folder, passage=True, footprints=footprints):
+    key = _key(data, rows, [0], passage=True, island=island)
+    footprints = footprints or island
+    if not refresh and _retained(data, surface, rows, [0], folder, passage=True,
+                                 island=island, footprints=footprints):
         print(f"{rows[0]['zone']} | kept {rows[0]['name']} to {rows[1]['name']} | use --refresh to replace",
               flush=True)
         return 1
@@ -301,9 +325,11 @@ def _write_passage(data, surface, rows, folder=CACHE, *, footprints=False, refre
     if not result:
         reason = f"{rows[0]['name']} to {rows[1]['name']} unresolved ({reason})"
     print(f"{rows[0]['zone']} | {reason} | {elapsed}s", flush=True)
+    source = _passage_source(island)
     report = dict(schema=SCHEMA, binding=key, zone=rows[0]["zone"], hubSha256=data["hubSha256"],
-                  passageSha256=data["passageSha256"], classification="OFFLINE_MODEL_ONLY",
+                  classification="OFFLINE_MODEL_ONLY",
                   proposals=[result] if result else [], attempts=attempts, seconds=elapsed)
+    report[source] = data[source]
     trails._save(folder, key, report)
     return int(bool(result))
 
@@ -312,14 +338,11 @@ def passages(data, surface, *, folder=CACHE, footprints=False):
     """Return only independently verified new pairs from the passage survey."""
     if not surface.matches(data):
         return []
-    try:
-        pairs = _passage_pairs(data)
-    except (ValueError, KeyError, TypeError):
-        return []
     output = []
-    for rows in pairs:
+    for rows, island in _surveys(data):
         try:
-            output.extend(_read(data, surface, rows, [0], folder, passage=True, footprints=footprints))
+            output.extend(_read(data, surface, rows, [0], folder, passage=True,
+                                island=island, footprints=footprints))
         except (TraceError, KeyError, TypeError, IndexError, OverflowError):
             continue
     return output
@@ -335,14 +358,15 @@ def main():
     args = parser.parse_args()
     data = trails.route_editor._map(trails.LAYERS)
     if args.passages:
-        pairs = _passage_pairs(data)
-        zones = {a["zone"] for a, b in pairs}
+        pairs = list(_surveys(data))
+        zones = {rows[0]["zone"] for rows, _ in pairs}
         if not pairs or set(args.zone or []) - zones:
             parser.error("Install the passage survey and choose a start zone from " + ", ".join(sorted(zones)))
         surface = trails.RouteSurface(data)
-        selected = [rows for rows in pairs if not args.zone or rows[0]["zone"] in args.zone]
-        count = sum(_write_passage(data, surface, rows, footprints=args.footprints, refresh=args.refresh)
-                    for rows in selected)
+        selected = [(rows, island) for rows, island in pairs if not args.zone or rows[0]["zone"] in args.zone]
+        count = sum(_write_passage(data, surface, rows, footprints=args.footprints,
+                                    refresh=args.refresh, island=island)
+                    for rows, island in selected)
         print(f"{count}/{len(selected)} passage pairs with reversible offline examples")
         return 0 if count else 1
     groups = _groups(data)

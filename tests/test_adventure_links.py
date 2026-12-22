@@ -11,7 +11,7 @@ from unittest.mock import patch
 from rift_taxi.contracts import TraceError
 
 from rift_taxi.route_surface import RouteSurface
-from scripts import adventure_links, adventure_targets, adventure_trails, link_targets, passage_targets
+from scripts import adventure_links, adventure_targets, adventure_trails, island_targets, link_targets, passage_targets
 
 
 class AdventureLinkTests(unittest.TestCase):
@@ -69,6 +69,36 @@ class AdventureLinkTests(unittest.TestCase):
                 self.assertEqual(adventure_links.links(self.data, self.surface, trails), [])
         self.rows[1]["kind"] = "portal"
         self.assertEqual(adventure_links.links(self.data, self.surface, self.trails), [])
+
+    def test_island_continuation_needs_the_source_pair_and_exact_checked_join(self):
+        west, camp = self.rows[:2]
+        # Keep this leg outside the independent short-neighbor survey.
+        harbor = dict(camp, name="Harbor", x=410, z=60)
+        self.data["terrain"][0].update(cols=225, heights=[900.]*(33*225))
+        self.data.update(hubSha256="c"*64, islandSha256="d"*64, places=[*self.rows, harbor])
+        surface = RouteSurface(self.data)
+        with patch.object(island_targets, "groups", return_value=[(west, camp, harbor)]), \
+                patch.object(island_targets, "pairs", return_value=[(camp, harbor)]):
+            def links(x):
+                addition = list(adventure_trails._documents(
+                    self.data, surface, [camp, harbor], 0, 1, [(x, 32), (410, 60)]))
+                return adventure_links.links(self.data, surface, self.trails[:2]+addition)
+
+            choices = links(62)
+            self.assertEqual(len(choices), 2)
+            for travel, fight in choices:
+                self.assertIn("Harbor", travel["name"])
+                self.assertIn("via Camp approach (2.0 away)", travel["name"])
+                self.assertEqual(sum(p["action"] == "fight" for p in fight["points"]), 1)
+            self.assertEqual(links(63), [])
+            with patch.object(island_targets, "pairs", return_value=[]):
+                self.assertEqual(links(62), [])
+            with patch.object(surface, "validate_footprint", side_effect=TraceError("possible-water")):
+                self.assertEqual(links(62), [])
+            # A failed optional selector does not consume or replace the
+            # original three-stop choice from the same zone.
+            with patch.object(island_targets, "groups", side_effect=ValueError("missing island")):
+                self.assertEqual(len(adventure_links.links(self.data, surface, self.trails)), 2)
 
     def test_distinct_alternative_may_continue_at_only_one_shared_approach(self):
         # An exact middle pin is useful on the short trip but cannot

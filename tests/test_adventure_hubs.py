@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from rift_taxi.route_surface import RouteSurface
 from scripts import adventure_hubs as hubs
-from scripts import passage_targets
+from scripts import island_targets, passage_targets
 
 
 class AdventureHubTests(unittest.TestCase):
@@ -100,6 +100,53 @@ class AdventureHubTests(unittest.TestCase):
                     self.data, surface, pair, self.folder, refresh=True), 0)
             # A previous failure may be retried without forcing refresh.
             self.assertEqual(hubs._write_passage(self.data, surface, pair, self.folder), 1)
+
+    def test_island_has_independent_receipt_and_always_checks_footprint(self):
+        pair = self.rows[1:3]
+        prior = self.rows[:2]
+        self.data.update(passageSha256="d"*64, islandSha256="e"*64)
+        surface = RouteSurface(self.data)
+        with patch.object(island_targets, "pairs", return_value=[pair]), \
+                patch.object(passage_targets, "pairs", return_value=[prior]), \
+                redirect_stdout(StringIO()):
+            self.assertEqual(hubs._write_passage(self.data, surface, prior, self.folder), 1)
+            self.assertEqual(hubs._write_passage(self.data, surface, pair, self.folder, island=True), 1)
+            key = hubs._key(self.data, pair, [0], passage=True, island=True)
+            file = self.folder / (key+".json")
+            report = json.loads(file.read_bytes())
+            self.assertEqual(report["islandSha256"], self.data["islandSha256"])
+            self.assertNotIn("passageSha256", report)
+            docs = hubs.passages(self.data, surface, folder=self.folder)
+            self.assertEqual([d["name"] for d in docs[::2]], ["Prior to West", "West to East"])
+            with patch.object(hubs, "_try", side_effect=AssertionError):
+                self.assertEqual(hubs._write_passage(self.data, surface, pair, self.folder, island=True), 1)
+            changed = RouteSurface(self.data)
+            with patch.object(changed, "validate_footprint", side_effect=hubs.TraceError("possible-water")):
+                self.assertEqual(hubs.passages(self.data, changed, folder=self.folder), docs[:2])
+            with patch.dict(self.data, islandSha256="f"*64):
+                self.assertEqual(hubs.passages(self.data, RouteSurface(self.data), folder=self.folder), docs[:2])
+            with patch.object(island_targets, "pairs", side_effect=ValueError("invalid island")):
+                self.assertEqual(hubs.passages(self.data, surface, folder=self.folder), docs[:2])
+            report.pop("islandSha256")
+            file.write_text(json.dumps(report), encoding="utf-8")
+            self.assertEqual(hubs.passages(self.data, surface, folder=self.folder), docs[:2])
+
+    def test_island_replay_requires_bound_atlas_outline_and_bridge(self):
+        pair = self.rows[1:3]
+        self.data.update(islandSha256="d"*64, islandOutlineSha256="e"*64, obsidianSha256="f"*64)
+        with patch.object(island_targets, "pairs", return_value=[pair]), redirect_stdout(StringIO()):
+            self.assertEqual(hubs._write_passage(
+                self.data, RouteSurface(self.data), pair, self.folder, island=True), 1)
+            original = hubs.trails.prototype_run.run
+
+            for layer in ("islandSha256", "islandOutlineSha256", "obsidianSha256"):
+                def unbound(*args, **kwargs):
+                    receipt = original(*args, **kwargs)
+                    receipt["model"].pop(layer, None)
+                    return receipt
+
+                with self.subTest(layer=layer), patch.object(hubs.trails.prototype_run, "run", side_effect=unbound):
+                    self.assertEqual(hubs.passages(self.data, RouteSurface(self.data), folder=self.folder), [])
 
     def test_source_changes_and_forged_pairs_cannot_reuse_old_checks(self):
         _, surface = self.generate()

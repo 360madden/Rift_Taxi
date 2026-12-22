@@ -123,6 +123,25 @@ def _chain(data, surface, rows, ab, bc, footprints):
     return []
 
 
+def _island_groups(data, zones):
+    """Keep the original exercise and offer only its surveyed continuation.
+
+    The final hub can change only where the original first leg and a
+    selected island pair meet. The two checked documents must still share
+    the actual stop, including any approach offset.
+    """
+    if not data.get("islandSha256"):
+        return []
+    from scripts import island_targets
+
+    try:
+        pairs = adventure_hubs._passage_pairs(data, island=True)
+        return [[a, b, c] for a, b, c in island_targets.groups(data["places"])
+                if [a, b] == list(zones[a["zone"]][:2]) and [b, c] in pairs]
+    except (TraceError, ValueError, KeyError, TypeError):
+        return []
+
+
 def _network(data, surface, candidates, groups):
     """Join ordered survey pairs, requiring a hub or passage leg in each new chain.
 
@@ -199,7 +218,8 @@ def links(data, surface, trails, *, footprints=False):
                     groups.append((zone, [earlier[-2], *rows], True))
         except (KeyError, TypeError, ValueError):
             pass
-    for zone, rows, linked in groups:
+    islands = _island_groups(data, zones)
+    for zone, rows, linked in groups + [(rows[0]["zone"], rows, False) for rows in islands]:
         if len(rows) != 3 or any(p["kind"] != "questhub" for p in rows):
             continue  # Includes map-only city portals.
         try:
@@ -207,7 +227,7 @@ def links(data, surface, trails, *, footprints=False):
             choices = [doc for doc in candidates if doc["zone"] == zone]
             ab, bc = _ordered(data, surface, rows, choices)
             if _chain_key(rows) not in offered:
-                result.extend(_chain(data, surface, rows, ab, bc, footprints))
+                result.extend(_chain(data, surface, rows, ab, bc, footprints or rows in islands))
                 offered.add(_chain_key(rows))
         except TraceError:
             continue
