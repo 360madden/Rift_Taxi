@@ -50,11 +50,12 @@ class Search:
     one direction failed in motion. These are planning hints only.
     """
 
-    def __init__(self, surface, *, hillside=False, shared=None, narrow=False):
+    def __init__(self, surface, *, hillside=False, shared=None, narrow=False, footprints=False):
         self.surface = surface
         # Endpoint and spot checks are independent of the steering hints.
         # Share only on this immutable source surface within a connection.
-        if shared is not None and shared.surface is not surface:
+        self._footprint = surface.validate_footprint if footprints else None
+        if shared is not None and (shared.surface is not surface or shared._footprint != self._footprint):
             raise TraceError("cannot reuse another surface's trail checks")
         self._points = {} if shared is None else shared._points
         self._banks = {}
@@ -62,6 +63,12 @@ class Search:
         self.hillside = hillside
         self.narrow = narrow
         self.failure = ""
+
+    def _sweep(self, a, b):
+        """The extra ground-only footprint test never replaces a movement check."""
+        self.surface.validate_sweep(a, b)
+        if self._footprint:
+            self._footprint(a, b)
 
     def point(self, pos):
         """Reject unsupported or obstructed spots before proposing a leg."""
@@ -72,7 +79,7 @@ class Search:
             if y is not None:
                 try:
                     point = x, y, z
-                    self.surface.validate_sweep(point, point)
+                    self._sweep(point, point)
                     result = point
                 except TraceError:
                     pass
@@ -124,7 +131,7 @@ class Search:
                     point = end if k == count else tuple(
                         s+(e-s)*k/count for s, e in zip(start, end))
                     try:
-                        self.surface.validate_sweep(previous, point)
+                        self._sweep(previous, point)
                     except TraceError as error:
                         # A one-unit sweep overestimates the clearance
                         # needed beside fences and small props. Try the
@@ -137,7 +144,7 @@ class Search:
                         for i in range(1, steps+1):
                             after = point if i == steps else tuple(
                                 s+(e-s)*i/steps for s, e in zip(previous, point))
-                            self.surface.validate_sweep(at, after)
+                            self._sweep(at, after)
                             at = after
                     previous = point
         except TraceError:

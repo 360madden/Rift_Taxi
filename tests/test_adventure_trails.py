@@ -194,6 +194,45 @@ class AdventureTrailTests(unittest.TestCase):
         grid["heights"][32*129+38] += 1.01
         self.assertFalse(Search(RouteSurface(self.data)).visible((30, 64), (121, 64)))
 
+    def test_optional_footprint_rejects_offline_bank_edge_and_never_reuses_wrong_cache(self):
+        # The ordinary centerline has complete support. Its north foot
+        # touches a missing cell that the stricter ground check must catch.
+        self.data["terrain"][0]["invalidCells"] = [31*128+35]
+        surface = RouteSurface(self.data)
+        plain = Search(surface)
+        dry = Search(surface, footprints=True)
+        self.assertIsNotNone(plain.point((71, 64)))
+        self.assertIsNone(dry.point((71, 64)))
+        self.assertFalse(dry.visible((30, 64), (121, 64)))
+        with self.assertRaises(TraceError):
+            Search(surface, footprints=True, shared=plain)
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            folder = Path(directory)
+            trails._write(self.data, surface, self.rows, folder)
+            self.assertEqual(len(trails.plans(self.data, surface, folder=folder)), 4)
+            checked = trails.plans(self.data, surface, folder=folder, footprints=True)
+            self.assertEqual(len(checked), 2)
+            with patch.object(surface, "validate_footprint", side_effect=TraceError("dry guard")):
+                self.assertEqual(trails.plans(self.data, surface, folder=folder, footprints=True), [])
+            self.assertEqual(len(trails.plans(self.data, surface, folder=folder)), 4)
+
+    def test_footprint_checks_authored_chords_and_rehearsed_step_sizes(self):
+        # A false result from either the long guide or short actual
+        # steps must independently veto the complete reversible pair.
+        surface = RouteSurface(self.data)
+        for chord in (False, True):
+            def veto(a, b):
+                length = math.dist(a[::2], b[::2])
+                if length > 0 and (length > .5) == chord:
+                    raise TraceError("unsupported terrain edge")
+
+            with patch.object(surface, "validate_footprint", side_effect=veto):
+                docs, runs = trails._check(self.data, surface, self.rows, 0, 1,
+                                           [(30, 64), (121, 64)], footprints=True)
+            self.assertEqual(docs, [])
+            self.assertIn("footprint", runs[0])
+            self.assertFalse(runs[0]["accepted"])
+
     def test_reverse_cannot_inherit_forward_success(self):
         # The actual model reaches both endpoints. Remove only the return
         # release receipt: the editor must withhold the *pair*.

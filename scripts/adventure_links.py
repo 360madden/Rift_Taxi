@@ -58,7 +58,7 @@ def _variants(before, after):
     return travel, fight
 
 
-def _passed(data, surface, doc):
+def _passed(data, surface, doc, *, footprints=False):
     """Rehearse the whole trip, including the turn or restart at the join."""
     raw = route_plan.dumps_plan(doc).encode()
     model = prototype_run.run(raw, data, surface=surface)["model"]
@@ -74,15 +74,18 @@ def _passed(data, surface, doc):
             and model.get("outlineSha256") == data.get("outlineSha256")
             and model.get("hubSha256") == data.get("hubSha256")
             and model.get("hubOutlineSha256") == data.get("hubOutlineSha256")
+            and model.get("passageSha256") == data.get("passageSha256")
+            and model.get("passageOutlineSha256") == data.get("passageOutlineSha256")
             and model["requiredStops"] == model["settledStops"] == [*stops, destination]
             and model["resumes"] == len(stops)
             and [a["pointIndex"] for a in model["simulatedActions"]] == stops
             and not model["gameInputSent"] and not model["executionEligible"] and not model["rejoins"]
             and model["samples"] and math.dist(model["samples"][-1]["xyz"][::2],
-                                               doc["points"][-1]["xyz"][::2]) <= .300001)
+                                               doc["points"][-1]["xyz"][::2]) <= .300001
+            and (not footprints or adventure_trails._footprint_failure(surface, doc, model) is None))
 
 
-def links(data, surface, trails):
+def links(data, surface, trails, *, footprints=False):
     """Return (travel, fight) tuples, forward then reverse for each accepted chain."""
     if not trails or not data.get("adventureSha256") or not surface.matches(data):
         return []
@@ -99,7 +102,14 @@ def links(data, surface, trails):
     if data.get("linkSha256"):
         try:
             extra = adventure_trails._additional(data)
-            groups.extend((zone, rows, True) for zone, rows in extra.items())
+            for zone, rows in extra.items():
+                groups.append((zone, rows, True))
+                # A new pair can also start at the last pin of the
+                # original chain. Test the last original leg followed by
+                # that continuation, with no inferred link between pins.
+                earlier = zones[zone]
+                if len(rows) == 2 and rows[0] == earlier[-1]:
+                    groups.append((zone, [earlier[-2], *rows], True))
         except (KeyError, TypeError, ValueError):
             pass
     for zone, rows, linked in groups:
@@ -118,7 +128,7 @@ def links(data, surface, trails):
             if middle["xyz"] != continuation["xyz"] or middle["name"] != continuation["name"]:
                 continue
             both = [_variants(ab[0], bc[0]), _variants(bc[1], ab[1])]
-            if all(_passed(data, surface, doc) for pair in both for doc in pair):
+            if all(_passed(data, surface, doc, footprints=footprints) for pair in both for doc in pair):
                 result.extend(both)
         except TraceError:
             continue

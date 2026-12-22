@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from rift_taxi.route_surface import RouteSurface
 from scripts import adventure_hubs as hubs
+from scripts import passage_targets
 
 
 class AdventureHubTests(unittest.TestCase):
@@ -92,3 +93,24 @@ class AdventureHubTests(unittest.TestCase):
 
         with patch.object(hubs.trails.prototype_run, "run", side_effect=unbound):
             self.assertEqual(hubs.plans(self.data, surface, folder=self.folder), [])
+
+    def test_world_passage_uses_two_original_zones_and_continuous_ground(self):
+        self.rows[2].update(zone="Valley", zoneId="B")
+        self.data.update(passageSha256="d"*64, passageOutlineSha256="f"*64)
+        surface = RouteSurface(self.data)
+        request = (("Meadow", "West"), ("Valley", "East"))
+        with patch.object(passage_targets, "PASSAGES", (request,)), redirect_stdout(StringIO()):
+            pair, = hubs._passage_pairs(self.data)
+            self.assertEqual(hubs._write_passage(self.data, surface, pair, self.folder, footprints=True), 1)
+            outward, back = hubs.passages(self.data, surface, folder=self.folder, footprints=True)
+            self.assertEqual((outward["zone"], back["zone"]), ("Meadow → Valley", "Valley → Meadow"))
+            self.assertEqual(outward["points"][-1]["xyz"], back["points"][0]["xyz"])
+            for doc in (outward, back):
+                self.assertTrue(all(p["action"] == "travel" for p in doc["points"]))
+                self.assertFalse(doc["executionEligible"])
+            with patch.dict(self.data, passageSha256="e"*64):
+                self.assertEqual(hubs.passages(self.data, RouteSurface(self.data), folder=self.folder), [])
+            with patch.dict(self.rows[2], kind="portal"):
+                self.assertEqual(hubs.passages(self.data, surface, folder=self.folder), [])
+        with patch.object(passage_targets, "PASSAGES", (request, request[::-1])):
+            self.assertEqual(hubs.passages(self.data, surface, folder=self.folder), [])

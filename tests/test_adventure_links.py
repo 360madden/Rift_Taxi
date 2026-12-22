@@ -8,6 +8,8 @@ from copy import deepcopy
 import unittest
 from unittest.mock import patch
 
+from rift_taxi.contracts import TraceError
+
 from rift_taxi.route_surface import RouteSurface
 from scripts import adventure_links, adventure_targets, adventure_trails, link_targets
 
@@ -97,6 +99,12 @@ class AdventureLinkTests(unittest.TestCase):
         self.data["adventureSha256"] = "c"*64
         self.assertEqual(adventure_links.links(self.data, self.surface, self.trails), [])
 
+    def test_joined_trip_rechecks_the_footprint_after_replaying_source_legs(self):
+        self.assertEqual(len(adventure_links.links(
+            self.data, self.surface, self.trails, footprints=True)), 2)
+        with patch.object(self.surface, "validate_footprint", side_effect=TraceError("unsafe edge")):
+            self.assertEqual(adventure_links.links(self.data, self.surface, self.trails, footprints=True), [])
+
     def test_another_chain_in_the_same_zone_keeps_both_directions_distinct(self):
         # The new legs share an endpoint with the first survey but lead
         # through another camp. The common zone text cannot select a join.
@@ -118,3 +126,20 @@ class AdventureLinkTests(unittest.TestCase):
             self.assertIn("via Camp", both[0][0]["name"])
             self.assertEqual(adventure_links.links(
                 self.data, surface, self.trails+addition[:-1]), both[:2])
+
+    def test_last_leg_and_a_survey_continuation_must_share_the_same_pin(self):
+        # The second survey continues beyond the original third hub. Test
+        # the two possible triples separately, including all four outcomes.
+        extra = [self.rows[-1], dict(self.rows[-1], name="Ferry", z=60)]
+        self.data.update(linkSha256="e"*64, places=[*self.rows, extra[-1]])
+        surface = RouteSurface(self.data)
+        with patch.object(link_targets, "LINKS", {"Meadow": ["East", "Ferry"]}):
+            addition = list(adventure_trails._documents(
+                self.data, surface, extra, 0, 1, [(112,32), (112,60)]))
+            both = adventure_links.links(self.data, surface, self.trails+addition, footprints=True)
+            self.assertEqual(len(both), 4)
+            self.assertIn("via East", both[2][0]["name"])
+            gap = list(adventure_trails._documents(
+                self.data, surface, extra, 0, 1, [(112,34), (112,60)]))
+            self.assertEqual(adventure_links.links(
+                self.data, surface, self.trails+gap, footprints=True), both[:2])

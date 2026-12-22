@@ -162,16 +162,56 @@ def _documents(data, surface, rows, first, last, path, *, wide=False):
             raise TraceError("unsupported trail point")
         points.append(dict(name=label, kind="guide", action="travel", radius=None, xyz=[x, y, z]))
 
-    for direction in (points, points[::-1]):
+    for source, target, direction in ((a, b, points), (b, a, points[::-1])):
         route = [*direction[:-1], dict(direction[-1], kind="destination")]
         title = f"{route[0]['name']} to {route[-1]['name']}"
+        # This names the two source pins only. A world-map path is
+        # continuous, with no portal, teleport or zone-change instruction.
+        zone = source["zone"]
+        if target["zone"] != zone:
+            zone += " → " + target["zone"]
         yield route_plan.validate_plan(dict(
-            schema=route_plan.SCHEMA, name=title, zone=a["zone"], mapId=data["mapId"],
+            schema=route_plan.SCHEMA, name=title, zone=zone, mapId=data["mapId"],
             mapSha256=data["mapSha256"], axisOrder=["x", "y", "z"], upAxis="y",
             intent="travel", points=route, requiresFreshQualification=True, executionEligible=False))
 
 
-def _check(data, surface, rows, first, last, path, *, wide=False):
+def _validator(surface, footprints):
+    """Separate dry-ground rechecks from ordinary movement-only rehearsals."""
+    if not footprints:
+        return None
+    method = surface.validate_footprint
+    # Avoid retaining a bound method (and hence the surface) in its weak
+    # cache. A replaced validator must always trigger fresh checks.
+    return getattr(method, "__func__", method)
+
+
+def _footprint_failure(surface, doc, model):
+    """Check both the authored XZ line and the actual, possibly curved steps.
+
+    This additional ground-only test uses XZ. The complete source heights
+    and swept motion were independently checked by the real follower.
+    Include the start and final stop even when the actor is stationary.
+    """
+    try:
+        for a, b in pairwise(point["xyz"] for point in doc["points"]):
+            count = max(1, math.ceil(math.dist(a[::2], b[::2])))
+            before = a
+            for i in range(1, count+1):
+                after = b if i == count else tuple(u+(v-u)*i/count for u, v in zip(a, b))
+                surface.validate_footprint(before, after)
+                before = after
+        before = model["samples"][0]["xyz"]
+        for sample in model["samples"]:
+            after = sample["xyz"]
+            surface.validate_footprint(before, after)
+            before = after
+    except TraceError as error:
+        return dict(footprint=before, reason=str(error))
+    return None
+
+
+def _check(data, surface, rows, first, last, path, *, wide=False, footprints=False):
     """Exercise both directions independently. A one-way success earns no pair.
 
     Only the final destination may be a stop. Keep a concise diagnostic of
@@ -194,6 +234,8 @@ def _check(data, surface, rows, first, last, path, *, wide=False):
                  and model.get("outlineSha256") == data.get("outlineSha256")
                  and model.get("hubSha256") == data.get("hubSha256")
                  and model.get("hubOutlineSha256") == data.get("hubOutlineSha256")
+                 and model.get("passageSha256") == data.get("passageSha256")
+                 and model.get("passageOutlineSha256") == data.get("passageOutlineSha256")
                  and model["requiredStops"] == model["settledStops"] == [last_point]
                  and model["releasedAtEnd"] and model["lastObservedRelease"]
                  and not model["rejoins"] and not model["simulatedActions"]
@@ -202,6 +244,11 @@ def _check(data, surface, rows, first, last, path, *, wide=False):
         runs.append(dict(direction="return" if docs else "outbound", accepted=bool(valid),
                          seconds=model["elapsedSeconds"], reason=model["reason"], end=end,
                          planSha256=model["planSha256"], tight=bool(model.get("tightBends"))))
+        if valid and footprints:
+            failed = _footprint_failure(surface, doc, model)
+            if failed:
+                runs[-1].update(failed, accepted=False)
+                return [], runs
         if model["rejoins"]:
             # The controller may have arrived via a bypass the user
             # cannot see in the authored guides. Try to author a visible
@@ -241,7 +288,7 @@ def _local(search, center):
                     yield [start, end]
 
 
-def _repair(data, surface, rows, first, path, runs, trials, *, wide=False):
+def _repair(data, surface, rows, first, path, runs, trials, *, wide=False, footprints=False):
     """Retest a few adjustments before abandoning a near miss.
 
     Work from the failed end, while always testing the original outbound
@@ -249,12 +296,12 @@ def _repair(data, surface, rows, first, path, runs, trials, *, wide=False):
     counts as a successful trial. Limit this expensive step to 12 full
     rehearsals for a single proposal. Nothing about the follower changes.
     """
-    search = Search(surface, narrow=True)
+    search = Search(surface, narrow=True, footprints=footprints)
     remaining = 12
     while remaining:
         failure = runs[-1]
-        blocked = failure.get("rejoin", failure["end"])
-        if not blocked or not ("rejoin" in failure or failure["reason"] in (
+        blocked = failure.get("footprint", failure.get("rejoin", failure["end"]))
+        if not blocked or not ("footprint" in failure or "rejoin" in failure or failure["reason"] in (
                 "excessive-sweep-grade", "outside-ground-support", "possible-water")
                 or failure["reason"].startswith("mapped obstacle ")):
             break
@@ -264,7 +311,8 @@ def _repair(data, surface, rows, first, path, runs, trials, *, wide=False):
             remaining -= 1
             candidate = detour[::-1] if reverse else detour
             try:
-                docs, new = _check(data, surface, rows, first, first+1, candidate, wide=wide)
+                docs, new = _check(data, surface, rows, first, first+1, candidate,
+                                   wide=wide, footprints=footprints)
             except TraceError as error:
                 trials.append(dict(detour=True, error=str(error)))
                 if not remaining:
@@ -287,11 +335,11 @@ def _repair(data, surface, rows, first, path, runs, trials, *, wide=False):
     return None
 
 
-def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False):
+def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False, footprints=False):
     """Search one connection. Retain exact offsets and all rehearsal failures."""
     before = time.perf_counter()
-    search = Search(surface, narrow=narrow)
-    hillside = Search(surface, hillside=True, shared=search, narrow=narrow)
+    search = Search(surface, narrow=narrow, footprints=footprints)
+    hillside = Search(surface, hillside=True, shared=search, narrow=narrow, footprints=footprints)
     start, end = _pin(rows[first]), _pin(rows[last])
     local = first == last
     trials, result = [], None
@@ -323,7 +371,7 @@ def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False):
                 trials.append(dict(error="failed chord check", hillside=current.hillside))
                 continue
         try:
-            docs, runs = _check(data, surface, rows, first, last, path, wide=wide)
+            docs, runs = _check(data, surface, rows, first, last, path, wide=wide, footprints=footprints)
         except TraceError as error:
             trials.append(dict(error=str(error)))
             break
@@ -331,7 +379,8 @@ def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False):
         accepted = bool(docs)
         if not accepted and may_repair:
             may_repair = False
-            adjusted = _repair(data, surface, rows, first, path, runs, trials, wide=wide)
+            adjusted = _repair(data, surface, rows, first, path, runs, trials,
+                               wide=wide, footprints=footprints)
             if adjusted:
                 path = adjusted
                 accepted = True
@@ -343,7 +392,8 @@ def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False):
         if not local:
             if runs[-1]["end"] is None:
                 break
-            current.avoid.append(runs[-1].get("rejoin", runs[-1]["end"])[::2])
+            failed = runs[-1]
+            current.avoid.append(failed.get("footprint", failed.get("rejoin", failed["end"]))[::2])
     elapsed = round(time.perf_counter()-before, 3)
     label = rows[first]["name"] + (" local trail" if local else " to " + rows[last]["name"])
     if wide:
@@ -356,7 +406,7 @@ def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False):
     return dict(first=first, last=last, seconds=elapsed, trials=trials, result=result)
 
 
-def _connection(data, surface, rows, first):
+def _connection(data, surface, rows, first, *, footprints=False):
     """Try generous clearance before tight gaps and keep closer approaches.
 
     A tighter search can take an attractive shortcut that fails while
@@ -369,7 +419,8 @@ def _connection(data, surface, rows, first):
         key = "nearbyTrials" if wide else "trials"
         check[key] = []
         for narrow in (False, True):
-            trial = _attempt(data, surface, rows, first, first+1, wide=wide, narrow=narrow)
+            trial = _attempt(data, surface, rows, first, first+1, wide=wide,
+                             narrow=narrow, footprints=footprints)
             check[key].extend(dict(row, narrow=narrow) for row in trial["trials"])
             check["seconds"] += trial["seconds"]
             if trial["result"]:
@@ -382,7 +433,7 @@ def _connection(data, surface, rows, first):
     return check
 
 
-def _write(data, surface, rows, folder, *, connections_only=False):
+def _write(data, surface, rows, folder, *, connections_only=False, footprints=False):
     """Write one atomic, map-bound analysis per zone. Reuse no failed routes."""
     linked = connections_only or bool(data.get("linkSha256"))
     key = _binding(data, rows, linked=linked)
@@ -392,10 +443,10 @@ def _write(data, surface, rows, folder, *, connections_only=False):
             checks.append(dict(first=i, last=i+1, seconds=0, result=None,
                                trials=[dict(error="map-only portal, arrival floor unverified")]))
             continue
-        checks.append(_connection(data, surface, rows, i))
+        checks.append(_connection(data, surface, rows, i, footprints=footprints))
     if not connections_only:
         visited = {i for row in checks if row["result"] for i in (row["first"], row["last"])}
-        checks.extend(_attempt(data, surface, rows, i, i) for i, row in enumerate(rows)
+        checks.extend(_attempt(data, surface, rows, i, i, footprints=footprints) for i, row in enumerate(rows)
                       if row["kind"] == "questhub" and i not in visited)
     report = dict(schema=SCHEMA, binding=key, adventureSha256=data["adventureSha256"],
                   regionSha256=data.get("regionSha256"), zone=rows[0]["zone"],
@@ -417,22 +468,22 @@ def _save(folder, key, report):
         tmp.unlink(missing_ok=True)
 
 
-def plans(data, surface, *, folder=CACHE):
+def plans(data, surface, *, folder=CACHE, footprints=False):
     """Return verified forward/reverse plans. Absent or stale packs add none.
 
     Search runs only through the developer CLI. Page builds read a bounded
     generated document per zone, then repeat the complete controller check
     against installed layers. Failed rechecks cannot become editor examples.
     """
-    return _load(data, surface, folder, connections_only=False)
+    return _load(data, surface, folder, connections_only=False, footprints=footprints)
 
 
-def connections(data, surface, *, folder=CACHE):
+def connections(data, surface, *, folder=CACHE, footprints=False):
     """Return separately bound new journeys, excluding local fallback trails."""
-    return _load(data, surface, folder, connections_only=True)
+    return _load(data, surface, folder, connections_only=True, footprints=footprints)
 
 
-def _load(data, surface, folder, *, connections_only):
+def _load(data, surface, folder, *, connections_only, footprints):
     if not data.get("adventureSha256") or not surface.matches(data):
         return []
     try:
@@ -452,8 +503,9 @@ def _load(data, surface, folder, *, connections_only):
                 key = _binding(data, rows)
             raw = _read_bounded(folder / (key+".json"), 256 << 10, "adventure trails")
             digest = hashlib.sha256(raw).digest()
-            if key in memo and memo[key][0] == digest:
-                output.extend(deepcopy(memo[key][1]))
+            identity = key, _validator(surface, footprints)
+            if identity in memo and memo[identity][0] == digest:
+                output.extend(deepcopy(memo[identity][1]))
                 continue
             report = _strict_json(raw, "adventure trails")
             if (type(report) is not dict or report.get("schema") != SCHEMA or report.get("binding") != key
@@ -473,9 +525,10 @@ def _load(data, surface, folder, *, connections_only):
                 if pair in seen or connections_only and pair[0] == pair[1]:
                     raise TraceError("unexpected adventure trail")
                 seen.add(pair)
-                docs, _ = _check(data, surface, rows, *pair, result["path"], wide=result["wide"])
+                docs, _ = _check(data, surface, rows, *pair, result["path"],
+                                 wide=result["wide"], footprints=footprints)
                 zone_plans.extend(docs)
-            memo[key] = digest, deepcopy(zone_plans)
+            memo[identity] = digest, deepcopy(zone_plans)
             output.extend(zone_plans)
         except (TraceError, KeyError, TypeError, IndexError, OverflowError):
             continue
@@ -487,6 +540,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zone", action="append", help="installed zone name, repeatable")
     parser.add_argument("--connections", action="store_true", help="only new connecting survey pairs")
+    parser.add_argument("--footprints", action="store_true", help="require full dry-ground clearance")
     args = parser.parse_args()
     data = route_editor._map(LAYERS)
     if not data.get("adventureSha256"):
@@ -497,7 +551,8 @@ def main():
         parser.error("Install the connecting survey before searching additional pairs.")
     if set(args.zone or []) - zones.keys():
         parser.error("Choose an installed zone from " + ", ".join(zones))
-    counts = {zone: _write(data, surface, rows, CACHE, connections_only=args.connections)
+    counts = {zone: _write(data, surface, rows, CACHE, connections_only=args.connections,
+                           footprints=args.footprints)
               for zone, rows in zones.items()
               if not args.zone or zone in args.zone}
     print(f"{sum(counts.values())} reversible offline trips in {sum(bool(n) for n in counts.values())}"
