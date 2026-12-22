@@ -4,6 +4,8 @@ Run python -B -m scripts.pack_adventure_objects from the Taxi checkout.
 Add --verify to replay the same inputs without writing. Requires the retained
 build-1182 source inventory under artifacts/route-planner/adventure/objects/source-v2
 and the matching terrain/terrain.json. Writes only new X_Z.json tile files.
+Use --regions for the separate regions/ inventory and terrain plus four
+gaps on the original geometry-extended.json grids around Sanctum.
 
 RiftWorld produced the typed placement associations, posed inspection meshes
 and analytic bounds. This build-time adapter does no CDR/HKX decoding, runs
@@ -23,12 +25,15 @@ import math
 from pathlib import Path
 import re
 
-from scripts.pack_planner_geometry import hull
+from scripts.pack_planner_geometry import LAYER_SHA256, hull
 from scripts.pack_planner_trees import FOOT, HALF_WIDTH, HEIGHT, groups
 
 ROOT = Path(__file__).resolve().parents[1] / "artifacts/route-planner/adventure"
 OBJECTS = ROOT / "objects"
 SOURCE = OBJECTS / "source-v2"
+REGION_ROOT = ROOT.with_name("regions")
+REGION_OBJECTS = REGION_ROOT / "objects"
+REGION_SOURCE = REGION_OBJECTS / "source-v2"
 # Local source and output bytes stay outside Git. The source index includes
 # RiftWorld reader hashes, the isolated producer digest, and one entry per
 # archive. The output digest covers ordered [xMin, zMin, tileSha256] rows.
@@ -36,6 +41,14 @@ INDEX_SHA256 = "3fabf35f30afaa7d4c5bdcf7cdcffa0909f436c5ccc04fee0ba032ae6ebea59f
 TERRAIN_SHA256 = "34159426b286e62a92bd0d9900dc5d79768a777f322f520f9f94abc86c1b955f"
 GRIDS_SHA256 = "85359751e34a4818443848e4b014aff227a40c3e874c7587914c1e5664f7dde7"
 TILES_SHA256 = "d0339e2efb4caf5a50f63b90645ae71a3a53f5e1fece59427807ed6c8214f1a0"
+REGION_INDEX_SHA256 = "d16c5cd97126f7d967204e141d3d7849800a739b5c0f4b93560384a6749ff0f0"
+REGION_TERRAIN_SHA256 = "af2e95e9c66d3d9dc7bb787be9497607ed76897b3460d65eb4c7c32931de4eea"
+REGION_GRIDS_SHA256 = "611be658adbbcdd5eea5a5acc269fac5e29133d8df3a6cfaf3bf8729fa5338eb"
+REGION_TILES_SHA256 = "74e412d3c009d846923301960c5e0e0d29286653824dc03fd7ac3a336a1e5a7e"
+# The other four existing tiles already have Watch or seam objects. Use
+# the reviewed northern and eastern parents only for these extra origins.
+CITY_TILES = ((7424, 2816), (7424, 3072), (7168, 2560), (7424, 2560))
+CITY_GRIDS_SHA256 = "da613bfb5bd2fd5452ce5e91560458f73bb9c13e3a9c16e659ee34e575e1a106"
 LAMP_CONTROL = "54e341f6f0b5688bb10edb49adc030386c29cf3e5a60952cddf0a51b637c2176"
 BUILD = "STABLE-1-1182-a-1256710"
 MANIFEST = "972b5765ec2228a1040ff06001b81d8f2be5577319c9c0ace481f4e629f6e66a"
@@ -97,9 +110,11 @@ def _kind(name):
     words = set(label.split("_"))
     if "bridge" in label:
         return "bridge"
+    # Pine alone is also a zone token on frozen lakes and snow bluffs.
     if label.startswith("n_") and ("tree" in label or "stump" in label
+            or "fallenlog" in label or "bare_pine" in label or "pine_clump" in label
             or words & {"palm", "log", "fallen", "root", "rootcrawl", "rootground",
-                        "sapling", "canopy", "stunted", "chopped"}):
+                        "sapling", "canopy", "stunted", "chopped", "poderosa", "willow", "alder"}):
         return "tree"
     if any(v in label for v in ("boulder", "rock", "granite", "outcrop")):
         return "rock"
@@ -149,6 +164,26 @@ def _geometry(body, ident, label, category):
                 ymin=lo[1], ymax=hi[1]), mesh
 
 
+def _owners(grids):
+    """Map every tile to its unsplit source grid and its original cell mask."""
+    owners = {}
+    for g in grids:
+        origin = g["xMin"], g["zMin"]
+        cols, rows = g["cols"], g["rows"]
+        if (any(v % 256 for v in origin) or g["step"] != 2
+                or cols not in (129, 257) or rows not in (129, 257)
+                or len(g["heights"]) != cols*rows):
+            raise ValueError("expected unique aligned 256-unit grids")
+        holes = set(g.get("invalidCells", ()))
+        for dz in range(0, 2*(rows-1), 256):
+            for dx in range(0, 2*(cols-1), 256):
+                key = origin[0]+dx, origin[1]+dz
+                if key in owners:
+                    raise ValueError("expected unique aligned 256-unit grids")
+                owners[key] = g, holes
+    return owners
+
+
 def _bands(grids):
     """Cache one-unit walking bands within a two-unit terrain cell.
 
@@ -156,13 +191,7 @@ def _bands(grids):
     four corners. Adjacent masked cells cannot supply heights, even at
     shared grid edges. A crown can extend into any neighboring tile.
     """
-    owners = {}
-    for g in grids:
-        origin = g["xMin"], g["zMin"]
-        if (origin in owners or any(v % 256 for v in origin) or g["step"] != 2
-                or (g["cols"], g["rows"]) != (129, 129) or len(g["heights"]) != 129**2):
-            raise ValueError("expected unique aligned 256-unit grids")
-        owners[origin] = g["heights"], set(g["invalidCells"])
+    owners = _owners(grids)
 
     @lru_cache(maxsize=65536)
     def band(x, z):
@@ -170,12 +199,13 @@ def _bands(grids):
         pair = owners.get((x-u, z-v))
         if pair is None:
             return None
-        heights, holes = pair
-        i, j = u//2, v//2
-        if i + 128*j in holes:
+        g, holes = pair
+        heights, cols = g["heights"], g["cols"]
+        i, j = (x-g["xMin"])//2, (z-g["zMin"])//2
+        if i + (cols-1)*j in holes:
             return None
-        k = i + 129*j
-        a, b, c, d = (heights[k+t] for t in (0, 1, 129, 130))
+        k = i + cols*j
+        a, b, c, d = (heights[k+t] for t in (0, 1, cols, cols+1))
         if None in (a, b, c, d):
             raise ValueError("missing corner on a complete terrain cell")
 
@@ -206,7 +236,8 @@ def _trunks(mesh, band):
                        kind="trunk", polygon=polygon, ymin=min(ys), ymax=max(ys))
 
 
-def project(source, tile, band, *, source_sha, terrain_sha):
+def project(source, tile, band, *, source_sha, terrain_sha, source_index_sha=INDEX_SHA256,
+            terrain_array_sha=GRIDS_SHA256):
     """Convert one immutable source tile. Keep all omissions auditable by ID."""
     if (source["schema"] != "taxi.adventure-source/1" or source["tileXZ"] != list(tile)
             or source["frame"] != "rift-source-xyz" or source["build"] != BUILD
@@ -230,8 +261,13 @@ def project(source, tile, band, *, source_sha, terrain_sha):
             raise ValueError("invalid source placement")
         statuses[status] += 1
         anchor = dict(ordinal=ordinal, name=name, xyz=xyz)
-        if name.lower() == "water_chunk_test" or name.lower().startswith("n_w_"):
-            (lava if "lava" in name.lower() else water).append(anchor)
+        # Some objects use the water prefix for vegetation or ice details.
+        # They remain in the survey without becoming water-level anchors.
+        lower = name.lower()
+        detail = ("underwater_plant", "icicle", "snow_bluffs", "undead", "underwater_ice")
+        if (lower == "water_chunk_test" or lower.startswith("n_l_iron_pine_frozen_lake_")
+                or lower.startswith("n_w_") and not any(token in lower for token in detail)):
+            (lava if "lava" in lower else water).append(anchor)
         if status == "corroborated-lamp":
             # A separate unknown component in these records is unrelated
             # to the verified template key and pose. Require the independent
@@ -296,8 +332,8 @@ def project(source, tile, band, *, source_sha, terrain_sha):
                     build=BUILD, yUp=True, zFlipped=False, placesSha256=PLACES,
                     manifestSha256=MANIFEST, databaseSha256=DATABASE, sourceCdr=cdr,
                     sourceCdrSha256=source["sourceCdr"]["sha256"], censusSha256=source["censusSha256"],
-                    sourceIndexSha256=INDEX_SHA256, sourceSha256=source_sha, terrainSha256=terrain_sha,
-                    gridSha256=terrain_sha, terrainArraySha256=GRIDS_SHA256, coverage="partial",
+                    sourceIndexSha256=source_index_sha, sourceSha256=source_sha, terrainSha256=terrain_sha,
+                    gridSha256=terrain_sha, terrainArraySha256=terrain_array_sha, coverage="partial",
                     placementCount=len(placements), representedPlacementCount=len(represented),
                     placementStatusCounts=statuses, bodyCount=len(ids), shapeCounts=shapes,
                     unsupportedShapeCounts=omitted, bodyKindCounts=categories,
@@ -312,30 +348,49 @@ def project(source, tile, band, *, source_sha, terrain_sha):
                 bodies=meshes, footprints=outlines, provenance=evidence)
 
 
-def packed_tiles():
+def packed_tiles(*, regions=False):
     """Yield ((x, z), serialized bytes) in the same hub-first order as terrain.
 
     The inventory index pins both the archived and decoded bytes for every
     tile. The full grid set is pinned as well because trees span tile edges.
     """
-    index = json.loads(read(SOURCE / "index.json", MIB, INDEX_SHA256))
-    terrain = json.loads(read(ROOT / "terrain/terrain.json", 8*MIB, TERRAIN_SHA256))
+    if regions:
+        root, folder, index_sha = REGION_ROOT, REGION_SOURCE, REGION_INDEX_SHA256
+        terrain_sha, array_sha = REGION_TERRAIN_SHA256, REGION_GRIDS_SHA256
+    else:
+        root, folder, index_sha = ROOT, SOURCE, INDEX_SHA256
+        terrain_sha, array_sha = TERRAIN_SHA256, GRIDS_SHA256
+    index = json.loads(read(folder / "index.json", MIB, index_sha))
+    terrain = json.loads(read(root / "terrain/terrain.json", 8*MIB, terrain_sha))
     grids = terrain["terrain"]
     pins = index["files"]
-    keys = [(g["xMin"], g["zMin"]) for g in grids]
+    entries = [((g["xMin"], g["zMin"]), g, array_sha) for g in grids]
+    if sha(encode(grids)) != array_sha:
+        raise ValueError("changed terrain array")
+    if regions:
+        # Reuse all eight Watch tile bands for cross-border crowns, but
+        # emit objects for the four missing tiles only. Each still refers
+        # to the full original parent for both masking and provenance.
+        name = "geometry-extended.json"
+        city = json.loads(read(ROOT.parent / name, 4*MIB, LAYER_SHA256[name]))["terrain"]
+        if sha(encode(city)) != CITY_GRIDS_SHA256:
+            raise ValueError("changed Watch terrain array")
+        owners = _owners(city)
+        entries.extend((tile, owners[tile][0], CITY_GRIDS_SHA256) for tile in CITY_TILES)
+        grids = grids + city
     if (index["schema"] != "taxi.adventure-source-index/1"
             or index["databaseSha256"] != DATABASE or index["manifestSha256"] != MANIFEST
-            or index["placesSha256"] != PLACES or len(grids) != len(pins)
-            or {f"{x}_{z}" for x, z in keys} != set(pins)
-            or sha(encode(grids)) != GRIDS_SHA256):
+            or index["placesSha256"] != PLACES or len(entries) != len(pins)
+            or {f"{x}_{z}" for (x, z), _, _ in entries} != set(pins)):
         raise ValueError("inconsistent source and terrain selection")
     band = _bands(grids)
-    for tile, grid in zip(keys, grids):
+    for tile, grid, digest in entries:
         key = f"{tile[0]}_{tile[1]}"
         record = pins[key]
-        source = inventory(SOURCE / (key+".json.gz"), record)
+        source = inventory(folder / (key+".json.gz"), record)
         data = project(source, tile, band, source_sha=record["rawSha256"],
-                       terrain_sha=sha(encode(grid)))
+                       terrain_sha=sha(encode(grid)), source_index_sha=index_sha,
+                       terrain_array_sha=digest)
         raw = encode(data)
         if len(raw) > 16*MIB:
             raise ValueError("object layer exceeds tile budget")
@@ -377,12 +432,15 @@ def publish(folder, products, expected, *, verify):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="compare an installed object set")
+    parser.add_argument("--regions", action="store_true", help="select regional and Sanctum objects")
     args = parser.parse_args()
+    folder, digest = (REGION_OBJECTS, REGION_TILES_SHA256) if args.regions else (OBJECTS, TILES_SHA256)
     try:
-        count, total = publish(OBJECTS, packed_tiles(), TILES_SHA256, verify=args.verify)
+        products = packed_tiles(regions=args.regions)
+        count, total = publish(folder, products, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Adventure objects refused. {exc}\n")
-    print(OBJECTS, count, total, TILES_SHA256)
+    print(folder, count, total, digest)
 
 
 if __name__ == "__main__":

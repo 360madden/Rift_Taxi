@@ -6,6 +6,7 @@ reader or sibling checkout is required. Writes only temporary test files.
 """
 from copy import deepcopy
 import gzip
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -98,12 +99,46 @@ class ObjectProjectionTests(unittest.TestCase):
         for name, expected in [
                 ("N_X_Palm_01", "tree"), ("N_X_RootGround_01", "tree"),
                 ("N_X_Sapling_02", "tree"), ("N_X_GranitewoodTreeLg", "tree"),
+                ("N_X_Poderosa_Pine_01", "tree"), ("N_X_Willow_02", "tree"),
+                ("N_X_Alder_01", "tree"), ("N_X_FallenLog02", "tree"),
+                ("N_X_Bare_Pine_02", "tree"), ("N_X_Pine_Clump_01", "tree"),
+                ("N_X_Pine_Snow_Bluffs_01", "bound"), ("A_X_Willow_Fence", "building"),
                 ("N_X_TreeBridge_01", "bridge"), ("A_X_Footbridge", "bridge"),
                 ("P_X_Fence_Fallen", "bound"), ("N_X_Outcrop_Lg", "rock"),
                 ("A_X_Tower", "building"), ("A_X_Road_02", "other"),
                 ("A_X_Roadblock_02", "building")]:
             with self.subTest(name=name):
                 self.assertEqual(objects._kind(name), expected)
+
+    def test_vegetation_and_icicles_are_not_water_level_anchors(self):
+        doc = source()
+        names = ["N_W_underwater_plant_01", "N_W_mock_icicle_02",
+                 "N_W_mock_underwater_ice_01", "N_W_mock_snow_bluffs_01",
+                 "N_W_mock_icepool_01", "N_L_iron_pine_frozen_lake_mock"]
+        doc["placements"].extend(dict(ordinal=n, name=name, xyz=[1, 2, 3], status="no-7318")
+                                 for n, name in enumerate(names, 1))
+        info = project(doc)["provenance"]
+        self.assertEqual([row["name"] for row in info["waterReferences"]], names[-2:])
+        self.assertEqual([row["name"] for row in info["unknowns"]], names)
+
+    def test_parent_grid_stride_and_mask_continue_into_the_second_tile(self):
+        for cols, rows, x, z in ((257, 129, 256, 0), (129, 257, 0, 256)):
+            with self.subTest(cols=cols, rows=rows):
+                g = grid()
+                # Raise the second half so silently wrapping back to the
+                # first 129 samples or rows cannot produce the right answer.
+                g.update(cols=cols, rows=rows,
+                         heights=[20. if i >= 128 or j >= 128 else 10.
+                                  for j in range(rows) for i in range(cols)])
+                g["invalidCells"] = [x//2+1 + (cols-1)*(z//2+1)]
+                sample = objects._bands([g])
+                self.assertEqual(sample(0, 0), (10.05, 12.))
+                self.assertEqual(sample(x, z), (20.05, 22.))
+                self.assertIsNone(sample(x+2, z+2))
+                self.assertIsNone(sample(x+256, z+256))
+                self.assertIs(objects._owners([g])[(x, z)][0], g)
+                with self.assertRaisesRegex(ValueError, "unique aligned"):
+                    objects._bands([g, grid(x, z)])
 
     def test_masked_neighbors_and_both_diagonals(self):
         g = grid()
@@ -190,6 +225,42 @@ class ObjectProjectionTests(unittest.TestCase):
 
 
 class ObjectPackagingTests(unittest.TestCase):
+    def test_regions_bind_new_tiles_and_only_missing_city_tiles_to_their_parents(self):
+        # One synthetic city parent covers two tiles. Only its eastern
+        # half lacks objects. Preserve the digest of the entire parent.
+        regional = [grid()]
+        city = [dict(grid(256), cols=257, heights=[10.] * (257*129))]
+        city[0].pop("invalidCells")
+        index = dict(schema="taxi.adventure-source-index/1", databaseSha256=objects.DATABASE,
+                     manifestSha256=objects.MANIFEST, placesSha256=objects.PLACES,
+                     files={"0_0": {"rawSha256": "b"*64}, "512_0": {"rawSha256": "c"*64}})
+        docs = {"index.json": index, "terrain.json": dict(terrain=regional),
+                "geometry-extended.json": dict(terrain=city)}
+
+        def read(path, limit, expected):
+            return objects.encode(docs[path.name])
+
+        def inventory(path, record):
+            tile = [int(n) for n in path.name.split(".")[0].split("_")]
+            return dict(source(), tileXZ=tile)
+
+        def digest(value):
+            return objects.sha(objects.encode(value))
+
+        with patch.multiple(objects, CITY_TILES=((512, 0),), REGION_GRIDS_SHA256=digest(regional),
+                            CITY_GRIDS_SHA256=digest(city), read=read, inventory=inventory):
+            products = dict(objects.packed_tiles(regions=True))
+            self.assertEqual(list(products), [(0, 0), (512, 0)])
+            for tile, parent in zip(products, (regional, city)):
+                info = json.loads(products[tile])["provenance"]
+                self.assertEqual(info["sourceIndexSha256"], objects.REGION_INDEX_SHA256)
+                self.assertEqual(info["terrainArraySha256"], digest(parent))
+                self.assertEqual(info["gridSha256"], digest(parent[0]))
+                self.assertEqual(info["terrainSha256"], digest(parent[0]))
+            city[0]["heights"][0] += 1
+            with self.assertRaisesRegex(ValueError, "Watch terrain"):
+                list(objects.packed_tiles(regions=True))
+
     def test_compressed_and_decoded_pins_and_length_are_independent(self):
         folder = Path(self.enterContext(TemporaryDirectory())).resolve()
         raw = objects.encode(source())
