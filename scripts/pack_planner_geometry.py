@@ -4,7 +4,8 @@ From the Taxi root run python -B scripts/pack_planner_geometry.py WORLD PATCH
 where WORLD is a RiftWorld artifacts directory and PATCH is the retained
 patch-20261219-01 directory containing the western RiftWorld exports.
 No sibling code is imported or run. Only the new ignored Taxi file
-artifacts/route-planner/geometry.json is written. This review layer cannot
+artifacts/route-planner/geometry.json is written. Add --extended to write
+geometry-extended.json instead, with incomplete cells masked. This layer cannot
 certify terrain support, collision behavior, a safe route or a bridge crossing.
 """
 from __future__ import annotations
@@ -13,6 +14,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import math
 from pathlib import Path
 
 
@@ -31,6 +33,8 @@ WEST = {
            "7588ac6ce51e3ea79498bffbbed41d103083efddf082ce0d0a16b58d34e8d9e5"),
 }
 RESIDUAL = "6ec2518b7474f5234a868229ef695c0a2b15565c7f873fb200643e13ff44b432"
+SIX = ("watch-six-tile-terrain-20261126-r1",
+       "3c6c58b899c059be867913133277add200d67bd8a44f8859fd9cf056f0826f64")
 SCENES = (
     ("watch-west-two-tile-terrain-20261127-r1",
      "6aff856de1dfe9b4ae06d59c1e4acf6e7d4506b3f1c5f87b2f00e05e1a9581c3"),
@@ -82,6 +86,75 @@ def terrain(world, patch):
         raise ValueError("incomplete or inconsistent terrain")
     heights = [round(grid[x, z], 4) for z in range(2816, 3329, 2) for x in range(6912, 7425, 2)]
     return dict(xMin=6912, zMin=2816, step=2, cols=257, rows=257, heights=heights), seams
+
+
+def terrain_mesh(raw):
+    """Index source heights and count complementary triangle halves per cell."""
+    xyz = list(vertices(raw))
+    heights, cells = {}, {}
+    for x, y, z in xyz:
+        if not all(map(math.isfinite, (x, y, z))) or x % 2 or z % 2:
+            raise ValueError("invalid terrain vertex")
+        if heights.setdefault((x, z), y) != y:
+            raise ValueError("inconsistent terrain seam")
+
+    for line in raw.splitlines():
+        if not line.startswith(b"f "):
+            continue
+        indices = [int(i) for i in line.split()[1:]]
+        if len(indices) != 3 or min(indices) < 1 or max(indices) > len(xyz):
+            raise ValueError("invalid terrain face indices")
+        points = [xyz[i-1] for i in indices]
+        x = min(p[0] for p in points)
+        z = min(p[2] for p in points)
+        corners = {(px - x, pz - z) for px, _, pz in points}
+        missing = {(0, 0), (2, 0), (0, 2), (2, 2)} - corners
+        if len(missing) != 1:
+            raise ValueError("face is not a triangle on one terrain cell")
+        # Two triangles cover a square iff they omit opposite corners.
+        # Four heights alone do not prove that any faces were exported.
+        (dx, dz), = missing
+        halves = cells.setdefault((x, z), set())
+        if halves and halves != {(2 - dx, 2 - dz)}:
+            raise ValueError("duplicate or overlapping terrain triangle")
+        halves.add((dx, dz))
+    return heights, cells
+
+
+def terrain_grid(heights, cells, x_min, z_min, cols, rows):
+    """Store unknown samples as null and mask any incomplete cell, including partials."""
+    values, invalid = [], []
+    for j in range(rows):
+        for i in range(cols):
+            point = (x_min + 2*i, z_min + 2*j)
+            values.append(round(heights[point], 4) if point in heights else None)
+            if i < cols - 1 and j < rows - 1 and len(cells.get(point, ())) != 2:
+                invalid.append(j * (cols - 1) + i)
+    return dict(xMin=x_min, zMin=z_min, step=2, cols=cols, rows=rows,
+                heights=values, invalidCells=invalid)
+
+
+def extend_terrain(world: Path, data):
+    """Append four terrain-only tiles without repeating the original two shared tiles."""
+    folder, pin = SIX
+    scene, = (world / folder / "scenes").glob("*/scene.obj")
+    heights, cells = terrain_mesh(checked(scene, pin))
+    base, = data["terrain"]
+    overlap = terrain_grid(heights, cells, 7168, 2816, 129, 257)
+    old = [y for i, y in enumerate(base["heights"]) if i % base["cols"] >= 128]
+    if overlap["invalidCells"] or overlap["heights"] != old:
+        raise ValueError("six-tile terrain disagrees with original Watch surface")
+    strip = terrain_grid(heights, cells, 7168, 2560, 257, 129)
+    east = terrain_grid(heights, cells, 7424, 2816, 129, 257)
+    if (strip["invalidCells"] or len(east["invalidCells"]) != 149
+            or east["heights"].count(None) != 86):
+        raise ValueError("unexpected six-tile terrain coverage")
+    data["terrain"].extend([strip, east])
+    info = data["provenance"]
+    info["sceneSha256"][folder] = pin
+    info["limits"].append(
+        "Extra tiles are terrain only. Never sample null heights or invalidCells "
+        "(row * (cols - 1) + column). Partial cells are excluded in full.")
 
 
 def hull(points):
@@ -189,19 +262,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("world", type=Path)
     parser.add_argument("patch", type=Path)
+    parser.add_argument("--extended", action="store_true", help="Include four extra terrain tiles")
     args = parser.parse_args()
+    output = OUTPUT.with_name("geometry-extended.json") if args.extended else OUTPUT
     try:
         # Never follow a redirected output directory into a source archive.
-        if OUTPUT.parent.resolve() != OUTPUT.parent or OUTPUT.is_symlink() or OUTPUT.exists():
-            raise ValueError("private geometry.json already exists or its path is redirected")
+        if output.parent.resolve() != output.parent or output.is_symlink() or output.exists():
+            raise ValueError(f"private {output.name} already exists or its path is redirected")
         data = pack(args.world, args.patch)
+        if args.extended:
+            extend_terrain(args.world, data)
         raw = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
-        OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-        with OUTPUT.open("xb") as stream:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("xb") as stream:
             stream.write(raw)
     except (OSError, ValueError, KeyError) as exc:
         parser.exit(2, f"Planner map refused: {exc}\n")
-    print(OUTPUT, len(raw), hashlib.sha256(raw).hexdigest(), len(data["features"]))
+    print(output, len(raw), hashlib.sha256(raw).hexdigest(), len(data["features"]))
 
 
 if __name__ == "__main__":
