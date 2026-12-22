@@ -16,6 +16,14 @@ from .simulation import _bounded_number
 from .steering import _angle_delta, _xz_distance
 
 
+_MAX_SWITCHBACKS = 8
+
+
+def _linked_limits(turns):
+    """Bound both surveyed progress and actual travel per pair of bends."""
+    return (48., 60.) if turns == 2 else (28.*turns, 33.*turns)
+
+
 class _Obstacle(TraceError):
     """Only a collision veto can start a local detour search."""
 
@@ -73,16 +81,16 @@ def _switchbacks(points):
             i += 2
         else:
             i += 1
-    if len(turns) == 2 and turns[0]*turns[1] >= 0.:
+    if any(a*b >= 0. for a,b in pairwise(turns)):
         return 0
     return len(turns)
 
 
-def _parallel(points, offset, linked=False):
+def _parallel(points, offset, linked=0):
     """Keep the same side on linked reversals. Round the outside corners."""
     directions = [_direction(a,b) for a,b in pairwise(points)]
     hx,hz = _direction(points[0],points[-1])
-    result = []
+    result, exits = [], []
     tight = False
     for i,p in enumerate(points):
         dx,dz = directions[max(i-1,0)]
@@ -93,8 +101,8 @@ def _parallel(points, offset, linked=False):
         inside = dot < .15 and cross*offset >= 0.
         # Opposite U turns share a continuous side lane. Its inside
         # intersection must stay within three units of the actual bend.
-        if dot < -.95 or inside and (not linked or dot < -.50 or
-                                     2*offset**2 > 9*(1.+dot)):
+        if dot < -.95 or inside and (not linked or (linked < 3 and dot < -.50)
+                                     or 2*offset**2 > 9*(1.+dot)):
             raise TraceError("unsafe-bypass-turn")
         tight |= inside
         if dot < .15 and not inside:
@@ -110,7 +118,9 @@ def _parallel(points, offset, linked=False):
         if result and (x-result[-1][0])*dx+(z-result[-1][1])*dz < .30:
             raise TraceError("collapsed-bypass-bend")
         result.extend(corner)
-    return result, tight
+        if linked and 0 < i < len(points)-1 and i%2 == 0:
+            exits.append(len(result)-1)
+    return result, tight, exits
 
 
 def _leg_distance(a,b,p):
@@ -119,25 +129,30 @@ def _leg_distance(a,b,p):
     return math.hypot(p[0]-a[0]-t*dx,p[2]-a[2]-t*dz)
 
 
-def _separate(points, margin):
-    """Reject crossing or touching nonadjacent arms, including their endpoints."""
+def _near(a,b,c,d,margin):
+    """Exact XZ segment separation, including crossings and collinear contact."""
     def side(a,b,p):
         return (b[0]-a[0])*(p[2]-a[2]) - (b[2]-a[2])*(p[0]-a[0])
 
+    if side(a,b,c)*side(a,b,d) < 0 and side(c,d,a)*side(c,d,b) < 0:
+        return True
+    return min(_leg_distance(a,b,c), _leg_distance(a,b,d),
+               _leg_distance(c,d,a), _leg_distance(c,d,b)) <= margin
+
+
+def _separate(points, margin):
     segments = list(pairwise(points))
     for i,(a,b) in enumerate(segments):
-        for c,d in segments[i+2:]:
-            crossing = side(a,b,c)*side(a,b,d) < 0 and side(c,d,a)*side(c,d,b) < 0
-            if crossing or min(_leg_distance(a,b,c), _leg_distance(a,b,d),
-                               _leg_distance(c,d,a), _leg_distance(c,d,b)) <= margin:
-                raise TraceError("unsafe-switchback-separation")
+        if any(_near(a,b,c,d,margin) for c,d in segments[i+2:]):
+            raise TraceError("unsafe-switchback-separation")
 
 
 class _ForwardSpan:
     """Bound each correction to a contiguous sequence of ordinary guides."""
     def __init__(self, path, index, base, advance, anchor, guides, bridges, *,
-                 bypass=False, tight=False, offset=0.):
+                 bypass=False, tight=False, offset=0., turn_exits=()):
         self.bypass, self.tight = bypass, tight
+        self.turn_exits = tuple(turn_exits)
         self.max_travel = 34. if bypass else 8.
         self.goal, self.advance = base+advance, advance
         self.start, self.end = path.at(base), path.at(self.goal)
@@ -145,14 +160,17 @@ class _ForwardSpan:
         self.bends = last-index
         self.center = [self.start, *path.guides[index+1:last+1], self.end]
         self.switchbacks = _switchbacks(self.center) if self.bends >= 2 else 0
-        if bypass and self.bends == 4 and self.switchbacks == 2 and tight:
-            self.max_travel = 60.
+        if (bypass and tight and 2 <= self.switchbacks <= _MAX_SWITCHBACKS
+                and self.bends == 2*self.switchbacks):
+            maximum, self.max_travel = _linked_limits(self.switchbacks)
+            if advance > maximum:
+                raise TraceError("switchback-range")
         elif self.bends > (3 if bypass else 0):
             raise TraceError("too-many-bypass-bends")
         if tight:
             # The candidate side lane must not reach a different source arm.
             clearance = abs(offset)+.40
-            if self.switchbacks == 2:
+            if self.switchbacks >= 2:
                 clearance *= 2  # Reserve room for both inside lanes.
             _separate(path.guides[index:last+2], max(1.,2*path.width,clearance))
             _separate(guides, .25)
@@ -164,7 +182,13 @@ class _ForwardSpan:
         if any(_overlap(clearance, box) for box in bridges):
             raise TraceError("bridge-near-rejoin")
         for i, segment in enumerate(pairwise(path.guides)):
-            if not index <= i <= last and _overlap(clearance, _box(segment)):
+            if index <= i <= last or not _overlap(clearance, _box(segment)):
+                continue
+            # A future arm can lie inside a chain's bounding rectangle
+            # yet remain well away from both the original and offset paths.
+            if self.switchbacks < 2 or any(
+                    _near(a,b,*segment,.40) for line in (self.center,guides)
+                    for a,b in pairwise(line)):
                 raise TraceError("another-guide-near-rejoin")
 
     def check(self, xyz):
@@ -258,7 +282,9 @@ class RejoinPolicy:
 
     def _profile(self, path, guides):
         knots = self.profile(guides.copy())
-        if type(knots) not in (list, tuple) or not 2 <= len(knots) <= 256:
+        length = sum(_xz_distance(a,b) for a,b in pairwise(guides))
+        cap = 256*min(5,max(1,math.ceil(length/60.)))
+        if type(knots) not in (list, tuple) or not 2 <= len(knots) <= cap:
             raise TraceError("invalid-rejoin-profile")
         return Corridor(guides, min(.5, path.width), profile=knots)
 
@@ -328,62 +354,72 @@ class RejoinPolicy:
                     continue
         return None
 
-    def _openings(self, path, base, limit, origin, minimum=0., linked=False):
-        """Survey the authored chord only. Never authorize travel through a veto."""
-        start = origin
-        last_block, retry_after, attempts = None, 0., 0
-        if limit < 1.5:
-            return
-        # Split at every crossed guide too. A sweep between two legs
-        # would survey a diagonal that the authored path never takes.
-        cuts = {i*.30 for i in range(1,math.ceil(limit/.30)) if i*.30 < limit}
-        cuts.update(s-base for s in path.stations if 0. < s-base < limit)
-        for advance in sorted(cuts | {limit}):
-            end = self.ground(path.at(base+advance))
+    def _windows(self, path, base, index):
+        """Reach longer arms only through complete alternating turn pairs."""
+        tip = path.length-1.-base
+        stations = path.stations
+        # Straight, then ordinary connected bends, then complete switchbacks.
+        for first,last in ((0,1),(1,4)):
+            left = stations[index+first]-base+1. if first else 0.
+            right = min(26.,tip,stations[min(index+last,len(stations)-1)]-base-.40)
+            if right >= max(left,1.5):
+                yield left, right, 0
+        for turns in range(2,_MAX_SWITCHBACKS+1):
+            last = index+2*turns
+            if last+1 >= len(stations):
+                break
             try:
-                self.sweep(start, end)
-            except _Obstacle as exc:
-                if not str(exc).startswith("mapped obstacle "):
-                    raise
-                last_block = advance
-            if (linked and last_block is not None and advance < minimum
-                    and advance-last_block >= 1.20-1e-9):
-                return  # Independent barriers need separate measured rejoins.
-            # At the search boundary allow two clear full steps, with the
-            # entire entrance, side and exit still independently swept.
-            needed = .60 if advance >= limit else 1.20
-            if (last_block is not None and advance-last_block >= needed-1e-9
-                    and advance >= max(minimum, retry_after)):
-                yield advance, end
-                attempts += 1
-                if attempts == 3:
-                    return
-                retry_after = advance+1.5
-            if advance >= limit:
-                return
-            start = end
+                if _switchbacks(path.guides[index:last+2]) != turns:
+                    break
+            except TraceError:
+                break
+            left = stations[last]-base+1.
+            right = min(_linked_limits(turns)[0],tip,stations[last+1]-base-.40)
+            if right >= left:
+                yield left, right, turns
 
-    def _bypass(self, path, progress, anchor, xyz, base, *, bends=False, linked=False):
-        """Expand only after the shorter straight and ordinary bend searches fail."""
+    def _openings(self, path, base, origin, windows):
+        """Survey each centerline sweep once, trying the earliest clear return."""
+        start = origin
+        last_block = None
+        cursor = 0.
+        for minimum, limit, turns in windows:
+            retry_after, attempts = 0., 0
+            # Split at every crossed guide. A chord cutting across a bend
+            # cannot establish continuous support along the authored path.
+            cuts = {i*.30 for i in range(1,math.ceil(limit/.30)) if cursor < i*.30 < limit}
+            cuts.update(s-base for s in path.stations if cursor < s-base < limit)
+            for advance in sorted(cuts | {limit}):
+                end = self.ground(path.at(base+advance))
+                try:
+                    self.sweep(start, end)
+                except _Obstacle as exc:
+                    if not str(exc).startswith("mapped obstacle "):
+                        raise
+                    last_block = advance
+                start = end
+                # Two clear steps at an arm boundary, four elsewhere.
+                # Each proposed approach and exit still gets a full sweep.
+                needed = .60 if advance >= limit else 1.20
+                if (last_block is not None and advance-last_block >= needed-1e-9
+                        and advance >= max(minimum, retry_after) and attempts < 3):
+                    yield advance, end, turns
+                    attempts += 1
+                    retry_after = advance+1.5
+            cursor = limit
+
+    def _bypass(self, path, progress, anchor, xyz, base):
+        """Validate the earliest feasible return on this mandatory span."""
         base = _bounded_number(base, "held arc", 0., path.length)
         measured = entry_station(path, anchor, 0., max_lateral=path.width, max_elevation=.10)
         if abs(measured-base) > .05 or base < progress-.05 or base >= path.length-1.:
             return None
         index = bisect_right(path.stations, base)-1
-        boundary = min(index+(4 if bends else 1), len(path.stations)-1)
-        limit = min(26., path.length-1.-base, path.stations[boundary]-.40-base)
-        minimum = path.stations[index+1]-base+1. if bends else 0.
-        if linked:
-            if index+5 >= len(path.guides) or _switchbacks(path.guides[index:index+6]) != 2:
-                return None
-            minimum = path.stations[index+4]-base+1.
-            limit = min(48., path.length-1.-base, path.stations[index+5]-.40-base)
-        if bends and limit < minimum:
-            return None
         origin = self.ground(path.at(base))
         start = self.check(path, progress, anchor, xyz)
         self.sweep(xyz, xyz)
-        for advance, end in self._openings(path, base, limit, origin, minimum, linked):
+        windows = self._windows(path, base, index)
+        for advance, end, linked in self._openings(path, base, origin, windows):
             last = bisect_right(path.stations, base+advance)-1
             if (base+advance-path.stations[last] < .8 or
                     path.stations[last+1]-base-advance < .40):
@@ -404,19 +440,21 @@ class RejoinPolicy:
                 for offset in (1., -1., 1.5, -1.5, 2., -2., 2.5, -2.5, 3., -3.):
                     try:
                         guides = [start, corner] if back else [start]
-                        parallel, tight = _parallel([corner, *interior, end], offset, linked)
-                        for x,z in parallel:
+                        parallel, tight, exits = _parallel([corner, *interior, end], offset, linked)
+                        turn_exits = []
+                        for i,(x,z) in enumerate(parallel):
                             if math.hypot(guides[-1][0]-x, guides[-1][2]-z) >= .01:
                                 guides.append((x, self._height(x,z), z))
+                            if i in exits:
+                                turn_exits.append(len(guides)-1)
                         guides.append(end)
                         span = _ForwardSpan(path, index, base, advance, anchor, guides,
-                                            self.bridges, bypass=True, tight=tight, offset=offset)
+                                            self.bridges, bypass=True, tight=tight, offset=offset,
+                                            turn_exits=turn_exits)
                         span.check(start)
                         return self._checked(path, progress, anchor, xyz, guides, span), span
                     except TraceError:
                         continue
-        if not linked and index+2 < len(path.stations):
-            return self._bypass(path, progress, anchor, xyz, base, bends=True, linked=bends)
         return None
 
     def follower(self, path, progress, anchor, xyz, identity, *, speed=6., yaw_rate=172.,
@@ -460,6 +498,7 @@ class _ReturnFollower(CorridorFollower):
         self.station, self.anchor = station, anchor
         self._next = 1
         self._travel = 0.
+        self._parked = None
         self.forward = forward
 
     @property
@@ -486,6 +525,10 @@ class _ReturnFollower(CorridorFollower):
     def rejoin_switchbacks(self):
         return self.forward.switchbacks if self.forward else 0
 
+    @property
+    def rejoin_turn_exits(self):
+        return self.forward.turn_exits if self.forward else ()
+
     def _steer(self, xyz, yaw, remaining, on_final):
         if len(self.path.guides) == 2 and not self.forward:
             return super()._steer(xyz, yaw, remaining, on_final)
@@ -510,7 +553,7 @@ class _ReturnFollower(CorridorFollower):
     def update(self, xyz, yaw, sample):
         if self._terminal is not None:
             return self._terminal
-        last = self._previous
+        last, previous_intent = self._previous, self.intent
         intent = super().update(xyz, yaw, sample)
         if intent.state in ("blocked", "stopped"):
             return intent
@@ -523,6 +566,16 @@ class _ReturnFollower(CorridorFollower):
                 a,b = self.path.guides[self._next-1:self._next+1]
                 if _leg_distance(a,b,xyz) > .05:
                     raise TraceError("left-switchback-leg")
+            if self.rejoin_switchbacks >= 2 and last:
+                # Turns and combat cannot silently accumulate distance.
+                if previous_intent.forward:
+                    self._parked = None
+                    if _xz_distance(last[1], xyz) > self.speed*previous_intent.forward_seconds+.02:
+                        raise TraceError("excess-switchback-motion")
+                else:
+                    self._parked = self._parked or last[1]
+                    if _xz_distance(self._parked, xyz) > .02:
+                        raise TraceError("uncommanded-switchback-motion")
             if len(self.path.guides) > 2 or self.forward:
                 if self.progress > self.path.stations[self._next]+.01:
                     raise TraceError("missed-rejoin-bend")
