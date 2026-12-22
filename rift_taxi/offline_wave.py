@@ -4,6 +4,7 @@ This private model has no device interface. Each wave spawns a fixed group
 near the encounter origin. Only a confirmed simulated hit removes members.
 The ordinary SavedRoute policy and its single-action limit stay independent.
 """
+from collections import deque
 from dataclasses import dataclass
 import math
 
@@ -20,6 +21,13 @@ class _Wave:
     recovered: bool
 
 
+@dataclass
+class _Finish:
+    deadline: float
+    roster: frozenset
+    clear: bool = False
+
+
 class _Recovery:
     """Offline request budget for one hold. No ability names or bindings."""
 
@@ -33,6 +41,9 @@ class _Recovery:
         self.deadline = None
         self.rest_considered = False
         self.charges = 0
+        self.reduced_at = self.finish = None
+        self.losses = deque()
+        self.peak_loss = 0
 
     def observe(self, sample, eligible, survivors):
         """Use only frames already admitted by the route and release guards."""
@@ -40,6 +51,21 @@ class _Recovery:
         if 5*hp <= maximum:
             raise TraceError("danger-health")
         previous, self.previous = self.previous, hp
+        if previous is not None and hp < previous:
+            while self.losses and now >= self.losses[0][0]+.5-1e-9:
+                self.losses.popleft()
+            self.losses.append((now,previous-hp))
+            self.peak_loss = max(self.peak_loss, sum(loss for _,loss in self.losses))
+        if self.finish is not None:
+            if not survivors and not (sample.combat or sample.attacked or sample.target):
+                if not self.finish.clear and now > self.finish.deadline:
+                    raise TraceError("last-stand-expired")
+                if hp < previous:
+                    raise TraceError("last-stand-health")
+                self.finish.clear = True
+            elif self.finish.clear:
+                raise TraceError("last-stand-reengaged")
+            return None, False, None
         if self.deadline is not None:
             # Suppression is a scenario input. Never infer it from the
             # request, adjust HP or renew the window for reinforcements.
@@ -91,14 +117,19 @@ class _Recovery:
 class WaveRoute(SavedRoute):
     """Each active roster has its own policy. All share a single cooldown."""
 
-    def __init__(self, *args, prolonged=False, recovery=False, emergency=False, **kwargs):
+    def __init__(self, *args, prolonged=False, recovery=False, emergency=False,
+                 last_stand=False, **kwargs):
         if type(prolonged) is not bool:
             raise TraceError("invalid-prolonged-mode")
         if type(recovery) is not bool:
             raise TraceError("invalid-recovery-mode")
         if type(emergency) is not bool or emergency and not recovery:
             raise TraceError("emergency-requires-recovery")
+        if type(last_stand) is not bool or last_stand and not emergency:
+            raise TraceError("last-stand-requires-emergency")
         super().__init__(*args, **kwargs)
+        self._last_stand = last_stand
+        self.last_stand_request = None
         self._recovery = _Recovery(emergency) if recovery else None
         self.emergency_request = None
         self.recovery_request = None
@@ -117,7 +148,12 @@ class WaveRoute(SavedRoute):
     @property
     def emergency_active(self):
         return bool(self._recovery and self._recovery.deadline is not None
-                    and self._waves and not self.terminal)
+                    and self._recovery.finish is None and self._waves and not self.terminal)
+
+    @property
+    def last_stand_active(self):
+        return bool(self._recovery and self._recovery.finish and
+                    not self._recovery.finish.clear and not self.terminal)
 
     @property
     def rest_only(self):
@@ -163,12 +199,14 @@ class WaveRoute(SavedRoute):
         self.actor = xyz
         self.hit = None
         self.emergency_request = None
+        self.last_stand_request = None
         self.recovery_request = None
         self.recovery_confirmed = False
         previous_hp = self._recovery.previous if self._recovery else None
         try:
             result = super().update(xyz, yaw, sample, combat)
         except TraceError as exc:
+            self.last_stand_request = None
             return self._end("stopped", str(exc))
         if (result.motion.state not in ("stopped","blocked") and self._waves
                 and not sample.combat):
@@ -183,17 +221,74 @@ class WaveRoute(SavedRoute):
             self.guard._credit_rest(sample,self._active_guards())
         return result
 
+    def _finish_budget(self, sample, combat, planned, opening):
+        """Recheck the remaining casts, residual combat and HP at every tick."""
+        policy = self._recovery
+        now = sample.tick
+        members = self.members
+        if (not sample.released or self.was_moving or not sample.combat
+                or self._unconfirmed or policy.reduced_at is None
+                or now > policy.reduced_at+1.+1e-9 or len(members) > 4
+                or not (planned or self.defend)):
+            raise TraceError("last-stand-no-progress")
+        if opening:
+            policy.finish = _Finish(min(now+2.5, self.guard.hold_deadline), frozenset(members))
+        if not policy.finish.roster.issuperset(members):
+            raise TraceError("last-stand-reinforced")
+        if members and (not sample.target or not combat.in_reach):
+            raise TraceError("last-stand-target")
+        for xyz in members.values():
+            if math.dist(self.actor,xyz) > 4.:
+                raise TraceError("last-stand-range")
+            if planned:
+                point = self.points[self.target]
+                if math.dist(xyz[::2],point["xyz"][::2]) > point["radius"]:
+                    raise TraceError("last-stand-area")
+        casts = 0
+        for wave in self._waves.values():
+            needed = (len(wave.members)+1)//2
+            if needed+wave.policy.strikes > 3:
+                raise TraceError("last-stand-no-progress")
+            casts += needed
+        # Different groups cannot share one cast. Keep the normal one-second
+        # cooldown and reserve the model's full .8s residual combat interval.
+        last = self.last_cast
+        if casts:
+            last = max(now+(.05 if opening else 0.),last+1.) + casts-1
+        if (casts > 2 or now >= policy.finish.deadline or last+.8 > policy.finish.deadline
+                or now > last+.8+1e-9):
+            raise TraceError("last-stand-expired")
+        # Project the worst observed half-second of damage, at least 4%
+        # of maximum HP, with one extra pulse and a strict 25% reserve.
+        loss = max(policy.peak_loss, (sample.maximum+24)//25)
+        reserve = sample.current-loss*(1+math.ceil(max(0.,last+.8-now)*2))
+        if 4*reserve <= sample.maximum:
+            raise TraceError("last-stand-health")
+        return reserve
+
     def _strike(self, sample, combat, planned):
         """Admit at most one cast while feeding every active group each frame."""
         eligible = (not self.was_moving and sample.released and sample.combat
                     and bool(self._waves) and (planned or self.defend))
         request, confirmed, emergency = None, False, None
         if self._recovery:
-            request, confirmed, emergency = self._recovery.observe(sample, eligible, bool(self._waves))
+            try:
+                request, confirmed, emergency = self._recovery.observe(sample, eligible, bool(self._waves))
+            except TraceError as exc:
+                if not self._last_stand or str(exc) not in ("emergency-expired","emergency-health-loss"):
+                    raise
+                reserve = self._finish_budget(sample,combat,planned,True)
+                self.last_stand_request = dict(reason=str(exc),time=sample.tick,before=sample.current,
+                    maximum=sample.maximum,remaining=self.survivors,deadline=self._recovery.finish.deadline,
+                    reserve=reserve)
+            else:
+                if self.last_stand_active:
+                    self._finish_budget(sample,combat,planned,False)
         if not eligible:
             return None
         stop = self.points[self.target] if planned else None
-        ready = (emergency is None and not self._unconfirmed and combat.ready and combat.in_reach
+        ready = (emergency is None and self.last_stand_request is None
+                 and not self._unconfirmed and combat.ready and combat.in_reach
                  and (self._recovery is None or self._recovery.pending is None)
                  and (self.last_cast is None or sample.tick >= self.last_cast+1.))
         choice = None
@@ -217,11 +312,13 @@ class WaveRoute(SavedRoute):
         before = self.survivors
         self._unconfirmed = not wave.recovered
         if wave.recovered:
+            if self._recovery:
+                self._recovery.reduced_at = sample.tick
             for key in selected:
                 del wave.members[key]
             if not wave.members:
                 del self._waves[token]
-            if self.prolonged and self.guard._credit_reduction(
+            if self.prolonged and not self.last_stand_active and self.guard._credit_reduction(
                     sample, before, self.survivors, self._active_guards()):
                 self.extensions += 1
         self.hit = dict(attackers=before, remaining=self.survivors, waveRemaining=len(wave.members),

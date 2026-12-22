@@ -28,6 +28,81 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
+    def _missed_shield(self, *counts):
+        route = make_wave(recovery=True,emergency=True,last_stand=True)
+        for i,count in enumerate(counts):
+            route.observe_wave(str(i),ORIGIN,count,True)
+        for n in range(30):
+            step(route,n,current=max(60,62-n))
+        self.assertTrue(route.emergency_active or not route.survivors)
+        return route
+
+    def test_last_stand_uses_only_ordinary_strikes_and_waits_for_observed_clear(self):
+        route = self._missed_shield(6,2)
+        self.assertIsNone(step(route,30,current=57).ability)
+        self.assertEqual(route.last_stand_request["reason"],"emergency-health-loss")
+        self.assertEqual(route.last_stand_request["remaining"],4)
+        self.assertTrue(route.last_stand_active)
+        self.assertFalse(route.emergency_active)
+        casts = []
+        for n in range(31,79):
+            result = step(route,n,current=57)
+            self.assertEqual(result.motion.state,"holding")
+            self.assertIsNone(route.last_stand_request)
+            self.assertIsNone(route.recovery_request)
+            self.assertFalse(result.motion.forward or result.motion.turn_degrees)
+            if result.ability:
+                self.assertEqual(result.ability,"sweeping-strike")
+                casts.append(n)
+        self.assertEqual(casts,[43,63])
+        self.assertEqual(route.survivors,0)
+        self.assertEqual(route.guard.hold_deadline,12.)
+        self.assertEqual(step(route,79,fighting=False,current=57).motion.state,"holding")
+        self.assertFalse(route.last_stand_active)
+        self.assertEqual(step(route,80).motion.reason,"last-stand-reengaged")
+
+    def test_last_stand_rejects_excess_targets_and_low_margin(self):
+        with self.assertRaises(TraceError):
+            make_wave(recovery=True,last_stand=True)
+        for counts,hp,reason in (((6,4),57,"last-stand-no-progress"),
+                                 ((6,),36,"last-stand-health"),((4,),18,"danger-health")):
+            route = self._missed_shield(*counts)
+            result = step(route,30,current=hp)
+            self.assertEqual(result.motion.reason,reason)
+            self.assertIsNone(route.last_stand_request)
+            self.assertIsNone(result.ability)
+
+    def test_last_stand_stops_on_new_arrival_loss_of_release_or_accelerating_damage(self):
+        for reason in ("last-stand-reinforced","last-stand-health","release-failed","stop-requested"):
+            route = self._missed_shield(6)
+            step(route,30,current=57)
+            if reason == "last-stand-reinforced":
+                route.observe_wave("extra",ORIGIN,2,True)
+            result = step(route,31,current=42 if reason=="last-stand-health" else 57,
+                          released=reason!="release-failed", stop=reason=="stop-requested")
+            self.assertEqual(result.motion.reason,reason)
+            self.assertIsNone(result.ability)
+            self.assertIs(step(route,32),result)
+
+    def test_residual_damage_alone_is_bounded_and_never_rearms(self):
+        route = self._missed_shield(4)
+        self.assertEqual(route.survivors,0)
+        self.assertIsNone(step(route,30,current=57).ability)
+        self.assertEqual(route.last_stand_request["remaining"],0)
+        for n in range(31,41):
+            result = step(route,n,current=57)
+            self.assertIsNone(result.ability)
+        self.assertEqual(result.motion.reason,"last-stand-expired")
+
+    def test_last_stand_does_not_extend_missing_strike_readiness(self):
+        route = self._missed_shield(6)
+        step(route,30,current=57)
+        for n in range(31,45):
+            sample = HealthSample(n/20,"actor",57,100,True,False,True,True,False,False,True)
+            result = route.update(ORIGIN,0,sample,CombatFrame(ORIGIN,True,False))
+            self.assertIsNone(result.ability)
+        self.assertEqual(result.motion.reason,"last-stand-no-progress")
+
     def test_unconfirmed_emergency_holds_keys_and_stops_on_further_damage(self):
         for count in (4,6):
             route = make_wave(recovery=True, emergency=True)
