@@ -13,9 +13,14 @@ class ChainTests(unittest.TestCase):
         grid = dict(xMin=7110, zMin=3030, step=2, rows=21, cols=49, heights=[10.]*1029)
         data = dict(mapId="test", mapSha256=None, terrain=[grid])
         cls.surface = RouteSurface(data)
-        raw = route_plan.dumps_plan(chain.plan(data, cls.surface)).encode()
-        cls.report = plan_rehearsal.rehearse_bytes(
-            raw, scenario="recovered", **chain.FOUR, surface_profile=cls.surface.profile,
+        cls.plan = chain.plan(data, cls.surface)
+        cls.report = cls.run_plan(cls.plan)
+
+    @classmethod
+    def run_plan(cls, document):
+        return plan_rehearsal.rehearse_bytes(
+            route_plan.dumps_plan(document).encode(), scenario="recovered", **chain.FOUR,
+            surface_profile=cls.surface.profile,
             validate_sweep=cls.surface.validate_sweep, height_at=cls.surface.height_at,
             bridge_bounds=cls.surface.bridge_bounds)
 
@@ -27,6 +32,39 @@ class ChainTests(unittest.TestCase):
         self.assertGreater(result["marginOverPointSix"], .1)
         self.assertEqual(len(chain.BLOCKERS), 181)
         self.assertTrue(all(radius == .7 for _, _, radius in chain.BLOCKERS))
+
+    def test_two_unit_spacing_preserves_exit_times_and_shield_recovery(self):
+        sampled = chain.dense(self.plan, self.surface)
+        self.assertEqual(len(sampled["points"]), 124)
+        self.assertEqual(len(self.plan["points"]), 19)
+        self.assertEqual(sampled["points"][110], self.plan["points"][17])
+        self.assertEqual(sampled["points"][123], self.plan["points"][18])
+        replay = self.run_plan(sampled)
+        proof = chain._verify(replay, chain.FOUR, self.surface, stops=(110, 123))
+        self.assertEqual(proof["reinforced"], 20)
+        self.assertEqual(replay["rejoins"][0]["passedTurns"], self.report["rejoins"][0]["passedTurns"])
+
+    def test_new_guides_follow_ground_between_equal_height_endpoints(self):
+        # The first arm runs from Z 3065 to 3037, across a slight ridge.
+        grid = dict(xMin=7110, zMin=3030, step=2, rows=21, cols=49,
+                    heights=[10.25 if i//49 == 10 else 10. for i in range(1029)])
+        surface = RouteSurface(dict(terrain=[grid]))
+        sampled = chain.dense(self.plan, surface)
+        self.assertEqual(sampled["points"][7]["xyz"], [7195, 10.125, 3051])
+        self.assertEqual(sampled["points"][8]["xyz"], [7195, 10.125, 3049])
+
+    def test_intermediate_stop_on_the_barrier_cannot_be_collapsed(self):
+        sampled = chain.dense(self.plan, self.surface)
+        sampled["points"][70].update(kind="hard_stop", action="fight", radius=4)
+        report = self.run_plan(sampled)
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(report["reason"], "mapped obstacle rehearsal barrier")
+        self.assertTrue(report["releasedAtEnd"])
+        self.assertFalse(report["settledStops"] or report["rejoins"] or report["simulatedActions"])
+
+    def test_excessive_guide_count_rejected_before_interpolation(self):
+        with self.assertRaisesRegex(ValueError, "point limit"):
+            chain.dense(self.plan, self.surface, 1e-8)
 
     def test_fourth_pair_cannot_refresh_the_first_deadline(self):
         report = deepcopy(self.report)

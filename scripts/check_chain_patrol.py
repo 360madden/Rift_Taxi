@@ -36,6 +36,27 @@ def plan(data, surface):
         requiresFreshQualification=True, executionEligible=False))
 
 
+def dense(document, surface, width=2.):
+    """Sample terrain between the original guides without changing any authored stop."""
+    if type(width) not in (int, float) or not 0 < width < math.inf:
+        raise ValueError("invalid guide spacing")
+    points = []
+    for a, b in pairwise(document["points"]):
+        points.append(a)
+        x, _, z = a["xyz"]
+        u, _, v = b["xyz"]
+        length = math.hypot(u-x, v-z)
+        if length > (route_plan.MAX_POINTS-len(points))*width:
+            raise ValueError("dense plan exceeds the route point limit")
+        n = 1 if length <= width else math.ceil(length/width)
+        for i in range(1, n):
+            s, t = x+(u-x)*i/n, z+(v-z)*i/n
+            points.append(dict(name=f"Guide {len(points)}", kind="guide", action="travel", radius=None,
+                               xyz=[s, surface.height_at(s, t), t]))
+    points.append(document["points"][-1])
+    return route_plan.validate_plan(dict(document, points=points))
+
+
 def _case(expired, recovery, four=False):
     # Four separate interruptions on the same detour and one planned stop.
     starts = tuple(round(7.5+10*i+i*recovery, 2) for i in range(4))
@@ -136,10 +157,10 @@ def _turns(report, rows, join):
                     and e["xyz"] == rows[t]["xyz"], "lost turn progress through combat")
 
 
-def _verify(report, case, surface):
+def _verify(report, case, surface, *, stops=(17, 18)):
     _safe(report)
     count = len(case["attack_at"])+1
-    require(report["status"] == "arrived" and report["settledStops"] == [17, 18]
+    require(report["status"] == "arrived" and report["settledStops"] == list(stops)
             and not report["unusedAttacks"] and not report["unusedWaves"]
             and report["recoveries"] == report["resumes"] == len(report["holds"]) == count
             and len(report["lastStands"]) == len(report["emergencies"]) == count
@@ -152,12 +173,12 @@ def _verify(report, case, surface):
     join = report["rejoins"][0]
     end = rows[join["settledAt"]]
     require(join["tight"] and join["reroute"] and join["bends"] == 16 and join["switchbacks"] == 8
-            and end["pointIndex"] == join["pointIndex"] == 17 and end["released"]
+            and end["pointIndex"] == join["pointIndex"] == stops[0] and end["released"]
             and not end["movement"] and math.dist(end["xyz"][::2], join["anchor"][::2]) <= .05,
             "incomplete switchback return")
     for t in case["attack_at"]:
         require(join["time"] < t < join["settledAt"] and "W" in rows[round(t-.05, 2)]["movement"]
-                and rows[t]["combat"] and rows[t]["pointIndex"] == 17, "missed mid-detour attack")
+                and rows[t]["combat"] and rows[t]["pointIndex"] == stops[0], "missed mid-detour attack")
     _turns(report, rows, join)
     margin = _path(report["samples"], surface)
     return dict(seconds=report["elapsedSeconds"], minHP=report["minimumHealth"],
@@ -173,15 +194,27 @@ def check(folder):
     document = plan(data, surface)
     raw = route_plan.dumps_plan(document).encode()
 
-    def run(case):
+    def run(case, payload=raw):
         return plan_rehearsal.rehearse_bytes(
-            raw, scenario="recovered", bridge_bounds=surface.bridge_bounds,
+            payload, scenario="recovered", bridge_bounds=surface.bridge_bounds,
             height_at=surface.height_at, surface_profile=surface.profile,
             validate_sweep=surface.validate_sweep, **case)
 
     require(run({})["status"] == "arrived", "plain patrol failed")
-    results = {key: _verify(run(case), case, surface)
-               for key, case in (("failed", FAILED), ("expired", EXPIRED), ("four", FOUR))}
+    four = run(FOUR)
+    results = dict(failed=_verify(run(FAILED), FAILED, surface),
+                   expired=_verify(run(EXPIRED), EXPIRED, surface),
+                   four=_verify(four, FOUR, surface))
+    # The same mapped road with extra guides must reach every exit at
+    # the same time. Keep the dense version in memory for this comparison.
+    sampled = dense(document, surface)
+    stops = [i for i, p in enumerate(sampled["points"]) if p["kind"] != "guide"]
+    replay = run(FOUR, route_plan.dumps_plan(sampled).encode())
+    proof = _verify(replay, FOUR, surface, stops=stops)
+    require(proof == results["four"]
+            and replay["rejoins"][0]["passedTurns"] == four["rejoins"][0]["passedTurns"],
+            "extra guides changed the measured detour")
+    results["densePoints"] = len(sampled["points"])
     for key, case, count, reason in (
             ("withoutRepeat", dict(FOUR, repeated=False), 1, "last-stand-reinforced"),
             ("overCapacity", dict(FOUR, late_delays=FOUR["late_delays"]+(4.25,)), 4, "last-stand-reinforced"),
