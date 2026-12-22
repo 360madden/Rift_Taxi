@@ -83,6 +83,12 @@ test("island outline uses named hubs only and never bridges a missing marker",()
   const [trip]=TaxiZones.index([...noise,...hubs]).presets;
   assert.equal(trip.name,"Ember Isle circuit");
   assert.deepEqual(trip.places,[...hubs,hubs[0]]);
+  const directory=TaxiZones.index(hubs);
+  const lifted=trip.places.map(p=>point(p.x,p.z,100));
+  assert.ok(directory.isOutline(lifted));
+  assert.ok(directory.isOutline([...lifted].reverse()));
+  assert.equal(directory.isOutline([...lifted.slice(0,2),point(3,8,15),...lifted.slice(2)]),false);
+  assert.equal(directory.isOutline(lifted.map((p,i)=>i===1?{...p,action:"fight"}:p)),false);
   trip.places.forEach(p=>assert.ok(hubs.includes(p)));
   for(const rows of [hubs.filter(p=>p!==hubs[1]),[...hubs,{...hubs[1],x:42}],
                      [hubs[0],{...hubs[1],x:0,z:1},...hubs.slice(2)],

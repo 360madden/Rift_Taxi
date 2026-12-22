@@ -19,6 +19,7 @@ async function check(page,file){
   page.on("console",m=>{if(m.type()==="error")errors.push(m.text())});
   await page.route(/^https?:/,route=>{errors.push("External resource");return route.abort()});
   await page.goto(pathToFileURL(path.resolve(file)).href);
+  await page.waitForFunction(()=>window.taxiReady,null,{timeout:30000});
   const el=id=>page.locator("#"+id);
   const click=id=>el(id).click(),text=id=>el(id).textContent();
   const press=key=>page.keyboard.press(key);
@@ -73,6 +74,7 @@ async function check(page,file){
   await page.waitForFunction(()=>document.querySelector("#notice").textContent.startsWith("Could not open"));
   assert.deepEqual(await download(),extended);
   await click("new");await click("apply");await page.reload();
+  await page.waitForFunction(()=>window.taxiReady,null,{timeout:30000});
   await click("recent");await page.locator("#recent-list button").first().click();
   assert.deepEqual(await download(),extended);
   // Draw a new polyline in screen coordinates. Pan and delete remain undoable

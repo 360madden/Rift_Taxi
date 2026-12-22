@@ -52,11 +52,14 @@ def build():
     starter, trials = examples(data, surface)
     journey = zone_crossing.plan(data, surface)
     trails = zone_trails.plans(data, surface, journey, starter=starter)
-    regional = adventure_trails.plans(data, surface)
-    regional.extend(adventure_trails.connections(data, surface))
-    links = adventure_links.links(data, surface, regional)
+    # Check the entire ground footprint on these trials. The original
+    # Guardian deck routes above deliberately use the bridge surface.
+    regional = adventure_trails.plans(data, surface, footprints=True)
+    regional.extend(adventure_trails.connections(data, surface, footprints=True))
+    links = adventure_links.links(data, surface, regional, footprints=True)
     trails.extend(regional)
-    trails.extend(adventure_hubs.plans(data, surface))
+    trails.extend(adventure_hubs.plans(data, surface, footprints=True))
+    trails.extend(adventure_hubs.passages(data, surface, footprints=True))
     guide = FOLDER.parent / "watch-guide-1182-v1.json"
     page = route_editor.build(layers=FOLDER, guide=guide if guide.exists() else None,
                               plan=route_plan.dumps_plan(starter).encode(), scenario="recovered",

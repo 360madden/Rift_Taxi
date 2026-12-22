@@ -98,7 +98,18 @@
         presets.push({name,places:pins});
       }
     }
-    return {zones,places,at,summary,presets};
+    // A destination survey can fill every pin height while long stretches
+    // between them are still unknown. Keep the original outline in map
+    // preview even after reversing, exporting or reopening it. An edited
+    // track with new guides is independently eligible for a fresh check.
+    function isOutline(points){
+      return presets.some(({places:pins})=>pins.length===points.length&&[false,true].some(reverse=>
+        pins.every(({x,z},i)=>{
+          const p=points[reverse?points.length-1-i:i];
+          return p.xyz[0]===x&&p.xyz[2]===z&&p.action!=="fight";
+        })));
+    }
+    return {zones,places,at,summary,presets,isOutline};
   }
 
   // The raw hillside below these two city portals drops over 60 units

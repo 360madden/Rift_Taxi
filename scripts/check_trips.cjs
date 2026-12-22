@@ -42,10 +42,15 @@ async function checkTrips(page,desktop){
     await click("run-offline");assert.match(await text("play-info"),/Map preview only/);
     assert.ok(await el("model-status").isHidden());await click("rewind");
   }
+  // Later surveys give this final place a height. Preserve it without
+  // inventing one for the unverified shoreline along this same outline.
+  await page.locator(".way").last().click();
+  const finishHeight=await el("py").inputValue();
   const [download]=await Promise.all([page.waitForEvent("download"),click("save")]);
   const raw=await fs.readFile(await download.path(),"utf8"),doc=JSON.parse(raw);
   assert.equal(doc.points.at(-1).name,"Zareph's Return");
-  assert.equal(doc.points.at(-1).xyz[1],null);
+  assert.equal(doc.points.at(-1).xyz[1],finishHeight?Number(finishHeight):null);
+  assert.equal(doc.points.find(p=>p.name==="Argent Glade").xyz[1],null);
   assert.equal(doc.executionEligible,false);
   await click("undo");assert.equal(await text("title"),startTitle);
   await open(raw);await page.waitForFunction(()=>document.querySelector("#title").textContent==="Sanctum to Stillmoor");

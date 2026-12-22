@@ -3,12 +3,11 @@
  * desktop host also keeps one local recovery draft and runs offline models.
  * X and Z are the map axes. Optional Y is height in the same source frame.
  */
-(() => {
+(async () => {
   "use strict";
   const $=id=>document.getElementById(id);
   const each=(selector,fn)=>document.querySelectorAll(selector).forEach(fn);
-  const data=JSON.parse($("local-data").textContent);
-  $("local-data").remove();
+  const data=await readPlannerData($("local-data"),$("running"));
   const desktop=typeof window.taxiRunOffline==="function";
   document.body.classList.toggle("desktop",desktop);
   const map=$("map"), modal=$("modal"), list=$("points");
@@ -1206,7 +1205,7 @@
     if(deckReview)review.legs=review.legs.filter(w=>w.kind!=="bridge");
     terrain=terrainReview(pts,profileHeight,atlas.possibleWater);
     warnings=new Set([...review.legs,...terrain.legs].map(w=>w.index));
-    mapOnly=pts.length>=2&&!model&&pts.some(p=>p.xyz[1]===null);
+    mapOnly=pts.length>=2&&!model&&(pts.some(p=>p.xyz[1]===null)||directory.isOutline(pts));
     // Use the arrival waypoint for leg warnings, just like Route notes.
     // An unknown waypoint height is more specific than a partial leg.
     pointIssues=new Map();

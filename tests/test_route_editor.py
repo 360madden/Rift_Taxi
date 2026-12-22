@@ -4,6 +4,7 @@ These tests create only disposable synthetic layers and output. The map
 and all imported text must remain data, even when opening via file URLs.
 """
 from contextlib import redirect_stderr, redirect_stdout
+import base64
 import io
 import hashlib
 import json
@@ -11,9 +12,11 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 import unittest
+import zlib
 
 from rift_taxi.contracts import TraceError
-from rift_taxi.route_editor import build, main
+from rift_taxi import adventure_layers
+from rift_taxi.route_editor import _pack_display, build, main
 
 
 def unpack(page):
@@ -47,6 +50,25 @@ class EditorBuildTests(unittest.TestCase):
         self.layer("tree-mesh.json",dict(schema="taxi.tree-mesh/1", bodies=[], footprints=[]))
         with self.assertRaisesRegex(TraceError,"tree overlay"):
             build(layers=self.root)
+
+    def test_only_large_reviewed_surveys_use_the_lossless_display_pack(self):
+        grid = dict(heights=[None,1.2345,-2.3456,8.5]*32000, invalidCells=[1,5])
+        features = [dict(kind="trunk",polygon=[[2.,3.],[4.,5.],[6.,7.]],
+                         name="</script> & test")]*20000
+        data = dict(terrain=[grid], features=features, mapSha256="original")
+        self.assertIs(_pack_display(data),data)
+        data["adventureSha256"] = adventure_layers.INDEX_SHA256
+        packed = _pack_display(data)
+        self.assertEqual(packed["mapSha256"],"original")
+        self.assertNotIn("features",packed)
+        self.assertNotIn("terrain",packed)
+        chunk = packed["packedSurvey"]
+        self.assertEqual(chunk["format"],"deflate")
+        self.assertNotIn("<",chunk["payload"])
+        raw = zlib.decompress(base64.b64decode(chunk["payload"],validate=True))
+        self.assertEqual(len(raw),chunk["size"])
+        self.assertEqual(json.loads(raw),[data["terrain"],data["features"]])
+        self.assertLess(len(chunk["payload"]),len(raw)//2)
 
     def test_seam_boxes_cannot_be_supplied_by_an_unverified_map(self):
         self.layer("east-bounds.json", dict(schema="taxi.planner-bounds/1", features=[]))

@@ -383,9 +383,11 @@
       }else if(stops.length)allPoints();
       const note=$("trip-safety");
       delete note.dataset.state;
-      note.classList.toggle("caution",s.missing>0);
+      const outlineOnly=directory.isOutline(full);
+      note.classList.toggle("caution",s.missing>0||outlineOnly);
       note.textContent=!stops.length?"Choose Routes for a ready-made itinerary.":
         s.missing?"Map preview only · "+count(s.missing,"point")+" without terrain height":
+        outlineOnly?"Map preview only · The legs between these places are unverified":
         journey&&preset===journey?(extend()?"Adds 1 fight · Check the combined route":"Checked crossing · 1 fight · Auto-defend on"):
         checked(preset)&&!extend()?"Terrain checked · Travel only":stops.length===1?
           "Add a destination or start drawing from this point.":"Straight legs · Check terrain and objects before travel.";

@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import zlib
 
 from . import adventure_layers
 from .contracts import TraceError, _read_bounded
@@ -169,6 +170,27 @@ def _map(folder, *, region=None):
     return snapshot
 
 
+def _pack_display(data):
+    """Compress large, reviewed terrain and outline arrays without rounding.
+
+    Keep small, generic and historical maps in the original JSON format.
+    Browser scripts never see the full collision meshes or raw inventories.
+    Saved routes and imagery retain their identities.
+    """
+    if data.get("adventureSha256") != adventure_layers.INDEX_SHA256:
+        return data
+    display = data.copy()
+    raw = json.dumps([display.pop("terrain"), display.pop("features")],
+                     allow_nan=False, separators=(",", ":")).encode("ascii")
+    if not 2 << 20 <= len(raw) <= 256 << 20:
+        return data
+    payload = base64.b64encode(zlib.compress(raw, level=3)).decode("ascii")
+    if len(payload) >= len(raw):
+        return data
+    display["packedSurvey"] = dict(format="deflate", size=len(raw), payload=payload)
+    return display
+
+
 def _example(guide, data):
     """Keep the full reference overlay and give the user an editable bend list."""
     points = []
@@ -301,13 +323,13 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
     base = Path(__file__).with_name("planner")
     # Nothing from an imported map is interpreted as markup, CSS or script.
     # Escaping '<' also prevents a feature name from ending the JSON element.
-    packed = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
+    packed = json.dumps(_pack_display(data), separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
     read = lambda name: (base / name).read_text(encoding="utf-8")
     js = "\n".join(read(name) for name in (
         "plan.js", "review.js", "terrain.js", "detour.js", "long_detour.js", "relocate.js",
         "trace.js", "atlas.js", "trial.js",
         "search.js", "zones.js", "adventure.js", "adventure_samples.js",
-        "adventure_view.js", "trips.js", "editor.js"))
+        "adventure_view.js", "trips.js", "survey_data.js", "editor.js"))
     return (read("editor.html").replace("/*__CSS__*/", read("editor.css") + "\n" + read("trips.css"))
             .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
 
