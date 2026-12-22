@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from rift_taxi.contracts import TraceError
 from rift_taxi.route_surface import RouteSurface
-from scripts import adventure_targets, adventure_trails as trails
+from scripts import adventure_targets, adventure_trails as trails, link_targets
 from scripts.adventure_search import APPROACH, Search
 
 
@@ -251,3 +251,46 @@ class AdventureTrailTests(unittest.TestCase):
                                   (0, 0, [[30, 64], [130, 64]])):
             with self.subTest(path=path), self.assertRaises(TraceError):
                 list(trails._documents(self.data, surface, self.rows, start, stop, path))
+
+    def test_new_survey_does_not_duplicate_old_pairs_or_use_unbound_routes(self):
+        # The first two pins already have a trail. Extra tiles can help a
+        # new search between them, but there is only one planner entry.
+        zone = self.rows[0]["zone"]
+        old_pair = [p["name"] for p in self.rows[:2]]
+        self.data.update(linkSha256="e"*64, outlineSha256="d"*64)
+        with patch.object(link_targets, "LINKS", {zone: old_pair[::-1]}):
+            self.assertEqual(trails._additional(self.data), {})
+        extra = dict(self.rows[2], name="New settlement", x=159)
+        self.data["places"].append(extra)
+        pins = {zone: (self.rows[2]["name"], extra["name"])}
+        with (TemporaryDirectory() as directory, redirect_stdout(StringIO()),
+              patch.object(link_targets, "LINKS", pins)):
+            folder = Path(directory)
+            surface = RouteSurface(self.data)
+            rows = trails._additional(self.data)[zone]
+            self.assertEqual(trails._write(self.data, surface, rows, folder, connections_only=True), 1)
+            self.assertEqual(trails.plans(self.data, surface, folder=folder), [])
+            pair = trails.connections(self.data, surface, folder=folder)
+            self.assertEqual(len(pair), 2)
+            self.assertEqual(pair[0]["points"][-1]["name"], extra["name"])
+            self.assertEqual(pair[0]["points"][-1]["xyz"], pair[1]["points"][0]["xyz"])
+            for key in ("linkSha256", "outlineSha256", "adventureSha256"):
+                with patch.dict(self.data, {key: "f"*64}):
+                    self.assertEqual(trails.connections(self.data, RouteSurface(self.data), folder=folder), [])
+            with patch.dict(extra, kind="portal"):
+                self.assertEqual(trails.connections(self.data, surface, folder=folder), [])
+            with patch.dict(self.data, linkSha256=None):
+                self.assertEqual(trails.connections(self.data, RouteSurface(self.data), folder=folder), [])
+
+    def test_connecting_survey_rechecks_existing_geometry_against_new_objects(self):
+        # Loading an older, independent survey must not reuse its success
+        # when the new objects block one of the two legs.
+        with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
+            folder = Path(directory)
+            surface = RouteSurface(self.data)
+            trails._write(self.data, surface, self.rows, folder)
+            self.assertEqual(len(trails.plans(self.data, surface, folder=folder)), 4)
+            self.data.update(linkSha256="e"*64, features=[barrier(68, 78)])
+            new = trails.plans(self.data, RouteSurface(self.data), folder=folder)
+            self.assertEqual(len(new), 2)
+            self.assertTrue(all(self.rows[0]["name"] not in doc["name"] for doc in new))

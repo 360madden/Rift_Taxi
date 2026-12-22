@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from rift_taxi.route_surface import RouteSurface
-from scripts import adventure_links, adventure_targets, adventure_trails
+from scripts import adventure_links, adventure_targets, adventure_trails, link_targets
 
 
 class AdventureLinkTests(unittest.TestCase):
@@ -96,3 +96,25 @@ class AdventureLinkTests(unittest.TestCase):
     def test_a_changed_map_requires_fresh_individual_legs(self):
         self.data["adventureSha256"] = "c"*64
         self.assertEqual(adventure_links.links(self.data, self.surface, self.trails), [])
+
+    def test_another_chain_in_the_same_zone_keeps_both_directions_distinct(self):
+        # The new legs share an endpoint with the first survey but lead
+        # through another camp. The common zone text cannot select a join.
+        self.data.update(linkSha256="e"*64)
+        extra = [self.rows[1], dict(self.rows[1], name="Hill", z=60),
+                 dict(self.rows[2], name="Orchard", z=60)]
+        self.data["places"] = [*self.rows, *extra[1:]]
+        surface = RouteSurface(self.data)
+        names = [row["name"] for row in extra]
+        with patch.object(link_targets, "LINKS", {"Meadow": names}):
+            addition = [doc for i in range(2)
+                        for doc in adventure_trails._documents(
+                            self.data, surface, extra, i, i+1,
+                            [adventure_trails._pin(p) for p in extra[i:i+2]])]
+            both = adventure_links.links(self.data, surface, self.trails+addition)
+            self.assertEqual(len(both), 4)
+            self.assertEqual(len({doc["name"] for doc, fight in both}), 4)
+            self.assertIn("via Hill", both[2][0]["name"])
+            self.assertIn("via Camp", both[0][0]["name"])
+            self.assertEqual(adventure_links.links(
+                self.data, surface, self.trails+addition[:-1]), both[:2])

@@ -69,6 +69,9 @@ def _passed(data, surface, doc):
             and model["surfaceModel"] and model["releasedAtEnd"] and model["lastObservedRelease"]
             and model.get("adventureSha256") == data["adventureSha256"]
             and model.get("regionSha256") == data.get("regionSha256")
+            and model.get("linkSha256") == data.get("linkSha256")
+            and model.get("linkOutlineSha256") == data.get("linkOutlineSha256")
+            and model.get("outlineSha256") == data.get("outlineSha256")
             and model["requiredStops"] == model["settledStops"] == [*stops, destination]
             and model["resumes"] == len(stops)
             and [a["pointIndex"] for a in model["simulatedActions"]] == stops
@@ -87,11 +90,21 @@ def links(data, surface, trails):
     except (KeyError, TypeError, ValueError):
         return []
     result = []
-    for zone, rows in zones.items():
+    # A survey can offer a second chain in a zone. Do not merge its
+    # similarly named endpoints into the original chain, or suppress
+    # independent examples if the optional source is unavailable.
+    groups = [(zone, rows, False) for zone, rows in zones.items()]
+    if data.get("linkSha256"):
+        try:
+            extra = adventure_trails._additional(data)
+            groups.extend((zone, rows, True) for zone, rows in extra.items())
+        except (KeyError, TypeError, ValueError):
+            pass
+    for zone, rows, linked in groups:
         if len(rows) != 3 or any(p["kind"] != "questhub" for p in rows):
             continue  # Includes map-only city portals.
         try:
-            adventure_trails._binding(data, rows)
+            adventure_trails._binding(data, rows, linked=linked)
             choices = [doc for doc in candidates if doc["zone"] == zone]
             ab = _pair(data, surface, rows, choices, 0)
             bc = _pair(data, surface, rows, choices, 1)

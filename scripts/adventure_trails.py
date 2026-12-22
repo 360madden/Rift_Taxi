@@ -1,7 +1,9 @@
 """Find and recheck reversible offline trips near the practice quest hubs.
 
 Run `python -B -m scripts.adventure_trails` from the Taxi root, optionally
-with `--zone Freemarch`. Reads the pinned private planner layers, writes
+with `--zone Freemarch`. Pass `--connections` for additional pin pairs in
+the third survey. Existing pairs such as Fortune's Shore to Nomad's Furnace
+use the regular search with the new terrain. Reads the private layers, writes
 only generated search results under artifacts/route-planner/adventure/trails,
 and prints one timing/result per attempted connection. A repeat replaces
 the generated cache for that same map and zone. No user routes are read.
@@ -57,7 +59,31 @@ def _targets(data):
     return zones
 
 
-def _binding(data, rows):
+def _additional(data):
+    """Resolve only genuinely new pin pairs on the third survey.
+
+    Some tiles fill missing ground beside an existing pair. That pair is
+    still generated with its original zone, replacing its local fallback.
+    The additional pairs never mint duplicate examples or substitute a
+    portal with the same name as a surveyed quest hub.
+    """
+    if not data.get("linkSha256"):
+        return {}
+    from scripts import link_targets
+
+    main = _targets(data)
+    extra = {}
+    for zone, rows in link_targets.hubs(data["places"]).items():
+        existing = list(pairwise(main[zone]))
+        known = [(a, b) in existing or (b, a) in existing for a, b in pairwise(rows)]
+        if not any(known):
+            extra[zone] = rows
+        elif not all(known):
+            raise TraceError("ambiguous extra trail selection")
+    return extra
+
+
+def _binding(data, rows, *, linked=False):
     """Bind paths to this zone's ordered, precise hubs and all map overlays.
 
     The world imagery digest alone is unchanged when new local terrain
@@ -78,6 +104,10 @@ def _binding(data, rows):
         if not data.get("regionSha256"):
             raise TraceError("missing regional survey")
         layers["regionSha256"] = data["regionSha256"]
+    if linked:
+        if not data.get("linkSha256"):
+            raise TraceError("missing connecting survey")
+        layers.update({k: data.get(k) for k in ("linkSha256", "regionSha256", "outlineSha256")})
     sources = dict(schema=SCHEMA, layers=layers, hubs=rows)
     return hashlib.sha256(json.dumps(sources, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
@@ -159,6 +189,9 @@ def _check(data, surface, rows, first, last, path, *, wide=False):
                  and model["planSha256"] == hashlib.sha256(raw).hexdigest()
                  and model.get("adventureSha256") == data["adventureSha256"]
                  and model.get("regionSha256") == data.get("regionSha256")
+                 and model.get("linkSha256") == data.get("linkSha256")
+                 and model.get("linkOutlineSha256") == data.get("linkOutlineSha256")
+                 and model.get("outlineSha256") == data.get("outlineSha256")
                  and model["requiredStops"] == model["settledStops"] == [last_point]
                  and model["releasedAtEnd"] and model["lastObservedRelease"]
                  and not model["rejoins"] and not model["simulatedActions"]
@@ -269,7 +302,11 @@ def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False):
             # Start with the ordinary lattice. A stricter bank check can
             # avoid a failed steering line without changing the endpoint.
             current = hillside if attempt in (1, 3, 6) else search
-            chain = current.find(start, end, wide=wide)
+            # Multi-source searches around an enclosed town can spend
+            # the original 40k budget before finding a reachable gate.
+            # Only the last, wide retry gets a larger bounded frontier.
+            budget = 120000 if wide and narrow else 40000
+            chain = current.find(start, end, wide=wide, limit=budget)
             if not chain:
                 trials.append(dict(error=current.failure, hillside=current.hillside))
                 if current is hillside:
@@ -332,15 +369,17 @@ def _connection(data, surface, rows, first):
             if trial["result"]:
                 check["result"] = trial["result"]
                 return check
-            if trial["trials"][0].get("error") in (
-                    "no start approach", "no end approach", "no lattice connection", "search budget"):
+            error = trial["trials"][0].get("error")
+            if (error in ("no start approach", "no end approach", "no lattice connection")
+                    or error == "search budget" and not wide):
                 break
     return check
 
 
-def _write(data, surface, rows, folder):
+def _write(data, surface, rows, folder, *, connections_only=False):
     """Write one atomic, map-bound analysis per zone. Reuse no failed routes."""
-    key = _binding(data, rows)
+    linked = connections_only or bool(data.get("linkSha256"))
+    key = _binding(data, rows, linked=linked)
     checks = []
     for i in range(len(rows)-1):
         if any(p["kind"] != "questhub" for p in rows[i:i+2]):
@@ -348,11 +387,13 @@ def _write(data, surface, rows, folder):
                                trials=[dict(error="map-only portal, arrival floor unverified")]))
             continue
         checks.append(_connection(data, surface, rows, i))
-    visited = {i for row in checks if row["result"] for i in (row["first"], row["last"])}
-    checks.extend(_attempt(data, surface, rows, i, i) for i, row in enumerate(rows)
-                  if row["kind"] == "questhub" and i not in visited)
+    if not connections_only:
+        visited = {i for row in checks if row["result"] for i in (row["first"], row["last"])}
+        checks.extend(_attempt(data, surface, rows, i, i) for i, row in enumerate(rows)
+                      if row["kind"] == "questhub" and i not in visited)
     report = dict(schema=SCHEMA, binding=key, adventureSha256=data["adventureSha256"],
                   regionSha256=data.get("regionSha256"), zone=rows[0]["zone"],
+                  linkSha256=data.get("linkSha256"), outlineSha256=data.get("outlineSha256"),
                   classification="OFFLINE_MODEL_ONLY", checks=checks)
     folder.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=folder, delete=False) as handle:
@@ -372,17 +413,32 @@ def plans(data, surface, *, folder=CACHE):
     generated document per zone, then repeat the complete controller check
     against installed layers. Failed rechecks cannot become editor examples.
     """
+    return _load(data, surface, folder, connections_only=False)
+
+
+def connections(data, surface, *, folder=CACHE):
+    """Return separately bound new journeys, excluding local fallback trails."""
+    return _load(data, surface, folder, connections_only=True)
+
+
+def _load(data, surface, folder, *, connections_only):
     if not data.get("adventureSha256") or not surface.matches(data):
         return []
     try:
-        zones = _targets(data)
+        zones = _additional(data) if connections_only else _targets(data)
     except (ValueError, KeyError, TypeError):
         return []
     output = []
     memo = _RECHECKED.setdefault(surface, {})
     for rows in zones.values():
         try:
-            key = _binding(data, rows)
+            linked = bool(data.get("linkSha256"))
+            key = _binding(data, rows, linked=linked)
+            if linked and not connections_only and not (folder / (key+".json")).exists():
+                # Older surveys remain useful. Recheck their geometry on
+                # the complete current surface, including new obstructions.
+                linked = False
+                key = _binding(data, rows)
             raw = _read_bounded(folder / (key+".json"), 256 << 10, "adventure trails")
             digest = hashlib.sha256(raw).digest()
             if key in memo and memo[key][0] == digest:
@@ -391,6 +447,9 @@ def plans(data, surface, *, folder=CACHE):
             report = _strict_json(raw, "adventure trails")
             if (type(report) is not dict or report.get("schema") != SCHEMA or report.get("binding") != key
                     or report.get("adventureSha256") != data["adventureSha256"]
+                    or report.get("linkSha256") != (data["linkSha256"] if linked else None)
+                    or linked and any(report.get(k) != data.get(k)
+                                      for k in ("regionSha256", "outlineSha256"))
                     or type(report.get("checks")) is not list or len(report["checks"]) > 5):
                 continue
             seen = set()
@@ -400,8 +459,8 @@ def plans(data, surface, *, folder=CACHE):
                 if result is None:
                     continue
                 pair = result["first"], result["last"]
-                if pair in seen:
-                    raise TraceError("duplicate adventure trail")
+                if pair in seen or connections_only and pair[0] == pair[1]:
+                    raise TraceError("unexpected adventure trail")
                 seen.add(pair)
                 docs, _ = _check(data, surface, rows, *pair, result["path"], wide=result["wide"])
                 zone_plans.extend(docs)
@@ -416,15 +475,19 @@ def main():
     """Survey the selected zones and report missing connections separately."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zone", action="append", help="installed zone name, repeatable")
+    parser.add_argument("--connections", action="store_true", help="only new connecting survey pairs")
     args = parser.parse_args()
     data = route_editor._map(LAYERS)
     if not data.get("adventureSha256"):
         parser.error("Install the pinned adventure terrain before searching.")
     surface = RouteSurface(data)
-    zones = _targets(data)
+    zones = _additional(data) if args.connections else _targets(data)
+    if not zones:
+        parser.error("Install the connecting survey before searching additional pairs.")
     if set(args.zone or []) - zones.keys():
         parser.error("Choose an installed zone from " + ", ".join(zones))
-    counts = {zone: _write(data, surface, rows, CACHE) for zone, rows in zones.items()
+    counts = {zone: _write(data, surface, rows, CACHE, connections_only=args.connections)
+              for zone, rows in zones.items()
               if not args.zone or zone in args.zone}
     print(f"{sum(counts.values())} reversible offline trips in {sum(bool(n) for n in counts.values())}"
           f"/{len(counts)} selected zones")
