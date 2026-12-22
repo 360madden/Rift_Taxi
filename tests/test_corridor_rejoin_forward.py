@@ -76,6 +76,23 @@ class ForwardTests(unittest.TestCase):
                 self.assertEqual(f.rejoin_advance, 0.)
                 self.assertIs(f.active, f)
 
+    def test_dense_short_return_rechecks_every_skipped_centerline_height(self):
+        def path(y):
+            return Corridor([(0,0,0), (0,0,3.5), (0,y,4.25), (0,0,5.), (0,0,16)], .5)
+
+        p = policy()
+        profiles = []
+        def profile(guides):
+            profiles.append(guides)
+            return guides
+        p.profile = profile
+        f = p.follower(path(.09), 3., ANCHOR, LANDING, "actor", forward_from=3.)
+        self.assertEqual(f.rejoin_advance, 4.)
+        self.assertEqual(f.rejoin_bends, 0)
+        self.assertTrue(any((0.,.09,4.25) in guides for guides in profiles))
+        with self.assertRaisesRegex(TraceError, "mapped obstacle test wall"):
+            p.follower(path(.11), 3., ANCHOR, LANDING, "actor", forward_from=3.)
+
     def test_station_and_nonmapped_veto_never_search_forward(self):
         with self.assertRaisesRegex(TraceError, "mapped obstacle test wall"):
             policy().follower(self.path, 3., ANCHOR, LANDING, "actor")

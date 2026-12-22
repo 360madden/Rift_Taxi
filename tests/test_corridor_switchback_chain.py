@@ -35,11 +35,22 @@ def obstacles(path, split=None):
             if abs(gap-i) > 1.7]
 
 
-def run_chain(n, *, split=None, bridges=(), support=height, skew=1.3, stop=None):
+def densify(points, spacing, terrain=height):
+    out = []
+    for a,b in zip(points, points[1:]):
+        count = math.ceil(math.dist(a[::2], b[::2])/spacing)
+        for i in range(count):
+            x,z = (a[k]+(b[k]-a[k])*i/count for k in (0,2))
+            out.append((x,terrain(x,z),z))
+    return [*out,points[-1]]
+
+
+def run_chain(n, *, split=None, bridges=(), support=height, skew=1.3, stop=None, spacing=None):
     path = road(n, skew)
     points = []
-    for i,p in enumerate(path.guides):
-        kind = "destination" if i == len(path.guides)-1 else "hard_stop" if i == stop else "guide"
+    source = densify(path.guides, spacing) if spacing else path.guides
+    for i,p in enumerate(source):
+        kind = "destination" if i == len(source)-1 else "hard_stop" if i == stop else "guide"
         points.append(dict(name=str(i), kind=kind, action="travel", radius=None, xyz=p))
     raw = json.dumps(dict(schema="taxi.route-plan/1", name="Chain", zone="Synthetic",
                           mapId="test", mapSha256=None, intent="travel_and_defend",
@@ -75,6 +86,61 @@ class ChainTests(unittest.TestCase):
                     if a["combat"] or a["state"] == "holding":
                         self.assertFalse(a["movement"])
                     self.assertAlmostEqual(math.dist(a["xyz"][::2],b["xyz"][::2]), 6*a["forwardSeconds"])
+
+    def test_ordinary_guides_preserve_measured_turns_then_settle_at_actual_stop(self):
+        base, = run_chain(8)["rejoins"]
+        for spacing in (2., .55):
+            report = run_chain(8, spacing=spacing)
+            self.assertEqual(report["status"], "arrived", report["reason"])
+            self.assertEqual(report["settledStops"], [len(densify(road(8).guides, spacing))-1])
+            correction, = report["rejoins"]
+            self.assertEqual(correction["passedTurns"], base["passedTurns"])
+            self.assertEqual(correction["turnExits"], base["turnExits"])
+            self.assertEqual((correction["switchbacks"],correction["bends"]), (8,16))
+            self.assertAlmostEqual(correction["advanceXZ"], base["advanceXZ"])
+        split = run_chain(8, spacing=2., split=4)
+        self.assertEqual(split["status"], "arrived", split["reason"])
+        self.assertEqual([j["switchbacks"] for j in split["rejoins"]], [4,4])
+
+    def test_collinear_guides_retain_authored_nonplanar_height_and_sweep_knots(self):
+        def terrain(x,z):
+            return height(x,z)+.04*math.sin(x+z)
+
+        source = road(6)
+        dense = densify(source.guides, 1.7, terrain)
+        path = Corridor(dense, 1.)
+        profiles, swept = [], []
+        def profile(guides):
+            profiles.append(guides.copy())
+            return guides
+        def sweep(a,b):
+            swept.append(b)
+        policy = RejoinPolicy(profile, terrain, _blocked_sweep(sweep, obstacles(source)))
+        start = path.at(21.2)
+        detour = policy.follower(path, 21.2, start, start, "actor", forward_from=21.2,
+                                 obstacle="mapped obstacle rehearsal barrier")
+        knots = [p for p,s in zip(dense,path.stations) if 21.2 < s < 21.2+detour.rejoin_advance]
+        self.assertEqual(profiles[0][1:-1], knots)
+        self.assertEqual(path.guides, tuple(dense))
+        self.assertTrue(all(any(math.dist(p,q) <= 1e-9 for q in swept) for p in knots))
+        self.assertEqual(detour.rejoin_switchbacks, 6)
+
+    def test_dense_arm_preserves_hard_stop_bridge_floor_and_new_bend_vetoes(self):
+        for settings in (dict(stop=35), dict(bridges=[((35,37),(13,14))]),
+                         dict(support=lambda x,z: None if 36. < x < 37. else height(x,z))):
+            report = run_chain(8, spacing=2., **settings)
+            self.assertEqual(report["status"], "blocked")
+            self.assertFalse(report["rejoins"])
+            self.assertTrue(report["releasedAtEnd"])
+        source = road(8)
+        for moved in (point(1e-7,24.), point(0.,21.)):
+            dense = densify(source.guides, 2.)
+            dense[12] = moved  # True authored bend, or a collinear reversal.
+            path = Corridor(dense,1.)
+            policy = RejoinPolicy(list, height, _blocked_sweep(lambda a,b: None, obstacles(source)))
+            with self.assertRaises(TraceError):
+                policy.follower(path, 21.2, path.at(21.2), path.at(21.2), "actor",
+                                forward_from=21.2, obstacle="mapped obstacle rehearsal barrier")
 
     def test_real_gaps_settle_first_even_inside_the_chain_bounding_box(self):
         for split in (3,4,6):
