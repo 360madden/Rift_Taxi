@@ -21,11 +21,21 @@ Select a warning in **Route notes** to zoom to it. **Find detour** on the arriva
 
 ### Rehearse with Taxi
 
+**Missed or depleted healing.** Open **BridgeBends.html** or **SilverBends.html** on LEGION to see missed heals during detours. Open **BridgeDepleted.html** for five fights where both healing charges run out. Select **View events → Health → Backup shield** for the trigger and HP. In **Recovery**, select **Reroute · 3 bends** to see the checked path around the obstruction.
+
+For planned fights in **Rehearse a route**, enter `4x3 @ 7!` to withhold every healing response, or `4x5 @ 12` to exhaust both charges. The launcher includes backup protection whenever you specify incoming damage. On the command line add `--emergency` to the damage scenario. Add `--no-heal-response` for a missed heal or `--no-emergency-response` to let damage through the shield.
+
+This simulation allows one backup request per hold after a missed heal, exhausted charges or a cooldown conflict. It models up to 2.5 seconds without incoming damage. The request restores no HP and takes a separate frame from striking. Further damage in combat or surviving hostiles at expiry stop the run. In prolonged mode, a confirmed clear and a measured HP rise can allow up to four seconds for rest, subject to the 30-second hold limit. Fresh pressure during that rest ends the run. No movement resumes until full HP and two uninterrupted quiet seconds.
+
+**Blocked bends.** If a straight bypass cannot fit, Taxi checks routes parallel to up to three ordinary bends. The existing limits of 26 units along the route, 34 units of actual travel and three units of lateral deviation still apply. Tight reversals, nearby branches, bridge footprints, missing terrain and required stops constrain the search. The saved route stays unchanged. Run `python -B -m scripts.check_bend_patrol` with the private map and plans to repeat the missed-heal runs and negative controls.
+
+### Falling health and straight detours
+
 Open **BridgeAttrition.html** or **SilverAttrition.html** in the same folder on LEGION. Choose **View events → Recovery → Reroute** to see Taxi leave the route around a simulated barrier. **View events → Health** jumps to a recovery request or the observed HP rise. The graph below the map tracks simulated health. Each of the three bypasses includes a fight partway along it.
 
 For your own saved fight stops, enter `4x5 @ 7` in **Rehearse a route** for five groups of four and 7 HP lost per second. The equivalent options are `--scenario recovered --hostiles 4 --waves-per-fight 5 --prolonged --damage-per-second 7`. Add `--no-heal-response` to test a failed recovery. Without a damage rate, the existing fixed-injury scenario still applies.
 
-The model starts combat at up to 88/100 HP and applies damage every half second. Two losses within one second at a resulting health of 60% or less can trigger a simulated heal while stationary. Each hold has two charges with a three-second cooldown. A successful response adds 35 HP after 0.25 seconds. Taxi needs to observe at least a ten-point rise within one second. It stops for a missing response, unavailable charge or health at or below 20%. Travel resumes after full health and two quiet seconds. No healing key is assigned.
+The model starts combat at up to 88/100 HP and applies damage every half second. Two losses within one second at a resulting health of 60% or less can trigger a simulated heal while stationary. Each hold has two charges with a three-second cooldown. A successful response adds 35 HP after 0.25 seconds. Taxi needs to observe at least a ten-point rise within one second. Without backup protection it stops for a missing response or unavailable charge. Health at or below 20% always stops the run. Travel resumes after full health and two quiet seconds. No healing key is assigned.
 
 On a straight approach, a mapped obstacle can trigger a longer bypass while traveling or after a blocked combat return. Taxi checks up to 26 units ahead, stays within three units laterally and allows at most 34 units of bypass travel. It may first turn and walk back 0.6 units for clearance. It checks the underlying terrain and sweeps the actual path around the obstruction. A bend, bridge, nearby branch or required stop can rule out the bypass. No progress is credited for a proposed path alone.
 

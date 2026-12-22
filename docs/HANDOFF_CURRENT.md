@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## LEGION failed heals and multi-bend bypasses
+
+Under `artifacts/route-planner`, BridgeBends.html and SilverBends.html show 11 and 7 failed heals respectively. Each patrol completed four interrupted bypasses spanning one, two, three and two guide bends. The longest rejoined 25.2 units ahead. A separate three-barrier control also cleared the sloped approach with a shorter checked step. BridgeDepleted.html covers five fights that exhausted both charges. See the [replay controls and limits](OFFLINE_PLANNER.md#rehearse-with-taxi). Protection, attacks and obstacles are simulated. No live shield or heal has been identified or bound.
+
 ## LEGION falling health and longer bypasses
 
 The private BridgeAttrition.html and SilverAttrition.html replays under `artifacts/route-planner` combine five waves of four per fight with three blocked road sections. Each detour was interrupted by combat. Bridge completed ten holds and Silver six, with two measured HP increases in each. Use **View events → Health** or **Recovery** in the [offline planner](OFFLINE_PLANNER.md). Obstacles and healing are simulated. Live healing remains unbound and untested.
