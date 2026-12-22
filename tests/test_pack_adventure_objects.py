@@ -114,13 +114,33 @@ class ObjectProjectionTests(unittest.TestCase):
     def test_vegetation_and_icicles_are_not_water_level_anchors(self):
         doc = source()
         names = ["N_W_underwater_plant_01", "N_W_mock_icicle_02",
-                 "N_W_mock_underwater_ice_01", "N_W_mock_snow_bluffs_01",
+                 "N_W_mock_underwater_ice_01", "N_W_mock_snow_bluffs_01", "N_W_mock_ice_plate_01",
                  "N_W_mock_icepool_01", "N_L_iron_pine_frozen_lake_mock"]
         doc["placements"].extend(dict(ordinal=n, name=name, xyz=[1, 2, 3], status="no-7318")
                                  for n, name in enumerate(names, 1))
         info = project(doc)["provenance"]
         self.assertEqual([row["name"] for row in info["waterReferences"]], names[-2:])
         self.assertEqual([row["name"] for row in info["unknowns"]], names)
+
+    def test_unlabeled_hub_tree_requires_an_independent_tree_asset(self):
+        doc = source()
+        row = doc["placements"][0]
+        row["name"] = "N_D_droughtlands_cat_clawed_02"
+        asset = doc["assets"]["1"]
+        asset["basename"] = "n_d_mock_cliff.hkx"
+        self.assertEqual(project(doc)["features"][0]["kind"], "bound")
+        asset["basename"] = "n_d_tree_mock_03.hkx"
+        self.assertEqual(project(doc)["features"][0]["kind"], "tree")
+        self.assertEqual(project(doc)["bodies"][0]["faces"], tree()["faces"])
+
+    def test_large_cave_budget_does_not_admit_unrelated_or_unpinned_geometry(self):
+        body = tree()
+        body.update(vertices=[[1, 2, 3]]*11005, faces=[[0, 1, 2]]*21974)
+        for label, category in (("mock", "bound"), ("world_4096_4096.cdr|193@192", "tree"),
+                                ("world_4096_4096.cdr|193@192", "bound")):
+            with self.subTest(label=label, category=category):
+                with self.assertRaisesRegex(ValueError, "unexpected large mesh"):
+                    objects._geometry(body, label, "Mock", category)
 
     def test_parent_grid_stride_and_mask_continue_into_the_second_tile(self):
         for cols, rows, x, z in ((257, 129, 256, 0), (129, 257, 0, 256)):
@@ -226,6 +246,29 @@ class ObjectProjectionTests(unittest.TestCase):
 
 
 class ObjectPackagingTests(unittest.TestCase):
+    def test_hub_tile_uses_all_prior_grid_owners_including_links(self):
+        index = dict(schema="taxi.adventure-source-index/1", databaseSha256=objects.DATABASE,
+                     manifestSha256=objects.MANIFEST, placesSha256=objects.PLACES,
+                     files={"0_0": {"rawSha256": "c"*64}})
+        grids = {objects.HUB_ROOT: [grid()], objects.ROOT: [grid(256)],
+                 objects.REGION_ROOT: [grid(512)], objects.LINK_ROOT: [grid(768)]}
+        with patch.multiple(objects, read=lambda *args: objects.encode(index),
+                            inventory=lambda *args: source(), _watch_grids=lambda: [grid(1024)],
+                            _terrain=lambda root, *args: grids[root]):
+            with self.assertRaisesRegex(ValueError, "select one"):
+                list(objects.packed_tiles(links=True, hubs=True))
+            ((tile, raw),) = list(objects.packed_tiles(hubs=True))
+            self.assertEqual(tile, (0, 0))
+            info = json.loads(raw)["provenance"]
+            self.assertEqual(info["terrainArraySha256"], objects.HUB_GRIDS_SHA256)
+            self.assertEqual(info["sourceIndexSha256"], objects.HUB_INDEX_SHA256)
+            self.assertEqual(info["neighborTerrainArraySha256"], [
+                objects.GRIDS_SHA256, objects.REGION_GRIDS_SHA256,
+                objects.CITY_GRIDS_SHA256, objects.LINK_GRIDS_SHA256])
+            grids[objects.LINK_ROOT] = [grid()]
+            with self.assertRaisesRegex(ValueError, "unique aligned"):
+                list(objects.packed_tiles(hubs=True))
+
     def test_link_branches_clip_against_earlier_grids_without_reissuing_them(self):
         doc = source()
         doc["tileXZ"] = [256, 0]
@@ -313,6 +356,27 @@ class ObjectPackagingTests(unittest.TestCase):
                         dict(size=len(raw)-1), dict(size=9*objects.MIB)]:
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 objects.inventory(path, dict(pins, **changed))
+
+    def test_larger_inventory_allowance_is_limited_to_the_specific_tile_and_digest(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        path = root / "7424_6144.json.gz"
+        raw = objects.encode(source())
+        packed = gzip.compress(raw)
+        path.write_bytes(packed)
+        other = root / "7424_6400.json.gz"
+        other.write_bytes(packed)
+        pins = dict(sha256=objects.sha(packed), size=len(raw), rawSha256=objects.sha(raw))
+        with patch.object(objects, "HUB_SOURCE", root), patch.object(
+                objects, "read", wraps=objects.read) as read:
+            objects.inventory(path, pins)
+            read.assert_called_with(path, 4*objects.MIB, pins["sha256"])
+            with patch.object(objects, "LARGE_INVENTORY_SHA256", pins["sha256"]):
+                objects.inventory(other, pins)
+                read.assert_called_with(other, 4*objects.MIB, pins["sha256"])
+                objects.inventory(path, pins)
+                read.assert_called_with(path, 4_743_226, pins["sha256"])
+                with self.assertRaisesRegex(ValueError, "inventory size"):
+                    objects.inventory(path, dict(pins, size=11_254_302))
 
     def test_whole_set_preflight_then_byte_exact_read_only_verification(self):
         folder = Path(self.enterContext(TemporaryDirectory())).resolve()

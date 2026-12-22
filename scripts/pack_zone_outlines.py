@@ -1,8 +1,8 @@
 """Build a small optional set of terrain-independent XZ obstacle outlines.
 
 Run python -B -m scripts.pack_zone_outlines from the Taxi checkout. Use
---verify for a read-only replay. Add --links to select the separate set
-of connecting tiles. Requires the selected private survey atlases and
+--verify for a read-only replay. Add --links for connecting tiles or
+--hubs for the remaining quest hubs. Requires the selected private atlases and
 retained build-1182 source inventories. Does not open a client or sibling
 repository. The originals stay intact, including their full height ranges.
 
@@ -27,6 +27,9 @@ LAYER_SHA256 = "91992362da7a72b34373c941d5e290daa43535fceb8a81275ff051b51ba193d3
 LINK_OUT = OUT.with_name("link-outlines.json")
 LINK_ATLAS_SHA256 = "be6ad2ecdcd4fa2beba10423f23d90a2b1526fca4fffb0f1fffa85d1f946b56d"
 LINK_LAYER_SHA256 = "08b4333494d8c0befd2ab268ae70bfe936c300ced5efc01afe0629e4847b9843"
+HUB_OUT = OUT.with_name("hub-outlines.json")
+HUB_ATLAS_SHA256 = "6e0f58beaff9565b914721b52a38fc18a44c8f6b648656a55fd3861fc5e30eab"
+HUB_LAYER_SHA256 = "d76a83fb71b943e9eb94cae88377d9f744cd8bf2f4de0ae8438fe256bf6c3eb5"
 LIMIT = 4*MIB
 
 
@@ -226,16 +229,23 @@ def replacements(layer, source):
         yield feature, record
 
 
-def pack(*, links=False):
+def pack(*, links=False, hubs=False):
     """Verify the selected atlas snapshots and source indexes before use."""
     features, records = [], []
     extra = {}
-    if links:
-        # This later survey has its own output and object set. The first
-        # 75 inventories and their installed outlines remain untouched.
-        surveys = [(objects.LINK_ROOT, LINK_ATLAS_SHA256, objects.LINK_INDEX_SHA256,
-                    objects.LINK_TILES_SHA256)]
+    if links and hubs:
+        raise ValueError("select one outline inventory per pass")
+    if links or hubs:
+        # Each later survey has a separate output and object set. A later
+        # survey also binds the prior atlas digests without reissuing them.
         extra = dict(linkSha256=LINK_ATLAS_SHA256, linkObjectsSha256=objects.LINK_TILES_SHA256)
+        if hubs:
+            surveys = [(objects.HUB_ROOT, HUB_ATLAS_SHA256, objects.HUB_INDEX_SHA256,
+                        objects.HUB_TILES_SHA256)]
+            extra.update(hubSha256=HUB_ATLAS_SHA256, hubObjectsSha256=objects.HUB_TILES_SHA256)
+        else:
+            surveys = [(objects.LINK_ROOT, LINK_ATLAS_SHA256, objects.LINK_INDEX_SHA256,
+                        objects.LINK_TILES_SHA256)]
     else:
         surveys = [(objects.ROOT, atlas.INDEX_SHA256, objects.INDEX_SHA256, objects.TILES_SHA256),
                    (objects.REGION_ROOT, atlas.REGION_SHA256, objects.REGION_INDEX_SHA256,
@@ -258,7 +268,7 @@ def pack(*, links=False):
             for feature, record in replacements(layer, doc):
                 features.append(feature)
                 records.append(record)
-    maximum = 84 if links else 450
+    maximum = 6*(64 if hubs else 14 if links else 75)
     if not 1 <= len(set(f["id"] for f in features)) == len(features) <= maximum:
         raise ValueError("invalid outline selection")
     proof = dict(source="RiftWorld", frame=atlas.FRAME, build=atlas.BUILD,
@@ -285,11 +295,17 @@ def publish(path, raw, expected, *, verify):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="recheck the installed outlines")
-    parser.add_argument("--links", action="store_true", help="select connecting tiles only")
+    survey = parser.add_mutually_exclusive_group()
+    survey.add_argument("--links", action="store_true", help="select connecting tiles only")
+    survey.add_argument("--hubs", action="store_true", help="select remaining quest hub tiles only")
     args = parser.parse_args()
-    path, digest = (LINK_OUT, LINK_LAYER_SHA256) if args.links else (OUT, LAYER_SHA256)
+    path, digest = OUT, LAYER_SHA256
+    if args.links:
+        path, digest = LINK_OUT, LINK_LAYER_SHA256
+    elif args.hubs:
+        path, digest = HUB_OUT, HUB_LAYER_SHA256
     try:
-        raw = pack(links=args.links)
+        raw = pack(links=args.links, hubs=args.hubs)
         publish(path, raw, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Zone outlines refused. {exc}\n")

@@ -137,7 +137,14 @@ class ProjectionTests(unittest.TestCase):
             outlines.publish(path, raw, sha(raw), verify=True)
         self.assertEqual(path.read_bytes(), b"changed")
 
-    def test_link_outline_uses_only_its_own_sources_and_nested_pins(self):
+    def test_later_outlines_use_only_their_own_sources_and_nested_pins(self):
+        with self.assertRaisesRegex(ValueError, "select one"):
+            outlines.pack(links=True, hubs=True)
+        for survey in ("link", "hub"):
+            with self.subTest(survey=survey):
+                self._check_pack(survey)
+
+    def _check_pack(self, survey):
         layer, doc = layers()
         source_sha = sha(encode(doc))
         index = dict(files={"0_0": dict(rawSha256=source_sha)})
@@ -148,7 +155,9 @@ class ProjectionTests(unittest.TestCase):
         atlas_sha = sha(encode(atlas))
         object_sha = sha(encode([[0, 0, layer_sha]]))
         files = {"atlas.json": atlas, "0_0.json": layer, "index.json": index}
-        root = outlines.objects.LINK_ROOT
+        which = survey.upper()
+        root = getattr(outlines.objects, which+"_ROOT")
+        selection = {survey+"s": True}
 
         def read(path, limit, expected):
             self.assertTrue(path.is_relative_to(root))
@@ -161,18 +170,24 @@ class ProjectionTests(unittest.TestCase):
             self.assertEqual(pin["rawSha256"], source_sha)
             return doc
 
-        with patch.multiple(outlines.objects, LINK_INDEX_SHA256=index_sha,
-                            LINK_TILES_SHA256=object_sha), patch.multiple(
-                                outlines, LINK_ATLAS_SHA256=atlas_sha, read=read, inventory=inventory):
-            data = json.loads(outlines.pack(links=True))
+        pins = {which+"_INDEX_SHA256": index_sha, which+"_TILES_SHA256": object_sha}
+        resources = {which+"_ATLAS_SHA256": atlas_sha, "read": read, "inventory": inventory}
+        with patch.multiple(outlines.objects, **pins), patch.multiple(outlines, **resources):
+            data = json.loads(outlines.pack(**selection))
             self.assertEqual(len(data["features"]), 1)
-            self.assertEqual(data["provenance"]["linkSha256"], atlas_sha)
-            self.assertEqual(data["provenance"]["linkObjectsSha256"], object_sha)
+            self.assertEqual(data["provenance"][survey+"Sha256"], atlas_sha)
+            self.assertEqual(data["provenance"][survey+"ObjectsSha256"], object_sha)
+            if survey == "hub":
+                self.assertEqual(data["provenance"]["linkSha256"], outlines.LINK_ATLAS_SHA256)
+                self.assertEqual(data["provenance"]["linkObjectsSha256"],
+                                 outlines.objects.LINK_TILES_SHA256)
+            else:
+                self.assertNotIn("hubSha256", data["provenance"])
             self.assertTrue(data["provenance"]["STOP"])
             self.assertFalse(data["provenance"]["executionEligible"])
-            with patch.object(outlines.objects, "LINK_TILES_SHA256", "0"*64):
+            with patch.object(outlines.objects, which+"_TILES_SHA256", "0"*64):
                 with self.assertRaisesRegex(ValueError, "changed object set"):
-                    outlines.pack(links=True)
+                    outlines.pack(**selection)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ and the matching terrain/terrain.json. Writes only new X_Z.json tile files.
 Use --regions for the separate regions/ inventory and terrain plus four
 gaps on the original geometry-extended.json grids around Sanctum.
 Use --links for the connecting tiles with all previous terrain installed.
+Use --hubs for the remaining quest hubs, including link terrain at seams.
 
 RiftWorld produced the typed placement associations, posed inspection meshes
 and analytic bounds. This build-time adapter does no CDR/HKX decoding, runs
@@ -38,6 +39,9 @@ REGION_SOURCE = REGION_OBJECTS / "source-v2"
 LINK_ROOT = ROOT.with_name("links")
 LINK_OBJECTS = LINK_ROOT / "objects"
 LINK_SOURCE = LINK_OBJECTS / "source-v2"
+HUB_ROOT = ROOT.with_name("hubs")
+HUB_OBJECTS = HUB_ROOT / "objects"
+HUB_SOURCE = HUB_OBJECTS / "source-v2"
 # Local source and output bytes stay outside Git. The source index includes
 # RiftWorld reader hashes, the isolated producer digest, and one entry per
 # archive. The output digest covers ordered [xMin, zMin, tileSha256] rows.
@@ -53,6 +57,12 @@ LINK_INDEX_SHA256 = "6a98e07494fd8aa42916b32e65225fba842528a10dc8a7ec492ed8f1db3
 LINK_TERRAIN_SHA256 = "98032d518a18adc44f68ef90a8c6dad86124d77e15b70591b6542d4b034bab6b"
 LINK_GRIDS_SHA256 = "d7fee99885f750323be424c1ebb6c71f243debdb02471e49d2f03b7b75798535"
 LINK_TILES_SHA256 = "4d6bcd51a327852d008551913785ff8b93d321f47544a8e048ee60249da6e067"
+HUB_INDEX_SHA256 = "68530c2dd22502f15401f7fd07c663b7e7cfed04fccf81459e517487520dd1e7"
+LARGE_INVENTORY_SHA256 = "ac42261ef6bc688117d377fd12c8761492ba92bcb69e5fee717ff640bb27da51"
+LARGE_CAVE_SHA256 = "4e4a6351ff4d66a77231a85a7155fd2bd550bd58d6b4289ae0e57eab42f0430a"
+HUB_TERRAIN_SHA256 = "994f8f8e4f67af3fe6b5f0747f5b868e68538b67b6de434b57b52b2b6448e610"
+HUB_GRIDS_SHA256 = "ca21cc4cf501e593fc0c0e4b179fce25139d03d15d771b059479c3bb236db678"
+HUB_TILES_SHA256 = "1e0b390b4f953e304d734fb3dd8771c0444f25ecf35c51fb070a98c4e8925cee"
 # The other four existing tiles already have Watch or seam objects. Use
 # the reviewed northern and eastern parents only for these extra origins.
 CITY_TILES = ((7424, 2816), (7424, 3072), (7168, 2560), (7424, 2560))
@@ -91,9 +101,13 @@ def read(path, limit, expected=None):
 
 def inventory(path, record):
     """Pin the archived bytes before decompression and the source JSON after."""
-    packed = read(path, 4*MIB, record["sha256"])
+    # One dense tile exceeded the original local JSON budget. Permit only
+    # its reviewed archive, with its precise packed and decoded limits.
+    large = (path == HUB_SOURCE / "7424_6144.json.gz"
+             and record["sha256"] == LARGE_INVENTORY_SHA256)
+    packed = read(path, 4_743_226 if large else 4*MIB, record["sha256"])
     size = record["size"]
-    if type(size) is not int or not 0 < size <= 8*MIB:
+    if type(size) is not int or not 0 < size <= (11_254_301 if large else 8*MIB):
         raise ValueError("invalid source inventory size")
     with gzip.GzipFile(fileobj=io.BytesIO(packed)) as stream:
         raw = stream.read(size + 1)
@@ -148,7 +162,14 @@ def _geometry(body, ident, label, category):
     mesh = None
     if body["kind"] in MESHES:
         points, faces = body["vertices"], body["faces"]
-        if (not 3 <= len(points) <= 8192 or not 1 <= len(faces) <= 16384
+        # The larger Stonecrest cave is an inspected surface. Its exact
+        # pinned topology is used for one hull, never loaded as a tree mesh.
+        if len(points) > 8192 or len(faces) > 16384:
+            if (ident != "world_4096_4096.cdr|193@192" or category != "bound"
+                    or (len(points), len(faces)) != (11005, 21974)
+                    or sha(encode([points, faces])) != LARGE_CAVE_SHA256):
+                raise ValueError("unexpected large mesh")
+        if (len(points) < 3 or not faces
                 or any(not _point(v) for v in points)
                 or any(len(f) != 3 or len(set(f)) != 3 or any(
                     type(i) is not int or not 0 <= i < len(points) for i in f) for f in faces)):
@@ -272,7 +293,8 @@ def project(source, tile, band, *, source_sha, terrain_sha, source_index_sha=IND
         # Some objects use the water prefix for vegetation or ice details.
         # They remain in the survey without becoming water-level anchors.
         lower = name.lower()
-        detail = ("underwater_plant", "icicle", "snow_bluffs", "undead", "underwater_ice")
+        detail = ("underwater_plant", "icicle", "snow_bluffs", "undead", "underwater_ice",
+                  "ice_transparent", "icefall", "ice_plate", "ice_crack")
         if (lower == "water_chunk_test" or lower.startswith("n_l_iron_pine_frozen_lake_")
                 or lower.startswith("n_w_") and not any(token in lower for token in detail)):
             (lava if "lava" in lower else water).append(anchor)
@@ -301,6 +323,12 @@ def project(source, tile, band, *, source_sha, terrain_sha, source_index_sha=IND
                 or any(type(v) not in (int, float) or not math.isfinite(v) for v in matrix)):
             raise ValueError("invalid placement transform")
         category = _kind(name)
+        # Three hub aliases omit the tree token from the display name.
+        # Require the matching HKX resource before using its trunk mesh.
+        if (lower in {"n_d_droughtlands_cat_clawed_01", "n_d_droughtlands_cat_clawed_02",
+                      "n_f_scarwood_jungle_sm_01"}
+                and _kind(source["assets"][row["asset"]]["basename"]) == "tree"):
+            category = "tree"
         label = re.sub(r"^[A-Z]_[A-Z]+_", "", name).replace("_", " ").title()
         for body in row["bodies"]:
             offset, shape = body["offset"], body["shape"]
@@ -358,7 +386,8 @@ def project(source, tile, band, *, source_sha, terrain_sha, source_index_sha=IND
 
 def _terrain(root, file_pin, array_pin):
     """Require both the specific source file and ordered grids for clipping."""
-    grids = json.loads(read(root / "terrain/terrain.json", 8*MIB, file_pin))["terrain"]
+    limit = 16*MIB if root == HUB_ROOT else 8*MIB
+    grids = json.loads(read(root / "terrain/terrain.json", limit, file_pin))["terrain"]
     if sha(encode(grids)) != array_pin:
         raise ValueError("changed terrain array")
     return grids
@@ -373,15 +402,18 @@ def _watch_grids():
     return city
 
 
-def packed_tiles(*, regions=False, links=False):
+def packed_tiles(*, regions=False, links=False, hubs=False):
     """Yield ((x, z), serialized bytes) in the same hub-first order as terrain.
 
     The inventory index pins both the archived and decoded bytes for every
     tile. The full grid set is pinned as well because trees span tile edges.
     """
-    if links and regions:
+    if sum((links, regions, hubs)) > 1:
         raise ValueError("select one object inventory per pass")
-    if links:
+    if hubs:
+        root, folder, index_sha = HUB_ROOT, HUB_SOURCE, HUB_INDEX_SHA256
+        terrain_sha, array_sha = HUB_TERRAIN_SHA256, HUB_GRIDS_SHA256
+    elif links:
         root, folder, index_sha = LINK_ROOT, LINK_SOURCE, LINK_INDEX_SHA256
         terrain_sha, array_sha = LINK_TERRAIN_SHA256, LINK_GRIDS_SHA256
     elif regions:
@@ -394,13 +426,17 @@ def packed_tiles(*, regions=False, links=False):
     grids = _terrain(root, terrain_sha, array_sha)
     pins = index["files"]
     entries = [((g["xMin"], g["zMin"]), g, array_sha) for g in grids]
-    if links:
-        # Link trees can extend into any earlier survey. Clip their visible
+    if links or hubs:
+        # New trees can extend into any earlier survey. Clip their visible
         # low branches against those grids too, without reissuing the old
         # bodies, changing a prior terrain pin or filling missing cells.
         grids = (grids + _terrain(ROOT, TERRAIN_SHA256, GRIDS_SHA256)
                  + _terrain(REGION_ROOT, REGION_TERRAIN_SHA256, REGION_GRIDS_SHA256)
                  + _watch_grids())
+        neighbors = [GRIDS_SHA256, REGION_GRIDS_SHA256, CITY_GRIDS_SHA256]
+        if hubs:
+            grids += _terrain(LINK_ROOT, LINK_TERRAIN_SHA256, LINK_GRIDS_SHA256)
+            neighbors.append(LINK_GRIDS_SHA256)
     elif regions:
         # Reuse all eight Watch tile bands for cross-border crowns, but
         # emit objects for the four missing tiles only. Each still refers
@@ -422,9 +458,8 @@ def packed_tiles(*, regions=False, links=False):
         data = project(source, tile, band, source_sha=record["rawSha256"],
                        terrain_sha=sha(encode(grid)), source_index_sha=index_sha,
                        terrain_array_sha=digest)
-        if links:
-            data["provenance"]["neighborTerrainArraySha256"] = [
-                GRIDS_SHA256, REGION_GRIDS_SHA256, CITY_GRIDS_SHA256]
+        if links or hubs:
+            data["provenance"]["neighborTerrainArraySha256"] = neighbors
         raw = encode(data)
         if len(raw) > 16*MIB:
             raise ValueError("object layer exceeds tile budget")
@@ -469,14 +504,17 @@ def main():
     survey = parser.add_mutually_exclusive_group()
     survey.add_argument("--regions", action="store_true", help="select regional and Sanctum objects")
     survey.add_argument("--links", action="store_true", help="select connecting tiles only")
+    survey.add_argument("--hubs", action="store_true", help="select remaining quest hub tiles only")
     args = parser.parse_args()
     folder, digest = OBJECTS, TILES_SHA256
     if args.regions:
         folder, digest = REGION_OBJECTS, REGION_TILES_SHA256
     elif args.links:
         folder, digest = LINK_OBJECTS, LINK_TILES_SHA256
+    elif args.hubs:
+        folder, digest = HUB_OBJECTS, HUB_TILES_SHA256
     try:
-        products = packed_tiles(regions=args.regions, links=args.links)
+        products = packed_tiles(regions=args.regions, links=args.links, hubs=args.hubs)
         count, total = publish(folder, products, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Adventure objects refused. {exc}\n")
