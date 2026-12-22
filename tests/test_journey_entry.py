@@ -5,16 +5,18 @@ The final case replays a saved pose against an exact Taxi-owned package when
 present. These tests never consult a client, sibling checkout or input device.
 """
 import math
-from pathlib import Path
 import unittest
 
 from rift_taxi.contracts import TraceError
 from rift_taxi.corridor_follow import Corridor
 from rift_taxi.journey_entry import entry_station
 from rift_taxi.watch_guide import load_watch_guide
+if __package__:
+    from .watch_fixture import WATCH, synthetic_watch
+else:
+    from watch_fixture import WATCH, synthetic_watch
 
 
-WATCH = Path(__file__).resolve().parents[1] / "artifacts/watch-guide-1182-v1.json"
 WATCH_SHA = "8cb0d7df4c657a3684eac52fda35cde74dd1ba159b79d5d387ee8bfe87859190"
 
 
@@ -94,17 +96,27 @@ class JourneyEntryTests(unittest.TestCase):
             with self.subTest(yaw=yaw, lateral=lateral, elevation=elevation), self.assertRaises(TraceError):
                 entry_station(path, (0, 0, 0), yaw, max_lateral=lateral, max_elevation=elevation)
 
-    @unittest.skipUnless(WATCH.is_file(), "retained Watch guide absent")
-    def test_archived_atank_pose_is_past_guide_seven(self):
-        # Independent XZ projection of the final LEGION seam06 pose. Only the
-        # archived coordinates are relevant here, never an old session ID.
-        guide = load_watch_guide(WATCH, expected_sha256=WATCH_SHA)
+    def test_watch_pose_is_past_guide_seven(self):
+        with self.subTest(source="synthetic"), synthetic_watch() as (path, pin):
+            guide = load_watch_guide(path, expected_sha256=pin)
+            # Halfway down the crest at Z=15 the floor is .125, whereas
+            # interpolating only between the two guides would give zero.
+            self.check_entry(guide, (.03, .145, 15.5), 180., 15.5, .03, .02)
+        if WATCH.is_file():
+            with self.subTest(source="retained"):
+                # Independent XZ projection of the final LEGION seam06 pose.
+                guide = load_watch_guide(WATCH, expected_sha256=WATCH_SHA)
+                pose = (7155.56494140625, 871.8611450195312, 3064.910888671875)
+                self.check_entry(guide, pose, 178.67029007578128, 17.76765765258327,
+                                 .03344925726, .00157704360)
+
+    def check_entry(self, guide, pose, yaw, expected_station, lateral, elevation):
+        """Check station and independent XZ and Y offsets against the guide profile."""
         path = Corridor(guide.points, guide.half_width - guide.radial, profile=guide.profile)
-        pose = (7155.56494140625, 871.8611450195312, 3064.910888671875)
-        station = self.station(path, pose, 178.67029007578128)
-        self.assertAlmostEqual(station, 17.76765765258327)
+        station = self.station(path, pose, yaw)
+        self.assertAlmostEqual(station, expected_station)
         self.assertLess(path.stations[7], station)
         self.assertLess(station, path.stations[8])
         x, y, z = path.at(station)
-        self.assertAlmostEqual(math.hypot(x - pose[0], z - pose[2]), .03344925726)
-        self.assertAlmostEqual(abs(y - pose[1]), .00157704360)
+        self.assertAlmostEqual(math.hypot(x - pose[0], z - pose[2]), lateral)
+        self.assertAlmostEqual(abs(y - pose[1]), elevation)

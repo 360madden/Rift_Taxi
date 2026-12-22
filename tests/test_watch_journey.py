@@ -13,7 +13,11 @@ import unittest
 from rift_taxi.contracts import TraceError
 from rift_taxi.corridor_follow import Corridor, CorridorFollower
 from rift_taxi.journey_safety import HealthSample
-from rift_taxi.watch_journey import main, rehearse
+from rift_taxi.watch_journey import GUIDE_SHA256, main, rehearse
+if __package__:
+    from .watch_fixture import WATCH, synthetic_watch
+else:
+    from watch_fixture import WATCH, synthetic_watch
 
 
 def bends():
@@ -93,13 +97,30 @@ class WatchJourneyTests(unittest.TestCase):
                 decision = f.update((0,y,0), 0., s)
             self.assertEqual((decision.state, decision.reason), ("blocked", reason))
 
-    @unittest.skipUnless(Path("artifacts/watch-guide-1182-v1.json").is_file(), "local Watch guide absent")
-    def test_local_guide_and_refusal_to_overwrite(self):
+    def test_guide_and_refusal_to_overwrite(self):
+        with self.subTest(source="synthetic"), synthetic_watch() as (path, pin):
+            self.check_cli(path, pin)
+        if WATCH.is_file():
+            with self.subTest(source="retained"):
+                self.check_cli(WATCH)
+
+    def check_cli(self, path, pin=None):
+        """Run an interrupted journey twice, preserving the first report."""
         with TemporaryDirectory() as tmp, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             dest = Path(tmp)/"trip.json"
-            args = ["artifacts/watch-guide-1182-v1.json", "--attack-at", "7", "--out", str(dest)]
+            args = [str(path), "--attack-at", "7", "--out", str(dest)]
+            if pin is not None:
+                # The synthetic file must never pass the default package pin.
+                with self.assertRaises(SystemExit) as rejected:
+                    main(args)
+                self.assertEqual(rejected.exception.code, 2)
+                self.assertFalse(dest.exists())
+                args.extend(["--sha256", pin])
             self.assertEqual(main(args), 0)
             report = json.loads(dest.read_bytes())
+            self.assertEqual(report["guideSha256"], pin or GUIDE_SHA256)
+            self.assertEqual(report["status"], "arrived")
+            self.assertTrue(report["insideModeledStrips"])
             self.assertEqual(report["resumes"], 1)
             self.assertFalse(report["includesBridge"])
             with self.assertRaises(SystemExit) as failure:
