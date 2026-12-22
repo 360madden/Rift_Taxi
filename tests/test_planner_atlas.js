@@ -114,7 +114,7 @@ test("a bent chain with mixed radii leaves internal openings and exposed tips in
 
 // A small drawing recorder checks geometry and paint order without requiring
 // private maps or Chromium. Methods unused by these assertions are no-ops.
-function recording(){
+function recording(proposal={}){
   let path=[];
   const fills=[],strokes=[],labels=[];
   const context=new Proxy({
@@ -128,7 +128,7 @@ function recording(){
     fillText(...args){labels.push(args)}
   },{get:(target,key)=>target[key]||(()=>{})});
   const canvas={getBoundingClientRect:()=>({width:960,height:540}),getContext:()=>context};
-  const globals={window:{devicePixelRatio:1},document:{getElementById:()=>({style:{}})}};
+  const globals={window:{devicePixelRatio:1},document:{getElementById:id=>id==="proposal"?proposal:{style:{}}}};
   const create=vm.runInNewContext(core+"\ncreateAtlas",globals);
   const a=create(canvas,{terrain:[],features:[],tiles:[],places:[]},()=>{});
   a.layers.grid=false;a.center(0,0,10);
@@ -162,6 +162,42 @@ test("editing keeps numbered guides and centers the plus exactly on the proposed
 
 const fightRoute=()=>[-12,0,12].map(x=>x?{xyz:[x,0,0]}:
   {xyz:[x,12,0],kind:"hard_stop",name:"Gate",action:"fight",radius:8});
+
+test("endpoint captions face away from vertical guide lines in either direction",()=>{
+  for(const sign of [1,-1]){
+    const {a,labels}=recording();
+    const suggestion=[[0,-12*sign],[0,-9*sign],[4,1*sign],[0,9*sign],[0,12*sign]];
+    const points=[suggestion[0],suggestion.at(-1)].map(([x,z])=>({xyz:[x,0,z]}));
+    a.draw({points,suggestion});
+    const [,x,y]=labels.find(([label])=>label==="Start");
+    const [,ex,ey]=labels.find(([label])=>label==="End");
+    assert.equal(x,480);assert.equal(ex,480);
+    assert.ok((270-y)*sign>145&&(ey-270)*sign>145);
+  }
+});
+
+test("end flags avoid nearby proposals, the result panel and map edges",()=>{
+  const {a,labels}=recording({offsetTop:416,offsetHeight:70,offsetWidth:390});
+  const points=[{xyz:[0,0,-12]},{xyz:[0,0,12]}];
+  // The banner blocks the preferred position below. A detour guide on
+  // the left rules out the first side position too.
+  a.draw({points,suggestion:[[0,-12],[-5,3],[-5,12],[0,12]]});
+  const [,x,y]=labels.find(([label])=>label==="End");
+  assert.ok(x>520&&y+12<416);
+  const edge=recording();
+  edge.a.draw({points:[{xyz:[-47,0,-18]},{xyz:[-47,0,20]}]});
+  assert.equal(edge.labels.length,2);
+  for(const [,x,y] of edge.labels)assert.ok(x>=30&&x<=930&&y>=87&&y<529);
+});
+
+test("prefer an unlabeled marker over covering a route at a crowded edge",()=>{
+  const {a,labels,fills}=recording();
+  // The top toolbar, left map edge and a diagonal route rule out all
+  // positions immediately adjacent to this start. The icon still draws.
+  a.draw({points:[{xyz:[-47,0,-18]},{xyz:[47,0,20]}]});
+  assert.ok(!labels.some(([name])=>name==="Start"));
+  assert.ok(fills.some(({path})=>path.some(([kind,x,y])=>kind==="arc"&&x===10&&y===90)));
+});
 
 test("the selected fight has a dedicated target on its ring, clear of marker and leg hits",()=>{
   const {a}=recording(),points=fightRoute();

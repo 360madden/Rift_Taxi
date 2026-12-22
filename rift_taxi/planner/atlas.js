@@ -304,19 +304,50 @@ function createAtlas(canvas, data, requestDraw) {
     path([[r,0],[-r*.73,-r*.75],[-r*.45,0],[-r*.73,r*.75]],true);
     stroke("#0b2224",player?5:2);fill(color);c.restore();
   }
-  function flag(u,v,start){
+  function flag(pts,start,detour,used,controls){
+    const [u,v]=start?pts[0]:pts.at(-1);
     if(u<0||u>width||v<0||v>height)return;
     const name=start?"Start":"End",w=start?57:54;
-    const left=clamp(u-w/2,4,width-w-4),top=v<109||(start&&v<height-59)?v+21:v-45;
+    // Point away from the adjacent leg. For horizontal roads retain the
+    // familiar Start below / End above. Try the sides near a map edge.
+    const [a,b]=(start?pts[1]:pts.at(-2))||[u,v];
+    const below=Math.abs(b-v)<1?start:b<v;
+    const center=clamp(u,w/2+4,width-w/2-4),side=(a<u?1:-1)*(w/2+29);
+    const panel=detour&&document.getElementById("proposal");
+    const floor=x=>panel?.offsetHeight&&Math.abs(x-width/2)<(w+panel.offsetWidth)/2+4?
+      panel.offsetTop-4:height-34;
+    const beside=x=>[x,clamp(v-11.5,76,floor(x)-23)];
+    const position=[[center,below?v+21:v-45],beside(u+side),beside(u-side),
+      [center,below?v-45:v+21]].find(([x,y])=>{
+      if(x<w/2+4||x>width-w/2-4||y<76||y+23>floor(x)||Math.abs(y+11.5-v)>40)return false;
+      if(used.some(([cx,cy,cw])=>Math.abs(cx-x)<(w+cw)/2+6&&Math.abs(cy-y)<28))return false;
+      const cy=y+11.5;
+      const covers=([px,py])=>Math.abs(px-x)<w/2+14&&Math.abs(py-cy)<26;
+      // A long leg can cross the label without a marker inside it. Reject
+      // intersections on the box axes and the normal to each route segment.
+      function crosses(p,i,line){
+        if(covers(p))return true;
+        if(!i)return false;
+        const [ax,ay]=line[i-1],[bx,by]=p,rx=w/2+5,ry=17;
+        if(Math.max(ax,bx)<x-rx||Math.min(ax,bx)>x+rx||
+           Math.max(ay,by)<cy-ry||Math.min(ay,by)>cy+ry)return false;
+        const dx=bx-ax,dy=by-ay;
+        return Math.abs((ax-x)*dy-(ay-cy)*dx)<=rx*Math.abs(dy)+ry*Math.abs(dx);
+      }
+      return !pts.some(crosses)&&!detour?.some(crosses)&&!controls.some(covers);
+    });
+    // The colored endpoint marker remains visible even on a crowded bend.
+    if(!position)return;
+    const [x,top]=position,left=x-w/2;
+    used.push([x,top,w]);
     c.beginPath();c.roundRect(left,top,w,23,6);fill("#101c22ed");stroke(start?"#7beac5":"#f5c071",1);
     c.textAlign="center";c.textBaseline="middle";c.fillStyle="#fff";c.font='600 12px "Segoe UI",sans-serif';
     c.fillText(name,left+w/2,top+11.5);
   }
-  function stopNames(points,pts,actor,handle){
+  function stopNames(points,pts,actor,handle,used){
     // Keep a readable annotation for planned encounters even when the
     // pointer is elsewhere. Skip labels that would obscure another stop.
     if(!layers.labels||scale<.42)return;
-    const used=[];
     c.textAlign="center";c.textBaseline="middle";c.font='600 12px "Segoe UI",sans-serif';
     for(let i=1;i<points.length-1;i++){
       const p=points[i];if(p.kind!=="hard_stop")continue;
@@ -496,10 +527,10 @@ function createAtlas(canvas, data, requestDraw) {
       // the current sample advances, without predicting a future success.
       if(Number.isInteger(player.sampleIndex))travel(trace,player.sampleIndex,true);
     }
-    if(suggestion){
-      const line=suggestion.map(screen);
-      path(line);stroke("#17222cdd",8);c.setLineDash([8,5]);stroke("#9edfff",4);c.setLineDash([]);
-      for(const p of line.slice(1,-1)){dot(...p,7);fill("#9edfff");stroke("#142534",2)}
+    const detour=suggestion?.map(screen);
+    if(detour){
+      path(detour);stroke("#17222cdd",8);c.setLineDash([8,5]);stroke("#9edfff",4);c.setLineDash([]);
+      for(const p of detour.slice(1,-1)){dot(...p,7);fill("#9edfff");stroke("#142534",2)}
     }
     if(drag?.stroke?.length){
       path(pts.length?[pts.at(-1),...drag.stroke]:drag.stroke);
@@ -541,8 +572,11 @@ function createAtlas(canvas, data, requestDraw) {
       path([[u-4,v],[u+4,v]]);stroke("#13302d",2);
       path([[u,v-4],[u,v+4]]);stroke("#13302d",2);
     }
-    stopNames(points,pts,actor,handle?.xy);
-    if(pts.length){flag(...pts[0],true);if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)flag(...pts.at(-1),false)}
+    const used=[],controls=[handle?.xy,insertion].filter(Boolean);
+    stopNames(points,pts,actor,handle?.xy,used);
+    if(pts.length)flag(pts,true,detour,used,controls);
+    if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)
+      flag(pts,false,detour,used,controls);
     if(handle)paintRadius(handle,onHandle,sizing&&drag.moved?points[selected].radius:undefined);
     if(anchor){
       if(!blocked){
