@@ -1,0 +1,356 @@
+"""Find and recheck reversible offline trips near the practice quest hubs.
+
+Run `python -B -m scripts.adventure_trails` from the Taxi root, optionally
+with `--zone Freemarch`. Reads the pinned private planner layers, writes
+only generated search results under artifacts/route-planner/adventure/trails,
+and prints one timing/result per attempted connection. A repeat replaces
+the generated cache for that same map and zone. No user routes are read.
+
+The editor calls plans(data, surface) to recheck cached XZ proposals with
+the current Python desktop follower. Heights, labels and outcomes are
+recomputed. An approach or a local trail does not establish access to a
+pin, an actual Instant Adventure objective, or physical clearance. No game
+access, input, external map service or optional dependency is involved.
+"""
+from __future__ import annotations
+
+import argparse
+from copy import deepcopy
+import hashlib
+from itertools import pairwise
+import json
+import math
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+import time
+from weakref import WeakKeyDictionary
+
+from rift_taxi import route_editor, route_plan
+from rift_taxi.contracts import TraceError, _read_bounded, _strict_json
+from rift_taxi.route_surface import RouteSurface
+from scripts import adventure_targets, prototype_run
+from scripts.adventure_search import APPROACH, LOCAL_RADIUS, Search, along, nearby, separation
+
+
+LAYERS = Path(__file__).resolve().parents[1] / "artifacts" / "route-planner"
+CACHE = LAYERS / "adventure" / "trails"
+SCHEMA = "taxi.adventure-trails/1"
+# Only a repeated request on the same live, source-bound surface can reuse
+# an earlier recheck. Releasing the surface drops its private entries.
+_RECHECKED = WeakKeyDictionary()
+
+
+def _pin(row):
+    return row["x"], row["z"]
+
+
+def _targets(data):
+    """Use only the named places for installed, independently pinned surveys."""
+    zones = adventure_targets.hubs(data["places"])
+    if data.get("regionSha256"):
+        from scripts import region_targets
+
+        extra = region_targets.hubs(data["places"])
+        if zones.keys() & extra.keys():
+            raise TraceError("a zone has two trail surveys")
+        zones.update(extra)
+    return zones
+
+
+def _binding(data, rows):
+    """Bind paths to this zone's ordered, precise hubs and all map overlays.
+
+    The world imagery digest alone is unchanged when new local terrain
+    arrives. Require the adventure layer independently. A zone name with
+    conflicting identities cannot supply a connection.
+    """
+    if (data.get("mapId") != "telara-world" or not data.get("adventureSha256")
+            or not data.get("mapSha256") or data.get("alternatingTriangles") is not True
+            or not data.get("terrain") or len(rows) not in (2, 3)):
+        raise TraceError("expected the installed adventure map")
+    zone, zone_id = rows[0]["zone"], rows[0].get("zoneId")
+    if not zone_id or any((p.get("zone") == zone) != (p.get("zoneId") == zone_id)
+                          or p.get("mapId", "telara-world") != "telara-world"
+                          for p in data["places"] if p.get("zone") == zone or p.get("zoneId") == zone_id):
+        raise TraceError("ambiguous adventure zone")
+    layers = {k: data.get(k) for k in ("mapSha256", "adventureSha256", "treeSha256", "boundsSha256")}
+    if zone not in adventure_targets.areas():
+        if not data.get("regionSha256"):
+            raise TraceError("missing regional survey")
+        layers["regionSha256"] = data["regionSha256"]
+    sources = dict(schema=SCHEMA, layers=layers, hubs=rows)
+    return hashlib.sha256(json.dumps(sources, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _documents(data, surface, rows, first, last, path, *, wide=False):
+    """Derive both editable travel plans from bounded ordered XZ pairs.
+
+    Refuse arbitrary hub links, far-away excursions and even a short
+    unsupported endpoint. Never trust a name, Y or simulated result
+    from a local cache. Every adjustment appears in the route itself.
+    """
+    if (type(first) is not int or type(last) is not int or not 0 <= first <= last < len(rows)
+            or last-first > 1 or not isinstance(path, list) or not 2 <= len(path) <= 128
+            or any(type(p) not in (list, tuple) or len(p) != 2 or
+                   any(type(n) not in (float, int) or not 0 <= n <= 16384 for n in p)
+                   for p in path)):
+        raise TraceError("invalid adventure path")
+    a, b = rows[first], rows[last]
+    # A city portal can share XZ with a much lower hillside. A successful
+    # check on the hillside cannot establish the floor of an elevated plaza.
+    if (a["kind"] != "questhub" or b["kind"] != "questhub"
+            or any(_pin(p) in (tuple(path[0]), tuple(path[-1]))
+                   for p in rows if p["kind"] == "portal")):
+        raise TraceError("portal floor unavailable")
+    origin, goal = _pin(a), _pin(b)
+    length = sum(math.dist(p, q) for p, q in pairwise(path))
+    local = first == last
+    # Two banks can lie inside overlapping search radii. A tiny segment
+    # in their overlap is not a useful substitute for the requested trip.
+    if (type(wide) is not bool or local and wide or length < 12
+            or wide and along(origin, goal, path[-1])-along(origin, goal, path[0]) < separation(origin, goal)
+            or length > min(1800, 2*math.dist(origin, goal)+192)
+            or (not local and max(math.dist(path[0], origin), math.dist(path[-1], goal))
+                > (LOCAL_RADIUS if wide else APPROACH))
+            or (local and (math.dist(path[-1], goal) <= APPROACH
+                          or any(math.dist(p, origin) > LOCAL_RADIUS for p in path)))):
+        raise TraceError("outside adventure trail extent")
+
+    def name(pin, pos):
+        distance = math.dist(_pin(pin), pos)
+        if not distance:
+            return pin["name"]
+        kind = "approach" if distance <= APPROACH else "nearby trail"
+        return f"{pin['name']} {kind} ({distance:.1f} away)"
+
+    labels = [name(a, path[0]), *[f"Bend {i}" for i in range(1, len(path)-1)],
+              f"{b['name']} trailhead" if local else name(b, path[-1])]
+    points = []
+    for label, (x, z) in zip(labels, path):
+        y = surface.height_at(x, z)
+        if y is None:
+            raise TraceError("unsupported trail point")
+        points.append(dict(name=label, kind="guide", action="travel", radius=None, xyz=[x, y, z]))
+
+    for direction in (points, points[::-1]):
+        route = [*direction[:-1], dict(direction[-1], kind="destination")]
+        title = f"{route[0]['name']} to {route[-1]['name']}"
+        yield route_plan.validate_plan(dict(
+            schema=route_plan.SCHEMA, name=title, zone=a["zone"], mapId=data["mapId"],
+            mapSha256=data["mapSha256"], axisOrder=["x", "y", "z"], upAxis="y",
+            intent="travel", points=route, requiresFreshQualification=True, executionEligible=False))
+
+
+def _check(data, surface, rows, first, last, path, *, wide=False):
+    """Exercise both directions independently. A one-way success earns no pair.
+
+    Only the final destination may be a stop. Keep a concise diagnostic of
+    a failed direction, including a steering hint for the next search. A
+    successful model must use the actual serialized plan and walking layer.
+    """
+    docs, runs = [], []
+    for doc in _documents(data, surface, rows, first, last, path, wide=wide):
+        raw = route_plan.dumps_plan(doc).encode()
+        model = prototype_run.run(raw, data, surface=surface)["model"]
+        samples = model["samples"]
+        end = samples[-1]["xyz"] if samples else None
+        last_point = len(doc["points"])-1
+        valid = (model["status"] == "arrived" and model["surfaceModel"] is True
+                 and model["planSha256"] == hashlib.sha256(raw).hexdigest()
+                 and model.get("adventureSha256") == data["adventureSha256"]
+                 and model.get("regionSha256") == data.get("regionSha256")
+                 and model["requiredStops"] == model["settledStops"] == [last_point]
+                 and model["releasedAtEnd"] and model["lastObservedRelease"]
+                 and not model["rejoins"] and not model["simulatedActions"]
+                 and not model["executionEligible"] and not model["gameInputSent"]
+                 and end and math.dist(end[::2], doc["points"][-1]["xyz"][::2]) <= .300001)
+        runs.append(dict(direction="return" if docs else "outbound", accepted=bool(valid),
+                         seconds=model["elapsedSeconds"], reason=model["reason"], end=end,
+                         planSha256=model["planSha256"], tight=bool(model.get("tightBends"))))
+        if not valid:
+            return [], runs
+        docs.append(doc)
+    return docs, runs
+
+
+def _local(search, center):
+    """Offer distinct trails near a hub, with no implicit leg to another pin."""
+    # Long radial trails first. Vary the bearing before accepting a shorter
+    # route. Offset starts let a building surround the named map marker.
+    # Some pins lie over unsupported water or a missing structure. Use a
+    # separately named nearby trail in that case. Never imply a connection
+    # between the named hub and the offset start or extrapolate a height.
+    remaining = 48
+    for start in nearby(center, LOCAL_RADIUS):
+        if not search.point(start):
+            continue
+        if not remaining:
+            return
+        remaining -= 1
+        for distance in (72, 52, 36, 28):
+            for i in range(16):
+                angle = i*math.pi/8
+                end = (start[0]+round(distance*math.cos(angle)),
+                       start[1]+round(distance*math.sin(angle)))
+                if APPROACH < math.dist(end, center) <= LOCAL_RADIUS and search.visible(start, end):
+                    yield [start, end]
+
+
+def _attempt(data, surface, rows, first, last, *, wide=False):
+    """Search one connection. Retain exact offsets and all rehearsal failures."""
+    before = time.perf_counter()
+    search = Search(surface)
+    hillside = Search(surface, hillside=True, shared=search)
+    start, end = _pin(rows[first]), _pin(rows[last])
+    local = first == last
+    trials, result = [], None
+    options = _local(search, start) if local else None
+    current = search
+    for attempt in range(8 if wide else 6):
+        if local:
+            path = next(options, None)
+            if not path:
+                trials.append(dict(error="no supported nearby trail"))
+                break
+        else:
+            # Start with the ordinary lattice. A stricter bank check can
+            # avoid a failed steering line without changing the endpoint.
+            current = hillside if attempt in (1, 3, 6) else search
+            chain = current.find(start, end, wide=wide)
+            if not chain:
+                trials.append(dict(error=current.failure, hillside=current.hillside))
+                if current is hillside:
+                    continue
+                break
+            path = current.simplify(chain)
+            if not path:
+                trials.append(dict(error="failed chord check", hillside=current.hillside))
+                continue
+        try:
+            docs, runs = _check(data, surface, rows, first, last, path, wide=wide)
+        except TraceError as error:
+            trials.append(dict(error=str(error)))
+            break
+        trials.append(dict(runs=runs, hillside=current.hillside))
+        if docs:
+            result = dict(first=first, last=last, path=path, wide=wide,
+                          offsets=[math.dist(start, path[0]), math.dist(end, path[-1])],
+                          length=sum(math.dist(p, q) for p, q in pairwise(path)))
+            break
+        if not local:
+            if runs[-1]["end"] is None:
+                break
+            current.avoid.append(runs[-1]["end"][::2])
+    elapsed = round(time.perf_counter()-before, 3)
+    label = rows[first]["name"] + (" local trail" if local else " to " + rows[last]["name"])
+    if wide:
+        label += " (nearby)"
+    status = (f"both directions, {result['length']:.1f} units, offsets "
+              f"{result['offsets'][0]:.1f}/{result['offsets'][1]:.1f}" if result else "unresolved")
+    print(f"{rows[0]['zone']} | {label} | {status} | {elapsed:.3f}s", flush=True)
+    return dict(first=first, last=last, seconds=elapsed, trials=trials, result=result)
+
+
+def _write(data, surface, rows, folder):
+    """Write one atomic, map-bound analysis per zone. Reuse no failed routes."""
+    key = _binding(data, rows)
+    checks = []
+    for i in range(len(rows)-1):
+        if any(p["kind"] != "questhub" for p in rows[i:i+2]):
+            checks.append(dict(first=i, last=i+1, seconds=0, result=None,
+                               trials=[dict(error="map-only portal, arrival floor unverified")]))
+            continue
+        check = _attempt(data, surface, rows, i, i+1)
+        if check["result"] is None:
+            # Keep the original negative result. A distant bank-to-bank
+            # route cannot silently promote a failed hub-to-hub request.
+            nearby_check = _attempt(data, surface, rows, i, i+1, wide=True)
+            check["nearbyTrials"] = nearby_check["trials"]
+            check["seconds"] += nearby_check["seconds"]
+            check["result"] = nearby_check["result"]
+        checks.append(check)
+    visited = {i for row in checks if row["result"] for i in (row["first"], row["last"])}
+    checks.extend(_attempt(data, surface, rows, i, i) for i, row in enumerate(rows)
+                  if row["kind"] == "questhub" and i not in visited)
+    report = dict(schema=SCHEMA, binding=key, adventureSha256=data["adventureSha256"],
+                  regionSha256=data.get("regionSha256"), zone=rows[0]["zone"],
+                  classification="OFFLINE_MODEL_ONLY", checks=checks)
+    folder.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=folder, delete=False) as handle:
+        tmp = Path(handle.name)
+    try:
+        tmp.write_text(json.dumps(report, allow_nan=False, indent=2), encoding="utf-8")
+        tmp.replace(folder / (key+".json"))
+    finally:
+        tmp.unlink(missing_ok=True)
+    return sum(row["result"] is not None for row in checks)
+
+
+def plans(data, surface, *, folder=CACHE):
+    """Return verified forward/reverse plans. Absent or stale packs add none.
+
+    Search runs only through the developer CLI. Page builds read a bounded
+    generated document per zone, then repeat the complete controller check
+    against installed layers. Failed rechecks cannot become editor examples.
+    """
+    if not data.get("adventureSha256") or not surface.matches(data):
+        return []
+    try:
+        zones = _targets(data)
+    except (ValueError, KeyError, TypeError):
+        return []
+    output = []
+    memo = _RECHECKED.setdefault(surface, {})
+    for rows in zones.values():
+        try:
+            key = _binding(data, rows)
+            raw = _read_bounded(folder / (key+".json"), 256 << 10, "adventure trails")
+            digest = hashlib.sha256(raw).digest()
+            if key in memo and memo[key][0] == digest:
+                output.extend(deepcopy(memo[key][1]))
+                continue
+            report = _strict_json(raw, "adventure trails")
+            if (type(report) is not dict or report.get("schema") != SCHEMA or report.get("binding") != key
+                    or report.get("adventureSha256") != data["adventureSha256"]
+                    or type(report.get("checks")) is not list or len(report["checks"]) > 5):
+                continue
+            seen = set()
+            zone_plans = []
+            for check in report["checks"]:
+                result = check["result"]
+                if result is None:
+                    continue
+                pair = result["first"], result["last"]
+                if pair in seen:
+                    raise TraceError("duplicate adventure trail")
+                seen.add(pair)
+                docs, _ = _check(data, surface, rows, *pair, result["path"], wide=result["wide"])
+                zone_plans.extend(docs)
+            memo[key] = digest, deepcopy(zone_plans)
+            output.extend(zone_plans)
+        except (TraceError, KeyError, TypeError, IndexError, OverflowError):
+            continue
+    return output
+
+
+def main():
+    """Survey the selected zones and report missing connections separately."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--zone", action="append", help="installed zone name, repeatable")
+    args = parser.parse_args()
+    data = route_editor._map(LAYERS)
+    if not data.get("adventureSha256"):
+        parser.error("Install the pinned adventure terrain before searching.")
+    surface = RouteSurface(data)
+    zones = _targets(data)
+    if set(args.zone or []) - zones.keys():
+        parser.error("Choose an installed zone from " + ", ".join(zones))
+    counts = {zone: _write(data, surface, rows, CACHE) for zone, rows in zones.items()
+              if not args.zone or zone in args.zone}
+    print(f"{sum(counts.values())} reversible offline trips in {sum(bool(n) for n in counts.values())}"
+          f"/{len(counts)} selected zones")
+    return 0 if all(counts.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
