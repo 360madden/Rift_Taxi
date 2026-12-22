@@ -211,16 +211,37 @@ class RouteSurface:
         return out
 
     def validate_sweep(self, a, b):
-        """Conservative swept box, including below-deck and overhead separation."""
+        """Check support, local grade and structural clearance on the actual step.
+
+        Steering may cut inside a bend. A valid centerline profile cannot
+        certify those off-line triangles. Compare successive support samples
+        on each grid or deck face, independently of the actor's height error.
+        """
         if math.dist(a[::2],b[::2]) > 1.01:
             raise TraceError("oversize movement sweep")
         heights = [a[1],b[1]]
+        dx,dz = b[0]-a[0],b[2]-a[2]
+        steep = False
         for left,right in pairwise(self._cuts(a,b)):
+            previous = None
             for t in (left,(left+right)/2,right):
-                y = self.height_at(a[0]+t*(b[0]-a[0]),a[2]+t*(b[2]-a[2]))
-                if y is None or abs(y-a[1]-t*(b[1]-a[1])) > .1:
+                x,z = a[0]+t*dx,a[2]+t*dz
+                y = self.height_at(x,z)
+                if y is None or not math.isfinite(y) or abs(y-a[1]-t*(b[1]-a[1])) > .1:
                     raise TraceError("unsupported movement sweep")
+                if previous is not None:
+                    u,h,v = previous
+                    # Do not drop short cuts or divide by a near-zero run.
+                    # At the inclusive 50% limit allow only roundoff from
+                    # the two interpolated heights, in source Y units.
+                    rounding = 8*math.ulp(max(1.,abs(y),abs(h)))
+                    if abs(y-h) > .5*math.hypot(x-u,z-v) + rounding:
+                        steep = True
+                previous = x,y,z
                 heights.append(y)
+        # Missing ground or inconsistent height still takes priority.
+        if steep:
+            raise TraceError("excessive-sweep-grade")
         x,z = (a[0]+b[0])/2,(a[2]+b[2])/2
         pad = .35+math.dist(a[::2],b[::2])/2
         low, high = min(heights)+.05,max(heights)+2.

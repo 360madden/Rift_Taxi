@@ -1,3 +1,8 @@
+"""Offline synthetic coverage for grid, deck and swept-motion checks.
+
+Run python -B -m unittest discover -s tests -p test_route_surface.py.
+All geometry is in memory. No installed map or game session is needed.
+"""
 import unittest
 
 from rift_taxi.contracts import TraceError
@@ -57,6 +62,43 @@ class SurfaceTests(unittest.TestCase):
             s.validate_sweep(a,b)
         with self.assertRaisesRegex(TraceError, "unsupported"):
             s.profile([a,b])
+
+    def test_grade_checked_between_cuts_not_averaged_over_the_step(self):
+        # A face climbs at 100% for z < x < 1, between a diagonal and a
+        # grid edge. Even the complete step rises less than the 0.10-unit
+        # support allowance. Descents and very short clips count too.
+        grid = scene()["terrain"][0]
+        grid["heights"] = [0,1,1,1,1]+[0]*20
+        s = RouteSurface({"terrain":[grid]})
+        for z in (.95, 1.-2e-7):
+            a,b = (.72,0.,z),(1.24,1.-z,z)
+            for first,last in ((a,b),(b,a)):
+                with self.subTest(z=z, first=first), self.assertRaisesRegex(TraceError, "excessive-sweep-grade"):
+                    s.validate_sweep(first,last)
+
+    def test_grade_uses_actual_ground_even_with_measured_height_offset(self):
+        # The 50% boundary is allowed. A rounded starting height within
+        # support tolerance must not manufacture or conceal a steep grade.
+        grid = scene()["terrain"][0]
+        grid["heights"] = [870.+x*.5 for x in range(5)]*5
+        s = RouteSurface({"terrain":[grid]})
+        a,b = (.91,870.455-.08,.99999999),(1.17,870.585,.99999999)
+        s.validate_sweep(a,b)
+        s.validate_sweep(b,a)
+        s.validate_sweep(a,a)
+        grid["heights"] = [870.+x*.50001 for x in range(5)]*5
+        with self.assertRaisesRegex(TraceError, "excessive-sweep-grade"):
+            s.validate_sweep((.91,870.455+.08,.99999999),b)
+
+    def test_sweep_measures_the_deck_and_ignores_a_steep_floor_below_it(self):
+        data = scene()
+        data["terrain"][0]["heights"] = [0,2,0,2,0]*5
+        RouteSurface(data).validate_sweep((.8,4,2),(1.2,4,2))
+        # These shared deck/mesh vertices now describe y=4+x.
+        for vertex in data["bridgeMesh"]["bodies"][0]["vertices"]:
+            vertex[1] += vertex[0]
+        with self.assertRaisesRegex(TraceError, "excessive-sweep-grade"):
+            RouteSurface(data).validate_sweep((.8,4.8,2),(1.2,5.2,2))
 
     def test_intersection_with_bank_and_alternating_diagonals(self):
         data = scene()
