@@ -100,6 +100,14 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(report["damagePerSecond"], 7)
         self.assertEqual([d["healthAfter"] for d in report["defenses"]], [95, 95])
 
+    def test_missed_heal_in_group_picker(self):
+        self.ui.simpledialog.askstring.return_value = "4x3 @ 7!"
+        self.assertEqual(launcher.main([str(self.plan(fight=True))]), 0)
+        report = self.replay()
+        self.assertEqual(report["status"], "arrived")
+        self.assertFalse(report["healResponse"])
+        self.assertEqual([e["reason"] for e in report["emergencies"]], ["recovery-unconfirmed"])
+
     def test_six_waves_enable_prolonged_rehearsal(self):
         self.ui.simpledialog.askstring.return_value = "4x6"
         self.assertEqual(launcher.main([str(self.plan(fight=True))]),0)

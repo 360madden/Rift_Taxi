@@ -94,6 +94,53 @@ class PlanRehearsalTests(unittest.TestCase):
             if 6 <= z <= 23:
                 self.assertGreater(abs(x), .60)
 
+    def test_missed_heal_or_cooldown_can_be_survived_by_finishing_under_protection(self):
+        for rate, heal, reason in ((7, False, "recovery-unconfirmed"), (20, True, "recovery-cooldown")):
+            with self.subTest(rate=rate):
+                report = self.terrain_run(scenario="recovered", hostiles=4, waves_per_fight=3,
+                                          damage_per_second=rate, heal_response=heal, emergency=True)
+                self.assertEqual(report["status"], "arrived")
+                request, = report["emergencies"]
+                self.assertEqual(request["reason"], reason)
+                rows = [s for s in report["samples"] if s["time"] >= request["time"]]
+                self.assertTrue(rows[0]["emergency"] and rows[0]["released"])
+                self.assertFalse(rows[0]["ability"])
+                self.assertTrue(all(s["health"] == request["health"] for s in rows if s["combat"]))
+                self.assertTrue(all(s["health"] == 100 for s in rows if s["movement"]))
+                last = report["simulatedActions"][-1]
+                self.assertEqual(last["remaining"], 0)
+                self.assertLess(request["time"], last["time"])
+                self.assertLess(last["time"], request["deadline"])
+
+    def test_backup_defense_cannot_hide_continued_damage_or_extend_itself(self):
+        for waves, response, reason in ((3, False, "emergency-health-loss"), (5, True, "emergency-expired")):
+            with self.subTest(waves=waves):
+                report = self.terrain_run(scenario="recovered", hostiles=4, waves_per_fight=waves,
+                                          damage_per_second=7, heal_response=False, emergency=True,
+                                          prolonged=True, emergency_response=response)
+                self.assertEqual((report["status"], report["reason"]), ("stopped", reason))
+                request, = report["emergencies"]
+                self.assertLessEqual(report["samples"][-1]["time"], request["deadline"])
+                self.assertTrue(report["releasedAtEnd"])
+
+    def test_both_charges_spent_then_rest_after_confirmed_elimination(self):
+        report = self.terrain_run(scenario="recovered", hostiles=4, waves_per_fight=5,
+                                  damage_per_second=12, prolonged=True, emergency=True)
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual([d["charge"] for d in report["defenses"]], [1, 2])
+        self.assertEqual(report["emergencies"][0]["reason"], "recovery-depleted")
+        rest = [s for s in report["samples"] if s.get("restOnly")]
+        self.assertGreater(rest[0]["time"], report["simulatedActions"][-1]["time"])
+        self.assertFalse(any(s["movement"] or s["ability"] or s["combat"] for s in rest))
+        self.assertEqual(rest[-1]["health"], 100)
+        self.assertTrue(any(e["reason"] == "rest-only" for e in report["events"]))
+
+    def test_invalid_backup_settings(self):
+        for options in (dict(emergency=True), dict(emergency_response=False),
+                        dict(emergency=1, damage_per_second=7), dict(emergency_response=0)):
+            with self.assertRaises(TraceError):
+                self.terrain_run(scenario="recovered", hostiles=4, **options)
+
     def test_reject_invalid_attrition(self):
         for options in (dict(hostiles=1, damage_per_second=7), dict(heal_response=1),
                         *(dict(hostiles=4, damage_per_second=r) for r in (-1, 101, True, 1.5))):

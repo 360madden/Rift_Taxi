@@ -159,6 +159,7 @@
       (model.damagePerSecond?" · Lowest HP "+model.minimumHealth+"% · "+
         model.defenses.filter(d=>d.confirmedAt!==undefined).length+"/"+model.defenses.length+" simulated heals confirmed":"")+
       (model.prolonged?" · Longest hold "+fmt(Math.max(0,...model.holds.map(h=>h.seconds)))+" s":"")+
+      (model.emergencies?.length?" · "+plural(model.emergencies.length,"backup shield request"):"")+
       (model.rejoins.some(r=>r.reroute)?" · "+plural(model.rejoins.filter(r=>r.reroute).length,"reroute"):"")+
       (model.rejoins.some(r=>r.advanceXZ>0&&!r.reroute)?" · "+plural(model.rejoins.filter(r=>r.advanceXZ>0&&!r.reroute).length,"forward rejoin"):"")+
       (model.unusedWaves.length?" · "+plural(model.unusedWaves.length,"unreached wave"):"")+
@@ -176,9 +177,13 @@
         event.state==="wave"?"Wave arrived · "+event.count+" attackers":
         event.state==="recovery-request"?"Simulated heal requested · "+event.hp+"% HP":
         event.state==="recovery-confirmed"?"HP rose to "+event.hp+"%":
-        event.state==="extended"?"Hold extended · confirmed progress":
+        event.state==="emergency"?"Backup shield · "+({"recovery-unconfirmed":"heal failed",
+          "recovery-depleted":"heals exhausted","recovery-cooldown":"heal on cooldown"}[event.reason]||event.reason)+" · "+event.hp+"% HP":
+        event.state==="stopped"?"Stopped · "+event.reason:
+        event.state==="resting"?"Fight cleared · resting at "+event.hp+"% HP":
+        event.state==="extended"?(event.restOnly?"Hold extended · rest only":"Hold extended · confirmed progress"):
         event.state==="displaced"?"Knocked off course":
-        event.state==="rejoining"&&event.reroute?"Reroute · rejoin "+fmt(event.advanceXZ)+" units ahead":
+        event.state==="rejoining"&&event.reroute?"Reroute · "+(event.bends?plural(event.bends,"bend")+" · ":"")+"rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"&&event.advanceXZ>0?"Rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"?(event.detour?"Detour around obstacle":"Returning to the interrupted route"):
         event.state==="rejoined"?"Back on route":
@@ -204,7 +209,7 @@
     const events=$("events"),filters=$("event-filters");
     if(model.events.length>12){
       for(const [name,states] of [["All",null],["Waves",["wave"]],["Strikes",["sweeping-strike"]],
-          ["Health",["recovery-request","recovery-confirmed","stopped"]],
+          ["Health",["recovery-request","recovery-confirmed","emergency","resting","stopped"]],
           ["Long holds",["extended"]],["Recovery",["displaced","rejoining","rejoined","blocked","stopped"]]]){
         if(states&&!model.events.some(e=>states.includes(e.state)))continue;
         const button=document.createElement("button");
@@ -569,7 +574,7 @@
     const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
     return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
       health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,held:s.heldSeconds,
-      defense:s.defense,showHealth:model.damagePerSecond>0,
+      defense:s.defense,emergency:s.emergency,restOnly:s.restOnly,showHealth:model.damagePerSecond>0,
       anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null,
       correction:model.rejoins[s.returnIndex]};
   }
@@ -656,7 +661,8 @@
     const p=plan.points[hold];
     $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
       (position.defense==="requested"?"Simulated heal requested":position.defense==="confirmed"?"Health restored":
-        position.hit?"Sweeping Strike [4]":position.combat?"Combat":position.correction?.reroute?"Rerouting":
+        position.restOnly?"Resting after combat":position.emergency?"Backup shield test":position.hit?"Sweeping Strike [4]":
+        position.combat?"Combat":position.correction?.reroute?"Rerouting":
         position.anchor?"Rejoining route":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
       (position.remaining===undefined?"":" · "+position.remaining+" left")+
       (position.held===undefined?"":" · Hold "+fmt(position.held)+" s")+
