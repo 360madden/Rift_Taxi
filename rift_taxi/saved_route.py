@@ -47,7 +47,7 @@ class Decision:
 class _SavedFollower(CorridorFollower):
     """Keep sharp reversals and opted-in hillside bends on their own leg."""
 
-    def __init__(self, path, identity, *, tight_bends=False, **options):
+    def __init__(self, path, identity, *, tight_bends=False, blocked_at=None, **options):
         super().__init__(path, identity, **options)
         self._look = 1.08*self.speed/math.radians(self.rate)
         self._bends = []
@@ -60,53 +60,68 @@ class _SavedFollower(CorridorFollower):
         for i, (a, b, c) in enumerate(zip(path.guides, path.guides[1:], path.guides[2:]), 1):
             delta = _angle_delta(bearing(b, c), bearing(a, b))
             if abs(delta) >= 100.:
-                self._bends.append((path.stations[i], b, c, False))
-            elif tight_bends and self._cross_slope(i, a, b, c, delta):
-                self._bends.append((path.stations[i], b, c, True))
+                self._bends.append((i, False))
+            elif tight_bends and self._needs_careful_turn(i, a, b, c, delta, blocked_at):
+                self._bends.append((i, True))
                 self.tight_indices.append(i)
 
-    def _cross_slope(self, index, a, b, c, delta):
-        """Detect where an inside cut can leave the 0.10 Y support band.
+    def _needs_careful_turn(self, index, a, b, c, delta, blocked_at):
+        """Choose careful steering on a bank or near a previous blocked step.
 
-        Require a real change of heading and a full lookahead on both arms.
-        Probe up to one normal step inward at the apex and along its
-        approaches. These samples can only request more careful steering.
-        They grant no movement, clearance, progress or new hold time.
+        A collision can occur on level ground when the lookahead skips
+        over a short first arm. A prior failure in this same span can
+        request a tighter turn, never advance progress or grant clearance.
         """
-        if (abs(delta) <= self.rate*self.dt
-                or min(_xz_distance(a, b), _xz_distance(b, c)) < self._look):
+        # Even a slight turn can enter a steeper triangle. Ignore only
+        # angles too small for the controller's shortest turn interval.
+        if abs(delta) <= self.rate*.010:
             return False
+        step = self.speed*self.dt
+        arm = min(_xz_distance(a, b), _xz_distance(b, c))
+        # Reserve room to approach and depart. Only use a failed pose
+        # within one lookahead plus two normal movement steps of the apex.
+        if (blocked_at is not None and arm >= 3*step
+                and _xz_distance(b, blocked_at) <= self._look+2*step):
+            return True
+        if arm < 4*step:
+            return False
+        look = min(self._look, arm)
         # Positive yaw rotates +Z toward -X. Offset the tangent towards
         # the inside of the turn, using its bisector exactly at the apex.
-        step = min(self.speed*self.dt, self.path.width)
-        offset = math.copysign(step, delta)
         start = bearing(a, b)
         for fraction, heading in ((0., start+delta/2), (-.5, start), (.5, start+delta),
                                   (-.75, start), (.75, start+delta)):
-            at = self.path.stations[index]+fraction*self._look
-            x, _, z = self.path.at(at)
-            x -= offset*math.cos(math.radians(heading))
-            z -= offset*math.sin(math.radians(heading))
-            y = self._policy.height_at(x, z)
-            if y is None:
-                continue
-            y = _bounded_number(y, "ground height", -1e6, 1e6)
-            arc, _ = self.path.project((x, y, z), at, step)
-            if abs(y-self.path.at(arc)[1]) > .10:
-                return True
+            at = self.path.stations[index]+fraction*look
+            u, _, v = self.path.at(at)
+            # A shallow bank may leave the height band only after several
+            # steering frames. Stay within the corridor and this arm.
+            for side in (min(step, self.path.width), min(2*step, self.path.width)):
+                offset = math.copysign(side, delta)
+                x = u-offset*math.cos(math.radians(heading))
+                z = v-offset*math.sin(math.radians(heading))
+                y = self._policy.height_at(x, z)
+                if y is None:
+                    continue
+                y = _bounded_number(y, "ground height", -1e6, 1e6)
+                arc, _ = self.path.project((x, y, z), at, side)
+                if abs(y-self.path.at(arc)[1]) > .10:
+                    return True
         return False
 
     def _steer(self, xyz, yaw, remaining, on_final):
         # Normal lookahead can aim back down the returning arm before
         # reaching the apex. Approach it on foot, then rotate in place.
-        for station, bend, after, tight in self._bends:
+        for n, (i, tight) in enumerate(self._bends):
+            station = self.path.stations[i]
             distance = station-self.progress
             if distance < (-1e-7 if tight else -.05):
                 continue
             if distance > self._look:
                 break
+            bend, after = self.path.guides[i], self.path.guides[i+1]
             gap = _xz_distance(xyz, bend)
-            at_bend = gap <= (self.speed*.010 if tight else .05)
+            minimum = self.speed*.010
+            at_bend = gap <= (minimum if tight else max(.05, minimum))
             if tight and distance <= 1e-7 and not at_bend:
                 # An observation or a completed correction has already
                 # reached this station. Never turn back to collect a guide.
@@ -120,17 +135,25 @@ class _SavedFollower(CorridorFollower):
                     turn = delta/math.ceil(abs(delta)/(self.rate*self.dt))
                     self.intent = Intent("aligning", "terrain-turn", False, turn)
                     return self.intent
-                if at_bend:
-                    break
-                step = gap/math.ceil(gap/(self.speed*self.dt))
-                return self._advance(xyz, yaw, step, 0.)
-            if abs(delta) > 2.:
+            elif abs(delta) > 2.:
                 turn = min(self.rate*self.dt, max(-self.rate*self.dt, delta))
                 self.intent = Intent("aligning", "sharp-turn", False, turn)
                 return self.intent
             if at_bend:
+                # Normal lookahead could reach beyond the next apex and
+                # cut across a short switchback. Let its own approach
+                # decide the next step, only for consecutive guide IDs.
+                if n+1 < len(self._bends) and self._bends[n+1][0] == i+1:
+                    continue
                 break
-            return self._advance(xyz, yaw, min(gap, self.speed*self.dt), 0.)
+            limit = self.speed*self.dt
+            # Split the last two movements instead of issuing a residual
+            # pulse shorter than the controller's 10 ms minimum.
+            if tight or limit < gap < limit+minimum:
+                step = gap/math.ceil(gap/limit)
+            else:
+                step = min(gap, limit)
+            return self._advance(xyz, yaw, step, 0.)
         return super()._steer(xyz, yaw, remaining, on_final)
 
 
@@ -147,7 +170,8 @@ class SavedRoute:
         return cls(load_plan(path), identity, **kwargs)
 
     def __init__(self, plan, identity, *, half_width=1., surface_profile=None,
-                 height_at=None, validate_sweep=None, bridge_bounds=(), tight_bends=False):
+                 height_at=None, validate_sweep=None, bridge_bounds=(), tight_bends=False,
+                 turn_hint=None):
         document = validate_plan(plan)
         for callback in (surface_profile, height_at, validate_sweep):
             if callback is not None and not callable(callback):
@@ -169,6 +193,12 @@ class SavedRoute:
         self.width = _bounded_number(half_width, "half width", .25, 4.)
         self.identity = identity
         self.targets = [i for i, p in enumerate(self.points) if p["kind"] != "guide"]
+        self.turn_hint = None
+        if turn_hint is not None:
+            if (not tight_bends or not isinstance(turn_hint, tuple) or len(turn_hint) != 2
+                    or type(turn_hint[0]) is not int or turn_hint[0] not in self.targets):
+                raise TraceError("invalid turn hint")
+            self.turn_hint = (turn_hint[0], _xyz(turn_hint[1]))
         self.settled = []
         self.target = self.targets[0]
         self.guard = TravelSafety(identity, max_gap_seconds=.1)
@@ -408,8 +438,13 @@ class SavedRoute:
             if not self.previous and math.dist(xyz, start) > .30:
                 return self._end("blocked", "wrong-start")
             try:
+                # Nearby rooms or a return after a fight can reuse XZ.
+                # Bind the refusal to its original mandatory stop.
+                blocked_at = (self.turn_hint[1] if self.turn_hint and self.turn_hint[0] == self.target
+                              else None)
                 self.follower = _SavedFollower(self._corridor(guides), self.identity,
-                                               rejoin=self.rejoin, tight_bends=self.tight_bends)
+                                               rejoin=self.rejoin, tight_bends=self.tight_bends,
+                                               blocked_at=blocked_at)
                 # Record selected geometry, never a claim of reaching it.
                 self.tight_guides.extend(self.previous+i for i in self.follower.tight_indices)
             except TraceError as exc:

@@ -93,6 +93,55 @@ class TightBendTests(unittest.TestCase):
                 self.assertEqual(actual.pop("tightBends"), [])
                 self.assertEqual(actual, expected)
 
+    def test_compact_bank_and_shallower_cross_slope_get_independent_checks(self):
+        # The first turn has less than one lookahead on its approach.
+        # The second bank rises by less than 0.10 in a single step but
+        # by more than 0.10 within two steps of the authored line.
+        for length, grade in ((1.5, 1.), (6., .21)):
+            def ground(x, z):
+                return 10 + grade * (_slope(x,z,turn_z=length)-10)
+            with self.subTest(length=length, grade=grade):
+                result = _run(raw=_route(turn_z=length), height_at=ground, tight_bends=True)
+                self.assertEqual(result["tightBends"], [1])
+                self.assertEqual(result["status"], "arrived")
+                self.assertTrue(result["releasedAtEnd"])
+
+    def test_neighboring_reversals_finish_the_first_turn_before_the_next(self):
+        # A full 0.30 step from 4.50 would leave only 0.058 units.
+        # That would be less than 10 ms forward at the modeled speed.
+        plan = loads_plan(_route(turn_z=4.858))
+        points = plan["points"]
+        points.insert(2, dict(points[1], name="Second", xyz=[1,10,4.158]))
+        points[-1]["xyz"] = [1,10,9.858]
+        result = _run(raw=dumps_plan(plan).encode(), height_at=lambda x,z: 10.)
+        self.assertEqual(result["status"], "arrived")
+        samples = result["samples"]
+        for i in (1,2):
+            self.assertTrue(any(math.dist(s["xyz"], points[i]["xyz"]) < .001 for s in samples))
+        for sample in samples:
+            if sample["forwardSeconds"]:
+                self.assertGreaterEqual(sample["forwardSeconds"], .010)
+                self.assertLessEqual(sample["forwardSeconds"], .05000001)
+
+    def test_turn_hint_must_belong_to_a_mandatory_span_and_has_no_other_effect(self):
+        flat = dict(height_at=lambda x,z: 10., tight_bends=True)
+        for hint in ((True,(0,10,6)), (1,(0,10,6)), (2,(0,None,6)), (2,)):
+            with self.subTest(hint=hint), self.assertRaises(TraceError):
+                _run(turn_hint=hint, **flat)
+        with self.assertRaises(TraceError):
+            _run(turn_hint=(2,(0,10,6)))
+        baseline = _run(**flat)
+        self.assertEqual(_run(turn_hint=(2,(40,10,6)), **flat), baseline)
+        near = (2,(0,10,6))
+        self.assertEqual(_run(turn_hint=near, **flat)["tightBends"], [1])
+        bridge = (((-1.,1.),(4.,7.)),)
+        self.assertEqual(_run(turn_hint=near, bridge_bounds=bridge, **flat), baseline)
+        # A fight earlier in the plan has its own span. A hint for the
+        # final span must leave the first corner alone even at identical XZ.
+        example = _route(fight=True)
+        self.assertEqual(_run(raw=example, turn_hint=(3,(0,10,6)), **flat),
+                         _run(raw=example, **flat))
+
     def test_bend_after_a_stop_uses_original_plan_indices(self):
         plan = loads_plan(_route())
         plan["points"].insert(1, dict(plan["points"][0], kind="hard_stop",

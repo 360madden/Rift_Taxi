@@ -120,7 +120,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                    bridge_bounds=(), damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
                    last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
                    repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0,
-                   tight_bends=False) -> dict:
+                   tight_bends=False, turn_hint=None) -> dict:
     """Return a bounded model trace with seconds and zero-based point indices.
 
     The optional tighter terrain approach applies to this new rehearsal
@@ -210,7 +210,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     if circles:
         validate_sweep = _blocked_sweep(validate_sweep, circles)
     options = dict(half_width=width, surface_profile=surface_profile, bridge_bounds=bridge_bounds,
-                   height_at=height_at, validate_sweep=validate_sweep, tight_bends=tight_bends)
+                   height_at=height_at, validate_sweep=validate_sweep, tight_bends=tight_bends,
+                   turn_hint=turn_hint)
     if hostiles > 1:
         if damage_per_second:
             options["recovery"] = True

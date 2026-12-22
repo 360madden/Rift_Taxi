@@ -110,19 +110,25 @@ def _route_issue(model, plan, surface):
 
 
 def _try_turns(first, raw, settings):
-    """Try a tighter turn only after a lateral terrain failure.
+    """Try a tighter turn after a lateral terrain or mapped obstacle failure.
 
     Keep the blocked result intact. Never retry wrong authoring heights,
     encounters or an obstacle correction, and never merge observations
     from different attempts. Both passes use the same checked map and
     controller limits. A failed second simulation earns no progress.
     """
-    if (first["status"] != "blocked" or first["reason"] not in
-            {"outside-ground-support", "excessive-sweep-grade"}
-            or first.get("routeIssue") or first["rejoins"] or not first["releasedAtEnd"]):
+    cause = first["reason"]
+    if (first["status"] != "blocked" or first.get("routeIssue") or first["rejoins"]
+            or not first["releasedAtEnd"] or not first["samples"]
+            or (cause not in {"outside-ground-support", "excessive-sweep-grade"}
+                and not cause.startswith("mapped obstacle "))):
         return None
+    # The previous position is a steering hint only. Restart from the
+    # authored start and check each step against the same obstacle mesh.
+    last = first["samples"][-1]
     try:
-        second = rehearse_bytes(raw, tight_bends=True, **settings)
+        second = rehearse_bytes(raw, tight_bends=True, turn_hint=(last["pointIndex"], last["xyz"]),
+                                **settings)
     except TraceError:
         return None
     if (second["status"] != "arrived" or not second.get("tightBends")

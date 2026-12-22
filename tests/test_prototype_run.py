@@ -93,6 +93,37 @@ class PrototypeRunTests(unittest.TestCase):
         self.assertTrue(model["releasedAtEnd"] and model["surfaceModel"])
         self.assertFalse(model["executionEligible"] or model["gameInputSent"])
 
+    def test_close_tree_on_a_flat_bend_changes_steering_only_after_a_block(self):
+        # The first guide is only one unit from the start. Ordinary steering
+        # looks beyond it and cuts into a low limb beside the inside corner.
+        plan = self._road([7120, 7121, 7126])
+        plan["points"][2]["xyz"][2] = 3056
+        raw = encode(plan)
+        vertices = [[7120.6,10.5,3040.85],[7120.6,10.5,3041.7],[7120.6,11.5,3041]]
+        self.data["treeMesh"] = dict(bodies=[dict(id="test-trunk", vertices=vertices, faces=[[0,1,2]])])
+        baseline = adapter.run(raw, self.data, allow_tight=False)["model"]
+        self.assertEqual(baseline["reason"], "mapped obstacle tree test-trunk")
+        self.assertFalse(baseline["rejoins"])
+        result = adapter.run(raw, self.data)
+        model = result["model"]
+        self.assertEqual(model["status"], "arrived")
+        self.assertEqual(model["tightBends"], [1])
+        self.assertEqual(result["standardModel"], baseline)
+        self.assertEqual(model["planSha256"], baseline["planSha256"])
+        self.assertEqual(model["settledStops"], [2])
+        self.assertTrue(model["lastObservedRelease"] and model["releasedAtEnd"])
+        self.assertFalse(model["executionEligible"] or model["gameInputSent"])
+        surface = RouteSurface(self.data)
+        for a, b in zip(model["samples"], model["samples"][1:]):
+            if a["forwardSeconds"]:
+                surface.validate_sweep(a["xyz"], b["xyz"])
+
+        # Fill the exit as well. A speculative turn must never count a
+        # partial advance or drop the first refusal from the result.
+        self.data["treeMesh"]["bodies"].append(dict(
+            id="exit", vertices=[[7110,10,3041],[7140,10,3041],[7120,18,3041]], faces=[[0,1,2]]))
+        self.assertEqual(adapter.run(raw, self.data), {"model": baseline})
+
     def test_wrong_height_and_timed_trials_do_not_use_the_turn_retry(self):
         plan = self._road([7120, 7124, 7130])
         plan["points"][1]["xyz"][1] += 2
