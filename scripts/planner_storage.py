@@ -219,14 +219,21 @@ def _digest(stream):
     return hashlib.file_digest(stream, "sha256").digest()
 
 
-def _inspect(stream, path, snapshot, cutoff, compact, totals):
-    """Check identity and age after locking, then hash around the FSCTL."""
+def _inspect(stream, path, snapshot, cutoff, compact, totals, *, approved_sha=None):
+    """Check identity after locking, then hash around the FSCTL.
+
+    The report command always requires its own strict name/header match
+    and age cutoff. The separate survey command knows each complete file
+    digest from a pinned index. It passes that stronger check explicitly.
+    """
     actual = os.fstat(stream.fileno())
     if not _plain(actual, cutoff) or _snapshot(actual) != _snapshot(snapshot):
         totals["skipped"] += 1
         return
     sample = stream.read(_MIN_BYTES)
-    if len(sample) != _MIN_BYTES or not _report(path.name, sample[:4096]):
+    if (len(sample) != _MIN_BYTES or
+            (_digest(stream).hex() != approved_sha if approved_sha is not None
+             else not _report(path.name, sample[:4096]))):
         totals["skipped"] += 1
         return
     before = _disk_size(stream)
@@ -246,7 +253,7 @@ def _inspect(stream, path, snapshot, cutoff, compact, totals):
     # No other file is held while this runs. Never proceed to the next
     # report when compression or either integrity check fails.
     try:
-        digest = _digest(stream)
+        digest = bytes.fromhex(approved_sha) if approved_sha is not None else _digest(stream)
         if _snapshot(os.fstat(stream.fileno())) != _snapshot(snapshot):
             totals["skipped"] += 1
             return
@@ -263,6 +270,16 @@ def _inspect(stream, path, snapshot, cutoff, compact, totals):
         raise RuntimeError(f"compression could not be verified for {path}: {error}") from error
 
 
+def _totals(compact):
+    totals = dict(candidateFiles=0, candidateBytes=0, skipped=0,
+                  alreadyCompressed=0, existingSavingsBytes=0)
+    if compact:
+        totals.update(verifiedFiles=0, savedBytes=0)
+    elif os.name == "nt":
+        totals["estimatedSavingsBytes"] = 0
+    return totals
+
+
 def inventory(*, compact=False):
     """Report per-root totals. Missing or busy files do not qualify."""
     if compact and os.name != "nt":
@@ -271,12 +288,7 @@ def inventory(*, compact=False):
     cutoff = time.time_ns() - _MIN_AGE_NS
     results = {}
     for name in _FOLDERS:
-        totals = results[name] = dict(candidateFiles=0, candidateBytes=0, skipped=0,
-                                     alreadyCompressed=0, existingSavingsBytes=0)
-        if compact:
-            totals.update(verifiedFiles=0, savedBytes=0)
-        elif os.name == "nt":
-            totals["estimatedSavingsBytes"] = 0
+        totals = results[name] = _totals(compact)
         root = _ROOT / name
         with ExitStack() as pins:
             try:
