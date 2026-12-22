@@ -28,6 +28,7 @@ import math
 from pathlib import Path
 import re
 
+from rift_taxi.survey_markers import is_tree_name
 from scripts.pack_planner_geometry import LAYER_SHA256, hull
 from scripts.pack_planner_trees import FOOT, HALF_WIDTH, HEIGHT, groups
 
@@ -140,11 +141,7 @@ def _kind(name):
     words = set(label.split("_"))
     if "bridge" in label:
         return "bridge"
-    # Pine alone is also a zone token on frozen lakes and snow bluffs.
-    if label.startswith("n_") and ("tree" in label or "stump" in label
-            or "fallenlog" in label or "bare_pine" in label or "pine_clump" in label
-            or words & {"palm", "log", "fallen", "branch", "root", "rootcrawl", "rootground",
-                        "sapling", "canopy", "stunted", "chopped", "poderosa", "willow", "alder"}):
+    if is_tree_name(label):
         return "tree"
     if any(v in label for v in ("boulder", "rock", "granite", "outcrop")):
         return "rock"
