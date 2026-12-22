@@ -10,7 +10,9 @@ from math import floor, hypot
 RADIUS = .40
 HEIGHT = 1.80
 STEP = .30
-CELL = 2.
+# A one-unit cell is slightly wider than a footprint. Smaller cells
+# shorten each of the five floor scans without changing probe locations.
+CELL = 1.
 
 
 class Blocked(Exception):
@@ -85,7 +87,7 @@ class Surface:
             a = tri[0]
             dx, dz = x-a[0], z-a[2]
             f, g = (dx*r-dz*s)/det, (dz*u-dx*w)/det
-            if min(f, g, 1-f-g) < -1e-8:
+            if f < -1e-8 or g < -1e-8 or 1-f-g < -1e-8:
                 continue
             h = a[1]+v*f+t*g
             if abs(y-h) <= STEP and (best is None or h > best[0]):
@@ -107,6 +109,11 @@ class Surface:
         for dx, dz in ((RADIUS, 0), (-RADIUS, 0), (0, RADIUS), (0, -RADIUS)):
             self.support(rows, x+dx, h, z+dz)
         for body, (lo, hi) in self.boxes.items():
+            # The cylinder cannot touch a box beyond its radius on
+            # either axis. Retain the circular test at corners.
+            if (lo[0]-x > RADIUS or x-hi[0] > RADIUS
+                    or lo[2]-z > RADIUS or z-hi[2] > RADIUS):
+                continue
             if hi[1] > h+STEP and lo[1] < h+HEIGHT and hypot(
                     max(lo[0]-x, 0, x-hi[0]), max(lo[2]-z, 0, z-hi[2])) <= RADIUS:
                 raise Blocked(body)

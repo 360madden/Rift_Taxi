@@ -1,12 +1,58 @@
 # Current RIFT Taxi handoff
 
+## December 22, LEGION — Watch approach and clock comparison
+
+Open the [dynamics panel](WATCH_DYNAMICS.md) with
+`python -B -m rift_taxi.app lab artifacts/watch.json`. The offline driver
+learns from delivered launch, release and correction positions. It checks
+for a second cart before restarting. Select **Use saved gaps** for a local
+capture schedule, **Replay batch seed** for a saved case or **Verify batch**
+for the full experiment. The [feedback study](WATCH_FEEDBACK.md) contains
+commands, policy versions, failure seeds and timing limits.
+
+The installed v5 settings passed 6,143/6,144 ordinary journeys, 768/768
+two-cart crossings and 1,152/1,152 expected stops across series 18, 19
+and 28–31. With recovery disabled, 5,286 of the 6,912 trips had contact.
+With recovery enabled, none did. Only the deliberate blind-wall faults
+had contact. Severe delays passed 4,720/6,144 and long coasts passed
+6,134/6,144. These are same-course tests on historical build 1179.
+Seed 31300380 on the recorded clock missed measured confirmation, so
+the series 31 benchmark returns 1. Do not widen the measured 0.28
+arrival threshold or the 300 ms freshness limit.
+
+The series 20 search winner lost ordinary trip 23300550 on series 23
+with random sampling. The installed steering stayed in place. Use
+`python -B -m scripts.watch_confirmation` with a saved search and a new
+series to compare both clocks without retraining. Series 0–31 have been
+used, including training or exploratory trials. Use 32 or later for a new
+evaluation. Keep geometry, recordings and generated outputs private.
+No game input, native motion qualification or M1 admission change.
+
+## December 20, LEGION — Watch dynamics and recovery
+
+The [Watch dynamics lab](WATCH_DYNAMICS.md) runs the previous private
+course with a separate delayed controller, bounded acceleration, coasting
+and moving traffic. Launch with `python -B -m rift_taxi.app lab artifacts/watch.json`.
+The reviewed default combines the 64-proposal search selection with
+settled overshoot and detour rechecks. On reserved series 4 it passed
+1,023 of 1,024 trips, all 192 expected stops, 797 of 1,024 stress cases
+and 493 of 500 long-coast cases. All 64 contacts were intentional blind
+wall faults. The normal-trip miss means benchmark exit 1. Reproduce seed
+4300843 for the four-tap miss, 1301105 for an overshoot recovery or
+3400041 for the detour realignment. With the same settings and traffic
+response disabled, 758 trips had contact. The series 5 optimizer found
+a candidate with five more stress passes but one lost ordinary trip.
+The installed default stayed in place. Preserve the 300 ms freshness
+bound and final stop gates. Use series 6 or later for fresh evaluation.
+No live input, new native calibration or M1 change.
+
 ## December 20, LEGION — offline Watch simulator
 
 The [integrated Watch simulator](WATCH_SIMULATOR.md) completed a continuous
 modeled crossing on the historical local course, including a planned
 bypass around a core box. Original-line control blocked. Installed and
 source reports matched for the default trip and 81-case development grid.
-Next test response mismatch and delayed observations against this baseline.
+The fixed-delay model remains available as a separate baseline.
 Keep the private course and HTML local. M1 remains open and live input
 remains disarmed.
 

@@ -1,0 +1,10 @@
+{
+  "near": 2.356,
+  "far": 7.149,
+  "threshold": 7.973,
+  "lag": 4,
+  "buffer": 1.168,
+  "adaptive": true,
+  "brake_lead": 0.072,
+  "trim_bias": 0.085
+}
