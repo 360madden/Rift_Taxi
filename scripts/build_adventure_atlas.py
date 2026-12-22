@@ -1,7 +1,8 @@
 """Assemble a private, offline map survey from the two static exporters.
 
 Run python -B -m scripts.build_adventure_atlas to inspect the deterministic
-index. --install creates a new, pinned index in the ignored layers folder.
+index. --regions selects the supplementary survey and four Watch object
+tiles. --install creates a new, pinned index in the ignored layers folder.
 --verify checks the installed bytes without writing. Only the complete set
 of reviewed geometry, objects and named pins can become a survey.
 No game or sibling repository access, no imported routes or player input.
@@ -16,11 +17,11 @@ from pathlib import Path
 from rift_taxi import adventure_layers as atlas, route_editor
 from rift_taxi.contracts import _read_bounded, _strict_json
 from scripts import adventure_targets, pack_adventure_terrain as source
+from scripts import pack_adventure_objects as inventory, pack_region_terrain, region_targets
 
 
 LAYERS = Path(__file__).resolve().parents[1] / "artifacts" / "route-planner"
 GEOMETRY = "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e"
-OBJECTS = "d0339e2efb4caf5a50f63b90645ae71a3a53f5e1fece59427807ed6c8214f1a0"
 
 
 def _digest(raw):
@@ -57,7 +58,7 @@ def _point(point, length):
             and math.isfinite(v) and abs(v) <= 1e6 for v in point))
 
 
-def _inspect(objects, tile, grid_sha):
+def _inspect(objects, tile, grid_sha, grid_set=source.GRIDS):
     """Bind every visible outline and physical tree to one grid and owner.
 
     Keep actual XZ extents, including overhanging limbs and cross-tile
@@ -67,7 +68,7 @@ def _inspect(objects, tile, grid_sha):
     x, z = tile
     if (objects["tileXZ"] != [x, z] or p["tileXZ"] != [x, z]
             or p["terrainSha256"] != grid_sha or p["gridSha256"] != grid_sha
-            or p["terrainArraySha256"] != source.GRIDS or p["coverage"] != "partial"
+            or p["terrainArraySha256"] != grid_set or p["coverage"] != "partial"
             or p["projection"] != dict(halfWidth=.35, foot=.05, height=2., squareSize=1)
             or p["marginPolicy"] != "Core shapes except list bounds including child margins"):
         raise ValueError("objects do not match grid or walking envelope")
@@ -113,40 +114,58 @@ def _inspect(objects, tile, grid_sha):
                 waterReviewY=880. if lake else None)
 
 
-def assemble(layers=LAYERS):
+def assemble(layers=LAYERS, *, regions=False):
     """Produce only a compact digest inventory. Never duplicate the meshes."""
-    folder = layers / "adventure"
+    folder = layers / ("regions" if regions else "adventure")
+    selection = region_targets if regions else adventure_targets
+    terrain_source = pack_region_terrain if regions else source
+    object_pin = inventory.REGION_TILES_SHA256 if regions else inventory.TILES_SHA256
     places = _strict_json(_read(layers / "places.json", 2 << 20, source.PLACES), "places")
-    targets = adventure_targets.hubs(places)
+    targets = selection.hubs(places)
     for name, pin in (("geometry-extended.json",GEOMETRY), ("tree-mesh.json",route_editor._TREE_MESH),
                       ("east-bounds.json",route_editor._EAST_BOUNDS)):
         _read(layers / name, 16 << 20, pin)
     terrain = _read(folder / "terrain/terrain.json", 48 << 20)
     doc = _strict_json(terrain, "zone terrain")
-    p = _check(doc, "taxi.adventure-terrain/1")
-    if (p["gridsSha256"] != source.GRIDS or _digest(_encode(doc["terrain"])) != source.GRIDS
-            or p["payloadsSha256"] != source.PAYLOADS
+    p = _check(doc, pack_region_terrain.SCHEMA if regions else "taxi.adventure-terrain/1")
+    if (p["gridsSha256"] != terrain_source.GRIDS or _digest(_encode(doc["terrain"])) != terrain_source.GRIDS
+            or p["payloadsSha256"] != terrain_source.PAYLOADS
             or p["zones"] != {zone: rows[0]["zoneId"] for zone,rows in targets.items()}):
         raise ValueError("changed terrain sources or survey targets")
     entries, counts = [], Counter()
-    for tile, g, receipt in zip(adventure_targets.tiles(places), doc["terrain"], p["tiles"], strict=True):
-        x,z = tile
-        digest = _digest(_encode(g))
-        if ((g["xMin"],g["zMin"]) != tile or (receipt["xMin"],receipt["zMin"]) != tile
-                or receipt["gridSha256"] != digest):
-            raise ValueError("mismatched terrain receipt")
+    def collect(tile, digest, grid_set, triangles, masked):
+        x, z = tile
         raw = _read(folder / f"objects/{x}_{z}.json", 32 << 20)
         objects = _strict_json(raw, "zone objects")
-        entry = _inspect(objects, tile, digest)
+        entry = _inspect(objects, tile, digest, grid_set)
         entries.append(dict(entry, objectsSha256=_digest(raw)))
         refs = objects["provenance"]
-        counts.update(dict(tiles=1, triangles=receipt["triangles"], masked=len(g.get("invalidCells", [])),
+        counts.update(dict(tiles=1, triangles=triangles, masked=masked,
                            treePlacements=len({b["id"].split("@", 1)[0] for b in objects["bodies"]}),
                            features=len(objects["features"]), trees=len(objects["bodies"]),
                            treeTriangles=refs["treeTriangleCount"], trunkParts=refs["trunkCount"],
                            unsupportedBodies=sum(refs["unsupportedShapeCounts"].values()),
                            unknowns=len(refs["unknowns"])))
-    if _digest(_encode([[*row["tileXZ"],row["objectsSha256"]] for row in entries])) != OBJECTS:
+
+    for tile, g, receipt in zip(selection.tiles(places), doc["terrain"], p["tiles"], strict=True):
+        digest = _digest(_encode(g))
+        if ((g["xMin"],g["zMin"]) != tile or (receipt["xMin"],receipt["zMin"]) != tile
+                or receipt["gridSha256"] != digest):
+            raise ValueError("mismatched terrain receipt")
+        collect(tile, digest, terrain_source.GRIDS, receipt["triangles"], len(g.get("invalidCells", [])))
+    binding = {}
+    if regions:
+        _read(layers / "adventure/atlas.json", 1 << 20, atlas.INDEX_SHA256)
+        binding = dict(baseTiles=len(inventory.CITY_TILES), adventureSha256=atlas.INDEX_SHA256)
+        # City tiles fill old terrain-only gaps. Hash each original *parent*
+        # once, without recutting it or double counting any source triangle.
+        city = json.loads(_read(layers / "geometry-extended.json", 16 << 20, GEOMETRY))["terrain"]
+        if _digest(_encode(city)) != inventory.CITY_GRIDS_SHA256:
+            raise ValueError("changed Watch terrain")
+        owners = inventory._owners(city)
+        for tile in inventory.CITY_TILES:
+            collect(tile, _digest(_encode(owners[tile][0])), inventory.CITY_GRIDS_SHA256, 0, 0)
+    if _digest(_encode([[*row["tileXZ"],row["objectsSha256"]] for row in entries])) != object_pin:
         raise ValueError("changed object sources")
     return _encode(dict(schema=atlas.SCHEMA, build=atlas.BUILD, frame=atlas.FRAME,
                         geometrySha256=GEOMETRY, placesSha256=source.PLACES,
@@ -154,25 +173,27 @@ def assemble(layers=LAYERS):
                         waterReviewY=route_editor._WATER_REVIEW_Y, terrainSha256=_digest(terrain),
                         manifestSha256=source.MANIFEST, tiles=entries,
                         summary=dict(zones=p["zones"], hubs=sum(map(len, targets.values())), **counts),
-                        **atlas.OFFLINE))
+                        **binding, **atlas.OFFLINE))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--regions", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--install", action="store_true")
     mode.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     try:
-        raw = assemble()
+        raw = assemble(regions=args.regions)
         print(_digest(raw), json.loads(raw)["summary"])
         if not (args.install or args.verify):
             return
-        if _digest(raw) != atlas.INDEX_SHA256:
+        expected = atlas.REGION_SHA256 if args.regions else atlas.INDEX_SHA256
+        if _digest(raw) != expected:
             raise ValueError("unreviewed survey digest")
-        path = LAYERS / "adventure/atlas.json"
+        path = LAYERS / ("regions" if args.regions else "adventure") / "atlas.json"
         if args.verify:
-            _read(path, 1 << 20, atlas.INDEX_SHA256)
+            _read(path, 1 << 20, expected)
         else:
             with path.open("xb") as target:
                 target.write(raw)

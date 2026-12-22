@@ -13,6 +13,7 @@ from .contracts import TraceError, _read_bounded
 
 
 INDEX_SHA256 = "868d144d41a524dfb0482267c9ba865daf718d0209a6b135254340d06dc17d29"
+REGION_SHA256 = "a048e2f3a556523d7d98c4ebb720b53e6140314fab0cfc8de84e125d3ceef904"
 SCHEMA = "taxi.adventure-atlas/1"
 BUILD = "STABLE-1-1182-a-1256710"
 FRAME = "rift-source-xyz"
@@ -62,11 +63,35 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     """
     if folder is None:
         return
-    root = folder / "adventure"
+    # Load *all* requested ground first. A tree over the boundary of
+    # two different surveys is still a candidate for the same sweep.
+    pending = []
+    for name, sha, key, schema in (
+        ("adventure", INDEX_SHA256, "adventureSha256", "taxi.adventure-terrain/1"),
+        ("regions", REGION_SHA256, "regionSha256", "taxi.region-terrain/1"),
+    ):
+        root = folder / name
+        index = _grids(root, sha, schema, data, geometry_sha, places_sha, region)
+        if index is None:
+            continue
+        if name == "regions" and index.get("adventureSha256") != data.get("adventureSha256"):
+            raise TraceError("regional survey requires its matching adventure survey")
+        data[key] = sha
+        data["survey" if name == "adventure" else "regionalSurvey"] = index["summary"]
+        pending.extend((root,row) for row in index["tiles"])
+    if not pending:
+        return
+    if len({_tile(row) for _,row in pending}) != len(pending):
+        raise TraceError("overlapping object surveys")
+    _objects(data, pending, region)
+
+
+def _grids(root, sha, schema, data, geometry_sha, places_sha, region):
+    """Read only this survey's new grids. Existing Watch grids stay intact."""
     path = root / "atlas.json"
     if not path.exists() and not path.is_symlink():
         return
-    index = _read(path, 1 << 20, INDEX_SHA256, SCHEMA)
+    index = _read(path, 1 << 20, sha, SCHEMA)
     if (index.get("build") != BUILD or index.get("frame") != FRAME
             or any(index.get(k) is not flag for k, flag in OFFLINE.items())
             or index.get("geometrySha256") != geometry_sha or index.get("placesSha256") != places_sha
@@ -76,22 +101,33 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     rows = index["tiles"]
     if not 1 <= len(rows) <= 256 or len({_tile(row) for row in rows}) != len(rows):
         raise TraceError("invalid zone survey inventory")
-    layer = _read(root / "terrain/terrain.json", 48 << 20, index["terrainSha256"],
-                  "taxi.adventure-terrain/1")
-    if len(layer["terrain"]) != len(rows):
+    # The last four region rows add objects above already installed
+    # Watch grids. Never count or interpolate that terrain twice.
+    count = len(rows)-index.get("baseTiles",0)
+    if not 0 < count <= len(rows):
         raise TraceError("incomplete zone terrain inventory")
-    for row, grid in zip(rows, layer["terrain"], strict=True):
+    if region is not None and all(not _near(region,(x,z,x+256,z+256),64)
+                                  for x,z in map(_tile,rows[:count])):
+        return index
+    layer = _read(root / "terrain/terrain.json", 48 << 20, index["terrainSha256"], schema)
+    if len(layer["terrain"]) != count:
+        raise TraceError("incomplete zone terrain inventory")
+    for row, grid in zip(rows[:count], layer["terrain"], strict=True):
         if (grid["xMin"], grid["zMin"]) != _tile(row):
             raise TraceError("zone grid identity changed")
         if region is None or _near(region, _extent(grid), 64):
             if row.get("waterReviewY") is not None:
                 grid["waterReviewY"] = row["waterReviewY"]
             data["terrain"].append(grid)
+    return index
 
+
+def _objects(data, pending, region):
+    """Include objects overlapping any retained ground, however it was sourced."""
     support = [_extent(g) for g in data["terrain"]]
     tiles = []
     bodies = data["treeMesh"]["bodies"]
-    for row in rows:
+    for root, row in pending:
         if region is not None and not any(_near(row["extent"], rect, 1) for rect in support):
             continue
         x, z = _tile(row)
@@ -108,9 +144,7 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
         data["features"].extend(item["footprints"])
         bodies.extend(item["bodies"])
         tiles.append([x, z])
-    data["adventureSha256"] = INDEX_SHA256
     # Only these compact review facts are embedded. Raw unknown placement
     # lists, source receipts, and 3-D body meshes stay out of browser JSON.
-    data["survey"] = index["summary"]
     data["provenance"]["bodyTilesXZ"].extend(tiles)
     data["provenance"]["partialTilesXZ"] = tiles

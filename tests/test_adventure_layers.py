@@ -121,6 +121,35 @@ class ZoneLayerTests(unittest.TestCase):
         (self.root / "atlas.json").unlink()
         self.assertEqual(self.load(),_base())
 
+    def test_supplemental_objects_fill_old_ground_once_and_require_their_base(self):
+        # The city has an original terrain grid. Treat its separate
+        # inventory as additional objects, never as a second floor.
+        root = self.layers / "regions"
+        (root / "objects").mkdir(parents=True)
+        (root / "terrain").mkdir()
+        layer = dict(schema="taxi.region-terrain/1", terrain=[_grid(1536)])
+        (root / "terrain/terrain.json").write_bytes(_raw(layer))
+        index = dict(self.index, tiles=[], baseTiles=1, terrainSha256=_sha(layer),
+                     adventureSha256=_sha(self.index), summary=dict(tiles=2))
+        for x in (1536,2048):
+            item = _tree(x)
+            (root / f"objects/{x}_0.json").write_bytes(_raw(item))
+            index["tiles"].append(dict(tileXZ=[x,0], objectsSha256=_sha(item),
+                gridSha256=_sha(_grid(x)), extent=[x-.3,0,x+256,256]))
+        (root / "atlas.json").write_bytes(_raw(index))
+        with patch.object(atlas, "REGION_SHA256", _sha(index)):
+            data = self.load()
+            self.assertEqual(data["regionSha256"],_sha(index))
+            self.assertEqual(data["regionalSurvey"]["tiles"],2)
+            self.assertEqual([g["xMin"] for g in data["terrain"]],[2048,0,256,1024,1536])
+            part = self.load((2048,0,2051,1))
+            self.assertEqual(len(part["terrain"]),1)
+            with self.assertRaisesRegex(TraceError,"tree world_2048_0"):
+                RouteSurface(part).validate_sweep((2048,850,1),(2048,850,1))
+            (self.root / "atlas.json").unlink()
+            with self.assertRaisesRegex(TraceError,"matching adventure"):
+                self.load()
+
     def test_indexer_binds_component_geometry_and_preserves_cross_tile_limb(self):
         obj = _tree(256)
         digest = obj["provenance"]["terrainSha256"]
