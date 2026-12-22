@@ -191,7 +191,8 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
         if tighter:
             result["standardModel"] = result["model"]
             result["model"] = tighter
-    for layer in ("treeSha256", "boundsSha256", "waterReviewY", "adventureSha256", "regionSha256"):
+    for layer in ("treeSha256", "boundsSha256", "waterReviewY", "adventureSha256", "regionSha256",
+                  "outlineSha256"):
         if data.get(layer) is not None:
             for model in result.values():
                 model[layer] = data[layer]

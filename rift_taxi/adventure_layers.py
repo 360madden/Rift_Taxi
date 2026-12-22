@@ -14,6 +14,7 @@ from .contracts import TraceError, _read_bounded
 
 INDEX_SHA256 = "868d144d41a524dfb0482267c9ba865daf718d0209a6b135254340d06dc17d29"
 REGION_SHA256 = "a048e2f3a556523d7d98c4ebb720b53e6140314fab0cfc8de84e125d3ceef904"
+OUTLINE_SHA256 = "91992362da7a72b34373c941d5e290daa43535fceb8a81275ff051b51ba193d3"
 SCHEMA = "taxi.adventure-atlas/1"
 BUILD = "STABLE-1-1182-a-1256710"
 FRAME = "rift-source-xyz"
@@ -80,10 +81,13 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
         data["survey" if name == "adventure" else "regionalSurvey"] = index["summary"]
         pending.extend((root,row) for row in index["tiles"])
     if not pending:
+        if (folder / "zone-outlines.json").exists():
+            raise TraceError("zone outlines require the installed surveys")
         return
     if len({_tile(row) for _,row in pending}) != len(pending):
         raise TraceError("overlapping object surveys")
     _objects(data, pending, region)
+    _outlines(folder / "zone-outlines.json", data)
 
 
 def _grids(root, sha, schema, data, geometry_sha, places_sha, region):
@@ -148,3 +152,33 @@ def _objects(data, pending, region):
     # lists, source receipts, and 3-D body meshes stay out of browser JSON.
     data["provenance"]["bodyTilesXZ"].extend(tiles)
     data["provenance"]["partialTilesXZ"] = tiles
+
+
+def _outlines(path, data):
+    """Replace only the pinned building/rock polygon of an existing body.
+
+    The projection includes every triangle, including overhangs. A recess
+    outside the resulting silhouette no longer inherits a solid convex
+    hull. Keep original Y ranges, object classes and cross-tile extents.
+    """
+    if not path.exists() and not path.is_symlink():
+        return
+    layer = _read(path, 4 << 20, OUTLINE_SHA256, "taxi.zone-outlines/1")
+    p = layer["provenance"]
+    if (p.get("source") != "RiftWorld" or p.get("build") != BUILD or p.get("frame") != FRAME
+            or any(p.get(k) is not flag for k, flag in OFFLINE.items())
+            or any(not data.get(k) or data[k] != p.get(k) for k in ("adventureSha256","regionSha256"))
+            or p.get("coverage") != "partial" or len(p["records"]) != len(layer["features"])):
+        raise TraceError("zone outlines do not match the installed surveys")
+    lookup = {f["id"]: f for f in data["features"] if f["kind"] in ("building","rock")}
+    loaded = {tuple(tile) for tile in data["provenance"]["partialTilesXZ"]}
+    for row, replacement in zip(p["records"], layer["features"], strict=True):
+        if _tile(row) not in loaded:
+            continue
+        original = lookup.pop(row["id"], None)
+        raw = json.dumps(original, separators=(",", ":"), allow_nan=False).encode()
+        if (not original or sha256(raw).hexdigest() != row["originalSha256"]
+                or dict(original, polygon=replacement["polygon"]) != replacement):
+            raise TraceError("zone outline does not match its original object")
+        original["polygon"] = replacement["polygon"]
+    data["outlineSha256"] = OUTLINE_SHA256

@@ -167,3 +167,32 @@ class ZoneLayerTests(unittest.TestCase):
         obj["bodies"][0]["faces"][0][1] = -1
         with self.assertRaisesRegex(ValueError,"invalid survey tree"):
             author._inspect(obj,(256,0),digest)
+
+    def test_pinned_recess_preserves_walls_and_cannot_swap_floor_or_name(self):
+        key = "world_0_0.cdr|10@5"
+        box = dict(id=key, name="Courtyard", kind="building", ymin=849., ymax=855.,
+                   polygon=[[0,0],[5,0],[5,4],[0,4]])
+        shape = dict(box, polygon=[[0,0],[5,0],[5,4],[4,4],[4,1],[1,1],[1,4],[0,4]])
+        path = self.layers / "zone-outlines.json"
+        doc = dict(schema="taxi.zone-outlines/1", features=[shape],
+                   provenance=dict(source="RiftWorld", frame=atlas.FRAME, build=atlas.BUILD,
+                       coverage="partial", adventureSha256="first", regionSha256="second",
+                       records=[dict(id=key, tileXZ=[0,0], originalSha256=_sha(box))], **atlas.OFFLINE))
+
+        def install():
+            path.write_bytes(_raw(doc))
+            data = dict(_base(), adventureSha256="first", regionSha256="second",
+                features=[box.copy()], terrain=[dict(xMin=0,zMin=0,step=1,rows=5,cols=6,heights=[850.]*30)])
+            data["provenance"]["partialTilesXZ"] = [[0,0]]
+            with patch.object(atlas, "OUTLINE_SHA256", _sha(doc)):
+                atlas._outlines(path, data)
+            return RouteSurface(data)
+
+        s = install()
+        s.validate_sweep((2,850,3),(2.5,850,3))
+        with self.assertRaisesRegex(TraceError,"mapped obstacle Courtyard"):
+            s.validate_sweep((1.1,850,3),(1.7,850,3))
+        for change in (dict(ymin=1010.),dict(name="Decorative"),dict(kind="other")):
+            doc["features"] = [dict(shape,**change)]
+            with self.assertRaisesRegex(TraceError,"original object"):
+                install()
