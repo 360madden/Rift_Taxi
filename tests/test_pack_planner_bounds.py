@@ -6,6 +6,7 @@ The source fixture mirrors the inventory counts without any private meshes.
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -32,6 +33,11 @@ def scene():
 
 
 class BoundsTests(unittest.TestCase):
+    def temporary_root(self):
+        # Hosted Windows TEMP can be an alias. Resolve the trusted fixture
+        # root before creating any paths the packer must check for redirects.
+        return Path(self.enterContext(TemporaryDirectory())).resolve()
+
     def test_each_body_keeps_both_heights_and_rounds_away_from_the_box(self):
         row = bounds._feature([12, 192, "hkpBoxShape"], [[7168, -2, 3072], [7170, 1, 3074]], bounds.MARGIN)
         self.assertEqual(row["polygon"], [[7167.9499, 3071.9499], [7170.0501, 3071.9499],
@@ -66,8 +72,26 @@ class BoundsTests(unittest.TestCase):
             with self.subTest(fault=fault), self.assertRaises(ValueError):
                 bounds._project(source, geometry)
 
+    def test_redirected_output_directory_is_refused_before_packing(self):
+        root = self.temporary_root()
+        real, alias = root / "real", root / "redirect"
+        real.mkdir()
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(real), str(alias))
+        else:
+            alias.symlink_to(real, target_is_directory=True)
+        self.enterContext(patch.object(bounds, "TARGET", alias / "east-bounds.json"))
+        self.enterContext(patch("sys.argv", ["pack", str(root / "index.json")]))
+        errors = self.enterContext(patch("sys.stderr", io.StringIO()))
+        with self.assertRaises(SystemExit) as refused:
+            bounds.main()
+        self.assertEqual(refused.exception.code, 2)
+        self.assertIn("redirected bounds layer", errors.getvalue())
+        self.assertFalse((real / "east-bounds.json").exists())
+
     def test_verify_checks_both_inputs_and_never_replaces_a_modified_output(self):
-        root = Path(self.enterContext(TemporaryDirectory()))
+        root = self.temporary_root()
         index, base, target = root/"index.json", root/bounds.GEOMETRY.name, root/"east-bounds.json"
         for path, doc in zip((index, base), scene()):
             path.write_text(json.dumps(doc), encoding="utf-8")
