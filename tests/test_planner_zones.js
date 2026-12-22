@@ -7,6 +7,49 @@ require("../rift_taxi/planner/zones.js");
 const pin=(zone,name,x,z,kind="questhub")=>Object.freeze({zone,name,x,z,kind});
 const point=(x,z,y=null)=>({xyz:[x,y,z],name:"Renamed point"});
 
+test("choose a verified arrival, distinguish local trailheads, preserve both directions",()=>{
+  const camp=pin("West","Camp",0,0),gate=pin("East","Gate",130,0);
+  const portal=pin("East","Gate",136,0,"portal");
+  const directory=TaxiZones.index([camp,gate,portal,pin("West","Gate",132,0)]);
+  const hub={...point(0,0,10),name:"Camp"};
+  const approach={...point(130,6,10),name:"Gate approach (6.0 away)"};
+  const anonymous={...point(170,1,10),name:"Gate trailhead"};
+  const leg=(zone,...points)=>({zone,points});
+  const out=leg("West → East",hub,approach);
+  const back=leg("East → West",approach,hub);
+  const local=leg("East",anonymous,approach);
+  const access=TaxiZones.trailAccess(directory,[local,out,back]);
+  assert.equal(access.nearest(portal),undefined);
+  assert.equal(access.nearest(gate).trail,out);
+  assert.equal(access.nearest(gate).end.offset,6);
+  assert.equal(access.between(gate,camp).trail,back);
+  assert.equal(access.between(camp,gate).trail,out);
+  assert.equal(access.nearest(camp).end.offset,0);
+  assert.equal(access.resolve(point(130,0),"East"),gate); // built-in practice
+  assert.equal(access.resolve(point(130,0),"West"),null);
+  assert.equal(access.resolve(point(130,0)),null); // unknown label
+  assert.equal(access.resolve({...point(130,0),name:"Gate"}),gate);
+  const closer=leg("East",anonymous,{...approach,xyz:[130,10,3],name:"Gate approach (3.0 away)"});
+  const revised=TaxiZones.trailAccess(directory,[out,closer]);
+  assert.equal(revised.nearest(gate).trail,closer);
+  assert.equal(revised.between(camp,gate).trail,out);
+  assert.equal(revised.between(gate,camp),undefined);
+  assert.equal(revised.between(undefined,gate),undefined);
+});
+
+test("only unambiguous named endpoints with measured, bounded XZ offsets count",()=>{
+  const target=pin("North","Gate",0,0),directory=TaxiZones.index([target]);
+  const route=(name,x=3,z=4,y=1)=>({zone:"North",points:[point(42,2,1),{name,xyz:[x,y,z]}]});
+  const invalid=[route("Gate"),route("Gate approach (4.9 away)"),route("Gate nearby trail (5.0 away)"),
+    route("Gate approach (25.0 away)",25,0),route("Gate nearby trail (97.0 away)",97,0),
+    route("Gate trailhead"),route("Gate",0,0,null),route("Other",0,0)];
+  assert.equal(TaxiZones.trailAccess(directory,invalid).nearest(target),undefined);
+  const rounded=route("Gate nearby trail (39.8 away)",39.843,0);
+  assert.equal(TaxiZones.trailAccess(directory,[rounded]).nearest(target).trail,rounded);
+  const ambiguous=TaxiZones.index([target,pin("North","Gate",1,0)]);
+  assert.equal(TaxiZones.trailAccess(ambiguous,[rounded]).nearest(target),undefined);
+});
+
 test("survey shortcuts frame covered pins and do not manufacture a city landing",()=>{
   const rows=[pin("West","Village",102,101),pin("West","Distant",1000,800),
     pin("East","Edge",104,104,"portal"),pin("South","Out",104.01,104),

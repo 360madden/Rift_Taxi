@@ -68,13 +68,12 @@
       const plain=imported(path),fight=imported(encounter);
       trails.push(plain);fights.set(plain,fight);travelOnly.set(fight,plain);
     }
-    const routeBetween=(a,b)=>trails.find(p=>same(a,p.points[0])&&same(b,p.points.at(-1)));
+    const access=TaxiZones.trailAccess(directory,trails);
     // A named objective at the same XZ may be on another floor. Offer
     // only a checked travel route with BOTH endpoints on this terrain,
     // allowing for the map's rounded heights. Never snap to a nearby pin.
     const onFloor=(a,b)=>same(a,b)&&a.xyz[1]!==null&&b.xyz[1]!==null&&Math.abs(a.xyz[1]-b.xyz[1])<.001;
-    const matchingLeg=(name,pair)=>pair?.length===2&&trails.find(p=>p.zone===name&&
-      onFloor(pair[0],p.points[0])&&onFloor(pair[1],p.points.at(-1)));
+    const routeBetween=(a,b)=>trails.find(p=>onFloor(a,p.points[0])&&onFloor(b,p.points.at(-1)));
     const outline=directory.presets.map(p=>({name:p.name,points:p.places.map(travel)}));
     // Show each verified trail once. The opposite direction is available
     // only if it passed an independent check in the private build.
@@ -86,9 +85,9 @@
     const checked=p=>p&&(trails.includes(p)||p===journey||travelOnly.has(p));
     // A checked bank approach can end a few units from a real pin. Its
     // verified zone belongs in search even if neither endpoint is a pin.
-    const localTo=(p,name)=>p.zone===name||directory.summary(p.points).zones.includes(name);
+    const localTo=(p,name)=>p.zone?.split(/ → | \/ /).includes(name)||directory.summary(p.points).zones.includes(name);
     const trailsFor=name=>listed.filter(p=>localTo(p,name));
-    const concise=title=>title.replace(/ (?:approach|nearby trail) \([\d.]+ away\)/gi," (nearby)");
+    const concise=title=>title.replace(/ (?:approach|nearby trail) \(([\d.]+) away\)/gi," ($1 u away)");
     let scope="all",localZone=null;
     const samples=TaxiAdventureSamples.build(data);
     if(capture)samples.unshift({doc:capture,name:capture.name,zone:"Imported replay",external:true});
@@ -203,9 +202,22 @@
       const area=$("trip-area");
       area.title="View surveyed terrain in "+name+" without changing the route";
       area.onclick=()=>{modal.close();viewSurvey(name)};
-      const match=matchingLeg(name,pair);
+      // Opening a checked alternative is explicit. Preserve Plot this leg
+      // and Add as drawn, including any original missing/blocked endpoint.
+      const adventure=tab==="adventure";
+      const resolve=p=>access.resolve(p,adventure?name:null);
+      const pick=pair?.length===1&&!adventure?access.nearest(resolve(pair[0])):
+        pair?.length===2?access.between(resolve(pair[0]),resolve(pair[1])):null;
+      const nearby=pick&&(pick.end.offset>0||pair.length===2&&pick.start.offset>0);
+      const floorOK=pick&&(pick.end.offset||onFloor(pair.at(-1),pick.trail.points.at(-1)))&&
+        (pair.length===1||pick.start.offset||onFloor(pair[0],pick.trail.points[0]));
+      // A named practice leg without a quest hub (e.g. Watch patrol)
+      // still qualifies by matching both positions and both heights.
+      const exact=adventure&&pair?.length===2&&trails.find(p=>p.zone===name&&
+        onFloor(pair[0],p.points[0])&&onFloor(pair[1],p.points.at(-1)));
+      const match=exact||(floorOK&&localTo(pick.trail,name)&&pick.trail);
       link.hidden=!local.length||tab==="routes"||tab==="adventure"&&pair?.length!==2;
-      link.textContent=match?"Preview checked trail":count(local.length,"checked trail");
+      link.textContent=match?(nearby&&!exact?"Preview nearby trail":"Preview checked trail"):count(local.length,"checked trail");
       link.title=match?match.name:"Browse checked trails in "+name;
       link.onclick=()=>{
         scope="survey";switchTab("routes");localZone=name;
@@ -299,9 +311,14 @@
           const disabled=same(p,stops.at(-1)||(extend()?current.points.at(-1):null));
           const warning=locationWarning?.(pin.x,pin.z,p.xyz[1]);
           const detail=warning?warning.split(" · ")[0]:p.xyz[1]===null?"Map only":"Terrain";
-          row(pin.name,(zone?"":pin.zone+" · ")+kind+" · "+detail,
+          const pick=access.nearest(pin);
+          const info=pick?(pick.end.offset?"Trail "+pick.end.offset.toFixed(1)+" u away":"Trail to pin"):detail;
+          const label=[zone?null:pin.zone,pick&&warning?detail:kind,info].filter(Boolean).join(" · ");
+          const choice=row(pin.name,label,
             disabled?"pin":"plus",()=>add(pin),
-            {disabled,title:"Add "+pin.name+" · X "+pin.x+" · Z "+pin.z+(warning?" · "+warning:"")});
+            {disabled,title:"Add "+pin.name+" · X "+pin.x+" · Z "+pin.z+(warning?" · "+warning:"")+
+              (pick?"\n"+pick.trail.name:"")});
+          if(pick)choice.classList.add("trip-access");
         }
       }
       if(!list.childElementCount)list.append(make("p",tab==="adventure"&&!samples.length?
@@ -332,9 +349,10 @@
       $("problem").textContent="";
       const full=extend()?current.points.concat(stops):stops;
       const s=directory.summary(full);
+      const pins=tab==="places"&&!extend()&&!preset&&stops.length<=2?stops:null;
       const selectedZone=tab==="places"&&zone?zone.name:checked(preset)&&views.has(preset.zone)?
-        preset.zone:s.zones.length===1?s.zones[0]:null;
-      showLocal(selectedZone);
+        preset.zone:s.zones.length===1?s.zones[0]:pins?.length===2?s.zones.at(-1):null;
+      showLocal(selectedZone,pins);
       const conflict=extend()&&same(current.points.at(-1),stops[0]);
       $("apply").disabled=!booking()||!!conflict;
       if(conflict)$("problem").textContent="Your route already ends here. Remove the first new point.";
@@ -352,7 +370,7 @@
       };
       $("trip-title").textContent=concise(tripName());
       $("trip-title").title=tripName();
-      const place=!extend()&&checked(preset)&&views.has(preset.zone)?preset.zone:null;
+      const place=!extend()&&checked(preset)&&preset.zone?.split(" → ").every(name=>views.has(name))?preset.zone:null;
       $("trip-details").textContent=stops.length?(extend()?"Combined · ":"")+summaryText(s,full,place):
         zone?count(zone.places.length,"place"):"Select a zone on the map or search by name.";
       const chips=$("trip-stops");chips.replaceChildren();
@@ -432,7 +450,7 @@
         });
         preview([],pins,directory.places.map(p=>[p.x,p.z]));
       }else{
-        const marks=checked(preset)&&!extend()&&views.has(preset.zone)?
+        const marks=place?
           [{label:"Start",xy:plane(full[0]),type:"actor"},{label:"End",xy:plane(full.at(-1)),type:"goal"},
             ...full.filter(p=>p.action==="fight").map(p=>({label:"Fight · "+concise(p.name),xy:plane(p),type:"battle"}))]:
           s.visits.map(v=>({label:v.zone,xy:plane(full[v.index])}));

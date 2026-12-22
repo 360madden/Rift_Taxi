@@ -47,6 +47,9 @@ dialog:has(#trip-picker) #problem:empty{display:none}
 .trip-row>span:first-child{display:grid;min-width:0;gap:1px}
 .trip-row>span>span,.trip-row small,#trip-title,#trip-details{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .trip-row small{color:#a0b6c1;font-size:12px;font-weight:400}
+/* On small screens a clipped final word could hide an offset. Keep
+   both the original pin warning and the approach distance readable. */
+.trip-row.trip-access small{white-space:normal;overflow-wrap:anywhere;line-height:1.32}
 #trip-picker[data-tab=routes] .trip-row>span>span,#trip-title{display:-webkit-box;-webkit-box-orient:vertical;
   -webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
 .trip-row .glyph{height:16px;width:16px;color:#84bfb3}

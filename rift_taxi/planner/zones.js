@@ -135,5 +135,52 @@
     }
     return regions;
   }
-  globalThis.TaxiZones={index,placementHeight,surveyViews};
+  // Only the builder's independently rehearsed travel plans belong here.
+  // A single-place lookup should offer the closest *arriving* route. A
+  // two-place request must match both named pins in the requested order.
+  // A local trailhead has no source pin and cannot join two settlements.
+  function trailAccess(directory,trails){
+    const hubs=directory.places.filter(p=>p.kind==="questhub");
+    function origin(p,zones){
+      const [x,y,z]=p.xyz;
+      if(!Number.isFinite(y))return null;
+      const parts=p.name.match(/^(.+) (approach|nearby trail) \((\d+\.\d) away\)$/);
+      const pins=hubs.filter(q=>zones.includes(q.zone)&&q.name===(parts?parts[1]:p.name));
+      if(pins.length!==1)return null;
+      const pin=pins[0],offset=Math.hypot(x-pin.x,z-pin.z);
+      // Verify the author's rounded XZ label and the same 24/96-unit
+      // search limits as adventure_search. A name alone is insufficient.
+      if(!parts)return offset<1e-5?{pin,offset:0}:null;
+      if(!(offset>0&&offset<=96)||Math.abs(offset-Number(parts[3]))>.050001||
+          (parts[2]==="approach")!==(offset<=24))return null;
+      return {pin,offset};
+    }
+    const arrivals=new Map();
+    for(const trail of trails){
+      const zones=trail.zone.split(" → ");
+      const start=origin(trail.points[0],zones[0].split(" / "));
+      const end=origin(trail.points.at(-1),zones.at(-1).split(" / "));
+      if(!end)continue;
+      if(!arrivals.has(end.pin))arrivals.set(end.pin,[]);
+      arrivals.get(end.pin).push({trail,start,end});
+    }
+    // Prefer the shortest remaining walk to the destination. Break ties
+    // in favor of a named departure over an anonymous local trailhead.
+    for(const items of arrivals.values())items.sort((a,b)=>a.end.offset-b.end.offset||
+      (a.start?.offset??Infinity)-(b.start?.offset??Infinity));
+    function resolve(point,zone){
+      // Built-in replay labels can be "Current position" or an
+      // objective. Only their original in-zone XZ resolves the pin.
+      const matches=hubs.filter(p=>p.x===point.xyz[0]&&p.z===point.xyz[2]&&
+        (zone?p.zone===zone:p.name===point.name));
+      return matches.length===1?matches[0]:null;
+    }
+    const nearest=pin=>arrivals.get(pin)?.[0];
+    function between(from,to){
+      if(!from||!to)return;
+      return arrivals.get(to)?.find(item=>item.start?.pin===from);
+    }
+    return {nearest,between,resolve};
+  }
+  globalThis.TaxiZones={index,placementHeight,surveyViews,trailAccess};
 })();

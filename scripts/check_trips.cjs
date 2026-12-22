@@ -90,6 +90,26 @@ async function checkTrips(page,desktop){
   }
   await click("hide-coverage");
   assert.ok(await el("coverage-legend").isHidden());
+  if(await el("review-layer").count()){
+    await click("layers");
+    if(await el("review-layer").isVisible()){
+      assert.equal(await el("review-marks").isChecked(),false);
+      await click("review-marks");await click("review-marks");
+    }
+    await click("layers");
+  }
+  if(survey&&desktop){
+    // This low pin stays where the source put it. Select it only to
+    // preview a separate checked trail that ends on the bank.
+    const before=await text("title");
+    await click("zones");await el("trip-search").fill("Kelari Refuge quest hub");
+    assert.match(await text("trip-results"),/Possible water · Trail \d+(\.\d)? u away/);
+    await el("trip-search").press("Enter");
+    assert.equal(await text("trip-trails"),"Preview nearby trail");
+    await click("trip-trails");assert.match(await text("trip-safety"),/end .* u from pin/);
+    assert.match(await text("trip-title"),/to Kelari Refuge/);
+    await click("cancel");assert.equal(await text("title"),before);
+  }
   await click("zones");await click("trip-adventure");
   assert.equal(await rows.count(),desktop?9:8);
   await select("King's Retreat practice");
@@ -103,6 +123,7 @@ async function checkTrips(page,desktop){
     await click("hide-coverage");
     await click("zones");await click("trip-adventure");await select("King's Retreat practice");
     if(desktop){
+      assert.equal(await text("trip-trails"),"Preview nearby trail");
       await click("trip-trails");
       assert.equal(await el("trip-search").inputValue(),"Freemarch");
       assert.ok(await rows.count()>=1);
