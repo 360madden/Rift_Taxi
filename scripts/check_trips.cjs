@@ -69,12 +69,51 @@ async function checkTrips(page,desktop){
     await click("undo");
   }else await click("cancel");
   await click("layers");await click("survey-extent");
-  assert.ok(await el("coverage-legend").isVisible());await click("hide-coverage");
+  assert.ok(await el("coverage-legend").isVisible());
+  const survey=await el("survey-zone").isVisible();
+  if(survey){
+    // Coverage browsing can frame a region without replacing the current
+    // draft or inventing a floor under an elevated portal.
+    const options=await el("survey-zone").locator("option").allTextContents();
+    for(const name of ["Freemarch","Silverwood","Scarwood Reach","Stillmoor","Shimmersand",
+      "Gloamwood","Stonefield","Ember Isle"])assert.ok(options.includes(name),name);
+    const title=await text("title");
+    await el("survey-zone").selectOption({label:"Ember Isle"});
+    assert.ok(await el("partial-key").isVisible());
+    assert.equal(await text("title"),title);
+    await el("survey-zone").selectOption({label:"Freemarch"});
+  }
+  await click("hide-coverage");
   assert.ok(await el("coverage-legend").isHidden());
   await click("zones");await click("trip-adventure");
   assert.equal(await rows.count(),desktop?9:8);
   await select("King's Retreat practice");
   assert.equal(await el("trip-safety").getAttribute("data-state"),"target");
+  if(survey){
+    assert.match(await text("trip-safety"),/Start.*Object clearance/);
+    const before=await text("title");
+    await click("trip-area");
+    assert.equal(await el("survey-zone").inputValue(),"Freemarch");
+    assert.equal(await text("title"),before);
+    await click("hide-coverage");
+    await click("zones");await click("trip-adventure");await select("King's Retreat practice");
+    if(desktop){
+      await click("trip-trails");
+      assert.equal(await el("trip-search").inputValue(),"Freemarch");
+      assert.ok(await rows.count()>=1);
+      assert.match(await text("trip-safety"),/from pin/);
+      // An approach must never be exported as the actual hub. Verify
+      // the destination and its reverse against the installed worker.
+      const forward=await text("trip-title");
+      await click("trip-reverse");assert.notEqual(await text("trip-title"),forward);
+      await click("apply");
+      assert.equal(await text("zone"),"Freemarch");
+      await click("run-offline");await el("running").waitFor({state:"hidden"});
+      assert.match(await text("model-status"),/arrived.*1 \/ 1 stops/);
+      await click("undo");assert.equal(await text("title"),before);
+      await click("zones");await click("trip-adventure");await select("King's Retreat practice");
+    }
+  }
   await click("adventure-next");await click("adventure-next");
   assert.ok(await el("apply").isDisabled());
   assert.equal(await el("trip-safety").getAttribute("data-state"),"combat");

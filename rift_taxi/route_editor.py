@@ -220,14 +220,25 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
           last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
           repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0, examples=(),
-          journey=None, trails=()):
+          journey=None, trails=(), links=(), _snapshot=None):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
     A fresh edit invalidates the preview of that model. No external plan
     or trace can specify scripts, authorize inputs or set controller flags.
     """
-    data = _map(Path(layers) if layers is not None else None)
+    # The desktop builder has already read all layers to check the trail
+    # library. Reuse that same trusted snapshot and prepared surface. A
+    # second read could mix revisions and keep two full mesh sets alive.
+    # No file input or CLI setting can supply the private snapshot.
+    if _snapshot is None:
+        data = _map(Path(layers) if layers is not None else None)
+        surface = None
+    else:
+        source, surface = _snapshot
+        if type(surface) is not RouteSurface or not surface.matches(source):
+            raise TraceError("unexpected editor map snapshot")
+        data = source.copy()
     def checked_plan(doc):
         result = validate_plan(doc)
         if any(result[field] != data[field] for field in ("mapId", "mapSha256")):
@@ -238,13 +249,16 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
         data["journey"] = checked_plan(journey)
     if trails:
         data["trails"] = [checked_plan(doc) for doc in trails]
+    if links:
+        data["links"] = [[checked_plan(travel), checked_plan(fight)] for travel, fight in links]
     if examples:
         # The desktop build embeds optional inert sample trials. Rehearsal
         # still parses every selected document independently in Python.
         data["examples"] = list(examples)
     options = {}
     if data["alternatingTriangles"]:
-        surface = RouteSurface(data)
+        if surface is None:
+            surface = RouteSurface(data)
         options.update(surface_profile=surface.profile, height_at=surface.height_at,
                        validate_sweep=surface.validate_sweep, bridge_bounds=surface.bridge_bounds)
         if data["bridgeMesh"]:

@@ -87,6 +87,7 @@
   $("close").onclick=$("cancel").onclick=()=>modal.close();
   const atlas=createAtlas(map,data,requestDraw);
   const directory=TaxiZones.index(data.places);
+  const views=TaxiZones.surveyViews(directory,data);
   const placement=placementReview(data.features);
   function locationWarning(x,z,y){
     if(!Number.isFinite(x)||!Number.isFinite(z))return "";
@@ -785,7 +786,9 @@
       throw Error("The tree map changed. Reopen the planner before running.");
     if((trace.boundsSha256??null)!==(data.boundsSha256??null))
       throw Error("The obstacle map changed. Reopen the planner before running.");
-    if((trace.adventureSha256??null)!==(data.adventureSha256??null))
+    if((trace.adventureSha256??null)!==(data.adventureSha256??null)||
+       (trace.regionSha256??null)!==(data.regionSha256??null)||
+       (trace.outlineSha256??null)!==(data.outlineSha256??null))
       throw Error("The zone survey changed. Reopen the planner before running.");
     if((trace.waterReviewY??null)!==(data.waterReviewY??null))
       throw Error("The walking map changed. Reopen the planner before running.");
@@ -1155,6 +1158,7 @@
     if(changed)editVersion++;
     const pts=plan.points;
     $("title").textContent=$("title").title=plan.name;
+    $("title").classList.toggle("long-name",plan.name.length>19);
     const naming=desktop&&plan.name==="New route"&&!draft;
     $("title").hidden=naming;
     $("draft-name").hidden=!naming;
@@ -1413,7 +1417,10 @@
       tip.style.left=clamp(mouse[0]+14,4,map.clientWidth-tip.offsetWidth-4)+"px";
       tip.style.top=clamp(mouse[1]-tip.offsetHeight-12,4,map.clientHeight-tip.offsetHeight-4)+"px";
     }
-    $("coords").textContent="X "+fmt(x)+"   Z "+fmt(z)+(atlas.possibleWater(x,z)?"   Possible water":"   Y "+fmt(atlas.ground(x,z)));
+    const coverage=atlas.layers.coverage&&atlas.coverageAt(x,z);
+    const scope=coverage&&({bounds:"Bounds only",objects:"Object survey",partial:"Partial objects"})[coverage];
+    $("coords").textContent="X "+fmt(x)+"   Z "+fmt(z)+(atlas.possibleWater(x,z)?"   Possible water":"   Y "+fmt(atlas.ground(x,z)))+
+      (scope?"   ·   "+scope:"");
     if(atlas.layers.deck){
       const y=atlas.deckHeight(x,z),p=data.deck.center[9];
       const floor=y===null?atlas.terrainHeight(p[0],p[2]):atlas.terrainHeight(x,z);
@@ -1640,13 +1647,20 @@
   });
   $("coverage-legend").children[1].hidden=!data.provenance?.bodyTilesXZ?.length;
   $("coverage-legend").children[2].hidden=!data.provenance?.boundsOnlyTilesXZ?.length;
+  $("partial-key").hidden=!data.provenance?.partialTilesXZ?.length;
+  $("survey-zone").hidden=!views.size;
+  for(const name of views.keys())$("survey-zone").append(new Option(name,name));
   $("hide-coverage").onclick=()=>$("coverage").click();
   $("survey-extent").hidden=!data.terrain.length;
-  $("survey-extent").onclick=()=>{
+  function viewSurvey(name){
     closeLayers();stopPlaying();
     if(!$("coverage").checked)$("coverage").click();
-    atlas.fit(data.terrain.flatMap(g=>[[g.xMin,g.zMin],[g.xMin+(g.cols-1)*g.step,g.zMin+(g.rows-1)*g.step]]));
-  };
+    $("survey-zone").value=views.has(name)?name:"";
+    atlas.fit(views.get(name)??data.terrain.flatMap(g=>[[g.xMin,g.zMin],[g.xMin+(g.cols-1)*g.step,g.zMin+(g.rows-1)*g.step]]));
+    requestDraw();
+  }
+  $("survey-extent").onclick=()=>viewSurvey("");
+  $("survey-zone").onchange=()=>viewSurvey($("survey-zone").value);
   $("atlas-extent").onclick=()=>{closeLayers();atlas.extent()};
   $("inspect-bridge").hidden=!data.deck;
   $("load-crossing").hidden=!data.crossing;
@@ -1921,7 +1935,7 @@
   function trips(section="places",capture=null){
     if(running)return;
     closeLayers();cancelDrag();
-    TaxiTrips.open({data,directory,dialog,icon,current:plan,newPoint,imported,section,capture,
+    TaxiTrips.open({data,directory,dialog,icon,current:plan,newPoint,imported,section,capture,views,viewSurvey,locationWarning,
       commit({name,zone,points,extend,original}){
         if(extend){
           change(()=>{

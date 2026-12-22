@@ -4,7 +4,7 @@
   "use strict";
   const $=id=>document.getElementById(id);
   const plane=p=>[p.xyz[0],p.xyz[2]];
-  function show({item,data,preview,newPoint,icon,abbrev}){
+  function show({item,data,preview,newPoint,icon,abbrev,showLocal,locationWarning}){
     const frames=TaxiAdventure.replay(item.doc,data.places);
     let index=0,timer=null,points=[];
     const box=$("trip-playback");
@@ -23,6 +23,9 @@
     function stop(){if(timer!==null)clearInterval(timer);timer=null;caption()}
     function update(){
       const {state,zone,objective,target,quest,reason,frame}=frames[index];
+      // Checked trails are a separate library. Never move the replay's
+      // actual objective to a nearby approach in order to make it pass.
+      showLocal?.(item.external?null:zone);
       seek.value=String(index);
       $("adventure-time").textContent=(index+1)+" / "+frames.length;
       $("adventure-prev").disabled=!index;
@@ -57,6 +60,12 @@
           pins.unshift({xy:plane(target),label:"Objective",type:"goal"});
           status.textContent=(d<.1?"<0.1":Number(d.toFixed(1)))+" u · "+
             (points.some(p=>p.xyz[1]===null)?"Map preview only · Missing terrain":"Plot this leg to check the path.");
+          const warnings=points.map(({xyz:[x,y,z]})=>locationWarning?.(x,z,y));
+          const warning=warnings.findIndex(Boolean);
+          if(warning>=0){
+            status.classList.add("caution");
+            status.textContent=(warning?"Objective":"Start")+" · "+warnings[warning];
+          }
         }else{
           const y=frame.xyz[1],v=target.xyz[1];
           status.textContent=y===null||v===null?"Same map position · Height unknown":
@@ -66,7 +75,7 @@
         "Travel paused · The next clear snapshot selects a fresh marker.":"No travel target · "+reason;
       const area=points.length===1?[[frame.xyz[0]-60,frame.xyz[2]-60],[frame.xyz[0]+60,frame.xyz[2]+60]]:
         points.map(plane);
-      preview(points,pins,area);
+      preview(points,pins,area,status.classList.contains("caution"));
       $("apply").textContent="Plot this leg";$("apply").disabled=points.length!==2;
     }
     function go(i){stop();index=Math.max(0,Math.min(frames.length-1,i));update()}

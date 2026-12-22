@@ -7,6 +7,19 @@ require("../rift_taxi/planner/zones.js");
 const pin=(zone,name,x,z,kind="questhub")=>Object.freeze({zone,name,x,z,kind});
 const point=(x,z,y=null)=>({xyz:[x,y,z],name:"Renamed point"});
 
+test("survey shortcuts frame covered pins and do not manufacture a city landing",()=>{
+  const rows=[pin("West","Village",102,101),pin("West","Distant",1000,800),
+    pin("East","Edge",104,104,"portal"),pin("South","Out",104.01,104),
+    pin("Unmapped","Estimated",101,101,"zone")];
+  const directory=TaxiZones.index(rows);
+  const data={terrain:[{xMin:100,zMin:100,step:2,rows:3,cols:3}]};
+  assert.equal(TaxiZones.surveyViews(directory,data).size,0);
+  const views=TaxiZones.surveyViews(directory,{...data,survey:{tiles:1}});
+  assert.deepEqual([...views.keys()],["East","West"]);
+  assert.deepEqual(views.get("West"),[[52,51],[152,151]]);
+  assert.equal(directory.summary([point(104,104)]).missing,1);
+});
+
 test("a city portal without floor data stays distinct from a surveyed quest hub",()=>{
   const zoneId="z487C9102D2EA79BE";
   assert.equal(TaxiZones.placementHeight({zoneId,kind:"portal",x:7460,z:3050}),null);

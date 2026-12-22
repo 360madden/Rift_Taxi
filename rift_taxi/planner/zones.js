@@ -110,5 +110,19 @@
       (p.kind==="portalworld"&&p.x===7455&&p.z===3060)))return null;
     return undefined;
   }
-  globalThis.TaxiZones={index,placementHeight};
+  // A coverage shortcut frames actual surveyed pins, never an arbitrary
+  // zone center. This says where to look, not that the place is reachable.
+  // Keep both axes nonzero for solitary pins and very short city links.
+  function surveyViews(directory,data){
+    const regions=new Map();
+    if(!data.survey)return regions;
+    for(const group of directory.zones){
+      const found=group.places.filter(p=>(p.kind==="questhub"||p.kind==="portal")&&
+        data.terrain.some(g=>p.x>=g.xMin&&p.z>=g.zMin&&p.x<=g.xMin+(g.cols-1)*g.step&&
+          p.z<=g.zMin+(g.rows-1)*g.step));
+      if(found.length)regions.set(group.name,found.flatMap(p=>[[p.x-50,p.z-50],[p.x+50,p.z+50]]));
+    }
+    return regions;
+  }
+  globalThis.TaxiZones={index,placementHeight,surveyViews};
 })();

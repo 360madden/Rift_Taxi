@@ -199,7 +199,11 @@ async function check(python){
     await page.waitForFunction(()=>document.querySelector("#detour-check").dataset.state==="pass");
     assert.equal(await text("count"),"3");
     assert.equal(await text("accept-detour"),"Use detours");
-    await click("accept-detour");assert.equal(await text("count"),"5");
+    // The extra Sanctum inventory reaches across X=7424. Its trunk
+    // changes the exit from one guide to four. Keep the authored fight
+    // fixed and check the entire repaired route in either installation.
+    const expanded=await page.locator('#survey-zone option[value="Meridian"]').count();
+    await click("accept-detour");assert.equal(await text("count"),expanded?"8":"5");
     await click("model");assert.match(await text("model-status"),/arrived.*2 \/ 2 stops.*1 strike/);
     await row(2).click();assert.equal(await selected(),"Clearing");
     assert.equal(await el("pz").inputValue(),"3002");assert.equal(await el("radius").inputValue(),"8");
