@@ -252,6 +252,9 @@ class ObjectPackagingTests(unittest.TestCase):
     def test_passages_are_separate_and_bind_hub_neighbors(self):
         self._check_prior_grids("passage")
 
+    def test_landmarks_are_separate_and_bind_passage_neighbors(self):
+        self._check_prior_grids("landmark")
+
     def _check_prior_grids(self, survey):
         which = survey.upper()
         selection = {survey+"s": True}
@@ -263,10 +266,14 @@ class ObjectPackagingTests(unittest.TestCase):
         neighbors = [objects.GRIDS_SHA256, objects.REGION_GRIDS_SHA256,
                      objects.CITY_GRIDS_SHA256, objects.LINK_GRIDS_SHA256]
         previous = objects.LINK_ROOT
-        if survey == "passage":
+        if survey in ("passage", "landmark"):
             previous = objects.HUB_ROOT
             grids[previous] = [grid(1280)]
             neighbors.append(objects.HUB_GRIDS_SHA256)
+        if survey == "landmark":
+            previous = objects.PASSAGE_ROOT
+            grids[previous] = [grid(1536)]
+            neighbors.append(objects.PASSAGE_GRIDS_SHA256)
         with patch.multiple(objects, read=lambda *args: objects.encode(index),
                             inventory=lambda *args: source(), _watch_grids=lambda: [grid(1024)],
                             _terrain=lambda root, *args: grids[root]):

@@ -9,6 +9,7 @@ gaps on the original geometry-extended.json grids around Sanctum.
 Use --links for the connecting tiles with all previous terrain installed.
 Use --hubs for the remaining quest hubs, including link terrain at seams.
 Use --passages for the final connectors between these surveys.
+Use --landmarks for the additional named landmarks and their neighbours.
 
 RiftWorld produced the typed placement associations, posed inspection meshes
 and analytic bounds. This build-time adapter does no CDR/HKX decoding, runs
@@ -47,6 +48,9 @@ HUB_SOURCE = HUB_OBJECTS / "source-v2"
 PASSAGE_ROOT = ROOT.with_name("passages")
 PASSAGE_OBJECTS = PASSAGE_ROOT / "objects"
 PASSAGE_SOURCE = PASSAGE_OBJECTS / "source-v2"
+LANDMARK_ROOT = ROOT.with_name("landmarks")
+LANDMARK_OBJECTS = LANDMARK_ROOT / "objects"
+LANDMARK_SOURCE = LANDMARK_OBJECTS / "source-v2"
 # Local source and output bytes stay outside Git. The source index includes
 # RiftWorld reader hashes, the isolated producer digest, and one entry per
 # archive. The output digest covers ordered [xMin, zMin, tileSha256] rows.
@@ -72,6 +76,10 @@ PASSAGE_INDEX_SHA256 = "5ee9aa79c28957ca404c0b5eb07dabe790a0a9b90bdc48751fc3f4b6
 PASSAGE_TERRAIN_SHA256 = "92b44403233063b924769e36c16e57e3bec850095bfbbf209daa3572b8f928ac"
 PASSAGE_GRIDS_SHA256 = "20dbf909e85c7c7074a7172ba9126b73f874cbad2b186eb4e6017804256f3a12"
 PASSAGE_TILES_SHA256 = "01a430f17118a0d10845208b3df19940f111e6b0674254f48870d5682fbf81ee"
+LANDMARK_INDEX_SHA256 = "538923d8965becfb00784c83bf5c47cb2ff44daa662d3abb0a335e33dee55128"
+LANDMARK_TERRAIN_SHA256 = "347ab768a9f279d99d0c55cd39293ab2e4fd2d61b229ab0a5433e90b2b7b7369"
+LANDMARK_GRIDS_SHA256 = "f5d09522eea3eb3f6f4864c6ceab365a2574f105f943cda2fa978b6946266418"
+LANDMARK_TILES_SHA256 = "5131f189b55bef68fb81653a1b55d91379408a1ba92abdac5912e1b7db74ec2d"
 # The other four existing tiles already have Watch or seam objects. Use
 # the reviewed northern and eastern parents only for these extra origins.
 CITY_TILES = ((7424, 2816), (7424, 3072), (7168, 2560), (7424, 2560))
@@ -407,15 +415,18 @@ def _watch_grids():
     return city
 
 
-def packed_tiles(*, regions=False, links=False, hubs=False, passages=False):
+def packed_tiles(*, regions=False, links=False, hubs=False, passages=False, landmarks=False):
     """Yield ((x, z), serialized bytes) in the selected terrain inventory's order.
 
     The inventory index pins both the archived and decoded bytes for every
     tile. The full grid set is pinned as well because trees span tile edges.
     """
-    if sum((links, regions, hubs, passages)) > 1:
+    if sum((links, regions, hubs, passages, landmarks)) > 1:
         raise ValueError("select one object inventory per pass")
-    if passages:
+    if landmarks:
+        root, folder, index_sha = LANDMARK_ROOT, LANDMARK_SOURCE, LANDMARK_INDEX_SHA256
+        terrain_sha, array_sha = LANDMARK_TERRAIN_SHA256, LANDMARK_GRIDS_SHA256
+    elif passages:
         root, folder, index_sha = PASSAGE_ROOT, PASSAGE_SOURCE, PASSAGE_INDEX_SHA256
         terrain_sha, array_sha = PASSAGE_TERRAIN_SHA256, PASSAGE_GRIDS_SHA256
     elif hubs:
@@ -435,7 +446,7 @@ def packed_tiles(*, regions=False, links=False, hubs=False, passages=False):
     pins = index["files"]
     entries = [((g["xMin"], g["zMin"]), g, array_sha) for g in grids]
     neighbors = []
-    if links or hubs or passages:
+    if links or hubs or passages or landmarks:
         # New trees can extend into any earlier survey. Clip their visible
         # low branches against those grids too, without reissuing the old
         # bodies, changing a prior terrain pin or filling missing cells.
@@ -443,12 +454,15 @@ def packed_tiles(*, regions=False, links=False, hubs=False, passages=False):
                  + _terrain(REGION_ROOT, REGION_TERRAIN_SHA256, REGION_GRIDS_SHA256)
                  + _watch_grids())
         neighbors = [GRIDS_SHA256, REGION_GRIDS_SHA256, CITY_GRIDS_SHA256]
-        if hubs or passages:
+        if hubs or passages or landmarks:
             grids += _terrain(LINK_ROOT, LINK_TERRAIN_SHA256, LINK_GRIDS_SHA256)
             neighbors.append(LINK_GRIDS_SHA256)
-        if passages:
+        if passages or landmarks:
             grids += _terrain(HUB_ROOT, HUB_TERRAIN_SHA256, HUB_GRIDS_SHA256)
             neighbors.append(HUB_GRIDS_SHA256)
+        if landmarks:
+            grids += _terrain(PASSAGE_ROOT, PASSAGE_TERRAIN_SHA256, PASSAGE_GRIDS_SHA256)
+            neighbors.append(PASSAGE_GRIDS_SHA256)
     elif regions:
         # Reuse all eight Watch tile bands for cross-border crowns, but
         # emit objects for the four missing tiles only. Each still refers
@@ -518,6 +532,7 @@ def main():
     survey.add_argument("--links", action="store_true", help="select connecting tiles only")
     survey.add_argument("--hubs", action="store_true", help="select remaining quest hub tiles only")
     survey.add_argument("--passages", action="store_true", help="select final connector tiles only")
+    survey.add_argument("--landmarks", action="store_true", help="select landmark tiles only")
     args = parser.parse_args()
     folder, digest = OBJECTS, TILES_SHA256
     if args.regions:
@@ -528,9 +543,11 @@ def main():
         folder, digest = HUB_OBJECTS, HUB_TILES_SHA256
     elif args.passages:
         folder, digest = PASSAGE_OBJECTS, PASSAGE_TILES_SHA256
+    elif args.landmarks:
+        folder, digest = LANDMARK_OBJECTS, LANDMARK_TILES_SHA256
     try:
         products = packed_tiles(regions=args.regions, links=args.links, hubs=args.hubs,
-                                passages=args.passages)
+                                passages=args.passages, landmarks=args.landmarks)
         count, total = publish(folder, products, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Adventure objects refused. {exc}\n")

@@ -1,7 +1,8 @@
 """Project existing tree meshes over neighbouring, later-surveyed ground.
 
 Run python -B -m scripts.pack_seam_trunks from Taxi, adding --verify for
-a read-only replay. All inputs are pinned local map layers. No archive,
+a read-only replay. Use --landmarks for the additional projections on the
+sixth survey alone. All inputs are pinned local map layers. No archive,
 unresolved placement, inferred tree radius or extra collision body is used.
 """
 import argparse
@@ -17,6 +18,7 @@ from scripts.pack_zone_outlines import publish
 
 
 OUT = objects.ROOT.parent / seam_trunks.FILENAME
+LANDMARK_OUT = OUT.with_name(seam_trunks.layers()[1][0])
 _GEOMETRY = objects.LAYER_SHA256["geometry-extended.json"]
 
 
@@ -35,7 +37,7 @@ def _tiles(values):
     return range(start//256*256, stop+1, 256)
 
 
-def project(layer, ground):
+def project(layer, ground, *, landmarks=False):
     """Emit only new, terrain-clipped low components of a verified mesh."""
     old = defaultdict(list)
     for f in layer["footprints"]:
@@ -61,17 +63,22 @@ def project(layer, ground):
                            for poly in old[body["id"]]):
                         continue
                     number += 1
-                    low["id"] = f"{body['id']}#trunk-seam-{number}"
+                    label = "landmark-" if landmarks else ""
+                    low["id"] = f"{body['id']}#trunk-seam-{label}{number}"
                     yield low, dict(id=low["id"], gridXZ=list(origin), bodySha256=body["sha256"])
 
 
-def pack():
+def pack(*, landmarks=False):
     """Bind each source to its atlas, ordered object set and terrain grids."""
     grids = {"watch": objects._watch_grids()}
     proof = dict(source="RiftWorld", frame=atlas.FRAME, build=atlas.BUILD, coverage="partial",
                  geometrySha256=_GEOMETRY, treeSha256=route_editor._TREE_MESH, **atlas.OFFLINE)
     inputs = []
-    for name, pin, key, _, _ in atlas.surveys():
+    count = seam_trunks.layers()[int(landmarks)][3]
+    surveys = atlas.surveys()[:count]
+    if len(surveys) != count:
+        raise ValueError("missing seam survey")
+    for name, pin, key, _, _ in surveys:
         folder = OUT.parent / name
         index = json.loads(read(folder / "atlas.json", MIB, pin))
         prefix = "" if name == "adventure" else name.removesuffix("s").upper()+"_"
@@ -88,11 +95,16 @@ def pack():
     features, records = [], []
 
     def add(layer, ground):
-        for f, record in project(layer, ground):
+        for f, record in project(layer, ground, landmarks=landmarks):
             features.append(f)
             records.append(record)
 
     def remaining(covered):
+        # Keep the earlier seam file byte-identical. Old bodies may gain
+        # footprints on the sixth survey only, whose own meshes already
+        # used every adjacent grid during the original object pass.
+        if landmarks:
+            return targets(grids["landmarks"]) if "landmarks" not in covered else {}
         return targets([g for name, items in grids.items() if name not in covered for g in items])
 
     watch = json.loads(read(OUT.parent / "tree-mesh.json", 4*MIB, proof["treeSha256"]))
@@ -121,13 +133,16 @@ def pack():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="recheck the installed projections")
+    parser.add_argument("--landmarks", action="store_true", help="only the additional landmark seams")
     args = parser.parse_args()
+    path = LANDMARK_OUT if args.landmarks else OUT
+    pin = seam_trunks.LANDMARK_SHA256 if args.landmarks else seam_trunks.SHA256
     try:
-        raw = pack()
-        publish(OUT, raw, seam_trunks.SHA256, verify=args.verify)
+        raw = pack(landmarks=args.landmarks)
+        publish(path, raw, pin, verify=args.verify)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Seam trunks refused. {exc}\n")
-    print(OUT, len(raw), sha(raw))
+    print(path, len(raw), sha(raw))
 
 
 if __name__ == "__main__":

@@ -10,9 +10,16 @@ FILENAME = "seam-trunks.json"
 SCHEMA = "taxi.seam-trunks/1"
 SHA256 = "16f96e9cc215a5056c82487d2b93398a89160fc583e17496b5f1697eef589629"
 LIMIT = 256 << 10
+LANDMARK_SHA256 = "8a3bf9a44407f685ad525bf522d39d2be02208691a9b4ec3b42da04e9246b93f"
 
 
-def attach(data, layer, required, *, regional):
+def layers():
+    """Each optional projection binds the first N installed surveys."""
+    return ((FILENAME, SHA256, "seamTrunksSha256", 5),
+            ("landmark-seam-trunks.json", LANDMARK_SHA256, "landmarkSeamTrunksSha256", 6))
+
+
+def attach(data, layer, required, *, regional, digest=SHA256, key="seamTrunksSha256"):
     """Bind each polygon to a loaded support grid and a verified tree body.
 
     A regional rehearsal can omit distant support. A missing source body
@@ -42,4 +49,4 @@ def attach(data, layer, required, *, regional):
             raise TraceError("missing or changed seam tree body")
         extra.append(f)
     data["features"].extend(extra)
-    data["seamTrunksSha256"] = SHA256
+    data[key] = digest

@@ -135,3 +135,30 @@ class SeamTrunkTests(unittest.TestCase):
     def test_layer_without_any_parent_is_refused(self):
         with self._install({}), self.assertRaisesRegex(TraceError, "installed surveys"):
             self._load()
+
+    def test_extra_layer_depends_on_the_new_grid_and_preserves_original_ids(self):
+        old = self._fixture()
+        extra = deepcopy(old)
+        low, record = next(project(source(), targets([grid()]), landmarks=True))
+        self.assertNotEqual(low["id"], old["features"][0]["id"])
+        self.assertEqual(low["bodyId"], old["features"][0]["bodyId"])
+        extra["features"] = [low]
+        extra["provenance"]["records"] = [record]
+        old["provenance"].pop("secondSha256")
+        first, second = seam_trunks.layers()
+        self.assertEqual((first[3], second[3]), (5, 6))
+        newer = self.folder / second[0]
+        raw = encode(extra)
+        with self._install(old):
+            newer.write_bytes(raw)
+            pair = ((first[0], seam_trunks.SHA256, first[2], 1),
+                    (second[0], sha(raw), second[2], 2))
+            with patch.object(seam_trunks, "layers", return_value=pair):
+                data = self._load()
+                self.assertEqual(data[first[2]], seam_trunks.SHA256)
+                self.assertEqual(data[second[2]], sha(raw))
+                self.assertEqual([f["id"] for f in data["features"]],
+                                 [old["features"][0]["id"], low["id"]])
+                newer.write_bytes(raw+b" ")
+                with self.assertRaisesRegex(TraceError, "digest changed"):
+                    self._load()
