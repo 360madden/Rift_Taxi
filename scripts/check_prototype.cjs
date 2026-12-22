@@ -19,6 +19,7 @@ async function check(python){
     await page.setViewportSize({width:1280,height:720});
     const el=id=>page.locator("#"+id), click=id=>el(id).click();
     const text=id=>el(id).textContent(), row=i=>page.locator(".way").nth(i);
+    const selected=()=>page.locator(".way[aria-selected=true] .point-name").textContent();
     const mode=name=>page.locator('[data-mode="'+name+'"]').click();
     const action=name=>page.locator('[data-action="'+name+'"]').click();
     const idle=()=>el("running").waitFor({state:"hidden"});
@@ -32,9 +33,22 @@ async function check(python){
     assert.equal(await text("save-state"),"Example");
     await click("fit");
     assert.equal(await text("count"),"7");
+    // A wrong height in a travel guide can block the whole span before
+    // the next fight. Point the user to that guide, not the fight stop.
+    await row(1).click();await el("py").fill("874.7162");await row(3).click();await run();
+    assert.equal(await selected(),"Approach");
+    assert.match(await text("play-info"),/Approach.*Saved Y.*Surface Y/);
+    assert.equal(await text("fix-issue"),"Use terrain height");
+    await click("checks");assert.match(await text("items"),/Approach.*Saved Y/);await click("close");
+    await click("find");await page.locator('[data-scope="review"]').click();
+    assert.equal(await page.locator("#matches>div").count(),1);await el("query").press("Enter");
+    assert.equal(await selected(),"Approach");
+    await click("fix-issue");assert.ok(await el("auto-y").isChecked());
+    await run();assert.match(await text("model-status"),/arrived/);
+    await click("undo");assert.equal(await el("py").inputValue(),"874.7162");
+    await click("undo");await click("fit");
     // A search result and keyboard focus must select the same waypoint as
     // the Delete action. Tab exits the entire list in one keystroke.
-    const selected=()=>page.locator(".way[aria-selected=true] .point-name").textContent();
     await row(1).click();await page.keyboard.press("Control+f");
     await el("query").fill("Guard post");await page.keyboard.press("Enter");
     assert.equal(await selected(),"Guard post");

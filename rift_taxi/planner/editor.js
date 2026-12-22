@@ -146,7 +146,50 @@
   // Arrival and exhausting an encounter schedule are separate results.
   const incomplete=trace=>trace.status==="arrived" && trace.lateTrialIncomplete;
   const outcome=trace=>incomplete(trace)?"arrived · incomplete trial":trace.status;
+  // A blocked model's target is the next mandatory stop. The worker can
+  // independently identify a bad guide much earlier in the same span.
+  function issueText(issue,brief=false){
+    const name="#"+(issue.pointIndex+1)+" · "+plan.points[issue.pointIndex].name;
+    const leg="Leg "+(issue.from+1)+" → "+(issue.to+1);
+    if(issue.kind==="height")return brief?"#"+(issue.pointIndex+1)+" · Height mismatch":
+      name+" · Saved Y "+fmt(issue.savedY)+" · Surface Y "+fmt(issue.surfaceY);
+    if(issue.kind==="steep")return leg+" · "+fmt(issue.grade*100)+"% slope"+(brief?"":" exceeds 50%");
+    if(issue.kind==="length")return leg+(brief?" · Too long":" · Split this stretch with a stop");
+    return issue.atWaypoint?name+" · No mapped ground":leg+" · Surface unknown";
+  }
+  function focusIssue(issue){
+    choose(issue.pointIndex);
+    atlas.fit(plan.points.slice(issue.from,issue.to+1).map(plane));
+    requestDraw();
+  }
+  function issueAction(issue){
+    const a=plane(plan.points[issue.from]),b=plane(plan.points[issue.to]);
+    if(issue.kind==="height"){
+      // Only offer to replace an explicit height on unambiguous ground.
+      // A projected bridge footprint must never snap to the river below.
+      const y=atlas.ground(...plane(plan.points[issue.pointIndex]));
+      if(y!==null&&Math.abs(y-issue.surfaceY)<.001)return "Use terrain height";
+    }
+    if(issue.kind==="steep"&&span(a,b)>=1&&span(a,b)<=64&&
+       !review.legs.some(w=>w.index===issue.from&&w.kind==="bridge"))return "Find detour";
+    return "Edit leg";
+  }
+  $("fix-issue").onclick=()=>{
+    if(running||!useModel||!model?.routeIssue)return;
+    const issue=model.routeIssue,action=issueAction(issue);
+    focusIssue(issue);
+    if(action==="Use terrain height"){
+      const p=plan.points[issue.pointIndex];
+      change(()=>{p.xyz[1]=atlas.ground(...plane(p));p.autoY=true});
+      notice("Terrain height applied · Run route to check it");
+    }else{
+      reset();useModel=false;updateModel();profile();updatePlayer();
+      if(action==="Find detour")propose();
+      else notice(issue.kind==="length"?"Add a stop to split the route.":"Move the waypoint or drag the line onto supported terrain.");
+    }
+  };
   function stopExplanation(trace) {
+    if(trace.routeIssue)return issueText(trace.routeIssue);
     const decision=trace.reserveRefusal;
     if(decision){
       // Use the actual rejected estimate, never the previous admission.
@@ -161,6 +204,12 @@
       "last-stand-reengaged":"Another attacker interrupted recovery",
       "last-stand-target":"The remaining targets could not be verified in reach",
       "last-stand-health":"Health fell outside the safe reserve",
+      "outside-ground-support":"The path left the supported ground. Add a guide near this turn.",
+      "missing-ground":"Ground height is unknown here. Move the route onto mapped terrain.",
+      "unsupported-surface":"The route crosses ground with no verified walking surface.",
+      "unsupported movement sweep":"A movement step crossed unsupported terrain.",
+      "disconnected or excessively steep elevation profile":"Check for a steep slope or a gap in the route.",
+      "predicted-corridor-exit":"The turn would leave the route. Widen the bend.",
       "mapped obstacle rehearsal barrier":"No safe detour around the blocked section"
     };
     return reason[trace.reason]||trace.reason;
@@ -185,6 +234,9 @@
     $("model").hidden=!match;
     $("model").setAttribute("aria-pressed",String(useModel));
     const status=$("model-status");status.hidden=!useModel||running;
+    const issue=useModel&&model?.routeIssue;
+    $("fix-issue").hidden=!issue||running;
+    if(issue)$("fix-issue").textContent=issueAction(issue);
     $("clear-test").hidden=!desktop||!activeTest();
     if(desktop){
       $("result-bar").hidden=running;
@@ -200,7 +252,8 @@
       $("save").disabled=!!saving||plan.points.length<2;
     }
     if(useModel){
-      status.textContent=(comparable()?defenseName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
+      status.textContent=issue?"Blocked · "+issueText(issue,true)+" · View events":
+        (comparable()?defenseName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
         model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
       status.classList.toggle("warn",model.status!=="arrived"||incomplete(model));
     }
@@ -302,6 +355,7 @@
         event.state==="rejoining"&&event.advanceXZ>0?"Rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"?(event.detour?"Detour around obstacle":"Returning to the interrupted route"):
         event.state==="rejoined"?"Back on route":
+        event.state==="blocked"&&model.routeIssue?issueText(model.routeIssue):
         event.state+" · "+plan.points[event.pointIndex].name);
       if(strike)entry.style.color="#ffaf99";
       if(event.state==="recovery-confirmed")entry.style.color="var(--mint)";
@@ -311,6 +365,7 @@
       entry.onclick=()=>{
         const zoom=["displaced","rejoining","rejoined"].includes(event.state)?80:event.state==="switchback"?22:7;
         modal.close();progress=event.time*pace;updatePlayer();
+        if(event.state==="blocked"&&model.routeIssue){focusIssue(model.routeIssue);return}
         if(event.advanceXZ>0){
           const leg=model.rejoins.find(r=>r.time===event.time);
           if(leg.tight)atlas.fit(leg.guides.map(([x,,z])=>[x,z]));
@@ -445,6 +500,7 @@
       labelNewPoints();
       verify(plan);
       if(JSON.stringify(previous.plan)===JSON.stringify(plan)){requestDraw();return}
+      $("notice").hidden=true;
       past.push(previous);if(past.length>60)past.shift();future=[];
       render(true);
     }catch(error){
@@ -472,7 +528,7 @@
     // The same coordinates can belong to either a saved trial or a bare
     // route. Opening another file must not silently resurrect a blockage.
     if(desktop)clearRun();
-    ownsDraft=false;
+    ownsDraft=false;$("notice").hidden=true;
     plan=p;selected=selection;failedEdit=false;
     past.push(old);if(past.length>60)past.shift();future=[];
     base=isFile||example?JSON.stringify(plan):"";draft=isFile;
@@ -681,7 +737,9 @@
     proposal=null;$("proposal").hidden=true;requestDraw();
   }
   function propose(){
-    setMode("select");reset();updatePlayer();
+    if(running)return;
+    $("notice").hidden=true;
+    setMode("select");reset();useModel=false;updateModel();profile();updatePlayer();
     const i=selected,a=plan.points[i-1],b=plan.points[i];
     if(!a||!b)return;
     if(review.legs.some(w=>w.index===i-1&&w.kind==="bridge")){
@@ -736,6 +794,7 @@
         fmt(terrain.uphill)+" · Fall "+fmt(terrain.downhill)+" · Peak grade "+fmt(terrain.maxGrade*100)+"%"));
     }
     if(review.missingHeight)item(plural(review.missingHeight,"point")+" with unknown height. On a bridge, ground height can be far below the deck.");
+    if(model?.routeIssue)item(issueText(model.routeIssue),()=>focusIssue(model.routeIssue));
     if(deckReview)item("Modeled across the bridge using deck triangles and static collision checks. Moving objects remain uncertain.");
     else if(!review.legs.length)item(plan.points.length<2?"Add at least two points to save a route.":"No marked footprint crossings found. Unmapped hazards may remain.");
     const notes=new Map();
@@ -794,6 +853,11 @@
       w.kind==="unknown"?"Unknown terrain":"Partial terrain");
     for(const w of review.legs)pointIssues.set(w.index+1,w.kind==="bridge"?"Bridge height":"Object crossing");
     pts.forEach((p,i)=>{if(p.xyz[1]===null)pointIssues.set(i,"Unknown height")});
+    if(model?.routeIssue){
+      const issue=model.routeIssue;
+      warnings.add(issue.from);
+      pointIssues.set(issue.pointIndex,issueText(issue,true));
+    }
     waypoints();detail();drawNotes();updateModel();sampleElevations();profile();updatePlayer();requestDraw();hint();
     if(changed)remember();
   }
@@ -901,7 +965,7 @@
     if($("play").textContent!==caption)$("play").innerHTML=icon(playing?"pause":"play")+caption;
     $("rewind").disabled=!progress&&!playing;
     const p=plan.points[hold];
-    $("play-info").textContent=useModel?(!position||atEnd?outcome(model)+" · "+
+    $("play-info").textContent=useModel?(!position||!total||atEnd?outcome(model)+" · "+
       (model.status==="arrived"?plan.points.at(-1).name:stopExplanation(model)):
       (position.defense==="requested"?"Simulated heal requested":position.defense==="confirmed"?"Health restored":
         position.reinforced?"Shield down · "+(model.repeated?(model.lateHostiles===2?"pair ":"group ")+position.lateGroup:
@@ -1362,6 +1426,7 @@
         // Put a rejected run at its exact failing position. Let the user
         // scrub back or replay from the beginning without losing the draft.
         progress=duration();updatePlayer();
+        if(trace.routeIssue)focusIssue(trace.routeIssue);
         notice(stopExplanation(trace));
       }
     }catch(error){notice(error.message)}

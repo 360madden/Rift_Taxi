@@ -26,6 +26,10 @@ dialog:has(#query){--offset:max(12px,50vh - 302px);width:min(480px,94vw);inset-b
 #result-bar #model-status{position:static;color:var(--mint);font-size:13px;white-space:normal;height:auto;min-height:36px;padding:6px 14px}
 #result-bar #model-status.warn{color:var(--gold)}
 #clear-test{font-size:13px;background:#202a31}
+#fix-issue{font-size:13px;background:var(--gold);border-color:transparent;color:#302111}
+#fix-issue:hover{background:#ffdaa0}
+#result-bar:has(#fix-issue:not([hidden])){justify-content:center;flex-wrap:wrap}
+#result-bar #model-status{overflow-wrap:anywhere;max-width:100%}
 #running{padding:10px 16px;color:var(--mint)}
 #draw-help{display:flex;align-items:center;gap:14px;padding:6px 6px 6px 14px;bottom:50px;left:50%;transform:translateX(-50%);font-size:13px;width:max-content;max-width:80%}
 #draw-help:has(button[hidden]){padding:10px 16px}
