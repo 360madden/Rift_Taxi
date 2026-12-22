@@ -21,13 +21,25 @@ Select a warning in **Route notes** to zoom to it. **Find detour** on the arriva
 
 ### Rehearse with Taxi
 
+Open `WatchAmbush.html` on LEGION for a saved patrol with surprise attacks at 1.5 and 15 seconds plus two fight stops. Select **View events** and choose a Sweeping Strike to jump to its position. The bottom strip shows the simulated health and current action.
+
+For another route choose **Travel and defend** in route details to allow defense while traveling. **Travel** holds movement under attack and only requests a strike at an explicit fight stop. Rehearsal uses the same saved points and a synthetic hostile and ability feed. It never sends a real key.
+
+```powershell
+python -B -m rift_taxi.route_editor --layers artifacts/route-planner --plan "path/to/my.route.json" --scenario recovered --attack-at 1.5 --attack-at 15 --out artifacts/route-planner/Defense.html
+```
+
+`SavedRoute.from_file(path, identity)` loads the document. Each `update(xyz, yaw, health, combat)` consumes a fresh observation and returns one movement decision plus an optional Sweeping Strike request. The sample driver uses 50 ms frames, an in-memory key backend and the held-input controller. It releases partial turns and forward pulses within a frame. All identities, threats and health changes in the example are synthetic.
+
+An attack suspends steering. A strike requires released movement, a selected attacking hostile within reach and a ready ability. Planned fights also check the authored radius. A second encounter during healing needs an observed clear and a distinct encounter ID. Repeated hits alone cannot trigger another strike. Full health and two uninterrupted quiet seconds precede a fresh steering decision. Unsafe displacement, stale feedback, death, release failure or a 12-second recovery timeout ends the run. The controller cannot prove a real ability fired or that terrain between saved points is clear.
+
 On LEGION the **Rehearse a route** shortcut lives next to the planner HTML. Use it to pick a saved route without opening a terminal.
 
 On LEGION, open `WatchPatrol.html` in the same folder to see two example fight areas and a simulated recovery. For your own plan, double-click `scripts/rehearse_editor_route.pyw` with a Windows Python installation including Tk, then choose a saved JSON file. The default pauses at the first planned fight. Choosing recovery tests the controller against synthetic combat and health events. No ability is cast. Each run opens a separate, private HTML page under `artifacts/route-planner/replays`.
 
 **Taxi model** toggles between the simple preview and the prerecorded controller path. **Play trace** follows the amber line. Red intervals show simulated holds. Select **View events** to jump to a turn, stop or recovery. Model time includes those holds. Changing the route hides the old trace. Save and rehearse again to update it.
 
-The offline follower steers through guides and settles at required stops, carrying its ending pose forward. It interpolates heights between authored points. It can block on missing heights and does not test world collision. A simulated arrival or combat recovery is not evidence of an in-game result.
+The offline follower steers through guides and settles at required stops, carrying its ending pose forward. It interpolates heights between authored points. Missing heights can block a span. Inspect `unusedAttacks` for injections after arrival, `lastObservedRelease` for feedback and `releasedAtEnd` for the in-memory backend. A recovery at the destination counts separately from actual movement resuming.
 
 ## Understand the map
 

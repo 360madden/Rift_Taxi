@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## December 22, 2026 — saved-route control on LEGION
+
+The [planner](OFFLINE_PLANNER.md) now uses `SavedRoute` for frame-by-frame steering, stationary encounters and surprise attacks. The `WatchAmbush.html` example uses two ambushes and two planned fights. Its four Sweeping Strikes are simulated. The test backend holds and releases movement in memory. The Windows and supervised input backends have offline coverage for forwarding current pose evidence, clock rollback and delayed release acknowledgements. RIFT remains untouched. Live use still needs fresh session, movement, route and combat qualification.
+
 ## December 22, 2026 — offline route editor on LEGION
 
 Open `artifacts/route-planner/RiftTaxi.html` locally. See [Offline route planner](OFFLINE_PLANNER.md) for rebuilding, controls, file format and checks. The private main-world atlas and Watch geometry remain under ignored artifacts. The Watch example ends at the west approach. Deck height and live traversal remain unresolved. Saved travel intent, combat stops, and preview markers grant no input authority. Continue offline and leave RIFT untouched.

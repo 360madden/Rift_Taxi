@@ -368,6 +368,12 @@ function createAtlas(canvas, data, requestDraw) {
     if(pts.length){flag(...pts[0],true);if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)flag(...pts.at(-1),false)}
     if(player){
       const [a,b]=screen(player.xy);dot(a,b,21);fill("#ffcd7666");arrow(a,b,player.angle,"#ffcc70",true);
+      if(player.hit){
+        dot(a,b,29);stroke("#ffab79",3);
+        c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
+        c.beginPath();c.roundRect(a-72,b+34,144,25,6);fill("#311e1ced");stroke("#f98d71");
+        c.fillStyle="#ffcbac";c.fillText("Sweeping Strike [4]",a,b+46);
+      }
     }
     const bar=document.getElementById("scale"), step=spacing();
     bar.textContent=+(step.toFixed(2))+" u";bar.style.width=step*scale+"px";

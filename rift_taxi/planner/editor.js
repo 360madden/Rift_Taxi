@@ -137,7 +137,7 @@
     const status=$("model-status");status.hidden=!useModel;
     if(useModel){
       status.textContent="Simulation · "+model.status+" · "+model.settledStops.length+" / "+
-        model.requiredStops.length+" stops · View events";
+        model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
       status.classList.toggle("warn",model.status!=="arrived");
     }
     $("duration").textContent=clock(duration());
@@ -149,10 +149,16 @@
   };
   $("model-status").onclick=()=>{
     dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="events"></div><p>These are offline steering and health estimates. The simulation interpolates waypoint heights. It cannot verify collision, survival, or combat outcomes.</p>');
-    $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Encounter scenario "+model.scenario;
+    $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
+      " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
+      (model.unusedAttacks.length?" · "+plural(model.unusedAttacks.length,"unreached ambush","unreached ambushes"):"");
     for(const event of model.events){
       const entry=document.createElement("button");entry.type="button";
-      entry.textContent=fmt(event.time)+"s · "+event.state+" · "+plan.points[event.pointIndex].name;
+      const strike=model.simulatedActions.find(a=>a.time===event.time&&event.state==="sweeping-strike");
+      entry.textContent=fmt(event.time)+"s · "+(strike?
+        "Sweeping Strike [4] · "+(strike.planned?plan.points[event.pointIndex].name:"Ambush"):
+        event.state+" · "+plan.points[event.pointIndex].name);
+      if(strike)entry.style.color="#ffaf99";
       entry.title=event.reason||event.state;
       entry.onclick=()=>{
         modal.close();progress=event.time*pace;updatePlayer();atlas.center(...plane(event),Math.max(7,atlas.scale()));
@@ -496,7 +502,10 @@
       if(model.samples[mid].time<=seconds+1e-8)lo=mid+1;else hi=mid;
     }
     const s=model.samples[Math.max(0,lo-1)];
-    return s?{xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state}:null;
+    if(!s)return null;
+    const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
+    return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
+      health:s.health,hit,combat:s.combat};
   }
   function clock(d){
     const t=Math.round(d/pace);
@@ -570,7 +579,8 @@
     $("rewind").disabled=!progress&&!playing;
     const p=plan.points[hold];
     $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
-      "Taxi · "+position.state+" · "+plan.points[position.i].name):
+      (position.hit?"Sweeping Strike [4]":position.combat?"Combat":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
+      " · "+position.health+"% HP · "+plan.points[position.i].name):
       p?(p.action==="fight"?"Fight area · "+p.radius+" u · ":"Required stop · ")+p.name+(atEnd?" · Arrived":""):
       atEnd?"Arrived · "+plan.points.at(-1).name:
       position?(playing?"Moving to ":"Paused before ")+plan.points[position.i].name+" · "+fmt(progress)+" u":
