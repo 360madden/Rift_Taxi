@@ -43,52 +43,63 @@ function blockedTrialRanges(points) {
     }
     return {line,length,disks};
   }
-  function ends(a){
+  function ends(a,budget=512){
     const indices=[];
     for(let i=a;safe[i];i++){
       if(i>a && room(path[i-1],path[i])+1e-9<gap(path[i-1],path[i]))break;
-      if(section(a,i).disks<=512)indices.push(i);
+      if(section(a,i).disks<=budget)indices.push(i);
     }
     return indices;
   }
-  return {path,interior,starts:path.map((_,i)=>i).filter(i=>safe[i]),ends,section};
+  const starts=path.map((_,i)=>i).filter(i=>safe[i]);
+  function next(ranges){
+    const after=ranges.length?ranges.at(-1).b:0;
+    const budget=512-ranges.reduce((n,r)=>n+r.disks,0);
+    const choices=ranges.length>=8 || budget<=0?[]:starts.filter(i=>i>after && section(i,i).disks<=budget);
+    return {budget,choices};
+  }
+  return {path,interior,starts,ends,section,next};
 }
 
 function showBlockedTrial(plan, selected, dialog, download, notice) {
   "use strict";
   const points = plan.points, end = points.length - 1;
-  const {path,interior,starts,ends,section}=blockedTrialRanges(points);
+  const {path,interior,starts,ends,section,next}=blockedTrialRanges(points);
   if (!starts.length) return notice("Choose a guide at least 3 units from the start and every required stop.");
   if (points.some(p => p.xyz[1] === null))
     return notice("Set all waypoint heights before testing a blocked section.");
   const defending = plan.intent === "travel_and_defend";
   const first = starts.includes(selected) ? selected : starts[0];
+  const saved=[];
   const $ = id => document.getElementById(id);
   dialog("Test a blocked section",
-    '<p>Choose consecutive guides. The test keeps 3 units clear around the start and required stops.</p>'+
+    '<p>Block consecutive guides. The start and required stops keep 3 units of clearance.</p>'+
     '<div class="trial-range"><label>First guide<select id="trial-first"></select></label>'+
     '<label>Last guide<select id="trial-last"></select></label></div>'+
     '<canvas id="trial-preview" width="880" height="310" aria-label="Selected guides in orange, planned route in blue"></canvas>'+
     '<p id="trial-caption" role="status"></p>'+
+    '<div class="trial-buttons"><button id="trial-add" type="button">+ Add another section</button>'+
+    '<button id="trial-back" type="button">Remove last</button></div>'+
     '<label>During the detour<select id="trial-mode"></select></label>'+
     '<label class="trial-pressure"><input type="checkbox" id="trial-pressure"> Add 1 HP/s of damage per surviving reinforcement</label>'+
     '<p id="trial-about"></p>'+
     '<p>Open the downloaded <b>.trial.json</b> in <b>Rehearse a route</b> on LEGION to run the offline test.</p>',
     () => {
-      const firstGuide=Number($("trial-first").value)+1, lastGuide=Number($("trial-last").value)+1;
-      if (!starts.includes(firstGuide-1) || !ends(firstGuide-1).includes(lastGuide-1)) {
+      const {a,b}=current();
+      if (!choices.includes(a) || !ends(a,budget).includes(b)) {
         throw Error("Keep the selection between required stops.");
       }
-      const trial={schema:"taxi.blocked-trial/1",plan,firstGuide,lastGuide,mode:$("trial-mode").value};
+      const [primary,...more]=[...saved,{a,b}].map(r=>({firstGuide:r.a+1,lastGuide:r.b+1}));
+      const trial={schema:"taxi.blocked-trial/1",plan,...primary,mode:$("trial-mode").value};
+      if (more.length) trial.additionalSections=more;
       if (trial.mode!=="travel" && $("trial-pressure").checked) trial.extraDamage=true;
       download(JSON.stringify(trial), ".trial.json");
       notice("Trial downloaded · Choose it in Rehearse a route.");
     }, "Download trial");
   const from=$("trial-first"), to=$("trial-last"), mode=$("trial-mode");
+  const add=$("trial-add"), back=$("trial-back");
   const label=i=>(i+1)+" · "+points[i].name;
-  for (const i of starts) from.add(new Option(label(i),i));
-  from.value=String(first);
-  const choices=[
+  const modes=[
     ["travel","No ambush","Keep planned stops. Check the detour without surprise attacks."],
     ["failed","Failed shield · two late pairs","Five damage per second. Two pairs arrive after shield loss."],
     ["expired","Expired shield · two late pairs","Seven damage per second. Two pairs arrive after protection expires."],
@@ -96,23 +107,26 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
     ["four","Failed shield · four late pairs","Five damage per second. Compare four late pairs with the one-pair limit."],
     ["mixed","Failed shield · solo and paired attackers","Four late groups alternate between one attacker and two."]
   ];
-  for (const [key,title] of choices) {
+  for (const [key,title] of modes) {
     if (defending || key==="travel") mode.add(new Option(title,key));
   }
   mode.value=defending?"four":"travel";
   mode.onchange=()=>{
     $("trial-pressure").parentElement.hidden=mode.value==="travel";
-    $("trial-about").textContent=defending?choices.find(c=>c[0]===mode.value)[2]:
+    $("trial-about").textContent=defending?modes.find(c=>c[0]===mode.value)[2]:
       "For ambushes, choose Travel and defend in the route details.";
   };
   mode.onchange();
 
   // Use the same XZ orientation as the map. Limit choices to the current
   // mandatory span so a blocked section can never erase a required stop.
-  function preview() {
+  function current() {
     const a=Number(from.value), b=Number(to.value);
+    return {a,b,...section(a,b)};
+  }
+  function preview() {
     const cv=$("trial-preview"), ctx=cv.getContext("2d");
-    const {line,length,disks}=section(a,b);
+    const parts=[...saved,current()];
     const xx=path.map(p=>p[0]), zz=path.map(p=>p[1]);
     const xmin=Math.min(...xx), zmin=Math.min(...zz);
     const w=Math.max(...xx)-xmin, h=Math.max(...zz)-zmin;
@@ -129,18 +143,40 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
       ctx.beginPath();ctx.arc(...xy(point),size,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
     }
     stroke(path,"#74ced9",5);
-    stroke(line,"#ffc573",10);
+    for (const {line} of parts) {
+      stroke(line,"#ffc573",10);
+      dot(line[0],"#ffc573",12);dot(line.at(-1),"#ffc573",12);
+    }
     for (let i=0;i<=end;i++) if(!interior(i)) dot(path[i],"#8dffe4",9);
-    dot(line[0],"#ffc573",12);dot(line.at(-1),"#ffc573",12);
-    $("trial-caption").textContent=(a===b?"Guide "+(a+1):"Guides "+(a+1)+"–"+(b+1))+
-      " · "+length.toFixed(1)+" units blocked · "+disks+" test obstacles";
+    const names=parts.map(({a,b})=>a===b?a+1:(a+1)+"–"+(b+1)).join(", ");
+    const disks=parts.reduce((n,p)=>n+p.disks,0);
+    $("trial-caption").textContent=(parts.length===1 && parts[0].a===parts[0].b?"Guide ":"Guides ")+
+      names+" · "+parts.reduce((n,p)=>n+p.length,0).toFixed(1)+" units blocked · "+disks+"/512 obstacles";
+    add.disabled=!next(parts).choices.length;
+    back.disabled=!saved.length;
   }
-  from.onchange=()=>{
+  let budget,choices;
+  function populate(a,b) {
+    ({budget,choices}=next(saved));
+    from.replaceChildren();
+    for(const i of choices) from.add(new Option(label(i),i));
+    from.value=String(a??choices[0]);
+    changeStart(b);
+  }
+  function changeStart(b) {
     to.replaceChildren();
-    for(const i of ends(Number(from.value))) to.add(new Option(label(i),i));
-    to.selectedIndex=to.length-1;
+    for(const i of ends(Number(from.value),budget)) to.add(new Option(label(i),i));
+    if(b===undefined)to.selectedIndex=to.length-1;
+    else to.value=String(b);
     preview();
+  }
+  add.onclick=()=>{
+    saved.push(current());populate();from.focus();
   };
-  from.onchange();
+  back.onclick=()=>{
+    const {a,b}=saved.pop();populate(a,b);from.focus();
+  };
+  from.onchange=()=>changeStart();
   to.onchange=preview;
+  populate(first);
 }

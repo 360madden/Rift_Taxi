@@ -41,4 +41,15 @@ test("do not offer an over-budget barrier",()=>{
   assert.deepEqual([...r.ends(1)],[1,2]);
   assert.equal(r.section(1,2).disks,512);
   assert.equal(r.section(1,3).disks,513);
+  assert.deepEqual([...r.next([{b:2,...r.section(1,2)}]).choices],[]);
+});
+
+test("successive sections start later and share the obstacle budget",()=>{
+  const r=ranges([guide(0),guide(8),guide(16),guide(24,0,"hard_stop"),guide(32),guide(40),guide(48,0,"destination")]);
+  const retained=[{b:2,...r.section(1,2)}];
+  assert.deepEqual([...r.next(retained).choices],[4,5]);
+  assert.deepEqual([...r.ends(4,13)],[4]);
+  assert.deepEqual([...r.ends(4,11)],[]);
+  assert.equal(r.next(retained).budget,512-retained[0].disks);
+  assert.deepEqual([...r.next(Array(8).fill(retained[0])).choices],[]);
 });

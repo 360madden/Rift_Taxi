@@ -30,6 +30,10 @@
 #trial-preview{width:100%;height:auto;background:#101a20;border:1px solid #394650;border-radius:8px}
 #trial-caption{color:var(--gold)}
 .trial-pressure:not([hidden]){display:flex;align-items:center;gap:8px}
+.trial-buttons{display:flex;gap:8px;flex-wrap:wrap}
+.trial-buttons button{font-size:13px;height:32px}
+dialog:has(#trial-preview) #modal-content{gap:10px}
+dialog:has(#trial-preview){max-height:94vh;overflow:auto}
 #compare-defense:not([hidden]){display:flex;gap:6px;flex-wrap:wrap}
 #compare-defense button{flex:1;padding:8px;min-width:144px;font-size:13px;height:auto}
 #compare-defense button[aria-pressed=true]{background:#254c46;border-color:#5aaf9b;color:var(--mint)}

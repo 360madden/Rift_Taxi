@@ -144,6 +144,15 @@ async function check(page,file){
     assert.equal(await el("trial-last").locator("option").count(),2);
     assert.equal(await el("trial-last").inputValue(),"3");
     assert.match(await text("trial-caption"),/20.0 units blocked/);
+    assert.equal(await el("trial-back").isDisabled(),true);
+    await click("trial-add");
+    assert.equal(await el("trial-first").inputValue(),"5");
+    assert.equal(await el("trial-add").isDisabled(),true);
+    assert.match(await text("trial-caption"),/3–4, 6/);
+    await click("trial-back");
+    assert.equal(await el("trial-first").inputValue(),"2");
+    assert.equal(await el("trial-last").inputValue(),"3");
+    await click("trial-add");
     await el("trial-mode").selectOption("travel");
     assert.equal(await el("trial-pressure").isVisible(),false);
     await el("trial-mode").selectOption("three");
@@ -151,7 +160,8 @@ async function check(page,file){
     const [d]=await Promise.all([page.waitForEvent("download"),click("apply")]);
     assert.ok(d.suggestedFilename().endsWith(".trial.json"));
     assert.deepEqual(JSON.parse(await fs.readFile(await d.path(),"utf8")),
-      {schema:"taxi.blocked-trial/1",plan:original,firstGuide:3,lastGuide:4,mode:"three",extraDamage:true});
+      {schema:"taxi.blocked-trial/1",plan:original,firstGuide:3,lastGuide:4,mode:"three",extraDamage:true,
+        additionalSections:[{firstGuide:6,lastGuide:6}]});
     assert.deepEqual(await download(),original);
   }
   assert.deepEqual(errors,[]);
