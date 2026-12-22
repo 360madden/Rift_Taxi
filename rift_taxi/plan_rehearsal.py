@@ -28,6 +28,7 @@ from .watch_journey import ACTOR, OUTCOMES, _health
 SCENARIOS = ("pause", *OUTCOMES)
 MAX_SAMPLES = 8000
 MAX_RESULT_BYTES = 4 << 20
+MAX_BLOCKERS = 512
 
 
 class _MemoryKeys:
@@ -47,13 +48,46 @@ def _blocked_sweep(sweep, circles):
     Radii include the actor allowance. Test the entire closed segment, even
     when a single step would pass from one side of a disk to the other.
     """
+    # A long chain can have hundreds of synthetic disks. Most calls check
+    # a single .30-unit step. Index each disk in every four-unit cell its
+    # closed bounding box touches, including across negative map coordinates.
+    # Keep the original continuous segment test below as the only verdict.
+    disks = tuple(tuple(c) for c in circles)
+    cells = {}
+    if len(disks) > 16:
+        for circle in disks:
+            x, z, radius = circle
+            # Round outward at cell boundaries to preserve tangent hits.
+            pad = radius + 1e-9
+            for u in range(math.floor((x-pad)/4), math.floor((x+pad)/4)+1):
+                for v in range(math.floor((z-pad)/4), math.floor((z+pad)/4)+1):
+                    cells.setdefault((u,v), []).append(circle)
+
+    def nearby(a,b):
+        if not cells:
+            return disks
+        x0, z0 = math.floor(a[0]/4), math.floor(a[2]/4)
+        x1, z1 = math.floor(b[0]/4), math.floor(b[2]/4)
+        if (x0, z0) == (x1, z1):
+            return cells.get((x0,z0), ())
+        # An unusually long validation chord must not enumerate a map-wide
+        # rectangle. A bounded scan of all disks is safer and cheaper there.
+        if (abs(x1-x0)+1)*(abs(z1-z0)+1) > 16:
+            return disks
+        candidates = set()
+        for u in range(min(x0,x1), max(x0,x1)+1):
+            for v in range(min(z0,z1), max(z0,z1)+1):
+                candidates.update(cells.get((u,v), ()))
+        return candidates
+
     def check(a,b):
         result = sweep(a,b)
         if result is not None and result is not True:
             return result
         dx,dz = b[0]-a[0], b[2]-a[2]
-        for x,z,radius in circles:
-            t = ((x-a[0])*dx+(z-a[2])*dz)/(dx*dx+dz*dz or 1.)
+        length2 = dx*dx+dz*dz or 1.
+        for x,z,radius in nearby(a,b):
+            t = ((x-a[0])*dx+(z-a[2])*dz)/length2
             t = min(1.,max(0.,t))
             if math.hypot(a[0]+t*dx-x,a[2]+t*dz-z) <= radius:
                 raise TraceError("mapped obstacle rehearsal barrier")
@@ -120,8 +154,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
         raise TraceError("reinforcements require groups of 2 to 6")
     circles = []
     for disk in blockers:
-        if type(disk) not in (tuple,list) or len(disk) != 3 or len(circles) >= 96:
-            raise TraceError("expected at most 96 XZ and radius triples")
+        if type(disk) not in (tuple,list) or len(disk) != 3 or len(circles) >= MAX_BLOCKERS:
+            raise TraceError(f"expected at most {MAX_BLOCKERS} XZ and radius triples")
         x,z = (_bounded_number(v,"blocker coordinate",-1e6,1e6) for v in disk[:2])
         circles.append((x,z,_bounded_number(disk[2],"blocker radius",.01,20.)))
     knocks = []

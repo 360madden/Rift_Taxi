@@ -235,10 +235,16 @@ class PlanRehearsalTests(unittest.TestCase):
         self.assertTrue(report["releasedAtEnd"])
         self.assertFalse(report["reinforcements"])
 
+    def test_long_barriers_are_bounded_and_final_disk_is_checked(self):
+        disks = [(500,500,.3)]*511+[(0,0,.6)]
+        self.assertEqual(self.terrain_run(blockers=disks)["status"], "blocked")
+        with self.assertRaisesRegex(TraceError, "at most 512"):
+            self.terrain_run(blockers=disks+[(500,500,.3)])
+
     def test_late_group_options_are_bounded(self):
         for options in (dict(late_hostiles=True), dict(late_hostiles=1), dict(late_hostiles=7),
                         dict(late_delay=.11), dict(late_delay=0), dict(late_delay=3),
-                        dict(last_stand=False), dict(reinforce=1), dict(blockers=[(1,1,.6)]*97)):
+                        dict(last_stand=False), dict(reinforce=1)):
             with self.subTest(options=options), self.assertRaises(TraceError):
                 self.reinforced(**options)
 
