@@ -1,7 +1,8 @@
 """Check up to four short offline tree detours in each installed hub survey.
 
 Run python -B -m scripts.check_zone_trees from Taxi with the private map
-layers and Node.js installed. The JSON on stdout includes source positions
+layers and Node.js installed. Add --hubs to restrict sampling to additional
+hub tiles. The JSON on stdout includes source positions
 and body IDs. Keep it private. Exit 1 means at least one requested survey
 did not yield a checked example. No writes, network, game process, browser,
 input injection or artificial blockers are used by this check.
@@ -10,6 +11,7 @@ Each example is selected near a named pin within its static source tiles.
 It establishes contact and two simulated arrivals only for that example.
 Tile membership does not establish a zone boundary or current live state.
 """
+import argparse
 from collections import Counter
 from itertools import pairwise, product
 import json
@@ -21,7 +23,7 @@ from rift_taxi.contracts import TraceError
 from rift_taxi.route_editor import _map
 from rift_taxi.route_plan import dumps_plan
 from rift_taxi.route_surface import RouteSurface
-from scripts import adventure_targets, prototype_run, region_targets
+from scripts import adventure_targets, hub_targets, prototype_run, region_targets
 from scripts.check_patrol_waves import _safe, require
 
 
@@ -77,9 +79,16 @@ def _contacts(surface, endpoints, body):
     return hits
 
 
-def _cases(zone, pins, trunks, surface, stats):
+def _cases(zone, pins, trunks, surface, stats, *, extra=None):
     """Prefer compact walk-height projections near the selected quest hubs."""
-    owners = {f"world_{x}_{z}.cdr" for x, z in adventure_targets.tiles_for_hubs({zone: pins})}
+    if extra is None:
+        origins = adventure_targets.tiles_for_hubs({zone: pins})
+    else:
+        # These are individual neighborhoods. Do not survey arbitrary
+        # straight lines between unrelated pins in the same zone.
+        origins = {(x,z) for x,z in extra if any(x-24 <= p["x"] <= x+280
+                                                and z-24 <= p["z"] <= z+280 for p in pins)}
+    owners = {f"world_{x}_{z}.cdr" for x, z in origins}
     ranked = []
     for f in trunks:
         if f["bodyId"].split("|", 1)[0] not in owners:
@@ -216,17 +225,24 @@ def _rehearse(case, guides, data, surface):
     return record, None
 
 
-def check():
+def check(*, hubs=False):
     """Return up to four distinct tree placements per survey with refusal counts."""
     # An all-world region keeps the original map identity without parsing
     # imagery. The normal loader still verifies the private terrain and mesh pins.
     data = _map(LAYERS, region=(0, 0, 16384, 16384))
     require(data.get("adventureSha256") and data.get("regionSha256"), "need both pinned surveys")
     surface = RouteSurface(data)
-    sites = {**adventure_targets.hubs(data["places"]), **region_targets.hubs(data["places"])}
+    extra = None
+    if hubs:
+        require(data.get("hubSha256"), "need the additional hub survey")
+        extra = hub_targets.tiles(data["places"])
+        sites = hub_targets.hubs(data["places"])
+    else:
+        sites = {**adventure_targets.hubs(data["places"]), **region_targets.hubs(data["places"])}
     trunks = [f for f in data["features"] if f["kind"] == "trunk"]
     stats = {zone: Counter() for zone in sites}
-    cases = [case for zone, pins in sites.items() for case in _cases(zone, pins, trunks, surface, stats[zone])]
+    cases = [case for zone, pins in sites.items()
+             for case in _cases(zone, pins, trunks, surface, stats[zone], extra=extra)]
     examples = {zone: [] for zone in sites}
     rejected = {zone: Counter() for zone in sites}
     for case, proposal in zip(cases, _proposals(data, cases), strict=True):
@@ -244,18 +260,22 @@ def check():
     missing = [zone for zone, rows in examples.items() if not rows]
     directions = Counter(result for rows in examples.values() for case in rows
                          for result in case["direct"].values())
-    return dict(checkedZones=len(sites), passedZones=len(sites)-len(missing), missing=missing,
+    return dict(sample="additional hubs" if hubs else "main surveys",
+                checkedZones=len(sites), passedZones=len(sites)-len(missing), missing=missing,
                 distinctPlacements=len({c["bodyId"].split("@", 1)[0]
                                         for rows in examples.values() for c in rows}),
                 repairedDirections=sum(directions.values()), directDirections=directions,
                 maps={k: data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
                                                "adventureSha256", "regionSha256", "linkSha256",
-                                               "outlineSha256", "linkOutlineSha256")},
+                                               "hubSha256", "outlineSha256", "linkOutlineSha256",
+                                               "hubOutlineSha256")},
                 screening=stats, rejected=rejected, examples=examples, gameInputSent=False,
                 executionEligible=False, worldCollisionVerified=False)
 
 
 if __name__ == "__main__":
-    report = check()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hubs", action="store_true")
+    report = check(hubs=parser.parse_args().hubs)
     print(json.dumps(report, indent=2, allow_nan=False))
     raise SystemExit(int(bool(report["missing"])))

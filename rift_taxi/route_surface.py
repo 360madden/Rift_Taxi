@@ -135,7 +135,8 @@ class RouteSurface:
     def _identity(data):
         return tuple(data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
                                            "waterReviewY", "adventureSha256", "regionSha256",
-                                           "linkSha256", "outlineSha256", "linkOutlineSha256"))
+                                           "linkSha256", "hubSha256", "outlineSha256",
+                                           "linkOutlineSha256", "hubOutlineSha256"))
 
     def matches(self, data):
         """Only reuse a prepared index for its original, unmodified map snapshot."""

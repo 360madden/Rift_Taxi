@@ -201,6 +201,27 @@ class ZoneLayerTests(unittest.TestCase):
                 self.assertFalse(surface.matches(data))
             self.assertIsNone(RouteSurface(part).height_at(516,1))
             self.assertEqual(RouteSurface(full).height_at(516,1),850.)
+            # A final hub tile borders an explicitly rejected source.
+            # It cannot grant coverage anywhere in that omitted tile.
+            omitted = [dict(tileXZ=[1280,0], reason="invalid terrain")]
+            fourth = extra("hubs", "taxi.hub-terrain/1", 768, regionSha256=second,
+                           linkSha256=third, omittedTiles=omitted)
+            with patch.object(atlas,"HUB_SHA256",fourth):
+                data = self.load()
+                self.assertEqual(data["hubSha256"],fourth)
+                self.assertEqual(data["provenance"]["omittedTilesXZ"],[[1280,0]])
+                self.assertNotIn([1280,0],data["provenance"]["partialTilesXZ"])
+                surface = RouteSurface(data)
+                self.assertIsNone(surface.height_at(1290,1))
+                self.assertEqual(surface.height_at(780,1),850.)
+                data["hubSha256"] = "stale"
+                self.assertFalse(surface.matches(data))
+                prior = self.layers / "links/atlas.json"
+                saved = prior.read_bytes()
+                prior.unlink()
+                with self.assertRaisesRegex(TraceError,"matching link"):
+                    self.load()
+                prior.write_bytes(saved)
             (self.layers / "regions/atlas.json").unlink()
             with self.assertRaisesRegex(TraceError,"matching regional"):
                 self.load()
@@ -245,6 +266,20 @@ class ZoneLayerTests(unittest.TestCase):
             self.assertFalse(surface.matches(data))
             self.assertEqual(data["features"], [shape])
             self.assertEqual(data["linkOutlineSha256"], _sha(extra))
+        # The last refinement must bind all previous layers and force a
+        # new prepared index even when the visible terrain is unchanged.
+        latest = dict(extra, provenance=dict(extra["provenance"],hubSha256="fourth"))
+        hub_path = self.layers / "hub-outlines.json"
+        hub_path.write_bytes(_raw(latest))
+        data.update(features=[box.copy()])
+        with patch.object(atlas, "HUB_OUTLINE_SHA256", _sha(latest)):
+            with self.assertRaisesRegex(TraceError,"installed surveys"):
+                atlas._outlines(hub_path, data, hubs=True)
+            data["hubSha256"] = "fourth"
+            surface = RouteSurface(data)
+            atlas._outlines(hub_path, data, hubs=True)
+            self.assertFalse(surface.matches(data))
+            self.assertEqual(data["hubOutlineSha256"], _sha(latest))
         with self.assertRaisesRegex(TraceError,"mapped obstacle Courtyard"):
             s.validate_sweep((1.1,850,3),(1.7,850,3))
         for change in (dict(ymin=1010.),dict(name="Decorative"),dict(kind="other")):

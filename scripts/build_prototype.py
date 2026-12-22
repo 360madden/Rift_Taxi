@@ -13,7 +13,7 @@ import tempfile
 from rift_taxi import blocked_trial, route_editor, route_plan
 from rift_taxi.route_surface import RouteSurface
 from scripts import check_chain_patrol as chain
-from scripts import adventure_links, adventure_trails, zone_crossing, zone_trails
+from scripts import adventure_hubs, adventure_links, adventure_trails, zone_crossing, zone_trails
 from scripts.check_switchback_patrol import plan as short_patrol
 
 
@@ -56,6 +56,7 @@ def build():
     regional.extend(adventure_trails.connections(data, surface))
     links = adventure_links.links(data, surface, regional)
     trails.extend(regional)
+    trails.extend(adventure_hubs.plans(data, surface))
     guide = FOLDER.parent / "watch-guide-1182-v1.json"
     page = route_editor.build(layers=FOLDER, guide=guide if guide.exists() else None,
                               plan=route_plan.dumps_plan(starter).encode(), scenario="recovered",

@@ -2,7 +2,8 @@
 
 Run python -B -m scripts.build_adventure_atlas to inspect the deterministic
 index. --regions selects the supplementary survey and four Watch object
-tiles. --links selects additional ground between existing areas.
+tiles. --links selects additional ground between existing areas. --hubs
+checks the remaining named neighborhoods in the main-world directory.
 --install creates a new, pinned index in the ignored layers folder.
 --verify checks the installed bytes without writing. Only the complete set
 of reviewed geometry, objects and named pins can become a survey.
@@ -20,10 +21,15 @@ from rift_taxi.contracts import _read_bounded, _strict_json
 from scripts import adventure_targets, pack_adventure_terrain as source
 from scripts import pack_adventure_objects as inventory, pack_region_terrain, region_targets
 from scripts import link_targets, pack_link_terrain
+from scripts import hub_targets, pack_hub_terrain
 
 
 LAYERS = Path(__file__).resolve().parents[1] / "artifacts" / "route-planner"
 GEOMETRY = "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e"
+# These are explicit horizontal water chunks. Do not expand an isolated
+# pond, fountain or decorative water anchor to a whole 256-unit tile.
+GREAT_LAKE = {(6400,6912), (6656,6912), (5376,6400), (5376,6656), (5632,6400),
+              (5632,6656), (6400,6400), (6656,6400), (6912,5888)}
 
 
 def _digest(raw):
@@ -106,21 +112,22 @@ def _inspect(objects, tile, grid_sha, grid_set=source.GRIDS):
         names.add(f["id"])
         for a, c in poly:
             lo, hi, top, bottom = min(lo, a), max(hi, a), min(top, c), max(bottom, c)
-    # A located pool or decorative water object does not cover a whole
-    # tile. Only the two identified Great Lake *chunks* raise its cutoff.
     lake = any(w["name"] == "N_W_great_lake_water_chunk_01" and w["xyz"][1] == 880
                for w in p["waterReferences"])
-    if lake != (tile in {(6400,6912), (6656,6912)}):
+    if lake != (tile in GREAT_LAKE):
         raise ValueError("unexpected Great Lake reference")
     return dict(tileXZ=[x,z], extent=[lo,top,hi,bottom], gridSha256=grid_sha,
                 waterReviewY=880. if lake else None)
 
 
-def assemble(layers=LAYERS, *, regions=False, links=False):
+def assemble(layers=LAYERS, *, regions=False, links=False, hubs=False):
     """Produce only a compact digest inventory. Never duplicate the meshes."""
-    if links and regions:
+    if sum((links, regions, hubs)) > 1:
         raise ValueError("select one survey")
-    if links:
+    if hubs:
+        name, selection, terrain_source = "hubs", hub_targets, pack_hub_terrain
+        schema, object_pin = terrain_source.SCHEMA, inventory.HUB_TILES_SHA256
+    elif links:
         name, selection, terrain_source = "links", link_targets, pack_link_terrain
         schema, object_pin = terrain_source.SCHEMA, inventory.LINK_TILES_SHA256
     elif regions:
@@ -143,6 +150,14 @@ def assemble(layers=LAYERS, *, regions=False, links=False):
             or p["zones"] != {zone: rows[0]["zoneId"] for zone,rows in targets.items()}):
         raise ValueError("changed terrain sources or survey targets")
     entries, counts = [], Counter()
+    neighbors = [source.GRIDS, pack_region_terrain.GRIDS, inventory.CITY_GRIDS_SHA256]
+    if hubs:
+        neighbors.append(pack_link_terrain.GRIDS)
+        missing = [dict(tileXZ=list(tile), reason=reason)
+                   for tile,reason in sorted(hub_targets.OMITTED.items())]
+        if p.get("omittedTiles") != missing:
+            raise ValueError("changed terrain omissions")
+
     def collect(tile, digest, grid_set, triangles, masked):
         x, z = tile
         raw = _read(folder / f"objects/{x}_{z}.json", 32 << 20)
@@ -150,8 +165,7 @@ def assemble(layers=LAYERS, *, regions=False, links=False):
         entry = _inspect(objects, tile, digest, grid_set)
         entries.append(dict(entry, objectsSha256=_digest(raw)))
         refs = objects["provenance"]
-        if links and refs.get("neighborTerrainArraySha256") != [
-                source.GRIDS, pack_region_terrain.GRIDS, inventory.CITY_GRIDS_SHA256]:
+        if (links or hubs) and refs.get("neighborTerrainArraySha256") != neighbors:
             raise ValueError("changed neighboring grids for tree outlines")
         counts.update(dict(tiles=1, triangles=triangles, masked=masked,
                            treePlacements=len({b["id"].split("@", 1)[0] for b in objects["bodies"]}),
@@ -167,10 +181,13 @@ def assemble(layers=LAYERS, *, regions=False, links=False):
             raise ValueError("mismatched terrain receipt")
         collect(tile, digest, terrain_source.GRIDS, receipt["triangles"], len(g.get("invalidCells", [])))
     binding = {}
-    if links:
+    if links or hubs:
         _read(layers / "adventure/atlas.json", 1 << 20, atlas.INDEX_SHA256)
         _read(layers / "regions/atlas.json", 1 << 20, atlas.REGION_SHA256)
         binding = dict(adventureSha256=atlas.INDEX_SHA256, regionSha256=atlas.REGION_SHA256)
+    if hubs:
+        _read(layers / "links/atlas.json", 1 << 20, atlas.LINK_SHA256)
+        binding.update(linkSha256=atlas.LINK_SHA256, omittedTiles=missing)
     if regions:
         _read(layers / "adventure/atlas.json", 1 << 20, atlas.INDEX_SHA256)
         binding = dict(baseTiles=len(inventory.CITY_TILES), adventureSha256=atlas.INDEX_SHA256)
@@ -198,19 +215,27 @@ def main():
     survey = parser.add_mutually_exclusive_group()
     survey.add_argument("--regions", action="store_true")
     survey.add_argument("--links", action="store_true")
+    survey.add_argument("--hubs", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--install", action="store_true")
     mode.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     try:
-        raw = assemble(regions=args.regions, links=args.links)
+        raw = assemble(regions=args.regions, links=args.links, hubs=args.hubs)
         print(_digest(raw), json.loads(raw)["summary"])
         if not (args.install or args.verify):
             return
-        expected = atlas.LINK_SHA256 if args.links else atlas.REGION_SHA256 if args.regions else atlas.INDEX_SHA256
+        if args.hubs:
+            folder, expected = "hubs", atlas.HUB_SHA256
+        elif args.links:
+            folder, expected = "links", atlas.LINK_SHA256
+        elif args.regions:
+            folder, expected = "regions", atlas.REGION_SHA256
+        else:
+            folder, expected = "adventure", atlas.INDEX_SHA256
         if _digest(raw) != expected:
             raise ValueError("unreviewed survey digest")
-        path = LAYERS / ("links" if args.links else "regions" if args.regions else "adventure") / "atlas.json"
+        path = LAYERS / folder / "atlas.json"
         if args.verify:
             _read(path, 1 << 20, expected)
         else:
