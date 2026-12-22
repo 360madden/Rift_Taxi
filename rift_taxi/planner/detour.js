@@ -1,19 +1,23 @@
 /*
  * Offline suggestion for one short XZ leg. suggestDetour takes source XYZ
  * endpoints, map features and a local ground function, with optional
- * ground.precise(x, z) for the pinned grid. No browser or game access.
+ * ground.precise(x, z) for the pinned grid. After a failed rehearsal,
+ * alternateDetours takes the same inputs and the original interior points.
+ * No browser or game access.
  * Preserve the user's endpoints and actions. Only return interior guides.
  * Terrain and footprint checks cannot establish clearance during steering.
  */
 (() => {
   "use strict";
 
-  const WIDTH = 12, PAD = 0.6;
+  const WIDTH = 12;
   const finite = n => Number.isFinite(n) && Math.abs(n) <= 1000000;
+  const point = p => Array.isArray(p) && p.length === 3 && finite(p[0]) && finite(p[1]) && finite(p[2]);
   const distance = (p, q) => Math.hypot(q[0] - p[0], q[2] - p[2]);
   const none = reason => ({points: [], reason});
+  const budget = () => ({samples: 36000, work: 3000000});
 
-  function nearby(features, a, b) {
+  function nearby(features, a, b, pad) {
     if (!Array.isArray(features) || features.length > 4096) return null;
     const shapes = [];
     let remaining = 24000;
@@ -26,10 +30,10 @@
       let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
       for (const p of poly) {
         if (!Array.isArray(p) || !finite(p[0]) || !finite(p[1])) return null;
-        left = Math.min(left, p[0] - PAD);
-        right = Math.max(right, p[0] + PAD);
-        top = Math.min(top, p[1] - PAD);
-        bottom = Math.max(bottom, p[1] + PAD);
+        left = Math.min(left, p[0] - pad);
+        right = Math.max(right, p[0] + pad);
+        top = Math.min(top, p[1] - pad);
+        bottom = Math.max(bottom, p[1] + pad);
       }
       if (left <= Math.max(a[0], b[0]) + WIDTH && right >= Math.min(a[0], b[0]) - WIDTH &&
           top <= Math.max(a[2], b[2]) + WIDTH && bottom >= Math.min(a[2], b[2]) - WIDTH)
@@ -38,34 +42,33 @@
     return shapes;
   }
 
-  function blocked(poly, x, z) {
+  function blocked(poly, x, z, pad) {
     let inside = false, a = poly[poly.length - 1];
     for (const b of poly) {
       const u = x - a[0], v = z - a[1], dx = b[0] - a[0], dz = b[1] - a[1];
       const length2 = dx*dx + dz*dz;
       const t = length2 ? Math.max(0, Math.min(1, (u*dx + v*dz) / length2)) : 0;
-      if ((u - t*dx)**2 + (v - t*dz)**2 <= PAD*PAD) return true;
+      if ((u - t*dx)**2 + (v - t*dz)**2 <= pad*pad) return true;
       if ((a[1] > z) !== (b[1] > z) && u < v * dx / dz) inside = !inside;
       a = b;
     }
     return inside;
   }
 
-  globalThis.suggestDetour = function suggestDetour(a, b, features, ground) {
-    if (typeof ground !== "function" || ![a, b].every(p =>
-        Array.isArray(p) && p.length === 3 && finite(p[0]) && finite(p[1]) && finite(p[2])))
+  function solve(a, b, features, ground, remaining, pad, density, offset) {
+    if (typeof ground !== "function" || !point(a) || !point(b))
       return none("Set both endpoint heights to terrain first.");
     const span = distance(a, b);
     if (span < 1 || span > 64) return none("Choose a leg between 1 and 64 units long.");
-    const shapes = nearby(features, a, b);
+    const shapes = nearby(features, a, b, pad);
     if (!shapes) return none("The footprint layer is incomplete or too large to check.");
 
-    let samples = 36000, work = 3000000;
+    const exhausted = () => remaining.samples <= 0 || remaining.work <= 0;
     function probe(x, z) {
-      if (!finite(x) || !finite(z) || --samples < 0 || (work -= shapes.length) < 0) return null;
+      if (!finite(x) || !finite(z) || --remaining.samples < 0 || (remaining.work -= shapes.length) < 0) return null;
       for (const s of shapes) {
         if (x < s.left || x > s.right || z < s.top || z > s.bottom) continue;
-        if ((work -= s.poly.length) < 0 || blocked(s.poly, x, z)) return null;
+        if ((remaining.work -= s.poly.length) < 0 || blocked(s.poly, x, z, pad)) return null;
       }
       const y = ground(x, z);
       return finite(y) ? [x, y, z] : null;
@@ -104,7 +107,7 @@
     const terrain = new WeakMap();
     function support(p) {
       if (!terrain.has(p)) {
-        const y = --samples < 0 ? null : height(p[0], p[2]);
+        const y = --remaining.samples < 0 ? null : height(p[0], p[2]);
         terrain.set(p, finite(y) ? [p[0], y, p[2]] : null);
       }
       return terrain.get(p);
@@ -125,7 +128,7 @@
         const u = x+t*dx, v = z+t*dz, step = Math.hypot(u-prev[0], v-prev[2]);
         // Match the runtime's duplicate-cut suppression near vertices.
         if (step <= 1e-5 || Math.hypot(u-q[0], v-q[2]) <= 1e-5) continue;
-        if (--samples < 0) return false;
+        if (--remaining.samples < 0) return false;
         const y = height(u, v);
         if (!finite(y) || Math.abs(y-prev[1]) > 0.5*step) return false;
         prev = [u,y,v];
@@ -154,9 +157,10 @@
     const checked = (p, q) => visible(p, q) && profileClear(p, q);
     if (checked(a, b)) return none("The direct leg is already clear in this map review.");
 
-    // A* on a one-unit lattice aligned to the selected leg. Both passes
-    // share the same 65 by 25 nodes, length, footprint and probe budgets.
-    const steps = Math.ceil(span), ux = (b[0] - a[0]) / span, uz = (b[2] - a[2]) / span;
+    // A* on a lattice aligned to the leg. Denser retries can redistribute
+    // nodes along its length but never exceed 65 by 25 positions.
+    const steps = Math.min(64, Math.ceil(span*density));
+    const ux = (b[0] - a[0]) / span, uz = (b[2] - a[2]) / span;
     const positions = [], limit = Math.min(2*span + 8, span + 32);
     function search(wide) {
       // The first pass finds a rough chain quickly. The second adds 2:1
@@ -164,12 +168,14 @@
       // the eight standard grid headings, checking each edge in full.
       const nodes = [], radius = wide ? 2 : 1;
       function at(i,j) {
+        const lane = j+offset;
+        if (Math.abs(lane) > WIDTH) return null;
         const key = i * (2*WIDTH + 1) + j + WIDTH;
         if (nodes[key] === undefined) {
           if (positions[key] === undefined) {
             positions[key] = j === 0 && i === 0 ? a : j === 0 && i === steps ? b :
-              probe(+(a[0] + ux * span * i / steps - uz * j).toFixed(4),
-                    +(a[2] + uz * span * i / steps + ux * j).toFixed(4));
+              probe(+(a[0] + ux * span * i / steps - uz * lane).toFixed(4),
+                    +(a[2] + uz * span * i / steps + ux * lane).toFixed(4));
           }
           const p = positions[key];
           nodes[key] = p && {i, j, p, cost: Infinity};
@@ -179,7 +185,7 @@
       const start = at(0, 0), end = at(steps, 0), open = [start];
       start.cost = 0;
       start.score = span;
-      while (open.length && samples > 0 && work > 0) {
+      while (open.length && !exhausted()) {
         let best = 0;
         for (let k = 1; k < open.length; k++) if (open[k].score < open[best].score) best = k;
         const cur = open.splice(best, 1)[0];
@@ -199,7 +205,7 @@
           }
         }
       }
-      if (!end.from || samples <= 0 || work <= 0)
+      if (!end.from || exhausted())
         return none("No short detour found on covered terrain within the 50% grade limit.");
 
       const path = [], points = [];
@@ -217,6 +223,32 @@
       return {points, reason: "Review the suggested guides against the map before using them."};
     }
     const simple = search(false);
-    return simple.points.length || samples <= 0 || work <= 0 ? simple : search(true);
+    return simple.points.length || exhausted() ? simple : search(true);
+  }
+
+  globalThis.suggestDetour = function suggestDetour(a, b, features, ground) {
+    return solve(a, b, features, ground, budget(), .6, 1, 0);
+  };
+
+  // The desktop editor can ask for alternatives after the original route
+  // fails in motion. Give the first retry more space for steering around
+  // a footprint and additional forward samples for tighter grade changes.
+  // For the second, approach from the far end on half-offset lanes. Reverse
+  // the guides only, leaving all authored stops and actions in travel order.
+  globalThis.alternateDetours = function alternateDetours(a, b, features, ground, primary) {
+    if (!Array.isArray(primary) || !primary.length || primary.length > 8 || !primary.every(point)) return [];
+    const shared = budget(), results = [];
+    const seen = new Set([JSON.stringify(primary)]);
+    function offer(points) {
+      const key = JSON.stringify(points);
+      if (points.length && !seen.has(key)) {
+        seen.add(key);
+        results.push(points);
+      }
+    }
+    offer(solve(a, b, features, ground, shared, 1.25, 1.5, 0).points);
+    if (shared.samples > 0 && shared.work > 0)
+      offer(solve(b, a, features, ground, shared, .85, 1, .5).points.reverse());
+    return results;
   };
 })();

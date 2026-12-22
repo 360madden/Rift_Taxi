@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 require("../rift_taxi/planner/review.js");
 require("../rift_taxi/planner/terrain.js");
 require("../rift_taxi/planner/detour.js");
-const {suggestDetour, routeReview, terrainReview} = globalThis;
+const {suggestDetour, alternateDetours, routeReview, terrainReview} = globalThis;
 
 const a = [0, 10, 0], b = [12, 10, 0], flat = () => 10;
 function box(kind, name = kind, x0 = 4, x1 = 8, z0 = -1, z1 = 1) {
@@ -42,6 +42,46 @@ test("compression can weave between staggered barriers without cutting through e
   const east = box("rock", "Stone", 8, 9, -0.5, 20);
   const path = check(a, b, [west, east], flat);
   assert.ok(path.some(p => p[2] > 0.5) && path.some(p => p[2] < -0.5));
+});
+
+test("two optional retries keep the original proposal and stay inside reviewed space", () => {
+  const primary = check(a, b, [rock], flat);
+  const copy = structuredClone(primary);
+  const retries = alternateDetours(a, b, [rock], flat, primary);
+  assert.deepEqual(primary, copy);
+  assert.deepEqual(retries, alternateDetours(a, b, [rock], flat, primary));
+  assert.equal(retries.length, 2);
+  assert.equal(new Set([primary,...retries].map(p => JSON.stringify(p))).size, 3);
+  // One retry gives this boulder additional clearance. The other can
+  // search the opposite side without reversing the user's travel order.
+  assert.ok(retries[0].some(p => Math.abs(p[2]) > 2));
+  assert.ok(retries[0][0][2] * retries[1][0][2] < 0);
+  for (const guides of retries) {
+    assert.ok(guides.length <= 8 && guides[0][0] < guides.at(-1)[0]);
+    const via = [a,...guides,b].map(xyz=>({xyz}));
+    assert.deepEqual(routeReview(via, [rock]).legs, []);
+    assert.deepEqual(terrainReview(via, flat).legs, []);
+  }
+  // Duplicate candidates never request another identical rehearsal.
+  assert.deepEqual(alternateDetours(a, b, [rock], flat, retries[0]), [retries[1]]);
+});
+
+test("alternate searches share one terrain budget and respect the same bounds", () => {
+  const far = [64,10,0], primary = [[12,10,1]];
+  let calls = 0;
+  const ground = (x,z) => {
+    assert.ok(x>=0 && x<=64 && Math.abs(z)<=12);
+    calls++;
+    return x>60 && x<62 ? null : 10;
+  };
+  ground.precise = ground;
+  assert.deepEqual(alternateDetours(a, far, [rock], ground, primary), []);
+  assert.ok(calls>0 && calls<=36000);
+  const fence = box("other", "Fence", 6.05, 6.06, -25, 25);
+  assert.deepEqual(alternateDetours(a, b, [fence], flat, primary), []);
+  for (const invalid of [null, [], [[1,null,2]], Array(9).fill(a)]) {
+    assert.deepEqual(alternateDetours(a, b, [rock], () => assert.fail(), invalid), []);
+  }
 });
 
 test("an already clear leg needs no change, including beneath canopy outlines", () => {
