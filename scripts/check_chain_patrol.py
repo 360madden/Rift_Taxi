@@ -8,7 +8,7 @@ from itertools import pairwise
 import json
 import math
 
-from rift_taxi import plan_rehearsal, route_plan
+from rift_taxi import blocked_trial, plan_rehearsal, route_plan
 from rift_taxi.route_editor import _map
 from rift_taxi.route_surface import RouteSurface
 from scripts.check_linked_patrol import FOLDER, _chain
@@ -34,6 +34,34 @@ def plan(data, surface):
         mapId=data["mapId"], mapSha256=data["mapSha256"], intent="travel_and_defend",
         axisOrder=["x", "y", "z"], upAxis="y", points=points,
         requiresFreshQualification=True, executionEligible=False))
+
+
+def rounded(document, surface, *, narrow=False):
+    """Replace each right angle of this patrol with two 45-degree corners."""
+    source = document["points"]
+    if narrow:
+        # Reduce both initial tips to .50 while the road itself
+        # stays passable. The inside shoulder cannot fit through both gaps.
+        source = source.copy()
+        for i, x in ((2, 7191.5), (3, 7191.5), (4, 7188), (5, 7188)):
+            z = source[i]["xyz"][2]
+            source[i] = dict(source[i], xyz=[x, surface.height_at(x, z), z])
+    points = [source[0]]
+    for a, point, b in zip(source, source[1:-2], source[2:]):
+        x, _, z = point["xyz"]
+        for end in (a, b):
+            u, _, v = end["xyz"]
+            ratio = 1.5/math.hypot(u-x, v-z)
+            s, t = x+(u-x)*ratio, z+(v-z)*ratio
+            points.append(dict(point, name=f"Corner {len(points)}", xyz=[s, surface.height_at(s, t), t]))
+    return route_plan.validate_plan(dict(document, name="Rounded switchbacks", points=points+source[-2:]))
+
+
+def rounded_trial(document, surface, *, mode="mixed", narrow=False):
+    """Apply the same selection and synthetic barriers as an exported trial."""
+    trial = dict(schema=blocked_trial.SCHEMA, plan=rounded(document, surface, narrow=narrow),
+                 firstGuide=2, lastGuide=33, mode=mode)
+    return blocked_trial.loads_trial(json.dumps(trial).encode())
 
 
 def dense(document, surface, width=2.):
@@ -92,21 +120,37 @@ def _fight(report, rows, case, hold, shield, stand):
     previous = start
     for ordinal, (group, delay) in enumerate(zip(groups, case["late_delays"]), 1):
         t = group["time"]
+        size = case["late_counts"][ordinal-1] if "late_counts" in case else case["late_hostiles"]
         require(abs(t-start-delay) < 1e-8 and group["ordinal"] == ordinal
                 and group["deadline"] == stand["deadline"] and t < clear
                 and group["before"] == rows[t]["health"] > group["reserve"]
                 and group["reserve"]*4 > group["maximum"], "invalid reserve or shifted deadline")
         require(rows[t]["lastStand"] and not rows[t]["ability"]
-                and group["count"] == rows[t]["reinforced"] == 2
-                and group["remaining"] == rows[t]["hostilesLeft"] == 2+stand["remaining"]
+                and group["count"] == rows[t]["reinforced"] == size
+                and group["remaining"] == rows[t]["hostilesLeft"] == size+stand["remaining"]
                 and (ordinal == 1 or any(previous < a["time"] < t and a["remaining"] == stand["remaining"]
                                          for a in casts)), "unverified progress between waves")
         previous = t
-    require([a["encounter"] for a in casts[-len(groups):]] == [g["encounter"] for g in groups]
-            and casts[-1]["remaining"] == 0, "late pair left behind")
+    # A late wave can take priority over an earlier survivor. Reconcile
+    # individual targets instead of relying on a particular cast order.
+    waves = {w["encounter"]: w for w in report["waves"] if hold["start"] <= w["time"] < hold["end"]}
+    remaining = {f"{token}-{i}" for token, wave in waves.items() for i in range(wave["count"])}
+    require(len(waves) == case["waves_per_fight"]+len(groups)
+            and all(g["encounter"] in waves and waves[g["encounter"]]["time"] == g["time"]
+                    and waves[g["encounter"]]["count"] == g["count"] for g in groups), "missing late wave")
+    for cast in casts:
+        targets = set(cast["targets"])
+        token = cast["encounter"]
+        require(token in waves and waves[token]["time"] <= cast["time"]
+                and 1 <= len(targets) == len(cast["targets"]) <= 2 and targets <= remaining
+                and all(name.rsplit("-", 1)[0] == token for name in targets)
+                and cast["attackers"]-cast["remaining"] == len(targets), "unverified targets")
+        remaining -= targets
+    require(not remaining and casts[-1]["remaining"] == 0, "group left behind")
 
 
-def _path(samples, surface):
+def _path(samples, surface, blockers):
+    require(all(radius == .70 for _, _, radius in blockers), "unexpected barrier radius")
     margin = math.inf
     crossings = []
     for a, b in pairwise(samples):
@@ -118,7 +162,7 @@ def _path(samples, surface):
                 "uncommanded motion")
         if d:
             surface.validate_sweep(p, q)
-            margin = min(margin, min(_margin(p, q, disk) for disk in BLOCKERS))
+            margin = min(margin, min(_margin(p, q, disk) for disk in blockers))
             for i in range(8):
                 x = 7195-7*i-3.5
                 if q[0] < x <= p[0]:
@@ -130,7 +174,7 @@ def _path(samples, surface):
     return round(margin+.1, 6)
 
 
-def _turns(report, rows, join):
+def _turns(report, rows, join, *, clipped):
     exits, passed = join["turnExits"], join["passedTurns"]
     events = [e for e in report["events"] if e["state"] == "switchback"]
     require(len(exits) == len(passed) == len(events) == 8
@@ -138,10 +182,14 @@ def _turns(report, rows, join):
             and all(a < b for a, b in pairwise(exits)), "invalid turn exit order")
     for i, (index, tick, e) in enumerate(zip(exits, passed, events), 1):
         point = join["guides"][index]
-        # Both the rounded outer shoulder and the inner square corner
-        # finish one unit away from the corresponding lane endpoint.
         x, z = BENDS[2*i-1]
-        expected = (x-1, z) if i%2 else (x+1, z-1)
+        if clipped:
+            # A one-unit parallel shoulder at a 45-degree corner meets
+            # the next lane tan(22.5 degrees) before the clipped endpoint.
+            side = 1 if i%2 else -1
+            expected = (x-side, z+1.5*side-(math.sqrt(2)-1))
+        else:
+            expected = (x-1, z) if i%2 else (x+1, z-1)
         observed = next((t for t, s in rows.items() if math.dist(s["xyz"][::2], expected) <= .01), None)
         require(math.dist(expected, point[::2]) < 1e-6 and tick == observed == e["time"]
                 and e["turn"] == i and e["total"] == 8 and e["returnIndex"] == 0
@@ -157,9 +205,17 @@ def _turns(report, rows, join):
                     and e["xyz"] == rows[t]["xyz"], "lost turn progress through combat")
 
 
-def _verify(report, case, surface, *, stops=(17, 18)):
+def _verify(report, case, surface, *, stops=(17, 18), clipped=False):
     _safe(report)
-    count = len(case["attack_at"])+1
+    if case.get("ambush_on_detour"):
+        events = [e for e in report["events"] if e["state"] == "ambush"]
+        require(report["detourAmbushes"] == 4 and [e["turnsPassed"] for e in events] == [0, 2, 4, 6],
+                "unverified detour ambush")
+        attacks = [e["time"] for e in events]
+        require(attacks == [h["start"] for h in report["holds"][:-1]], "misplaced detour ambush")
+    else:
+        attacks = case["attack_at"]
+    count = len(attacks)+1
     require(report["status"] == "arrived" and report["settledStops"] == list(stops)
             and not report["unusedAttacks"] and not report["unusedWaves"]
             and report["recoveries"] == report["resumes"] == len(report["holds"]) == count
@@ -172,15 +228,23 @@ def _verify(report, case, surface, *, stops=(17, 18)):
     require(len(report["rejoins"]) == 1, "expected a single continuous detour")
     join = report["rejoins"][0]
     end = rows[join["settledAt"]]
-    require(join["tight"] and join["reroute"] and join["bends"] == 16 and join["switchbacks"] == 8
+    require(join["tight"] and join["reroute"] and join["switchbacks"] == 8
+            and join["bends"] == (32 if clipped else 16)
             and end["pointIndex"] == join["pointIndex"] == stops[0] and end["released"]
             and not end["movement"] and math.dist(end["xyz"][::2], join["anchor"][::2]) <= .05,
             "incomplete switchback return")
-    for t in case["attack_at"]:
+    for t in attacks:
         require(join["time"] < t < join["settledAt"] and "W" in rows[round(t-.05, 2)]["movement"]
                 and rows[t]["combat"] and rows[t]["pointIndex"] == stops[0], "missed mid-detour attack")
-    _turns(report, rows, join)
-    margin = _path(report["samples"], surface)
+    _turns(report, rows, join, clipped=clipped)
+    if case.get("ambush_on_detour"):
+        starts = [join["time"], *join["passedTurns"][1:6:2]]
+        for since, attack in zip(starts, attacks):
+            first_step = next((b["time"] for a, b in pairwise(report["samples"])
+                               if a["time"] >= since and "W" in a["movement"]
+                               and math.dist(a["xyz"][::2], b["xyz"][::2]) > 1e-6), None)
+            require(first_step == attack, "ambush did not follow the first measured step")
+    margin = _path(report["samples"], surface, case["blockers"])
     return dict(seconds=report["elapsedSeconds"], minHP=report["minimumHealth"],
                 strikes=len(report["simulatedActions"]), reinforced=len(report["reinforcements"]),
                 advanceXZ=round(join["advanceXZ"], 2), marginOverPointSix=margin,
@@ -196,9 +260,9 @@ def check(folder):
 
     def run(case, payload=raw):
         return plan_rehearsal.rehearse_bytes(
-            payload, scenario="recovered", bridge_bounds=surface.bridge_bounds,
+            payload, bridge_bounds=surface.bridge_bounds,
             height_at=surface.height_at, surface_profile=surface.profile,
-            validate_sweep=surface.validate_sweep, **case)
+            validate_sweep=surface.validate_sweep, **{"scenario": "recovered", **case})
 
     require(run({})["status"] == "arrived", "plain patrol failed")
     four = run(FOUR)
@@ -215,6 +279,20 @@ def check(folder):
             and replay["rejoins"][0]["passedTurns"] == four["rejoins"][0]["passedTurns"],
             "extra guides changed the measured detour")
     results["densePoints"] = len(sampled["points"])
+    for narrow in (False, True):
+        clipped, case = rounded_trial(document, surface, narrow=narrow)
+        payload = route_plan.dumps_plan(clipped).encode()
+        require(run({}, payload)["status"] == "arrived", "plain rounded patrol failed")
+        report = run(case, payload)
+        if narrow:
+            _safe(report)
+            require(report["status"] == "blocked" and report["reason"] == "mapped obstacle rehearsal barrier"
+                    and not report["settledStops"] and not report["rejoins"]
+                    and not report["detourAmbushes"] and not report["simulatedActions"],
+                    "entered a collapsed shoulder")
+            results["narrow"] = report["reason"]
+        else:
+            results["rounded"] = _verify(report, case, surface, stops=(33, 34), clipped=True)
     for key, case, count, reason in (
             ("withoutRepeat", dict(FOUR, repeated=False), 1, "last-stand-reinforced"),
             ("overCapacity", dict(FOUR, late_delays=FOUR["late_delays"]+(4.25,)), 4, "last-stand-reinforced"),

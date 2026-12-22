@@ -17,9 +17,9 @@ class ChainTests(unittest.TestCase):
         cls.report = cls.run_plan(cls.plan)
 
     @classmethod
-    def run_plan(cls, document):
+    def run_plan(cls, document, case=chain.FOUR):
         return plan_rehearsal.rehearse_bytes(
-            route_plan.dumps_plan(document).encode(), scenario="recovered", **chain.FOUR,
+            route_plan.dumps_plan(document).encode(), **{"scenario": "recovered", **case},
             surface_profile=cls.surface.profile,
             validate_sweep=cls.surface.validate_sweep, height_at=cls.surface.height_at,
             bridge_bounds=cls.surface.bridge_bounds)
@@ -32,6 +32,31 @@ class ChainTests(unittest.TestCase):
         self.assertGreater(result["marginOverPointSix"], .1)
         self.assertEqual(len(chain.BLOCKERS), 181)
         self.assertTrue(all(radius == .7 for _, _, radius in chain.BLOCKERS))
+
+    def test_rounded_trial_preserves_each_measured_turn_through_mixed_ambushes(self):
+        document, case = chain.rounded_trial(self.plan, self.surface)
+        self.assertEqual(len(case["blockers"]), 184)
+        self.assertEqual(document["points"][1]["xyz"][::2], [7195, 3038.5])
+        self.assertEqual(document["points"][2]["xyz"][::2], [7193.5, 3037])
+        self.assertEqual(document["points"][-2:], self.plan["points"][-2:])
+        report = self.run_plan(document, case)
+        result = chain._verify(report, case, self.surface, stops=(33, 34), clipped=True)
+        self.assertEqual(result["reinforced"], 20)
+        self.assertGreater(result["marginOverPointSix"], .1)
+        self.assertEqual([g["count"] for g in report["reinforcements"]], [1, 2, 1, 2]*5)
+        events = [e for e in report["events"] if e["state"] == "ambush"]
+        events[1]["turnsPassed"] -= 1
+        with self.assertRaisesRegex(ValueError, "detour ambush"):
+            chain._verify(report, case, self.surface, stops=(33, 34), clipped=True)
+
+    def test_compressed_rounded_tips_allow_plain_road_but_no_bypass(self):
+        document, case = chain.rounded_trial(self.plan, self.surface, narrow=True)
+        self.assertEqual(self.run_plan(document, {})["status"], "arrived")
+        blocked = self.run_plan(document, case)
+        self.assertEqual(blocked["status"], "blocked")
+        self.assertEqual(blocked["reason"], "mapped obstacle rehearsal barrier")
+        self.assertFalse(blocked["rejoins"] or blocked["detourAmbushes"] or blocked["simulatedActions"])
+        self.assertTrue(blocked["releasedAtEnd"])
 
     def test_two_unit_spacing_preserves_exit_times_and_shield_recovery(self):
         sampled = chain.dense(self.plan, self.surface)
@@ -78,6 +103,13 @@ class ChainTests(unittest.TestCase):
         cast = next(a for a in report["simulatedActions"] if a["encounter"] == group)
         cast["remaining"] = 2
         with self.assertRaisesRegex(ValueError, "progress"):
+            chain._verify(report, chain.FOUR, self.surface)
+
+    def test_strike_must_clear_distinct_members_of_the_right_wave(self):
+        report = deepcopy(self.report)
+        first, second = report["simulatedActions"][:2]
+        second["targets"][0] = first["targets"][0]
+        with self.assertRaisesRegex(ValueError, "unverified targets"):
             chain._verify(report, chain.FOUR, self.surface)
 
     def test_only_measured_exit_points_count(self):
