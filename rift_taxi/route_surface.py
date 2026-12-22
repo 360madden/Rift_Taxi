@@ -93,6 +93,11 @@ class RouteSurface:
             if surface:
                 raise TraceError("deck selection does not match structural mesh")
 
+    @property
+    def bridge_bounds(self):
+        """Projected bridge footprints excluded from forward shortcuts."""
+        return tuple(bounds for bounds,_ in self.bridges)
+
     def terrain(self, x, z):
         """Exact source triangle height, retaining missing cells."""
         for g, holes in self.grids:

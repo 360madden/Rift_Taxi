@@ -177,6 +177,60 @@ class PlanRehearsalTests(unittest.TestCase):
         with self.assertRaisesRegex(TraceError,"mapped obstacle"):
             check((-.15,1,0),(.15,1,0))
 
+    def test_confirmed_progress_extends_planned_fight_only_when_enabled(self):
+        report = self.terrain_run(scenario="recovered",hostiles=4,prolonged=True,waves_per_fight=9)
+        self.assertEqual(report["status"],"arrived",report["reason"])
+        self.assertEqual(report["settledStops"],[2,3,4])
+        self.assertEqual(len(report["simulatedActions"]),18)
+        self.assertGreater(report["extensions"],0)
+        hold, = report["holds"]
+        self.assertAlmostEqual(hold["seconds"],20.2,delta=.1)
+        self.assertTrue(all(not s["movement"] for s in report["samples"]
+                            if hold["start"] <= s["time"] < hold["end"]))
+        self.assertEqual(sum(e["state"]=="extended" for e in report["events"]),1)
+        with self.assertRaises(TraceError):
+            self.terrain_run(scenario="recovered",hostiles=4,waves_per_fight=9)
+        for bad in (1,"yes",None):
+            with self.assertRaises(TraceError):
+                self.terrain_run(hostiles=4,prolonged=bad)
+
+    def test_prolonged_unconfirmed_and_endless_encounters_still_time_out(self):
+        for outcome,limit in (("persistent",12.),("recovered",30.)):
+            report = self.terrain_run(scenario=outcome,hostiles=6,attack_at=[.35],
+                                      wave_at=range(1,20),prolonged=True)
+            self.assertEqual(report["reason"],"recovery-timeout")
+            self.assertEqual(report["holds"][0]["seconds"],limit)
+            self.assertEqual(report["resumes"],0)
+            self.assertTrue(report["releasedAtEnd"])
+            self.assertFalse(report["gameInputSent"])
+
+    def test_forward_rejoin_requires_walked_path_and_preserves_next_stop(self):
+        # A long straight approach, with a transverse strip between the
+        # displaced actor and the original anchor. Earlier legs stay intact.
+        self.plan["points"][2]["xyz"] = [0,10,18]
+        self.plan["points"][3]["xyz"] = [5,10,18]
+        self.plan["points"][4]["xyz"] = [5,10,23]
+        save_plan(self.path,self.plan,overwrite=True)
+        wall = [(.35,3+i*.48,.27) for i in range(-3,4)]
+        opts = dict(scenario="recovered",hostiles=4,attack_at=[.5],prolonged=True,
+                    wave_at=[1,2,3,4,5],displacements=[(.75,2,0)],blockers=wall)
+        report = self.terrain_run(**opts)
+        self.assertEqual(report["status"],"arrived",report["reason"])
+        self.assertEqual(report["settledStops"],[2,3,4])
+        leg, = report["rejoins"]
+        self.assertGreater(leg["advanceXZ"],0)
+        self.assertAlmostEqual(leg["anchor"][2],3+leg["advanceXZ"])
+        self.assertLessEqual(leg["missXZ"],.05)
+        self.assertGreater(leg["settledAt"],leg["time"])
+        self.assertGreater(leg["time"],12.5)
+        for a,b in zip(report["samples"],report["samples"][1:]):
+            if b.get("displaced"):
+                continue
+            self.assertAlmostEqual(math.dist(a["xyz"][::2],b["xyz"][::2]),6*a["forwardSeconds"])
+        sealed = self.terrain_run(**opts,bridge_bounds=(((-1,3),(2,12)),))
+        self.assertEqual(sealed["status"],"blocked")
+        self.assertFalse(sealed["rejoins"])
+
     def test_default_pauses_at_the_fight_and_hashes_exact_bytes(self):
         # Whitespace must also change the pin used by an importing editor.
         raw = self.path.read_bytes() + b" \r\n"

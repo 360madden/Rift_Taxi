@@ -180,7 +180,7 @@ def check(folder):
     def rehearse(raw, scenario="recovered", **options):
         return plan_rehearsal.rehearse_bytes(
             raw, scenario=scenario, surface_profile=surface.profile, height_at=surface.height_at,
-            validate_sweep=surface.validate_sweep, **options)
+            validate_sweep=surface.validate_sweep, bridge_bounds=surface.bridge_bounds, **options)
 
     def snapshot(name, case, deck=None):
         raw = _read_bounded(folder / (name + ".route.json"), route_plan.MAX_BYTES, name)

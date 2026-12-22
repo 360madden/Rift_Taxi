@@ -52,8 +52,23 @@ class ReinforcementTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "movement clipped"):
             check._detours(report, self.case["blockers"])
 
-    def test_sealed_path_holds_through_combat_but_unsafe_landing_is_immediate(self):
+    def test_wall_sealing_only_local_returns_allows_a_measured_forward_join(self):
         wall = tuple((9., 7+i*.65, .35) for i in range(-5, 6))
+        report = self.simulate(blockers=wall)
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual(report["settledStops"], [1,2])
+        join, = report["rejoins"]
+        self.assertGreater(join["advanceXZ"], 3.25)
+        self.assertLessEqual(join["advanceXZ"], 6.)
+        self.assertLessEqual(join["missXZ"], .05)
+        self.assertEqual(join["time"], 8.75)
+        for a,b in zip(report["samples"],report["samples"][1:]):
+            if a["movement"]:
+                self.assertTrue(all(check._margin(a["xyz"],b["xyz"],disk)>0 for disk in wall))
+
+    def test_sealed_path_holds_through_combat_but_unsafe_landing_is_immediate(self):
+        # Extend beyond the six-unit forward search as well as the local radius.
+        wall = tuple((9., 7+i*.65, .35) for i in range(-5, 11))
         blocked = self.simulate(blockers=wall)
         self.assertEqual(check._refusal(blocked, .5, 0)["seconds"], 8.75)
         self.assertEqual(blocked["rejoins"], [])

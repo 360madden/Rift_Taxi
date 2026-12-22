@@ -56,7 +56,7 @@ class SavedRoute:
         return cls(load_plan(path), identity, **kwargs)
 
     def __init__(self, plan, identity, *, half_width=1., surface_profile=None,
-                 height_at=None, validate_sweep=None):
+                 height_at=None, validate_sweep=None, bridge_bounds=()):
         document = validate_plan(plan)
         for callback in (surface_profile, height_at, validate_sweep):
             if callback is not None and not callable(callback):
@@ -64,7 +64,7 @@ class SavedRoute:
         self.surface_profile = surface_profile
         self.height_at = height_at
         self.validate_sweep = validate_sweep
-        self.rejoin = (RejoinPolicy(surface_profile, height_at, validate_sweep)
+        self.rejoin = (RejoinPolicy(surface_profile, height_at, validate_sweep, bridge_bounds=bridge_bounds)
                        if all(callable(f) for f in (surface_profile,height_at,validate_sweep)) else None)
         self.station_return = self.landing = None
         self.points = document["points"]

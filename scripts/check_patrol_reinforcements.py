@@ -172,7 +172,7 @@ def check(folder):
     def run(raw, **kwargs):
         return plan_rehearsal.rehearse_bytes(
             raw, scenario="recovered", surface_profile=surface.profile, height_at=surface.height_at,
-            validate_sweep=surface.validate_sweep, **kwargs)
+            validate_sweep=surface.validate_sweep, bridge_bounds=surface.bridge_bounds, **kwargs)
 
     def patrol(name, case, fights, deck=None):
         raw = _read_bounded(folder / (name + ".route.json"), route_plan.MAX_BYTES, name)
