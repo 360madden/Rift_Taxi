@@ -798,6 +798,11 @@
        (trace.landmarkSha256??null)!==(data.landmarkSha256??null)||
        (trace.landmarkOutlineSha256??null)!==(data.landmarkOutlineSha256??null)||
        (trace.obsidianSha256??null)!==(data.obsidianSha256??null)||
+       (trace.islandSha256??null)!==(data.islandSha256??null)||
+       (trace.islandOutlineSha256??null)!==(data.islandOutlineSha256??null)||
+       (trace.seamTrunksSha256??null)!==(data.seamTrunksSha256??null)||
+       (trace.landmarkSeamTrunksSha256??null)!==(data.landmarkSeamTrunksSha256??null)||
+       (trace.islandSeamTrunksSha256??null)!==(data.islandSeamTrunksSha256??null)||
        (trace.linkOutlineSha256??null)!==(data.linkOutlineSha256??null)||
        (trace.hubOutlineSha256??null)!==(data.hubOutlineSha256??null)||
        (trace.outlineSha256??null)!==(data.outlineSha256??null))

@@ -21,6 +21,7 @@ import math
 from pathlib import Path
 import subprocess
 
+from rift_taxi.adventure_layers import SURVEY_KEYS
 from rift_taxi.contracts import TraceError
 from rift_taxi.route_editor import _map
 from rift_taxi.route_plan import dumps_plan
@@ -409,13 +410,7 @@ def _summary(data, sample, stats, examples, rejected):
                 distinctPlacements=len({c["bodyId"].split("@", 1)[0]
                                         for rows in examples.values() for c in rows}),
                 repairedDirections=sum(directions.values()), directDirections=directions,
-                maps={k: data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
-                                               "adventureSha256", "regionSha256", "linkSha256",
-                                               "hubSha256", "passageSha256", "outlineSha256",
-                                               "linkOutlineSha256", "hubOutlineSha256",
-                                               "passageOutlineSha256", "seamTrunksSha256",
-                                               "landmarkSha256", "landmarkOutlineSha256",
-                                               "landmarkSeamTrunksSha256")},
+                maps={k: data.get(k) for k in ("mapSha256","treeSha256","boundsSha256",*SURVEY_KEYS)},
                 screening=stats, rejected=rejected, examples=examples, gameInputSent=False,
                 executionEligible=False, worldCollisionVerified=False)
 

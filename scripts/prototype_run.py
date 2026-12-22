@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
+from rift_taxi.adventure_layers import SURVEY_KEYS
 from rift_taxi.blocked_trial import MAX_BYTES, loads_trial
 from rift_taxi.contracts import TraceError
 from rift_taxi.plan_rehearsal import rehearse_bytes
@@ -192,10 +193,7 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
         if tighter:
             result["standardModel"] = result["model"]
             result["model"] = tighter
-    for layer in ("treeSha256", "boundsSha256", "waterReviewY", "adventureSha256", "regionSha256",
-                  "linkSha256", "hubSha256", "passageSha256", "outlineSha256", "linkOutlineSha256",
-                  "hubOutlineSha256", "passageOutlineSha256", "landmarkSha256", "landmarkOutlineSha256",
-                  "obsidianSha256"):
+    for layer in ("treeSha256", "boundsSha256", "waterReviewY", *SURVEY_KEYS):
         if data.get(layer) is not None:
             for model in result.values():
                 model[layer] = data[layer]

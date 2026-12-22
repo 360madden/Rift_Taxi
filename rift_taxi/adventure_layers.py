@@ -20,11 +20,13 @@ LINK_SHA256 = "be6ad2ecdcd4fa2beba10423f23d90a2b1526fca4fffb0f1fffa85d1f946b56d"
 HUB_SHA256 = "6e0f58beaff9565b914721b52a38fc18a44c8f6b648656a55fd3861fc5e30eab"
 PASSAGE_SHA256 = "894716c54420d586cff965537f5f447533af87f24934525a6385a1046f234ba9"
 LANDMARK_SHA256 = "0f009b2b5a5930033fa002d1867b9aa861ff77a103007fd2277cfad564326225"
+ISLAND_SHA256 = "9765f004b399d0c38d0f9c9d447b17e970d6cf6927db31590de0116cb426184d"
 OUTLINE_SHA256 = "91992362da7a72b34373c941d5e290daa43535fceb8a81275ff051b51ba193d3"
 LINK_OUTLINE_SHA256 = "08b4333494d8c0befd2ab268ae70bfe936c300ced5efc01afe0629e4847b9843"
 HUB_OUTLINE_SHA256 = "d76a83fb71b943e9eb94cae88377d9f744cd8bf2f4de0ae8438fe256bf6c3eb5"
 PASSAGE_OUTLINE_SHA256 = "7b0b110585d5c157b7348afb2f4e66321c38b358a7a9b575a130db43e6288fa9"
 LANDMARK_OUTLINE_SHA256 = "6a8f2d9192dac0b0adc1e232009bd5874b6dc47db377263a551f31f488c4103d"
+ISLAND_OUTLINE_SHA256 = "c10dc3cf4c2c064fe776c3ecc100c073a0962b56cd8e91596c68ef7d26690012"
 SCHEMA = "taxi.adventure-atlas/1"
 DECK_SCHEMA = "taxi.obsidian-deck/1"
 DECK_NAME = "obsidian-deck.json"
@@ -79,6 +81,7 @@ def surveys():
         ("hubs", HUB_SHA256, "hubSha256", "hubSurvey", "taxi.hub-terrain/1"),
         ("passages", PASSAGE_SHA256, "passageSha256", "passageSurvey", "taxi.passage-terrain/1"),
         ("landmarks", LANDMARK_SHA256, "landmarkSha256", "landmarkSurvey", "taxi.landmark-terrain/1"),
+        ("islands", ISLAND_SHA256, "islandSha256", "islandSurvey", "taxi.island-terrain/1"),
     )
 
 
@@ -88,7 +91,16 @@ def outlines():
             "link": (LINK_OUTLINE_SHA256, "linkOutlineSha256", 3),
             "hub": (HUB_OUTLINE_SHA256, "hubOutlineSha256", 4),
             "passage": (PASSAGE_OUTLINE_SHA256, "passageOutlineSha256", 5),
-            "landmark": (LANDMARK_OUTLINE_SHA256, "landmarkOutlineSha256", 6)}
+            "landmark": (LANDMARK_OUTLINE_SHA256, "landmarkOutlineSha256", 6),
+            "island": (ISLAND_OUTLINE_SHA256, "islandOutlineSha256", 7)}
+
+
+# Use the same inventory in a prepared surface, a fresh worker result and
+# the checks that publish examples. A clipped worker retains all digests.
+SURVEY_KEYS = (tuple(row[2] for row in surveys())
+               + tuple(row[1] for row in outlines().values())
+               + tuple(row[2] for row in seam_trunks.layers())
+               + ("obsidianSha256",))
 
 
 def attach(folder, data, *, geometry_sha, places_sha, region=None):

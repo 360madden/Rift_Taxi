@@ -8,6 +8,7 @@ from collections import defaultdict, OrderedDict
 from itertools import pairwise
 import math
 
+from .adventure_layers import SURVEY_KEYS
 from .contracts import TraceError
 from .deck_strip import DeckStrip
 from .ground_margin import GroundMargin
@@ -137,11 +138,8 @@ class RouteSurface:
 
     @staticmethod
     def _identity(data):
-        return tuple(data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
-                                           "waterReviewY", "adventureSha256", "regionSha256",
-                                           "linkSha256", "hubSha256", "passageSha256", "outlineSha256",
-                                           "linkOutlineSha256", "hubOutlineSha256", "passageOutlineSha256",
-                                           "landmarkSha256", "landmarkOutlineSha256", "obsidianSha256"))
+        return tuple(data.get(k) for k in ("mapSha256","treeSha256","boundsSha256",
+                                           "waterReviewY",*SURVEY_KEYS))
 
     def matches(self, data):
         """Only reuse a prepared index for its original, unmodified map snapshot."""

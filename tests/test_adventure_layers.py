@@ -255,6 +255,19 @@ class ZoneLayerTests(unittest.TestCase):
                     self.assertIsNone(surface.height_at(2820,1))
                     current["landmarkSha256"] = "stale"
                     self.assertFalse(surface.matches(current))
+                    seventh = extra("islands","taxi.island-terrain/1",3072,regionSha256=second,
+                                    linkSha256=third,hubSha256=fourth,passageSha256=fifth,
+                                    landmarkSha256=sixth)
+                    with patch.object(atlas,"ISLAND_SHA256",seventh):
+                        latest = self.load()
+                        self.assertEqual(latest["islandSurvey"], dict(tiles=1))
+                        self.assertEqual(RouteSurface(latest).height_at(3080,1),850.)
+                        for key in ("islandSha256","islandOutlineSha256","obsidianSha256"):
+                            snapshot = latest.copy()
+                            prepared = RouteSurface(snapshot)
+                            snapshot[key] = "changed"
+                            self.assertFalse(prepared.matches(snapshot))
+                    (self.layers / "islands/atlas.json").unlink()
                     (self.layers / "passages/atlas.json").unlink()
                     with self.assertRaisesRegex(TraceError,"matching passage"):
                         self.load()

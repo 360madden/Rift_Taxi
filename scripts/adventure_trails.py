@@ -29,6 +29,7 @@ import time
 from weakref import WeakKeyDictionary
 
 from rift_taxi import route_editor, route_plan
+from rift_taxi.adventure_layers import SURVEY_KEYS
 from rift_taxi.contracts import TraceError, _read_bounded, _strict_json
 from rift_taxi.route_surface import RouteSurface
 from scripts import adventure_targets, prototype_run
@@ -236,10 +237,7 @@ def _footprint_failure(surface, doc, model):
 
 def _survey_matches(data, model):
     """Require the whole current survey even when reusing older XZ proposals."""
-    keys = ("adventureSha256", "regionSha256", "linkSha256", "linkOutlineSha256", "outlineSha256",
-            "hubSha256", "hubOutlineSha256", "passageSha256", "passageOutlineSha256",
-            "landmarkSha256", "landmarkOutlineSha256", "obsidianSha256")
-    return bool(data.get("adventureSha256")) and all(model.get(k) == data.get(k) for k in keys)
+    return bool(data.get("adventureSha256")) and all(model.get(k) == data.get(k) for k in SURVEY_KEYS)
 
 
 def _check(data, surface, rows, first, last, path, *, wide=False, footprints=False, exterior=False):
