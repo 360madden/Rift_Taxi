@@ -24,7 +24,7 @@
   const same=(a,b)=>a&&b&&Math.hypot(a.xyz[0]-b.xyz[0],a.xyz[2]-b.xyz[2])<1e-5;
   const count=(n,what)=>n+" "+what+(n===1?"":"s");
   const distance=n=>Math.round(n).toLocaleString("en-US")+" u";
-  const summaryText=(s,points)=>[s.zones.length?count(s.zones.length,"zone"):null,
+  const summaryText=(s,points,zone)=>[zone||(s.zones.length?count(s.zones.length,"zone"):null),
     count(points.length,"point"),distance(s.distance)].filter(Boolean).join(" · ");
   const normalize=s=>s.toLowerCase().replace(/['’]/g,"").trim();
   const layout=
@@ -69,6 +69,12 @@
       trails.push(plain);fights.set(plain,fight);travelOnly.set(fight,plain);
     }
     const routeBetween=(a,b)=>trails.find(p=>same(a,p.points[0])&&same(b,p.points.at(-1)));
+    // A named objective at the same XZ may be on another floor. Offer
+    // only a checked travel route with BOTH endpoints on this terrain,
+    // allowing for the map's rounded heights. Never snap to a nearby pin.
+    const onFloor=(a,b)=>same(a,b)&&a.xyz[1]!==null&&b.xyz[1]!==null&&Math.abs(a.xyz[1]-b.xyz[1])<.001;
+    const matchingLeg=(name,pair)=>pair?.length===2&&trails.find(p=>p.zone===name&&
+      onFloor(pair[0],p.points[0])&&onFloor(pair[1],p.points.at(-1)));
     const outline=directory.presets.map(p=>({name:p.name,points:p.places.map(travel)}));
     // Show each verified trail once. The opposite direction is available
     // only if it passed an independent check in the private build.
@@ -83,7 +89,7 @@
     const localTo=(p,name)=>p.zone===name||directory.summary(p.points).zones.includes(name);
     const trailsFor=name=>listed.filter(p=>localTo(p,name));
     const concise=title=>title.replace(/ (?:approach|nearby trail) \([\d.]+ away\)/gi," (nearby)");
-    let scope="all";
+    let scope="all",localZone=null;
     const samples=TaxiAdventureSamples.build(data);
     if(capture)samples.unshift({doc:capture,name:capture.name,zone:"Imported replay",external:true});
     let zone=null,stops=[],preset=null,tab=section,activeSample=null,replay=null;
@@ -189,7 +195,7 @@
     }
     // Opening a region is a view operation. The user's plan is changed
     // only by Create route, never by exploring a replay or browsing trails.
-    function showLocal(name){
+    function showLocal(name,pair=null){
       const show=!!name&&views.has(name);
       $("trip-local").hidden=!show;
       if(!show)return;
@@ -197,12 +203,15 @@
       const area=$("trip-area");
       area.title="View surveyed terrain in "+name+" without changing the route";
       area.onclick=()=>{modal.close();viewSurvey(name)};
-      link.hidden=!local.length||tab==="routes";
-      link.textContent=count(local.length,"checked trail");
-      link.title="Browse checked trails in "+name;
+      const match=matchingLeg(name,pair);
+      link.hidden=!local.length||tab==="routes"||tab==="adventure"&&pair?.length!==2;
+      link.textContent=match?"Preview checked trail":count(local.length,"checked trail");
+      link.title=match?match.name:"Browse checked trails in "+name;
       link.onclick=()=>{
-        scope="survey";switchTab("routes");
-        query.value=name;loadRoute(local[0]);query.select();
+        scope="survey";switchTab("routes");localZone=name;
+        query.value=name;loadRoute(match||local[0]);
+        list.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest"});
+        query.select();
       };
     }
     function add(pin){
@@ -247,6 +256,7 @@
         }else context.textContent="Choose a route to preview";
         for(const p of presets){
           if(scope==="survey"&&!checked(p)||scope==="outline"&&checked(p))continue;
+          if(scope==="survey"&&localZone&&!localTo(p,localZone))continue;
           const s=directory.summary(p.points);
           if(!matches([p.name,p.zone,...s.zones,...p.points.map(q=>q.name)].join(" ")))continue;
           const plain=travelOnly.get(preset)??preset;
@@ -342,15 +352,35 @@
       };
       $("trip-title").textContent=concise(tripName());
       $("trip-title").title=tripName();
-      $("trip-details").textContent=stops.length?(extend()?"Combined · ":checked(preset)&&views.has(preset.zone)?preset.zone+" · ":"")+summaryText(s,full):
+      const place=!extend()&&checked(preset)&&views.has(preset.zone)?preset.zone:null;
+      $("trip-details").textContent=stops.length?(extend()?"Combined · ":"")+summaryText(s,full,place):
         zone?count(zone.places.length,"place"):"Select a zone on the map or search by name.";
       const chips=$("trip-stops");chips.replaceChildren();
       if(!stops.length)chips.textContent="Add places in visiting order.";
-      stops.forEach((p,i)=>{
-        const chip=button((i+1)+"  "+p.name,()=>remove(i),"trip-chip");
-        chip.append(glyph("x",icon));chip.title="Remove "+p.name;
-        chip.setAttribute("aria-label",chip.title);chips.append(chip);
-      });
+      function allPoints(){
+        chips.replaceChildren();
+        stops.forEach((p,i)=>{
+          const chip=button((i+1)+"  "+p.name,()=>remove(i),"trip-chip");
+          chip.append(glyph("x",icon));chip.title="Remove "+p.name;
+          chip.setAttribute("aria-label",chip.title);chips.append(chip);
+        });
+      }
+      if(place&&stops.length>7&&preset!==journey){
+        // Navigation bends can number in the hundreds. Keep the places
+        // and any fight visible together. Expand before editing a guide.
+        const marker=p=>{
+          const span=make("span",concise(p.name),"trip-stop"+(p.action==="fight"?" battle":""));
+          span.title=p.name;chips.append(span);
+        };
+        const middle=stops.slice(1,-1),pinned=middle.filter(p=>p.kind==="hard_stop");
+        marker(stops[0]);
+        pinned.forEach(marker);
+        marker(stops.at(-1));
+        const expand=button("Show "+count(stops.length,"point"),()=>{
+          allPoints();chips.scrollLeft=0;chips.firstElementChild?.focus({preventScroll:true});
+        },"quiet");
+        expand.id="trip-expand";chips.append(expand);
+      }else if(stops.length)allPoints();
       const note=$("trip-safety");
       delete note.dataset.state;
       note.classList.toggle("caution",s.missing>0);
@@ -410,6 +440,7 @@
     }
     function switchTab(next){
       replay?.dispose();replay=null;
+      localZone=null;
       showLocal(null);
       tab=next;query.value="";$("problem").textContent="";root.dataset.tab=tab;
       for(const name of ["places","routes","adventure"])$("trip-"+name).setAttribute("aria-pressed",String(name===tab));
@@ -431,12 +462,12 @@
     }
     for(const name of ["places","routes","adventure"])$("trip-"+name).onclick=()=>switchTab(name);
     $("trip-clear").onclick=()=>{stops=[];preset=null;browse();refresh()};
-    query.oninput=browse;
+    query.oninput=()=>{localZone=null;browse()};
     query.onkeydown=e=>{
       if(e.key==="Enter"||e.key==="ArrowDown"){
         e.preventDefault();const first=list.querySelector("button:enabled");
         if(e.key==="Enter")first?.click();else first?.focus();
-      }else if(e.key==="Escape"&&query.value){e.preventDefault();query.value="";browse()}
+      }else if(e.key==="Escape"&&query.value){e.preventDefault();query.value="";localZone=null;browse()}
     };
     list.onkeydown=e=>{
       if(e.key!=="ArrowDown"&&e.key!=="ArrowUp")return;

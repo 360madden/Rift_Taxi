@@ -111,12 +111,38 @@ async function checkTrips(page,desktop){
       await click("run-offline");await el("running").waitFor({state:"hidden"});
       assert.match(await text("model-status"),/arrived.*1 \/ 1 stops/);
       await click("undo");assert.equal(await text("title"),before);
+      // An exact episode leg can open the matching route. Travel does
+      // not gain combat automatically. The longer trail has a separate
+      // checked variant and a real mandatory stop in each direction.
+      await click("zones");await click("trip-adventure");await select("Broken Vale practice");
+      assert.equal(await text("trip-trails"),"Preview checked trail");
+      await click("trip-trails");
+      assert.equal(await text("trip-title"),"Phoenix Rise to Broken Vale");
+      assert.ok(await el("trip-fight").isHidden());
+      await select("via Broken Vale");
+      assert.equal(await text("trip-fight"),"With fight");
+      await click("trip-fight");
+      assert.match(await text("trip-safety"),/Fight at Broken Vale · Auto-defend on/);
+      assert.equal(await page.locator(".trip-pin.battle").count(),1);
+      assert.equal(await page.locator(".trip-stop.battle").textContent(),"Broken Vale");
+      await click("trip-expand");
+      assert.ok(await page.locator(".trip-chip").count()>7);
+      await click("trip-reverse");
+      assert.match(await text("trip-title"),/^Wolfsbane .*Phoenix Rise via Broken Vale/);
+      assert.equal(await text("trip-fight"),"Travel only");
+      await click("apply");
+      assert.ok(await el("defend").isChecked());
+      assert.equal(await text("fights"),"1");
+      await click("run-offline");await el("running").waitFor({state:"hidden"});
+      assert.match(await text("model-status"),/arrived.*2 \/ 2 stops · 1 strike/);
+      await click("undo");assert.equal(await text("title"),before);
       await click("zones");await click("trip-adventure");await select("King's Retreat practice");
     }
   }
   await click("adventure-next");await click("adventure-next");
   assert.ok(await el("apply").isDisabled());
   assert.equal(await el("trip-safety").getAttribute("data-state"),"combat");
+  assert.ok(await el("trip-trails").isHidden());
   assert.equal(await page.locator(".trip-pin.goal").count(),0);
   await click("adventure-next");await click("adventure-next");
   assert.match(await text("trip-title"),/Kelari Refuge/);

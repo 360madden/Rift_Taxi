@@ -287,9 +287,11 @@
       $("save").disabled=!!saving||plan.points.length<2;
     }
     if(useModel){
+      const detours=model.rejoins.filter(r=>r.reroute&&r.settledAt!==undefined).length;
       status.textContent=issue?"Blocked · "+issueText(issue,true)+" · View events":
         (comparable()?runName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
-        model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
+        model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+
+        (detours?" · "+plural(detours,"detour"):"")+" · View events";
       status.classList.toggle("warn",model.status!=="arrived"||incomplete(model)||!model.surfaceModel);
     }
     $("duration").textContent=clock(duration());
@@ -789,7 +791,9 @@
     if((trace.adventureSha256??null)!==(data.adventureSha256??null)||
        (trace.regionSha256??null)!==(data.regionSha256??null)||
        (trace.linkSha256??null)!==(data.linkSha256??null)||
+       (trace.hubSha256??null)!==(data.hubSha256??null)||
        (trace.linkOutlineSha256??null)!==(data.linkOutlineSha256??null)||
+       (trace.hubOutlineSha256??null)!==(data.hubOutlineSha256??null)||
        (trace.outlineSha256??null)!==(data.outlineSha256??null))
       throw Error("The zone survey changed. Reopen the planner before running.");
     if((trace.waterReviewY??null)!==(data.waterReviewY??null))
@@ -1867,7 +1871,7 @@
       if(data.initial)example(data.initial.name,"Seven waypoints and a fight stop",()=>swap(imported(data.initial,true),false,true));
       if(data.journey)example(data.journey.name,"Two zones · Cross the river and resume after a fight",
         ()=>swap(imported(data.journey,true),false,true));
-      if(data.treeSha256)example("Tree detour","Find a way around a trunk, then try the route again",()=>{
+      if(data.treeSha256)example("Tree detour","Watch the automatic detours between two waypoints",()=>{
         const demo=blank("Tree detour","Sanctum");
         demo.points=[newPoint([7423,2978],"draw",undefined,"Approach"),newPoint([7423,3002],"draw",undefined,"Far side")];
         if(swap(demo,false,true,1))runOffline();

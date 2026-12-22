@@ -23,9 +23,6 @@
     function stop(){if(timer!==null)clearInterval(timer);timer=null;caption()}
     function update(){
       const {state,zone,objective,target,quest,reason,frame}=frames[index];
-      // Checked trails are a separate library. Never move the replay's
-      // actual objective to a nearby approach in order to make it pass.
-      showLocal?.(item.external?null:zone);
       seek.value=String(index);
       $("adventure-time").textContent=(index+1)+" / "+frames.length;
       $("adventure-prev").disabled=!index;
@@ -75,6 +72,9 @@
         "Travel paused · The next clear snapshot selects a fresh marker.":"No travel target · "+reason;
       const area=points.length===1?[[frame.xyz[0]-60,frame.xyz[2]-60],[frame.xyz[0]+60,frame.xyz[2]+60]]:
         points.map(plane);
+      // A matched trail opens its own preview. Leave the recorded arm,
+      // including its XYZ and objective, unchanged for Plot this leg.
+      showLocal?.(item.external?null:zone,points);
       preview(points,pins,area,status.classList.contains("caution"));
       $("apply").textContent="Plot this leg";$("apply").disabled=points.length!==2;
     }

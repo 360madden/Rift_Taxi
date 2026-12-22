@@ -191,10 +191,13 @@ async function check(python){
     assert.equal(await text("count"),"15");
     await run();assert.match(await text("model-status"),/arrived.*2 \/ 2 stops/);
     await example("Tree detour");
-    assert.match(await text("model-status"),/Leg 1 → 2 · Tree/);
-    // Both approach and exit fail independently. The planned encounter
-    // must stay in its original location with its radius intact.
+    assert.equal(await text("count"),"2");
+    assert.match(await text("model-status"),/arrived.*1 \/ 1 stops · 0 strikes · 2 detours/);
+    assert.ok(await el("fix-issue").isHidden());
+    // The automatic detours can now reach the clearing, but the steep
+    // exit still fails. Repair both flagged legs in one undoable edit.
     await example("Forest fight");assert.equal(await text("fix-issue"),"Find detours");
+    assert.match(await text("model-status"),/Leg 2 → 3.*slope/);
     await click("fix-issue");
     await page.waitForFunction(()=>document.querySelector("#detour-check").dataset.state==="pass");
     assert.equal(await text("count"),"3");
@@ -337,14 +340,14 @@ async function checkLegs(page){
   assert.match(await text("trial-result"),/blocked/);
   assert.match(await text("trial-reason"),/tree/i);
   await click("close");await click("undo");assert.equal(await text("count"),"2");
-  // Direct travel cuts into a measured low tree surface. Its crown is
-  // wider than the near-ground blocker. A single guide clears the trunk.
+  // Direct travel requires two automatic detours around measured low
+  // tree surfaces. A single authored guide clears both without recovery.
   await leg([7423,2978],[7423,3002]);await click("run-offline");await done();
-  assert.match(await text("model-status"),/Leg 1 → 2 · Tree/);
-  assert.equal(await text("fix-issue"),"Find detour");
-  await click("fix-issue");await checkPreview("pass");
+  assert.match(await text("model-status"),/arrived.*2 detours/);
+  await click("suggest");await checkPreview("pass");
   await click("accept-detour");assert.equal(await text("count"),"3");
   await click("run-offline");await done();assert.match(await text("model-status"),/arrived/);
+  assert.doesNotMatch(await text("model-status"),/detour/);
   // The first footprint on this line is not the obstacle hit in motion.
   // Keep both authored endpoints until the user accepts the adjustment.
   const approach=[7080.1993,3008.5275],log=[7080.1993,3032.5275];

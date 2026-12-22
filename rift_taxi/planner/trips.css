@@ -63,6 +63,8 @@ dialog:has(#trip-picker) #problem:empty{display:none}
 button.trip-pin{pointer-events:auto}
 button.trip-pin:hover,.trip-pin.actor{color:var(--mint);border-color:var(--mint);background:#102b2a}
 .trip-pin.goal{color:#191408;background:#ffce85}
+.trip-pin.battle{color:#ffe5cf;border-color:#ff9366;background:#4b281e}
+.trip-anchor.battle{background:#ff9366;width:9px;height:9px}
 #trip-caption{padding:13px 15px 8px;justify-content:space-between}
 #trip-caption>div{min-width:0}
 #trip-title{font-size:16px;letter-spacing:-.1px;font-weight:600;text-transform:none;color:var(--text);line-height:1.4}
@@ -75,6 +77,10 @@ button.trip-pin:hover,.trip-pin.actor{color:var(--mint);border-color:var(--mint)
 #trip-stops,#objective-progress{margin:0 15px;min-height:30px;font-size:13px;color:#bac9cf}
 .trip-chip{flex:none;height:26px;max-width:100%;padding:0 6px;font-size:12px;font-weight:500;background:#223039;border-color:#334752}
 .trip-chip .glyph{width:13px;height:13px;color:#99abb4}
+.trip-stop{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:40px}
+.trip-stop+.trip-stop:before{content:"→";color:#839da0;margin-right:5px}
+.trip-stop.battle{color:#ffb18a}
+#trip-expand{font-size:12px;color:var(--mint);height:26px;margin-left:auto;flex:none;padding:0 5px}
 #trip-safety{font-size:12.5px;color:#9fdac7;padding:7px 15px 12px}
 #trip-safety.caution{color:var(--gold)}
 #trip-bottom{min-height:24px}
