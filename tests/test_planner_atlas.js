@@ -114,26 +114,126 @@ test("a bent chain with mixed radii leaves internal openings and exposed tips in
 
 // A small drawing recorder checks geometry and paint order without requiring
 // private maps or Chromium. Methods unused by these assertions are no-ops.
-function recording(proposal={}){
+function recording(proposal={},data={},options={}){
   let path=[];
-  const fills=[],strokes=[],labels=[];
+  const fills=[],strokes=[],labels=[],images=[],hud=[],shades=[],blocks=[];
   const context=new Proxy({
     beginPath(){path=[]},
     arc(...args){path.push(["arc",...args])},
+    rect(...args){path.push(["rect",...args])},
     moveTo(...args){path.push(["move",...args])},
     lineTo(...args){path.push(["line",...args])},
-    fill(){fills.push({color:this.fillStyle,path})},
-    stroke(){strokes.push({color:this.strokeStyle,path})},
+    fill(rule){fills.push({color:this.fillStyle,path,rule})},
+    stroke(){strokes.push({color:this.strokeStyle,path,width:this.lineWidth})},
+    createImageData(w,h){return {data:new Uint8ClampedArray(4*w*h)}},
     measureText(text){return {width:text.length*7}},
     fillText(...args){labels.push(args)}
   },{get:(target,key)=>target[key]||(()=>{})});
   const canvas={getBoundingClientRect:()=>({width:960,height:540}),getContext:()=>context};
-  const globals={window:{devicePixelRatio:1},document:{getElementById:id=>id==="proposal"?proposal:{style:{}}}};
+  const globals={window:{devicePixelRatio:1},
+    Image:class{constructor(){images.push(this)}},
+    Float32Array:class extends Float32Array{constructor(items){super(items);blocks.push(this.length)}},
+    document:{
+      getElementById(id){hud.push(id);return id==="proposal"?proposal:{style:{}}},
+      createElement(kind){shades.push(kind);return {...canvas}}
+    }};
   const create=vm.runInNewContext(core+"\ncreateAtlas",globals);
-  const a=create(canvas,{terrain:[],features:[],tiles:[],places:[]},()=>{});
+  const a=create(canvas,{terrain:[],features:[],tiles:[],places:[],...data},()=>{},options);
   a.layers.grid=false;a.center(0,0,10);
-  return {a,fills,strokes,labels};
+  return {a,fills,strokes,labels,images,hud,shades,blocks};
 }
+
+test("terrain shading skips contours until enabled and only builds visible blocks",()=>{
+  const g=Object.freeze({xMin:0,zMin:0,step:2,cols:130,rows:3,
+    heights:Array.from({length:390},(_,i)=>i%2?4:0)});
+  const {a,shades,blocks,strokes}=recording({},{terrain:[g],alternatingTriangles:true});
+  const paint=()=>a.draw({points:[]});
+  paint();paint();
+  assert.equal(shades.length,1);assert.equal(blocks.length,0);
+  a.layers.contours=true;a.center(0,0,.1);paint();
+  assert.equal(blocks.length,0);
+  a.center(0,0,10);paint();paint();
+  assert.equal(blocks.length,1);
+  // The first row has a real cut at x=1 even though shading needs
+  // neighbors on the far side of the border.
+  const lines=strokes.find(s=>s.color==="#f8e5b54a"&&s.path.length);
+  assert.ok(lines.path.some(([,x,y])=>x===490&&y===270));
+  a.center(140,0,10);paint();
+  assert.equal(blocks.length,3);
+  a.center(0,0,10);paint();
+  assert.equal(blocks.length,3);
+  a.release();paint();
+  assert.equal(blocks.length,4);assert.equal(shades.length,2);
+});
+
+test("contour and shade stores bound both retained bytes and empty entries",()=>{
+  const bounded=vm.runInNewContext(core+"\natlasCache"),cache=bounded(10,3);
+  const load=(key,size)=>cache.get(key,()=>new Uint8Array(size));
+  const a=load("a",5),b=load("b",4);
+  assert.equal(load("a",5),a);
+  load("c",3);
+  assert.equal(load("a",5),a);
+  assert.notEqual(load("b",4),b);
+  assert.notEqual(load("huge",11),load("huge",11));
+  cache.clear();
+  const empty=load("one",0);
+  for(const key of ["two","three","four"])load(key,0);
+  assert.notEqual(load("one",0),empty);
+});
+
+test("optional coverage distinguishes exact terrain cells, holes and separate body tiles",()=>{
+  const g={rows:2,cols:5,xMin:0,zMin:0,step:2,heights:[1,1,1,1,null,1,1,1,1,1],invalidCells:[1]};
+  const unknown={...g,zMin:2,invalidCells:[0,1,2,3]};
+  const {a,fills,strokes}=recording({},{terrain:[g,unknown],
+    provenance:{bodyTilesXZ:[[0,0],[100,100],["bad",0]],tileSize:2}});
+  a.layers.terrain=false;
+  assert.equal(a.layers.coverage,false);
+  a.draw({points:[]});assert.equal(fills.length,0);
+  a.layers.coverage=true;a.draw({points:[]});
+  assert.equal(fills[0].rule,"evenodd");
+  assert.deepEqual(fills[0].path,[["rect",480,270,80,20],["rect",500,270,20,20],["rect",540,270,20,20]]);
+  assert.deepEqual(fills[1].path,[["rect",480,270,20,20]]);
+  assert.deepEqual(strokes.map(s=>s.color),["#72beff","#79f2cf"]);
+  assert.equal(a.ground(3,1),null);assert.equal(a.ground(7,1),null);
+});
+
+test("small trunk footprints draw and pick above the crown in either source order",()=>{
+  const box=(kind,r)=>({kind,polygon:[[-r,-r],[r,-r],[r,r],[-r,r]]});
+  const tree=box("tree",2),trunk=box("trunk",.15);
+  for(const features of [[tree,trunk],[trunk,tree]]){
+    const {a,strokes}=recording({},{features});
+    a.draw({points:[]});
+    assert.deepEqual(strokes.map(s=>s.color),["#91d3a063","#ffc27bf2"]);
+    assert.ok(strokes[1].width>strokes[0].width);
+    assert.equal(a.feature(0,0).kind,"trunk");
+    assert.equal(a.feature(1,0).kind,"tree");
+    a.layers.features=false;assert.equal(a.feature(0,0),undefined);
+  }
+});
+
+test("mini trip canvas leaves the editor HUD alone and releases pending image callbacks",()=>{
+  const tiles=Array.from({length:800},(_,i)=>({xMin:i-400,xMax:i-399,zMin:0,zMax:1,src:"tile"+i}));
+  const overview={xMin:-400,xMax:400,zMin:0,zMax:1,src:"overview"};
+  const {a,images,labels,fills,hud}=recording({},{tiles,overview},{mini:true});
+  a.layers.grid=a.layers.labels=true;
+  a.center(0,0,1);
+  const paint=()=>a.draw({points:fightRoute(),selected:1});
+  paint();
+  assert.deepEqual(images.map(t=>t.src),["overview"]);
+  assert.equal(fills.filter(f=>f.path[0]?.[0]==="arc").length,2);
+  assert.equal(labels.length,0);assert.equal(hud.length,0);
+  assert.equal(typeof images[0].onload,"function");
+  a.release();assert.equal(images[0].onload,null);
+  paint();assert.equal(images.length,2);
+
+  // An older pack has no overview. Repeated pans still cap active tiles.
+  const old=recording({},{tiles},{mini:true});
+  old.a.center(0,0,1);old.a.draw({points:[]});
+  assert.equal(old.images.length,380);
+  old.a.center(250,0,1);old.a.draw({points:[]});
+  assert.equal(old.images.filter(t=>t.onload).length,380);
+  old.a.release();assert.ok(old.images.every(t=>t.onload===null));
+});
 
 test("replay fills exact disks once and credits only observations through the playhead",()=>{
   const {a,fills,strokes,labels}=recording();

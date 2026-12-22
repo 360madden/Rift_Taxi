@@ -31,22 +31,55 @@ function blockerEdges(disks){
   });
 }
 
-function createAtlas(canvas, data, requestDraw) {
+// Bound the retained pixel and line data independently. A contour block
+// is a typed array, a relief image is an RGBA canvas. Even empty blocks
+// take a cache slot. Recently visible entries survive a short pan back.
+function atlasCache(bytes, entries){
+  const items=new Map();
+  let used=0;
+  return {
+    get(key,build){
+      let item=items.get(key);
+      if(item)items.delete(key);
+      else{
+        const value=build(),size=value.byteLength??value.width*value.height*4;
+        if(size>bytes)return value;
+        while(items.size>=entries||used+size>bytes){
+          const oldest=items.keys().next().value;
+          used-=items.get(oldest).size;
+          items.delete(oldest);
+        }
+        item={value,size};used+=size;
+      }
+      items.set(key,item);
+      return item.value;
+    },
+    clear(){items.clear();used=0}
+  };
+}
+
+function createAtlas(canvas, data, requestDraw, options) {
   "use strict";
+  const mini=options?.mini===true;
   const c = canvas.getContext("2d", {alpha:false});
-  const layers = {imagery:true, terrain:true, features:true, contours:false, grid:true, labels:true, reference:false};
+  const layers = {imagery:true, terrain:!mini, features:!mini, contours:false, coverage:false,
+    grid:!mini, labels:!mini, reference:false};
   let x=7200,z=3050,scale=3, width=1,height=1,ratio=1;
   const clamp=(a,l,h)=>Math.max(l,Math.min(h,a));
   const screen=([a,b])=>[(a-x)*scale+width/2,(b-z)*scale+height/2];
   const world=([s,t])=>[x+(s-width/2)/scale,z+(t-height/2)/scale];
   const plane=p=>[p.xyz[0],p.xyz[2]];
-  const images=new Map(), relief=new Map();
-  for(const g of data.terrain)g.holes=new Set(g.invalidCells||[]);
+  const images=new Map(), relief=atlasCache(24<<20,128), contours=atlasCache(12<<20,512);
+  // Do not change a grid another open atlas might already be using.
+  const grids=data.terrain.map((g,index)=>({...g,index,gaps:null,holes:new Set(g.invalidCells||[]),
+    xMax:g.xMin+(g.cols-1)*g.step,zMax:g.zMin+(g.rows-1)*g.step}));
   const features=data.features.map(f=>{
     const u=f.polygon.map(q=>q[0]),v=f.polygon.map(q=>q[1]);
     return {...f,xMin:Math.min(...u),xMax:Math.max(...u),zMin:Math.min(...v),zMax:Math.max(...v)};
   });
   const bridge=features.filter(f=>f.kind==="bridge");
+  const trunks=features.filter(f=>f.kind==="trunk");
+  const outlinesInOrder=trunks.length?features.filter(f=>f.kind!=="trunk").concat(trunks):features;
   function inside(poly,a,b){
     let hit=false;
     for(let i=0,j=poly.length-1;i<poly.length;j=i++){
@@ -82,7 +115,7 @@ function createAtlas(canvas, data, requestDraw) {
   ground.precise=(a,b)=>isBridge(a,b)?null:sampleHeight(a,b);
   function terrainHeight(a,b){return roundedHeight(sampleHeight(a,b))}
   function sampleHeight(a,b){
-    for(const g of data.terrain){
+    for(const g of grids){
       const u=(a-g.xMin)/g.step,v=(b-g.zMin)/g.step;
       if(u<0||v<0||u>g.cols-1||v>g.rows-1)continue;
       const i=Math.min(Math.floor(u),g.cols-2),j=Math.min(Math.floor(v),g.rows-2);
@@ -116,7 +149,7 @@ function createAtlas(canvas, data, requestDraw) {
     center((a+b)/2,(d+e)/2,Math.min(15,width*.73/Math.max(b-a,8),height*.63/Math.max(e-d,8)));
   }
   function extent(){
-    const items=data.tiles.length?data.tiles:data.terrain.map(t=>({...t,xMax:t.xMin+(t.cols-1)*t.step,zMax:t.zMin+(t.rows-1)*t.step}));
+    const items=data.tiles.length?data.tiles:grids;
     if(!items.length){center(7190,3050,2);return}
     const a=Math.min(...items.map(t=>t.xMin)),b=Math.max(...items.map(t=>t.xMax));
     const d=Math.min(...items.map(t=>t.zMin)),e=Math.max(...items.map(t=>t.zMax));
@@ -155,57 +188,96 @@ function createAtlas(canvas, data, requestDraw) {
     c.drawImage(im,u,v,s-u+.7/ratio,h-v+.7/ratio);
     c.restore();
   }
-  function surface(g){
-    // Derive directional shading and contours once from the measured grid.
-    // Missing neighbors leave a transparent cell. No extrapolation at edges.
-    if(relief.has(g))return relief.get(g);
+  function imagery(){
+    // Keep a wide overview to one request. Without an overview (older
+    // packs), prefer the 380 tiles nearest the view center. Cancel stale
+    // callbacks before recycling slots so a pan cannot trigger evictions
+    // and redraws of the same visible images in a loop.
+    const limit=380;
+    let tiles=data.overview&&scale<.65?[data.overview]:data.tiles.filter(visible);
+    if(tiles.length>limit){
+      if(data.overview)tiles=[data.overview];
+      else{
+        const distance=t=>(t.xMin+t.xMax-2*x)**2+(t.zMin+t.zMax-2*z)**2;
+        tiles=tiles.sort((a,b)=>distance(a)-distance(b)).slice(0,limit);
+      }
+    }
+    if(images.size+tiles.length>limit){
+      const keep=new Set(tiles);
+      for(const [t,img] of images)if(!keep.has(t)){img.onload=null;images.delete(t)}
+    }
+    for(const t of tiles)raster(t);
+  }
+  function shade(g){
+    // Missing neighbors leave a transparent cell. The ordinary shaded
+    // layer never builds a contour, even on the first visit to this grid.
     const img=document.createElement("canvas"); img.width=g.cols; img.height=g.rows;
     const ctx=img.getContext("2d"), pixels=ctx.createImageData(g.cols,g.rows);
-    const lines=[], h=g.heights, col=g.cols;
+    const h=g.heights, col=g.cols;
     for(let j=1;j<g.rows-1;j++)for(let i=1;i<col-1;i++){
       if(g.holes.has(j*(g.cols-1)+i))continue;
       const k=i+j*col;
-      const vs=[h[k],h[k+1],h[k+col+1],h[k+col]];
-      if(![...vs,h[k-col],h[k-1]].every(Number.isFinite))continue;
+      if(![h[k],h[k+1],h[k+col+1],h[k+col],h[k-col],h[k-1]].every(Number.isFinite))continue;
       const dx=(h[k+1]-h[k-1])/(2*g.step), dz=(h[k+col]-h[k-col])/(2*g.step);
       const light=(dx+dz+.85)/Math.hypot(1,dx,dz)-.85;
       pixels.data.set(light>0?[255,246,197,Math.min(118,light*180)]:[2,19,24,Math.min(170,-light*165)],4*k);
+    }
+    ctx.putImageData(pixels,0,0);
+    return img;
+  }
+
+  // Retain five numbers per segment, in local grid coordinates. This
+  // avoids rounding large world coordinates to single precision. Generate
+  // only visible 32-cell blocks and only when contours can actually draw.
+  const block=32;
+  function contourBlock(g,left,top){
+    const lines=[],h=g.heights,col=g.cols,kx=[0,1,1,0],kz=[0,0,1,1];
+    const right=Math.min(left+block,col-1),bottom=Math.min(top+block,g.rows-1);
+    for(let j=top;j<bottom;j++)for(let i=left;i<right;i++){
+      if(g.holes.has(j*(col-1)+i))continue;
+      const k=i+j*col,vs=[h[k],h[k+1],h[k+col+1],h[k+col]];
+      if(!vs.every(Number.isFinite))continue;
       const base=Math.ceil(Math.min(...vs)/2)*2, end=Math.max(...vs);
       if(end-base>120)continue;
       const faces=data.alternatingTriangles?((i+j)&1?[[0,1,3],[1,2,3]]:[[0,1,2],[0,2,3]]):[[0,1,2,3]];
       for(let t=base;t<=end;t+=2)for(const face of faces){
-        const cuts=[],kx=[0,1,1,0],kz=[0,0,1,1];
+        let firstX,firstZ;
         for(let k=0;k<face.length;k++){
           const a=face[k],b=face[(k+1)%face.length];
           if((vs[a]>t)===(vs[b]>t)) continue;
           const part=(t-vs[a])/(vs[b]-vs[a]);
-          cuts.push([g.xMin+(i+kx[a]+part*(kx[b]-kx[a]))*g.step,
-                     g.zMin+(j+kz[a]+part*(kz[b]-kz[a]))*g.step]);
+          const u=i+kx[a]+part*(kx[b]-kx[a]),v=j+kz[a]+part*(kz[b]-kz[a]);
+          if(firstX===undefined){firstX=u;firstZ=v}
+          else{lines.push(firstX,firstZ,u,v,t);firstX=undefined}
         }
-        for(let a=0;a+1<cuts.length;a+=2)lines.push([cuts[a],cuts[a+1],t]);
       }
     }
-    ctx.putImageData(pixels,0,0);
-    const layer={img,lines};relief.set(g,layer);return layer;
+    return new Float32Array(lines);
   }
   function terrain(){
-    for(const g of data.terrain){
-      if(!visible({...g,xMax:g.xMin+g.cols*g.step,zMax:g.zMin+g.rows*g.step}))continue;
-      const {img,lines}=surface(g);
-      const [a,b]=screen([g.xMin-g.step/2,g.zMin-g.step/2]);
+    for(const g of grids){
+      if(!visible(g))continue;
+      const [a,b]=screen([g.xMin,g.zMin]),unit=g.step*scale;
       if(layers.terrain){
+        const img=relief.get(g,()=>shade(g));
         c.save();
         if(layers.imagery&&data.tiles.length)c.globalAlpha=scale>2?.32:.56;
-        c.drawImage(img,a,b,g.cols*g.step*scale,g.rows*g.step*scale);
+        c.drawImage(img,a-unit/2,b-unit/2,g.cols*unit,g.rows*unit);
         c.restore();
       }
       if(!layers.contours||scale<.3)continue;
+      const left=Math.max(0,Math.floor(-a/(unit*block))*block);
+      const top=Math.max(0,Math.floor(-b/(unit*block))*block);
+      const right=Math.min(g.cols-1,(width-a)/unit),bottom=Math.min(g.rows-1,(height-b)/unit);
       c.beginPath();
-      for(const [start,end,level] of lines){
-        if(scale<1.5&&level%10)continue;
-        const [u,v]=screen(start);
-        if(u<-8*scale||u>width+8*scale||v<-8*scale||v>height+8*scale)continue;
-        c.moveTo(u,v);c.lineTo(...screen(end));
+      for(let j=top;j<bottom;j+=block)for(let i=left;i<right;i+=block){
+        const lines=contours.get(g.index+"/"+i+"/"+j,()=>contourBlock(g,i,j));
+        for(let k=0;k<lines.length;k+=5){
+          if(scale<1.5&&lines[k+4]%10)continue;
+          const u=a+lines[k]*unit,v=b+lines[k+1]*unit;
+          if(u<-unit||u>width+unit||v<-unit||v>height+unit)continue;
+          c.moveTo(u,v);c.lineTo(a+lines[k+2]*unit,b+lines[k+3]*unit);
+        }
       }
       stroke("#f8e5b54a",1);
     }
@@ -230,14 +302,62 @@ function createAtlas(canvas, data, requestDraw) {
   }
   function outlines(){
     if(scale<.72)return;
-    for(const f of features){
+    // Crown projections can cover walkable space around a tree. Keep
+    // smaller walk-height trunk outlines visible above those projections.
+    for(const f of outlinesInOrder){
       if(!visible(f))continue;
       const size=Math.max(f.xMax-f.xMin,f.zMax-f.zMin)*scale;
-      if(size<4)continue;
+      if(size<(f.kind==="trunk"?1.5:4))continue;
       const color={bridge:["#eab56a0d","#edc48988"],rock:["#bfc3bc36","#eee7cf75"],
-                   tree:["#62ac820e","#91d3a063"],building:["#c9985821","#e4c48c88"]}[f.kind];
+                   tree:["#62ac820e","#91d3a063"],trunk:["#db995764","#ffc27bf2"],
+                   building:["#c9985821","#e4c48c88"]}[f.kind];
       if(!color)continue;
-      path(f.polygon.map(screen),true);fill(color[0]);stroke(color[1],1);
+      path(f.polygon.map(screen),true);fill(color[0]);stroke(color[1],f.kind==="trunk"?1.7:1);
+    }
+  }
+  // These colored regions show measured source coverage only. A body
+  // inventory is independent of terrain and does not prove clearance.
+  function gaps(g){
+    const runs=[],n=g.cols,h=g.heights;
+    if(!g.holes.size&&!h.includes(null))return runs;
+    let missing=0;
+    for(let j=0;j<g.rows-1;j++){
+      let start=-1;
+      for(let i=0;i<n;i++){
+        const k=j*n+i;
+        const gap=i<n-1&&(g.holes.has(j*(n-1)+i)||h[k]===null||h[k+1]===null||
+          h[k+n]===null||h[k+n+1]===null);
+        if(gap&&start<0)start=i;
+        if(!gap&&start>=0){
+          // Leave highly fragmented grids uncolored instead of painting
+          // holes or constructing an unbounded canvas path on every pan.
+          if(runs.length===4096)return false;
+          runs.push([start,j,i-start]);missing+=i-start;start=-1;
+        }
+      }
+    }
+    return missing===(n-1)*(g.rows-1)?false:runs;
+  }
+  function coverage(){
+    for(const g of grids){
+      if(!visible(g))continue;
+      g.gaps??=gaps(g);
+      if(!g.gaps)continue;
+      const [u,v]=screen([g.xMin,g.zMin]),unit=g.step*scale;
+      const w=(g.cols-1)*unit,h=(g.rows-1)*unit;
+      c.beginPath();c.rect(u,v,w,h);
+      for(const [i,j,n] of g.gaps)c.rect(u+i*unit,v+j*unit,n*unit,unit);
+      c.fillStyle="#72beff36";c.fill("evenodd");
+      c.beginPath();c.rect(u,v,w,h);stroke("#72beff",1.5);
+    }
+    const {bodyTilesXZ,tileSize}=data.provenance||{};
+    if(!Array.isArray(bodyTilesXZ)||!Number.isFinite(tileSize)||tileSize<=0)return;
+    for(const p of bodyTilesXZ){
+      if(!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite))continue;
+      const [xMin,zMin]=p;
+      if(!visible({xMin,zMin,xMax:xMin+tileSize,zMax:zMin+tileSize}))continue;
+      const side=tileSize*scale;
+      c.beginPath();c.rect(...screen(p),side,side);fill("#79f2cf40");stroke("#79f2cf",1.5);
     }
   }
   function label(name,a,b,size){
@@ -278,22 +398,17 @@ function createAtlas(canvas, data, requestDraw) {
   function background(){
     c.fillStyle="#263838";c.fillRect(0,0,width,height);
     if(layers.imagery){
-      // Choose an overview on very large screens too. Never evict a visible
-      // image while waiting for its onload to schedule the next paint.
-      const visibleTiles=data.overview&&scale<.65?null:data.tiles.filter(visible);
-      const overview=data.overview&&(!visibleTiles||visibleTiles.length>380);
-      if(overview)raster(data.overview);
-      else for(const t of visibleTiles)raster(t);
-      if(images.size>400)for(const t of images.keys()){
-        if(t!==data.overview&&(overview||!visible(t)))images.delete(t);
-      }
+      imagery();
       c.fillStyle=scale>2?"rgba(15,34,36,.1)":"rgba(15,34,36,.17)";c.fillRect(0,0,width,height);
     }
-    if(layers.terrain||layers.contours)terrain();
+    // On a distant world overview a two-unit cell is below half a pixel.
+    // Keep the coverage overlay visible without decoding all relief maps.
+    if((layers.terrain||layers.contours)&&(!layers.imagery||!data.overview||scale>=.2))terrain();
+    if(layers.coverage)coverage();
     if(layers.features)outlines();
     deck();
-    if(layers.grid)grid();
-    if(layers.labels)names();
+    if(layers.grid&&!mini)grid();
+    if(layers.labels&&!mini)names();
     if(layers.reference && data.reference){
       path(data.reference.map(([a,,b])=>screen([a,b])));
       stroke("#f8e1a290",Math.max(3,2*scale));stroke("#ffe7ab",1);
@@ -481,6 +596,16 @@ function createAtlas(canvas, data, requestDraw) {
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
     background();
     const pts=points.map(p=>screen(plane(p)));
+    if(mini){
+      // A trip preview has its own canvas and caption. Do not query or
+      // update the editor HUD, draw edit handles, or number dense guides.
+      if(pts.length>1){
+        path(pts);stroke("#0c2329dd",6);stroke("#8cffdb",3);
+        dot(...pts.at(-1),6);fill("#ffca7e");stroke("#0e2529",2);
+      }
+      if(pts.length){dot(...pts[0],5);fill("#72edc9");stroke("#0e2529",2)}
+      return;
+    }
     const actor=player&&screen(player.xy),anchor=player?.anchor&&screen(player.anchor);
     const sizing=drag?.radius;
     const handle=sizing?sizing.preview(mouse||drag.origin,drag.origin,points[selected].radius):
@@ -642,8 +767,19 @@ function createAtlas(canvas, data, requestDraw) {
     if(best>14)return -1;
     return distances[selected]===best?selected:distances.indexOf(best);
   }
+  // The dialog can be reopened with this same atlas after closing it.
+  // Pending image callbacks and buffers belong only to this canvas.
+  function release(){
+    for(const image of images.values())image.onload=null;
+    images.clear();relief.clear();contours.clear();
+    for(const g of grids)delete g.gaps;
+    edgeSource=edges=undefined;
+  }
+  function feature(a,b){
+    if(!layers.features)return;
+    return trunks.find(f=>contains(f,a,b))||features.find(f=>f.kind!=="other"&&contains(f,a,b));
+  }
   resize();
-  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,hit,radiusHandle,ground,isBridge,deckHeight,terrainHeight,
-          location:()=>[x,z],scale:()=>scale,
-          feature:(a,b)=>features.find(f=>layers.features&&f.kind!=="other"&&contains(f,a,b))};
+  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,release,hit,radiusHandle,ground,isBridge,deckHeight,terrainHeight,
+          location:()=>[x,z],scale:()=>scale,feature};
 }
