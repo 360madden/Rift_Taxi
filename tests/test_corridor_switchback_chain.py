@@ -66,11 +66,26 @@ def densify(points, spacing, terrain=height):
     return [*out,points[-1]]
 
 
+def uneven_guides(source, offset):
+    points = []
+    for i,(a,b) in enumerate(zip(source.guides, source.guides[1:])):
+        points.append(a)
+        dx,dz = b[0]-a[0], b[2]-a[2]
+        length = math.hypot(dx,dz)
+        if length < 9. or i == 0 or i == len(source.guides)-2:
+            continue
+        fractions = (.21,.49,.73) if i%3 else (.28,.62,.81)
+        for j,t in enumerate(fractions):
+            side = offset*(-1)**(i//2+j)
+            points.append(point(a[0]+t*dx-side*dz/length, a[2]+t*dz+side*dx/length))
+    return Corridor([*points, source.guides[-1]],1.)
+
+
 def run_chain(n, *, split=None, skew=1.3, **settings):
     return rehearse(road(n, skew), split=2*split if split else None, **settings)
 
 
-def rehearse(path, *, split=None, bridges=(), support=height, stop=None, spacing=None):
+def rehearse(path, *, split=None, bridges=(), support=height, stop=None, spacing=None, barriers=None):
     points = []
     source = densify(path.guides, spacing) if spacing else path.guides
     for i,p in enumerate(source):
@@ -82,7 +97,8 @@ def rehearse(path, *, split=None, bridges=(), support=height, stop=None, spacing
                           executionEligible=False, points=points)).encode()
     return rehearse_bytes(raw, scenario="recovered", attack_at=[6.,16.,26.], height_at=support,
                           surface_profile=list, validate_sweep=lambda a,b: None,
-                          blockers=obstacles(path, split), bridge_bounds=bridges)
+                          blockers=obstacles(path, split) if barriers is None else barriers,
+                          bridge_bounds=bridges)
 
 
 class ChainTests(unittest.TestCase):
@@ -157,14 +173,55 @@ class ChainTests(unittest.TestCase):
             self.assertFalse(report["rejoins"])
             self.assertTrue(report["releasedAtEnd"])
         source = road(8)
-        for moved in (point(1e-7,24.), point(0.,21.)):
+        # Beyond the chord allowance, an abrupt short kink, or a reversal.
+        for moved in (point(.151,24.), point(.15,22.1), point(0.,21.)):
             dense = densify(source.guides, 2.)
-            dense[12] = moved  # True authored bend, or a collinear reversal.
+            dense[12] = moved
             path = Corridor(dense,1.)
             policy = RejoinPolicy(list, height, _blocked_sweep(lambda a,b: None, obstacles(source)))
             with self.assertRaises(TraceError):
                 policy.follower(path, 21.2, path.at(21.2), path.at(21.2), "actor",
                                 forward_from=21.2, obstacle="mapped obstacle rehearsal barrier")
+
+    def test_minor_drawing_noise_uses_original_surveys_and_measured_exits(self):
+        for source,offset,turns in ((road(6,0.),.02,6), (road(8),.10,8),
+                                    (clipped((4,)*8),.15,8)):
+            # Keep the same obstruction as the sparse route.
+            path = uneven_guides(source,offset)
+            report = rehearse(path, barriers=obstacles(source))
+            self.assertEqual(report["status"], "arrived", report["reason"])
+            correction, = report["rejoins"]
+            self.assertEqual(correction["bends"],len(source.guides)-2)
+            self.assertEqual(correction["switchbacks"],turns)
+            self.assertEqual(len(correction["passedTurns"]), correction["switchbacks"])
+            self.assertEqual(report["settledStops"],[len(path.guides)-1])
+            self.assertLessEqual(correction["missXZ"],.05)
+        # A single excursion counts even if its neighbors look straight.
+        g = road(6,0.).guides
+        for dx in (1e-7,.15,.151):
+            path = Corridor([*g[:3], point(7.+dx,20.), *g[3:]],1.)
+            self.assertEqual(rehearse(path)["status"], "blocked" if dx > .15 else "arrived")
+        def missing(x,z):
+            return None if math.hypot(x-7.1,z-20.) < .001 else height(x,z)
+        path = Corridor([*g[:3], point(7.1,20.), *g[3:]],1.)
+        self.assertEqual(rehearse(path,support=missing)["status"], "blocked")
+        self.assertEqual(rehearse(path,stop=3)["status"], "blocked")
+        crossing = Corridor([*path.guides, point(14.,13.)],1.)
+        self.assertEqual(rehearse(crossing,barriers=obstacles(path))["status"], "blocked")
+        self.assertEqual(rehearse(path,bridges=[((7.,7.1),(19.,20.))])["status"], "blocked")
+
+    def test_noise_cannot_hide_reduced_arm_clearance_or_accumulate_into_a_curve(self):
+        g = [point(x*2.9/7.,z) for x,_,z in road(6,0.).guides]
+        for delta in (.049,.051):
+            # Two nominally 2.9-unit arms need 2*(1+.40) units in reality.
+            path = Corridor([*g[:3], point(2.9+delta,20.), *g[3:5],
+                             point(5.8-delta,20.), *g[5:]],1.)
+            r = rehearse(path)
+            self.assertEqual(r["status"], "arrived" if delta < .05 else "blocked")
+        g = road(6,0.).guides
+        bowed = [point(7.+.20*math.sin(i*math.pi/8.),28.-2*i) for i in range(1,8)]
+        path = Corridor([*g[:3], *bowed, *g[3:]],1.)
+        self.assertEqual(rehearse(path)["status"], "blocked")
 
     def test_clipped_exits_follow_every_authored_corner_in_order_through_combat(self):
         for shapes in ((4,)*8, (3,)*8, (3,4,2,3,4,2,3,4)):

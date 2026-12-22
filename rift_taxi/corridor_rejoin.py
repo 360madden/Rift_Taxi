@@ -17,6 +17,9 @@ from .steering import _angle_delta, _xz_distance
 
 
 _MAX_SWITCHBACKS = 8
+_GUIDE_NOISE = .15
+_MIN_ALIGNMENT = math.cos(math.radians(10.))
+_CORNER_COS = math.cos(math.radians(20.))
 
 
 def _linked_limits(turns):
@@ -166,7 +169,7 @@ def _near(a,b,c,d,margin):
                _leg_distance(c,d,a), _leg_distance(c,d,b)) <= margin
 
 
-def _separate(points, margin, *, turns=(), corner_margin=None):
+def _separate(points, margin, *, turns=(), corner_margin=None, originals=()):
     segments = list(pairwise(points))
     for i,(a,b) in enumerate(segments):
         for j in range(i+2,len(segments)):
@@ -180,15 +183,53 @@ def _separate(points, margin, *, turns=(), corner_margin=None):
                 gap = corner_margin
             if _near(a,b,c,d,gap):
                 raise TraceError("unsafe-switchback-separation")
+            # Near a limit, test every source segment as well as its chord.
+            if (originals and _near(a,b,c,d,gap+2*_GUIDE_NOISE+1e-8)
+                    and any(_near(*u,*v,gap) for u in pairwise(originals[i])
+                            for v in pairwise(originals[j]))):
+                raise TraceError("unsafe-switchback-separation")
+
+
+def _aligned(points):
+    """One chord for the entire run. Every measured leg must follow it."""
+    a,b = points[0],points[-1]
+    dx,dz = b[0]-a[0], b[2]-a[2]
+    length = math.hypot(dx,dz)
+    if length < .01:
+        return False
+    for p,q in pairwise(points):
+        along = (q[0]-p[0])*dx+(q[2]-p[2])*dz
+        if (along < _MIN_ALIGNMENT*length*_xz_distance(p,q)
+                or _leg_distance(a,b,p) > _GUIDE_NOISE+1e-10):
+            return False
+    return True
+
+
+def _drawn_arms(points, indices):
+    # Find real corners once. Never average points or merge short fits
+    # repeatedly, which could erase a long arc or a branch.
+    ends = [0]
+    for i in range(1,len(indices)-1):
+        a,b,c = (points[k] for k in indices[i-1:i+2])
+        dot = (b[0]-a[0])*(c[0]-b[0])+(b[2]-a[2])*(c[2]-b[2])
+        if dot <= _CORNER_COS*_xz_distance(a,b)*_xz_distance(b,c):
+            ends.append(i)
+    ends.append(len(indices)-1)
+    keep = [0]
+    for i,j in pairwise(ends):
+        if j > i+1 and not _aligned(points[indices[i]:indices[j]+1]):
+            keep.extend(indices[i+1:j])
+        keep.append(indices[j])
+    return keep
 
 
 class _Arms:
-    """Group only forward collinear XZ guides within this mandatory span.
+    """Classify forward XZ runs within this mandatory span.
 
     Geometry uses the original stations. Profiling, sweep cuts, entry checks
     and progress still use the complete source corridor with every height.
     """
-    def __init__(self, path):
+    def __init__(self, path, *, drawn=False):
         points = path.guides
         indices = [0]
         for i in range(1,len(points)-1):
@@ -209,6 +250,12 @@ class _Arms:
             if any(_leg_distance(a,b,p) > rounding for p in points[first+1:last]):
                 keep.extend(range(first+1,last))
             keep.append(last)
+        self.originals = ()
+        if drawn:
+            simplified = _drawn_arms(points, keep)
+            if len(simplified) < len(keep):
+                keep = simplified
+                self.originals = tuple(points[i:j+1] for i,j in pairwise(keep))
         self.guides = tuple(points[i] for i in keep)
         self.stations = tuple(path.stations[i] for i in keep)
 
@@ -227,6 +274,20 @@ class _ForwardSpan:
         self.center = [self.start, *arms.guides[index+1:last+1], self.end]
         turns = _turn_ends(self.center) if self.bends >= 2 else ()
         self.switchbacks = len(turns)
+        self.actual = ()
+        if arms.originals:
+            if not tight or not turns or turns[-1] != self.bends:
+                raise TraceError("incomplete-drawn-switchback")
+            self.actual = (self.start, *(p for s,p in zip(path.stations,path.guides)
+                                        if base+1e-9 < s < self.goal-1e-9), self.end)
+            # Measured entry and exit can lie inside a noisy arm.
+            for i in (0,self.bends):
+                lo = base if not i else arms.stations[last]
+                hi = arms.stations[index+1] if not i else self.goal
+                section = [self.center[i], *(p for s,p in zip(path.stations,path.guides)
+                                             if lo+1e-9 < s < hi-1e-9), self.center[i+1]]
+                if not _aligned(section):
+                    raise TraceError("crooked-switchback-approach")
         if self.bends > (3 if bypass else 0):
             if (not bypass or not tight or not turns or turns[-1] != self.bends
                     or self.switchbacks >= 2 and len(self.turn_exits) != self.switchbacks):
@@ -240,7 +301,8 @@ class _ForwardSpan:
             if self.switchbacks >= 2:
                 clearance *= 2  # Reserve room for both inside lanes.
             _separate(arms.guides[index:last+2], max(1.,2*path.width,clearance),
-                      turns=turns, corner_margin=max(1.,2*path.width,abs(offset)+.40))
+                      turns=turns, corner_margin=max(1.,2*path.width,abs(offset)+.40),
+                      originals=arms.originals[index:last+1])
             _separate(guides, .25)
         # Allow .05 observation error within the checked envelope and
         # reserve another .35 for the actor at every point, including turns.
@@ -257,7 +319,7 @@ class _ForwardSpan:
             # A future arm can lie inside a chain's bounding rectangle
             # yet remain well away from both the original and offset paths.
             if self.switchbacks < 2 or any(
-                    _near(a,b,*segment,.40) for line in (self.center,guides)
+                    _near(a,b,*segment,.40) for line in (self.center,self.actual,guides)
                     for a,b in pairwise(line)):
                 raise TraceError("another-guide-near-rejoin")
 
@@ -271,6 +333,8 @@ class _ForwardSpan:
         # This is the temporary join plane. Mandatory stop checks stay in force.
         on_approach = not self.tight or nearest == self.bends
         if (distance > 3.+1e-9 or not _overlap(self.bounds, _box([xyz]))
+                or self.actual and distance >= 3.-_GUIDE_NOISE and all(
+                    _leg_distance(a,b,xyz) > 3.+1e-9 for a,b in pairwise(self.actual))
                 or on_approach and (xyz[0]-self.end[0])*dx+(xyz[2]-self.end[2])*dz > 1e-7):
             raise TraceError("outside-forward-rejoin")
 
@@ -495,11 +559,20 @@ class RejoinPolicy:
         measured = entry_station(path, anchor, 0., max_lateral=path.width, max_elevation=.10)
         if abs(measured-base) > .05 or base < progress-.05 or base >= path.length-1.:
             return None
-        arms = _Arms(path)
-        index = bisect_right(arms.stations, base)-1
         origin = self.ground(path.at(base))
         start = self.check(path, progress, anchor, xyz)
         self.sweep(xyz, xyz)
+        for drawn in (False, True):
+            arms = _Arms(path, drawn=drawn)
+            if drawn and not arms.originals:
+                break
+            result = self._along(path, progress, anchor, xyz, base, origin, start, arms)
+            if result is not None:
+                return result
+        return None
+
+    def _along(self, path, progress, anchor, xyz, base, origin, start, arms):
+        index = bisect_right(arms.stations, base)-1
         windows = self._windows(path, arms, base, index)
         for advance, end, linked in self._openings(path, base, origin, windows):
             last = bisect_right(arms.stations, base+advance)-1
