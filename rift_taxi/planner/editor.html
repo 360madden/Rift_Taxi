@@ -41,7 +41,12 @@
           <input type="checkbox" id="defend">Auto-defend
         </label>
       </div>
-      <div class="route-heading"><h1 id="title"></h1><button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button><div class="spacer"></div><button id="actions" data-icon="more" title="Route tools" class="icon quiet small"></button></div>
+      <div class="route-heading">
+        <h1 id="title"></h1>
+        <input id="draft-name" type="text" maxlength="100" placeholder="Name your route" aria-label="Route name" autocomplete="off" hidden>
+        <button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button>
+        <div class="spacer"></div><button id="actions" data-icon="more" title="Route tools" class="icon quiet small"></button>
+      </div>
       <div class="stats">
         <div><b id="distance"></b><span>Distance</span></div>
         <div><b id="duration"></b><span id="duration-label">Travel time</span></div>
@@ -53,7 +58,7 @@
       <div class="spacer"></div>
       <button id="undo" class="icon quiet small" data-icon="undo" title="Undo (Ctrl+Z)"></button>
       <button id="redo" class="icon quiet small" data-icon="redo" title="Redo (Ctrl+Y)"></button>
-      <button id="add-coord" data-icon="plus" title="Add a point by coordinates">XYZ</button>
+      <button id="add-coord" data-icon="plus" title="Add a point by coordinates">Coordinates</button>
     </div>
     <div id="points"></div>
     <div id="detail"></div>

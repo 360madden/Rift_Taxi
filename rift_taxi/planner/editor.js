@@ -175,9 +175,14 @@
     if(!match)useModel=false;
     $("model").hidden=!match;
     $("model").setAttribute("aria-pressed",String(useModel));
-    const status=$("model-status");status.hidden=!useModel;
+    const status=$("model-status");status.hidden=!useModel||running;
     $("clear-test").hidden=!desktop||!activeTest();
     if(desktop){
+      $("result-bar").hidden=running;
+      $("model").textContent=useModel?"Show plan":"Show run";
+      // The bridge includes a surveyed rehearsal on first open. Let users
+      // switch back to it after inspecting the plan, before their first run.
+      $("model").hidden=!match||(!useModel&&currentKey!==lastResultKey&&model!==data.crossingModel);
       for(const id of ["clear-test","examples","open"])$(id).disabled=running;
       $("run-offline").disabled=running||plan.points.length<2;
       $("test-block").disabled=running||!plan.points.some((p,i)=>i>0&&i<plan.points.length-1&&p.kind==="guide");
@@ -689,6 +694,10 @@
     if(changed)editVersion++;
     const pts=plan.points;
     $("title").textContent=$("title").title=plan.name;
+    const naming=desktop&&plan.name==="New route"&&!draft;
+    $("title").hidden=naming;
+    $("draft-name").hidden=!naming;
+    if(document.activeElement!==$("draft-name"))$("draft-name").value="";
     $("defend").checked=plan.intent==="travel_and_defend";
     $("zone").textContent=plan.zone;$("zone").title="Edit route · "+(plan.intent==="travel"?"Travel":"Travel and defend");
     document.title=plan.name+" · RiftTaxi";
@@ -807,6 +816,8 @@
     $("timer").textContent=clock(progress)+" / "+clock(total);
     $("scrub").value=total?Math.round(progress/total*10000):0;
     const atEnd=total&&progress>=total;
+    if(playing)$("draw-help").hidden=true;
+    else hint();
     const position=useModel?traceAt(progress/pace):length&&(progress>0||playing||hold>=0)?at(progress):null;
     player=position||null;
     const caption=playing?"Pause":hold>=0&&!atEnd?"Continue":atEnd?"Replay":progress?"Resume":useModel?"Play trace":"Preview";
@@ -1116,6 +1127,15 @@
   }
   $("new").onclick=()=>settings(true);
   $("rename").onclick=$("zone").onclick=$("title").onclick=()=>settings(false);
+  $("draft-name").onchange=e=>{
+    const name=e.target.value.trim();
+    if(name)change(()=>{plan.name=name});
+    else e.target.value="";
+  };
+  $("draft-name").onkeydown=e=>{
+    if(e.key==="Escape")e.target.value="";
+    if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();e.target.blur()}
+  };
   $("defend").onchange=()=>change(()=>{plan.intent=$("defend").checked?"travel_and_defend":"travel"});
   // Return legs keep existing actions exactly once. A mirrored return adds
   // only guides, so a previously planned fight is never doubled implicitly.
@@ -1175,7 +1195,7 @@
           throw Error("Waypoint "+(missing+1)+" needs a height. Move it onto mapped ground or enter Y.");
         }
       }
-      running=true;stopPlaying();updateModel();$("running").hidden=false;
+      running=true;stopPlaying();updateModel();$("notice").hidden=true;$("running").hidden=false;
       const result=await window.taxiRunOffline(raw??(trial?JSON.stringify(trial):currentKey));
       if(version!==editVersion||drag||modal.open){
         notice("The route changed. Run again to use your latest edits.");return;
@@ -1265,7 +1285,8 @@
     }
     const p=imported(TaxiPlan.parse(raw));
     if(!swap(p,true))return;
-    notice(p.mapSha256===data.mapSha256?"Route opened · Saved heights stay fixed. The destination stays a stop if extended.":"Map revision differs · Check the route notes");
+    if(p.mapSha256!==data.mapSha256)notice("Map revision differs · Check the route notes");
+    else if(!desktop)notice("Route opened · Saved heights stay fixed. The destination stays a stop if extended.");
   }
   async function openFile(f){
     if(!f)return;
@@ -1414,7 +1435,7 @@
   function releasePan(){space=false;cursor();hint();requestDraw()}
   document.addEventListener("keyup",e=>{if(e.key===" ")releasePan()});
   window.addEventListener("blur",()=>{cancelDrag();releasePan();stopPlaying()});
-  new ResizeObserver(()=>{atlas.resize();profile();requestDraw()}).observe(map);
+  new ResizeObserver(()=>{atlas.resize();profile();highlight();requestDraw()}).observe(map);
   list.role="listbox";list.setAttribute("aria-label","Route points");
   const recovered=recover();setMode(mode);render();
   if(recovered)remember();else notice("Draft storage unavailable. Save routes as files to keep them.");
