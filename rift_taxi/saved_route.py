@@ -4,7 +4,7 @@ SavedRoute.update returns one motion intent and at most one defensive action.
 The caller must supply same-frame observations, release on silence, and own
 actuation. This module opens no device and cannot authorize physical input.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from .contracts import TraceError
@@ -13,6 +13,10 @@ from .corridor_rejoin import RejoinPolicy
 from .journey_safety import HealthSample, TravelSafety
 from .route_plan import load_plan, validate_plan
 from .simulation import _bounded_number
+
+
+class _ProfileMismatch(TraceError):
+    """Known ground at a different height from the projected centerline."""
 
 
 @dataclass(frozen=True)
@@ -111,7 +115,7 @@ class SavedRoute:
             raise TraceError("missing-ground")
         height = _bounded_number(height, "ground height", -1e6, 1e6)
         if abs(height-y) > .10:
-            raise TraceError("outside-ground-support")
+            raise _ProfileMismatch("outside-ground-support")
         return height
 
     @property
@@ -127,7 +131,9 @@ class SavedRoute:
         mid = math.radians(yaw+motion.turn_degrees/2)
         x, z = xyz[0]-travel*math.sin(mid), xyz[2]+travel*math.cos(mid)
         path = active.path
-        arc, _ = path.project((x,xyz[1],z), active.progress, travel)
+        arc, error = path.project((x,xyz[1],z), active.progress, travel)
+        if max(active.error,error)+travel/2 > path.width:
+            raise TraceError("predicted-corridor-exit")
         end = (x, self._ground(x, path.at(arc)[1], z), z)
         if self.height_at is not None and self.validate_sweep is None:
             # Check the actual swept segment between supported endpoints.
@@ -138,6 +144,28 @@ class SavedRoute:
             if result is not None and result is not True:
                 raise TraceError("unsafe-sweep")
         return end
+
+    def _track(self, xyz, yaw, motion, height):
+        """At a sloped corner, try one shorter, independently swept pulse.
+
+        The nearest guide can change across a step. Never relax the height
+        tolerance or retry missing support, rejected sweeps or return legs.
+        """
+        try:
+            end = self._forward(xyz, yaw, motion, height)
+        except _ProfileMismatch:
+            f = self.follower
+            travel = f.speed*motion.forward_seconds
+            if (self.rejoin is None or f.active is not f or motion.forward_seconds < .049
+                    or not any(abs(s-f.progress) <= 2*travel for s in f.path.stations[1:-1])):
+                raise
+            turn = motion.turn_degrees/2
+            motion = replace(motion, reason="terrain-half-step",
+                             turn_degrees=turn if abs(turn) >= f.rate*.010 else 0.,
+                             forward_seconds=motion.forward_seconds/2)
+            end = self._forward(xyz, yaw, motion, height)
+            f.intent = motion
+        return Decision(motion, self.target, next_xyz=end)
 
     def _return_to_station(self, xyz, yaw, sample, combat, gate, start_height):
         """Recover a fight stop without re-counting it or advancing its cursor."""
@@ -308,7 +336,7 @@ class SavedRoute:
             return Decision(Intent("settled", "settled-stop"), self.target)
         if motion.forward:
             try:
-                return Decision(motion, self.target, next_xyz=self._forward(xyz, yaw, motion, start_height))
+                return self._track(xyz, yaw, motion, start_height)
             except TraceError as exc:
                 return self._end("blocked", str(exc).strip() or "unsafe-sweep")
         return Decision(motion, self.target)

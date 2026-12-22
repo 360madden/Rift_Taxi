@@ -42,6 +42,30 @@ class SavedRouteTests(unittest.TestCase):
                 return
         self.fail("did not reach fight area")
 
+    def test_shorter_corner_step_requires_its_own_support_and_sweep(self):
+        plan = route()
+        plan["points"].insert(1, dict(plan["points"][0], name="Corner", xyz=[0,1,.3]))
+        # A full prediction leaves the supported height band next to the
+        # guide. Only the shorter pulse can be admitted on this fixture.
+        for allowed in (False,True):
+            sweeps = []
+            def validate(a,b):
+                sweeps.append(b)
+                return allowed
+            self.driver = SavedRoute(plan,"actor",surface_profile=list,
+                                     height_at=lambda x,z: 1.11 if x < -.025 else 1.,
+                                     validate_sweep=validate)
+            step = self.step(0,yaw=10)
+            self.assertEqual(len(sweeps),1)
+            self.assertLess(sweeps[0][2],.16)
+            if allowed:
+                self.assertEqual(step.motion.reason,"terrain-half-step")
+                self.assertAlmostEqual(step.motion.forward_seconds,.025)
+                self.assertEqual(step.next_xyz,sweeps[0])
+            else:
+                self.assertEqual(step.motion.reason,"unsafe-sweep")
+                self.assertFalse(step.motion.forward)
+
     def test_ambush_releases_strikes_once_then_realigns_after_uninterrupted_quiet(self):
         self.assertTrue(self.step(0).motion.forward)
         first = self.step(.3,replace(self.hit,released=False),self.hostile)
