@@ -273,9 +273,12 @@ class WaveRoute(SavedRoute):
         policy = self._recovery
         now = sample.tick
         members = self.members
+        # Opening withholds the strike. If targets remain, the original
+        # progress evidence must still be valid on the next 50 ms frame.
+        check_at = now+.05 if opening and members else now
         if (not sample.released or self.was_moving or not sample.combat
                 or self._unconfirmed or policy.reduced_at is None
-                or now > policy.reduced_at+1.+1e-9 or len(members) > 4
+                or check_at > policy.reduced_at+1.+1e-9 or len(members) > 4
                 or not (planned or self.defend)):
             raise TraceError("last-stand-no-progress")
         loss = max(policy.peak_loss, (sample.maximum+24)//25)

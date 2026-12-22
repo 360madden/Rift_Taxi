@@ -424,6 +424,30 @@ class WaveRouteTests(unittest.TestCase):
             self.assertIsNone(result.ability)
         self.assertEqual(result.motion.reason,"last-stand-no-progress")
 
+    def test_opening_must_leave_a_released_frame_for_the_first_strike(self):
+        for due,hp in ((43,57),(72,60)):
+            route = self._missed_shield(6,2)
+            for n in range(30,due):
+                sample = HealthSample(n/20,"actor",60,100,True,False,True,True,False,False,True)
+                route.update(ORIGIN,0,sample,CombatFrame(ORIGIN,True,n>=due-20))
+            # Shield damage or expiry on the exact next cooldown. The
+            # opening frame cannot itself strike or renew prior progress.
+            self.assertAlmostEqual(route.last_cast+1.,due/20)
+            self.assertGreater(route.survivors,0)
+            result = step(route,due,current=hp)
+            self.assertEqual(result.motion.reason,"last-stand-no-progress")
+            self.assertIsNone(route.last_stand_request)
+            self.assertIsNone(result.ability)
+            self.assertIs(step(route,due+1,current=hp),result)
+
+        route = self._missed_shield(6)
+        for n in range(30,42):
+            step(route,n,current=60)
+        self.assertIsNone(step(route,42,current=57).ability)
+        self.assertTrue(route.last_stand_active)
+        self.assertTrue(step(route,43,current=57).ability)
+        self.assertEqual(route.survivors,0)
+
     def test_unconfirmed_emergency_holds_keys_and_stops_on_further_damage(self):
         for count in (4,6):
             route = make_wave(recovery=True, emergency=True)
