@@ -12,6 +12,18 @@ function box(kind, name = kind, x0 = 4, x1 = 8, z0 = -1, z1 = 1) {
   return {name, id: name, kind, polygon: [[x0,z0], [x1,z0], [x1,z1], [x0,z1]]};
 }
 const rock = box("rock");
+
+test("placement advice matches the search margin and ignores elevated or decorative objects",()=>{
+  const trunk=box("trunk","Old oak");
+  const query=placementReview([box("tree","Crown",1,9),{...rock,ymin:12.1,ymax:18},trunk]);
+  assert.equal(query(3.41,0,10),trunk);
+  assert.equal(query(3.39,0,10),null);
+  assert.equal(query(5,0,10),trunk);
+  assert.equal(query(5,0,11).kind,"rock");
+  assert.equal(query(3.4,2,10),null);
+  assert.equal(placementReview([box("other","Fence 1")])(5,0,10).name,"Fence 1");
+  assert.equal(placementReview([box("bound")])(6,0,10).kind,"bound");
+});
 function check(start, end, shapes, ground) {
   const original = structuredClone({start, end, shapes});
   const {points, reason} = suggestDetour(start, end, shapes, ground);

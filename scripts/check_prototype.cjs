@@ -192,6 +192,10 @@ async function check(python){
     await run();assert.match(await text("model-status"),/arrived.*2 \/ 2 stops/);
     await example("Tree detour");
     assert.match(await text("model-status"),/Leg 1 → 2 · Tree/);
+    await example("Long ridge detour");await click("fix-issue");await idle();
+    await page.waitForFunction(()=>document.querySelector("#detour-check").dataset.state==="pass");
+    await click("accept-detour");assert.equal(await text("count"),"18");
+    await click("model");assert.match(await text("model-status"),/arrived/);
     await example("Continuous");
     assert.match(await text("model-status"),/arrived.*55 strikes/);
     await click("model-status");await page.locator("#compare-defense button").last().click();
@@ -311,6 +315,12 @@ async function checkLegs(page){
   // The first footprint on this line is not the obstacle hit in motion.
   // Keep both authored endpoints until the user accepts the adjustment.
   const approach=[7080.1993,3008.5275],log=[7080.1993,3032.5275];
+  await click("add-coord");await el("add-x").fill(String(log[0]));await el("add-z").fill(String(log[1]));
+  assert.match(await text("coordinate-hint"),/Tree clearance/);
+  await el("add-x").fill("7273.6876");await el("add-z").fill("2999.9224");
+  assert.match(await text("coordinate-hint"),/Possible water/);
+  await el("add-z").fill("");assert.doesNotMatch(await text("coordinate-hint"),/Possible water/);
+  await click("cancel");
   await leg(approach,log);await click("run-offline");await done();
   assert.match(await text("model-status"),/Leg 1 → 2 · Tree/);
   await click("fix-issue");await checkPreview("pass");
@@ -346,6 +356,7 @@ async function checkLegs(page){
   await click("run-offline");await done();assert.match(await text("model-status"),/blocked/i);
   // Dry slopes on each side of the approach require longer searches.
   for(const [a,b,guides] of [
+    [[7035,2830],[7057,2846],4],
     [[6960,2890],[6960,3160],6],
     [[6930,3030],[7190,3035],13]]){
     await leg(a,b);await click("run-offline");await done();

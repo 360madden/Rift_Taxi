@@ -38,7 +38,7 @@
       }
       if (left <= Math.max(a[0], b[0]) + width && right >= Math.min(a[0], b[0]) - width &&
           top <= Math.max(a[2], b[2]) + width && bottom >= Math.min(a[2], b[2]) - width)
-        shapes.push({poly, left, right, top, bottom, tree: f.kind === "trunk"});
+        shapes.push({poly, left, right, top, bottom, tree: f.kind === "trunk",source:f});
     }
     return shapes;
   }
@@ -55,6 +55,24 @@
     }
     return inside;
   }
+
+  // Build once per editor. Drawing feedback must use the same 0.6-unit
+  // footprint clearance as the search, even if object drawing is off.
+  // The projected margin is a warning only. Passing the pointer test
+  // cannot replace the complete walking and triangle sweep.
+  globalThis.placementReview = function placementReview(features){
+    const shapes=nearby(features,[-1e6,0,-1e6],[1e6,0,1e6],BASE_PAD,0);
+    return (x,z,y)=>{
+      if(!shapes||!finite(x)||!finite(z))return null;
+      for(const s of shapes){
+        if(x<s.left||x>s.right||z<s.top||z>s.bottom)continue;
+        const f=s.source;
+        if(f.kind!=="bridge"&&finite(y)&&(f.ymax<y+.05||f.ymin>y+2))continue;
+        if(blocked(s.poly,x,z,BASE_PAD))return f;
+      }
+      return null;
+    };
+  };
 
   function solve(a, b, features, ground, remaining, pad, density, offset, {spacing=1, taper=false}={}) {
     if (typeof ground !== "function" || !point(a) || !point(b))

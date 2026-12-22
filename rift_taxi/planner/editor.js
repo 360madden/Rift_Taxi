@@ -87,6 +87,15 @@
   $("close").onclick=$("cancel").onclick=()=>modal.close();
   const atlas=createAtlas(map,data,requestDraw);
   const directory=TaxiZones.index(data.places);
+  const placement=placementReview(data.features);
+  function locationWarning(x,z,y){
+    if(!Number.isFinite(x)||!Number.isFinite(z))return "";
+    if(atlas.possibleWater(x,z))return "Possible water · Choose higher ground";
+    const f=placement(x,z,y??atlas.ground(x,z));
+    if(!f)return "";
+    if(f.kind==="bridge")return "Bridge · Check the deck height";
+    return (f.kind==="trunk"?"Tree clearance":"Object clearance")+" · "+f.name;
+  }
   let manualSpeed=false,mapOnly=false;
   $("speed").onchange=()=>{manualSpeed=true};
   const draftKey="riftTaxi.draft.1."+data.mapId+(data.initial?"."+data.model.planSha256:"");
@@ -871,7 +880,7 @@
       const {routeIssue:issue,reason,status}=primary.trace,i=pending.i;
       if(status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
         ["outside-ground-support","excessive-sweep-grade","predicted-corridor-exit",
-         "unsupported movement sweep"].includes(reason)||reason.startsWith("mapped obstacle "))){
+         "unsupported movement sweep","no-heading-progress"].includes(reason)||reason.startsWith("mapped obstacle "))){
         const variants=function*(){
           // Give the nearest alternative endpoint priority. The second
           // pass through the local planner can make the turn wider.
@@ -1098,7 +1107,8 @@
       w.kind==="unknown"?"Unknown terrain":"Partial terrain");
     for(const w of review.legs)pointIssues.set(w.index+1,w.kind==="bridge"?"Bridge height":w.id.includes("#trunk-")?"Tree crossing":"Object crossing");
     pts.forEach((p,i)=>{
-      if(atlas.possibleWater(...plane(p)))pointIssues.set(i,"Possible water");
+      const message=locationWarning(...plane(p),p.xyz[1]);
+      if(message&&!atlas.isBridge(...plane(p)))pointIssues.set(i,message);
       else if(p.xyz[1]===null)pointIssues.set(i,"Unknown height");
     });
     if(model?.routeIssue){
@@ -1297,6 +1307,17 @@
   }
   function pointerText(){
     const [x,z]=mouse?atlas.world(mouse):atlas.location();
+    const placing=mouse&&!space&&!playing&&(!drag?hover<0&&mode!=="pan"&&mode!=="select":
+      drag.moved&&(drag.i>=0||drag.bend||drag.stroke));
+    const message=placing?locationWarning(x,z):"";
+    const tip=$("placement-tip");
+    tip.hidden=!message;
+    if(message){
+      $("tooltip").hidden=true;
+      tip.textContent=message;
+      tip.style.left=clamp(mouse[0]+14,4,map.clientWidth-tip.offsetWidth-4)+"px";
+      tip.style.top=clamp(mouse[1]-tip.offsetHeight-12,4,map.clientHeight-tip.offsetHeight-4)+"px";
+    }
     $("coords").textContent="X "+fmt(x)+"   Z "+fmt(z)+(atlas.possibleWater(x,z)?"   Possible water":"   Y "+fmt(atlas.ground(x,z)));
     if(atlas.layers.deck){
       const y=atlas.deckHeight(x,z),p=data.deck.center[9];
@@ -1562,9 +1583,17 @@
       add([x,z],$("add-type").value,plan.points.length,y,$("add-name").value,true);bringIntoView();
     };
     dialog("Add a waypoint",coords("add-")+
-      '<p>Paste an X, Z pair into X. Leave Y blank for terrain height or enter it for a bridge.</p>'+
+      '<p id="coordinate-hint" role="status">Paste an X, Z pair into X. Leave Y blank for terrain height or enter it for a bridge.</p>'+
       textField("add-name","Name (optional)")+types("add-type"),append,"Add point");
     const [x,z]=atlas.location();$("add-x").value=round(x);$("add-z").value=round(z);
+    const tip=$("coordinate-hint"),normal=tip.textContent;
+    function hintAtPoint(){
+      const message=locationWarning($("add-x").valueAsNumber,$("add-z").valueAsNumber,
+        $("add-y").value?$("add-y").valueAsNumber:undefined);
+      tip.classList.toggle("alert",!!message);tip.textContent=message||normal;
+    }
+    for(const id of ["add-x","add-z","add-y"])$(id).oninput=hintAtPoint;
+    hintAtPoint();
     $("add-x").select();
     $("add-x").onpaste=e=>{
       // Only intercept a full horizontal pair, leaving single numbers
@@ -1573,6 +1602,7 @@
       if(parts?.length!==2||!parts.every(n=>/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(n)))return;
       e.preventDefault();
       $("add-x").value=parts[0];$("add-z").value=parts[1];
+      hintAtPoint();
     };
     const next=$("add-next"),action=$("add-type");
     function prepare(){
@@ -1587,7 +1617,7 @@
       // One undo entry per waypoint. Explicit heights, names and combat
       // actions must not leak into the next entry by accident.
       for(const id of ["add-name","add-x","add-y","add-z"])$(id).value="";
-      $("problem").textContent="";prepare();
+      $("problem").textContent="";prepare();hintAtPoint();
       modal.querySelector("h2").textContent="Add waypoint "+(plan.points.length+1);
       $("add-x").focus();
     };
@@ -1729,6 +1759,11 @@
       if(data.treeSha256)example("Tree detour","Find a way around a trunk, then try the route again",()=>{
         const demo=blank("Tree detour","Sanctum");
         demo.points=[newPoint([7423,2978],"draw",undefined,"Approach"),newPoint([7423,3002],"draw",undefined,"Far side")];
+        if(swap(demo,false,true,1))runOffline();
+      });
+      if(data.boundsSha256&&data.treeSha256)example("Long ridge detour","Find a walking path around a steep 424-unit leg",()=>{
+        const demo=blank("Long ridge detour","Silverwood");
+        demo.points=[newPoint([6920,2822],"draw",undefined,"Upper ridge"),newPoint([7090,3210],"draw",undefined,"Lower trail")];
         if(swap(demo,false,true,1))runOffline();
       });
       for(const trial of data.examples||[])example(trial.plan.name,trial.additionalSections?
