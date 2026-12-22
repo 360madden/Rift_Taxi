@@ -247,27 +247,40 @@ class ObjectProjectionTests(unittest.TestCase):
 
 class ObjectPackagingTests(unittest.TestCase):
     def test_hub_tile_uses_all_prior_grid_owners_including_links(self):
+        self._check_prior_grids("hub")
+
+    def test_passages_are_separate_and_bind_hub_neighbors(self):
+        self._check_prior_grids("passage")
+
+    def _check_prior_grids(self, survey):
+        which = survey.upper()
+        selection = {survey+"s": True}
         index = dict(schema="taxi.adventure-source-index/1", databaseSha256=objects.DATABASE,
                      manifestSha256=objects.MANIFEST, placesSha256=objects.PLACES,
                      files={"0_0": {"rawSha256": "c"*64}})
-        grids = {objects.HUB_ROOT: [grid()], objects.ROOT: [grid(256)],
+        grids = {getattr(objects, which+"_ROOT"): [grid()], objects.ROOT: [grid(256)],
                  objects.REGION_ROOT: [grid(512)], objects.LINK_ROOT: [grid(768)]}
+        neighbors = [objects.GRIDS_SHA256, objects.REGION_GRIDS_SHA256,
+                     objects.CITY_GRIDS_SHA256, objects.LINK_GRIDS_SHA256]
+        previous = objects.LINK_ROOT
+        if survey == "passage":
+            previous = objects.HUB_ROOT
+            grids[previous] = [grid(1280)]
+            neighbors.append(objects.HUB_GRIDS_SHA256)
         with patch.multiple(objects, read=lambda *args: objects.encode(index),
                             inventory=lambda *args: source(), _watch_grids=lambda: [grid(1024)],
                             _terrain=lambda root, *args: grids[root]):
             with self.assertRaisesRegex(ValueError, "select one"):
-                list(objects.packed_tiles(links=True, hubs=True))
-            ((tile, raw),) = list(objects.packed_tiles(hubs=True))
+                list(objects.packed_tiles(links=True, **selection))
+            ((tile, raw),) = list(objects.packed_tiles(**selection))
             self.assertEqual(tile, (0, 0))
             info = json.loads(raw)["provenance"]
-            self.assertEqual(info["terrainArraySha256"], objects.HUB_GRIDS_SHA256)
-            self.assertEqual(info["sourceIndexSha256"], objects.HUB_INDEX_SHA256)
-            self.assertEqual(info["neighborTerrainArraySha256"], [
-                objects.GRIDS_SHA256, objects.REGION_GRIDS_SHA256,
-                objects.CITY_GRIDS_SHA256, objects.LINK_GRIDS_SHA256])
-            grids[objects.LINK_ROOT] = [grid()]
+            self.assertEqual(info["terrainArraySha256"], getattr(objects, which+"_GRIDS_SHA256"))
+            self.assertEqual(info["sourceIndexSha256"], getattr(objects, which+"_INDEX_SHA256"))
+            self.assertEqual(info["neighborTerrainArraySha256"], neighbors)
+            grids[previous] = [grid()]
             with self.assertRaisesRegex(ValueError, "unique aligned"):
-                list(objects.packed_tiles(hubs=True))
+                list(objects.packed_tiles(**selection))
 
     def test_link_branches_clip_against_earlier_grids_without_reissuing_them(self):
         doc = source()

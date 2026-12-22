@@ -1,8 +1,8 @@
 """Build a small optional set of terrain-independent XZ obstacle outlines.
 
 Run python -B -m scripts.pack_zone_outlines from the Taxi checkout. Use
---verify for a read-only replay. Add --links for connecting tiles or
---hubs for the remaining quest hubs. Requires the selected private atlases and
+--verify for a read-only replay. Use --links, --hubs or --passages for a
+later survey on its own. Requires the selected private atlases and
 retained build-1182 source inventories. Does not open a client or sibling
 repository. The originals stay intact, including their full height ranges.
 
@@ -30,6 +30,9 @@ LINK_LAYER_SHA256 = "08b4333494d8c0befd2ab268ae70bfe936c300ced5efc01afe0629e4847
 HUB_OUT = OUT.with_name("hub-outlines.json")
 HUB_ATLAS_SHA256 = "6e0f58beaff9565b914721b52a38fc18a44c8f6b648656a55fd3861fc5e30eab"
 HUB_LAYER_SHA256 = "d76a83fb71b943e9eb94cae88377d9f744cd8bf2f4de0ae8438fe256bf6c3eb5"
+PASSAGE_OUT = OUT.with_name("passage-outlines.json")
+PASSAGE_ATLAS_SHA256 = "894716c54420d586cff965537f5f447533af87f24934525a6385a1046f234ba9"
+PASSAGE_LAYER_SHA256 = "7b0b110585d5c157b7348afb2f4e66321c38b358a7a9b575a130db43e6288fa9"
 LIMIT = 4*MIB
 
 
@@ -229,27 +232,32 @@ def replacements(layer, source):
         yield feature, record
 
 
-def pack(*, links=False, hubs=False):
+def pack(*, links=False, hubs=False, passages=False):
     """Verify the selected atlas snapshots and source indexes before use."""
     features, records = [], []
     extra = {}
-    if links and hubs:
+    if sum((links, hubs, passages)) > 1:
         raise ValueError("select one outline inventory per pass")
-    if links or hubs:
+    if links or hubs or passages:
         # Each later survey has a separate output and object set. A later
         # survey also binds the prior atlas digests without reissuing them.
-        extra = dict(linkSha256=LINK_ATLAS_SHA256, linkObjectsSha256=objects.LINK_TILES_SHA256)
-        if hubs:
-            surveys = [(objects.HUB_ROOT, HUB_ATLAS_SHA256, objects.HUB_INDEX_SHA256,
-                        objects.HUB_TILES_SHA256)]
-            extra.update(hubSha256=HUB_ATLAS_SHA256, hubObjectsSha256=objects.HUB_TILES_SHA256)
-        else:
-            surveys = [(objects.LINK_ROOT, LINK_ATLAS_SHA256, objects.LINK_INDEX_SHA256,
-                        objects.LINK_TILES_SHA256)]
+        for name, enabled, root, atlas_pin, index_pin, object_pin in (
+                ("link", links, objects.LINK_ROOT, LINK_ATLAS_SHA256, objects.LINK_INDEX_SHA256,
+                 objects.LINK_TILES_SHA256),
+                ("hub", hubs, objects.HUB_ROOT, HUB_ATLAS_SHA256, objects.HUB_INDEX_SHA256,
+                 objects.HUB_TILES_SHA256),
+                ("passage", passages, objects.PASSAGE_ROOT, PASSAGE_ATLAS_SHA256,
+                 objects.PASSAGE_INDEX_SHA256, objects.PASSAGE_TILES_SHA256)):
+            extra[name+"Sha256"] = atlas_pin
+            extra[name+"ObjectsSha256"] = object_pin
+            if enabled:
+                surveys = [(root, atlas_pin, index_pin, object_pin)]
+                break
     else:
         surveys = [(objects.ROOT, atlas.INDEX_SHA256, objects.INDEX_SHA256, objects.TILES_SHA256),
                    (objects.REGION_ROOT, atlas.REGION_SHA256, objects.REGION_INDEX_SHA256,
                     objects.REGION_TILES_SHA256)]
+    maximum = 0
     for directory, atlas_pin, index_pin, object_pin in surveys:
         index = json.loads(read(directory / "atlas.json", MIB, atlas_pin))
         root = directory / "objects"
@@ -258,6 +266,7 @@ def pack(*, links=False, hubs=False):
         pins = [[*row["tileXZ"], row["objectsSha256"]] for row in index["tiles"]]
         if sha(encode(pins)) != object_pin:
             raise ValueError("changed object set")
+        maximum += 6*len(pins)
         for x, z, digest in pins:
             key = f"{x}_{z}"
             layer = json.loads(read(root / (key+".json"), 16*MIB, digest))
@@ -268,8 +277,7 @@ def pack(*, links=False, hubs=False):
             for feature, record in replacements(layer, doc):
                 features.append(feature)
                 records.append(record)
-    maximum = 6*(64 if hubs else 14 if links else 75)
-    if not 1 <= len(set(f["id"] for f in features)) == len(features) <= maximum:
+    if not 1 <= len(set(f["id"] for f in features)) == len(features) <= maximum <= 450:
         raise ValueError("invalid outline selection")
     proof = dict(source="RiftWorld", frame=atlas.FRAME, build=atlas.BUILD,
                  adventureSha256=atlas.INDEX_SHA256, regionSha256=atlas.REGION_SHA256,
@@ -298,14 +306,17 @@ def main():
     survey = parser.add_mutually_exclusive_group()
     survey.add_argument("--links", action="store_true", help="select connecting tiles only")
     survey.add_argument("--hubs", action="store_true", help="select remaining quest hub tiles only")
+    survey.add_argument("--passages", action="store_true", help="select final connector tiles only")
     args = parser.parse_args()
     path, digest = OUT, LAYER_SHA256
     if args.links:
         path, digest = LINK_OUT, LINK_LAYER_SHA256
     elif args.hubs:
         path, digest = HUB_OUT, HUB_LAYER_SHA256
+    elif args.passages:
+        path, digest = PASSAGE_OUT, PASSAGE_LAYER_SHA256
     try:
-        raw = pack(links=args.links, hubs=args.hubs)
+        raw = pack(links=args.links, hubs=args.hubs, passages=args.passages)
         publish(path, raw, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Zone outlines refused. {exc}\n")

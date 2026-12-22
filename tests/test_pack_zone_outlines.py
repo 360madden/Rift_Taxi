@@ -140,7 +140,9 @@ class ProjectionTests(unittest.TestCase):
     def test_later_outlines_use_only_their_own_sources_and_nested_pins(self):
         with self.assertRaisesRegex(ValueError, "select one"):
             outlines.pack(links=True, hubs=True)
-        for survey in ("link", "hub"):
+        with self.assertRaisesRegex(ValueError, "select one"):
+            outlines.pack(hubs=True, passages=True)
+        for survey in ("link", "hub", "passage"):
             with self.subTest(survey=survey):
                 self._check_pack(survey)
 
@@ -177,12 +179,18 @@ class ProjectionTests(unittest.TestCase):
             self.assertEqual(len(data["features"]), 1)
             self.assertEqual(data["provenance"][survey+"Sha256"], atlas_sha)
             self.assertEqual(data["provenance"][survey+"ObjectsSha256"], object_sha)
-            if survey == "hub":
+            if survey in ("hub", "passage"):
                 self.assertEqual(data["provenance"]["linkSha256"], outlines.LINK_ATLAS_SHA256)
                 self.assertEqual(data["provenance"]["linkObjectsSha256"],
                                  outlines.objects.LINK_TILES_SHA256)
             else:
                 self.assertNotIn("hubSha256", data["provenance"])
+            if survey == "passage":
+                self.assertEqual(data["provenance"]["hubSha256"], outlines.HUB_ATLAS_SHA256)
+                self.assertEqual(data["provenance"]["hubObjectsSha256"],
+                                 outlines.objects.HUB_TILES_SHA256)
+            else:
+                self.assertNotIn("passageSha256", data["provenance"])
             self.assertTrue(data["provenance"]["STOP"])
             self.assertFalse(data["provenance"]["executionEligible"])
             with patch.object(outlines.objects, which+"_TILES_SHA256", "0"*64):
