@@ -4,6 +4,7 @@ Run python -B -m unittest tests.test_pack_zone_outlines from Taxi.
 No map files, game installation or sibling tools are required.
 """
 from copy import deepcopy
+import json
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -135,6 +136,43 @@ class ProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed installed"):
             outlines.publish(path, raw, sha(raw), verify=True)
         self.assertEqual(path.read_bytes(), b"changed")
+
+    def test_link_outline_uses_only_its_own_sources_and_nested_pins(self):
+        layer, doc = layers()
+        source_sha = sha(encode(doc))
+        index = dict(files={"0_0": dict(rawSha256=source_sha)})
+        index_sha = sha(encode(index))
+        layer.update(provenance=dict(sourceIndexSha256=index_sha, sourceSha256=source_sha))
+        layer_sha = sha(encode(layer))
+        atlas = dict(tiles=[dict(tileXZ=[0, 0], objectsSha256=layer_sha)])
+        atlas_sha = sha(encode(atlas))
+        object_sha = sha(encode([[0, 0, layer_sha]]))
+        files = {"atlas.json": atlas, "0_0.json": layer, "index.json": index}
+        root = outlines.objects.LINK_ROOT
+
+        def read(path, limit, expected):
+            self.assertTrue(path.is_relative_to(root))
+            raw = encode(files[path.name])
+            self.assertEqual(sha(raw), expected)
+            return raw
+
+        def inventory(path, pin):
+            self.assertEqual(path, root/"objects/source-v2/0_0.json.gz")
+            self.assertEqual(pin["rawSha256"], source_sha)
+            return doc
+
+        with patch.multiple(outlines.objects, LINK_INDEX_SHA256=index_sha,
+                            LINK_TILES_SHA256=object_sha), patch.multiple(
+                                outlines, LINK_ATLAS_SHA256=atlas_sha, read=read, inventory=inventory):
+            data = json.loads(outlines.pack(links=True))
+            self.assertEqual(len(data["features"]), 1)
+            self.assertEqual(data["provenance"]["linkSha256"], atlas_sha)
+            self.assertEqual(data["provenance"]["linkObjectsSha256"], object_sha)
+            self.assertTrue(data["provenance"]["STOP"])
+            self.assertFalse(data["provenance"]["executionEligible"])
+            with patch.object(outlines.objects, "LINK_TILES_SHA256", "0"*64):
+                with self.assertRaisesRegex(ValueError, "changed object set"):
+                    outlines.pack(links=True)
 
 
 if __name__ == "__main__":

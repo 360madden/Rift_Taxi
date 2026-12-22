@@ -1,7 +1,8 @@
 """Build a small optional set of terrain-independent XZ obstacle outlines.
 
 Run python -B -m scripts.pack_zone_outlines from the Taxi checkout. Use
---verify for a read-only replay. Requires both private atlases and their
+--verify for a read-only replay. Add --links to select the separate set
+of connecting tiles. Requires the selected private survey atlases and
 retained build-1182 source inventories. Does not open a client or sibling
 repository. The originals stay intact, including their full height ranges.
 
@@ -23,6 +24,9 @@ from scripts.pack_adventure_objects import MIB, encode, inventory, read, sha
 SCHEMA = "taxi.zone-outlines/1"
 OUT = objects.ROOT.parent / "zone-outlines.json"
 LAYER_SHA256 = "91992362da7a72b34373c941d5e290daa43535fceb8a81275ff051b51ba193d3"
+LINK_OUT = OUT.with_name("link-outlines.json")
+LINK_ATLAS_SHA256 = "be6ad2ecdcd4fa2beba10423f23d90a2b1526fca4fffb0f1fffa85d1f946b56d"
+LINK_LAYER_SHA256 = "08b4333494d8c0befd2ab268ae70bfe936c300ced5efc01afe0629e4847b9843"
 LIMIT = 4*MIB
 
 
@@ -222,13 +226,21 @@ def replacements(layer, source):
         yield feature, record
 
 
-def pack():
-    """Verify the two fixed atlas snapshots and source indexes before use."""
+def pack(*, links=False):
+    """Verify the selected atlas snapshots and source indexes before use."""
     features, records = [], []
-    for directory, atlas_pin, index_pin, object_pin in (
-            (objects.ROOT, atlas.INDEX_SHA256, objects.INDEX_SHA256, objects.TILES_SHA256),
-            (objects.REGION_ROOT, atlas.REGION_SHA256, objects.REGION_INDEX_SHA256,
-             objects.REGION_TILES_SHA256)):
+    extra = {}
+    if links:
+        # This later survey has its own output and object set. The first
+        # 75 inventories and their installed outlines remain untouched.
+        surveys = [(objects.LINK_ROOT, LINK_ATLAS_SHA256, objects.LINK_INDEX_SHA256,
+                    objects.LINK_TILES_SHA256)]
+        extra = dict(linkSha256=LINK_ATLAS_SHA256, linkObjectsSha256=objects.LINK_TILES_SHA256)
+    else:
+        surveys = [(objects.ROOT, atlas.INDEX_SHA256, objects.INDEX_SHA256, objects.TILES_SHA256),
+                   (objects.REGION_ROOT, atlas.REGION_SHA256, objects.REGION_INDEX_SHA256,
+                    objects.REGION_TILES_SHA256)]
+    for directory, atlas_pin, index_pin, object_pin in surveys:
         index = json.loads(read(directory / "atlas.json", MIB, atlas_pin))
         root = directory / "objects"
         source = root / "source-v2"
@@ -246,13 +258,14 @@ def pack():
             for feature, record in replacements(layer, doc):
                 features.append(feature)
                 records.append(record)
-    if not 1 <= len(set(f["id"] for f in features)) == len(features) <= 450:
+    maximum = 84 if links else 450
+    if not 1 <= len(set(f["id"] for f in features)) == len(features) <= maximum:
         raise ValueError("invalid outline selection")
     proof = dict(source="RiftWorld", frame=atlas.FRAME, build=atlas.BUILD,
                  adventureSha256=atlas.INDEX_SHA256, regionSha256=atlas.REGION_SHA256,
                  adventureObjectsSha256=objects.TILES_SHA256,
                  regionObjectsSha256=objects.REGION_TILES_SHA256,
-                 records=records, coverage="partial", **objects.OFFLINE)
+                 records=records, coverage="partial", **objects.OFFLINE, **extra)
     return encode(dict(schema=SCHEMA, features=features, provenance=proof))
 
 
@@ -272,13 +285,15 @@ def publish(path, raw, expected, *, verify):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="recheck the installed outlines")
+    parser.add_argument("--links", action="store_true", help="select connecting tiles only")
     args = parser.parse_args()
+    path, digest = (LINK_OUT, LINK_LAYER_SHA256) if args.links else (OUT, LAYER_SHA256)
     try:
-        raw = pack()
-        publish(OUT, raw, LAYER_SHA256, verify=args.verify)
+        raw = pack(links=args.links)
+        publish(path, raw, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Zone outlines refused. {exc}\n")
-    print(OUT, len(raw), LAYER_SHA256)
+    print(path, len(raw), digest)
 
 
 if __name__ == "__main__":
