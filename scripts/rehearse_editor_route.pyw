@@ -20,13 +20,14 @@ from rift_taxi.route_editor import build
 from rift_taxi.route_plan import load_plan
 
 
-def _save(plan, scenario):
+def _save(plan, scenario, hostiles):
     layers = ROOT / "artifacts" / "route-planner"
     guide = layers.parent / "watch-guide-1182-v1.json"
     folder = layers / "replays"
     if folder.resolve() != folder:
         raise ValueError("The private replay folder is redirected.")
-    page = build(layers=layers, guide=guide if guide.is_file() else None, plan=plan, scenario=scenario)
+    page = build(layers=layers, guide=guide if guide.is_file() else None, plan=plan,
+                 scenario=scenario, hostiles=hostiles)
 
     # Exclusive random names prevent collisions and keep plan names out of
     # filenames. Close the file before handing it to the Windows browser.
@@ -40,7 +41,7 @@ def _save(plan, scenario):
 
 def main(argv=None):
     """Show native dialogs only for an explicit launch. Cancellation is inert."""
-    from tkinter import Tk, filedialog, messagebox
+    from tkinter import Tk, filedialog, messagebox, simpledialog
 
     parent = Tk()
     parent.withdraw()
@@ -61,16 +62,19 @@ def main(argv=None):
         # Planned fights are explicit stop actions. A general preference to
         # defend while traveling does not imply a fight or a reason to prompt.
         scenario = "pause"
+        hostiles = 1
         if any(point["action"] == "fight" for point in load_plan(plan)["points"]):
-            choice = messagebox.askyesnocancel(
-                title, "Simulate recovery after planned fights?", parent=parent, default="no",
-                detail="Yes continues after simulated recovery.\nNo pauses at the first fight.\n"
-                       "Cancel leaves the route unopened. No game input is sent.")
+            choice = simpledialog.askinteger(
+                title, "How many attackers per planned fight?\n"
+                "Enter 1–6 to simulate combat and recovery.\n"
+                "Enter 0 to pause at the first fight.", parent=parent,
+                initialvalue=0, minvalue=0, maxvalue=6)
             if choice is None:
                 return 0
             if choice:
                 scenario = "recovered"
-        replay = _save(plan, scenario)
+                hostiles = choice
+        replay = _save(plan, scenario, hostiles)
         if not webbrowser.open_new_tab(replay.as_uri()):
             raise OSError(f"The browser could not open the saved replay.\n\n{replay}")
         return 0

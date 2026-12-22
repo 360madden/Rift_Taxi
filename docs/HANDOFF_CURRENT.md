@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## LEGION offline group encounters and knockbacks
+
+Open `artifacts/route-planner/BridgeWaves.html` or `SilverWaves.html` in the same directory. The [planner guide](OFFLINE_PLANNER.md) covers the group assumptions and controls. Bridge rehearsed 16 groups of four and four returns, including both deck directions. Silver rehearsed ten groups of six and three returns, including a planned stop. All seven returns settled within 0.024 horizontal units of their interruption. The group driver is synthetic. Live ability behavior, movement and clearance remain unverified.
+
 ## LEGION offline bridge patrol
 
 Open `artifacts/route-planner/BridgePatrol.html` for both directions over Guardian Bridge. The [planner guide](OFFLINE_PLANNER.md) includes reproduction commands. Both bank seams and the static mesh are modeled. The 1,019.96-unit saved plan completed six stops and resumed after all 16 synthetic encounters in 224.2 simulated seconds. Maximum ridge deviation was 0.091 units rounded up. No live clearance, ability success or physical input is implied.

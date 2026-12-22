@@ -21,6 +21,14 @@ Select a warning in **Route notes** to zoom to it. **Find detour** on the arriva
 
 ### Rehearse with Taxi
 
+Open **BridgeWaves.html** for four attackers per encounter or **SilverWaves.html** for six. In **View events**, choose a strike to see the surviving group size. Choose **Returning to the interrupted route** to zoom to a knockback. The mint circle marks the original position. **Back on route** marks the observed return after settling.
+
+Group size is a rehearsal setting. It does not modify the saved route or authorize live input. The synthetic group starts near the encounter, stays fixed if the actor moves, and permits up to two distinct targets per simulated strike within four units. A repeat requires evidence of survivors, a simulated hit acknowledgment, release, and a cooldown cycle of at least one second. The model permits three strikes per group. Those numbers are assumptions for exercising the controller. The ordinary single-target policy keeps its existing limit.
+
+The controller records the interruption before reacting to a knockback. Once the actor has recovered, it rechecks a direct return of up to three horizontal units against the terrain profile and obstacle sweeps. It walks back under feedback and settles within 0.05 units before continuing the original span. The same check applies during a planned fight. The actor cannot advance to the next required stop by being knocked closer to it. Unsupported landings and unsafe return paths end the run.
+
+To test a saved defensive route, add `--hostiles 4 --attack-at 4 --displace 4.25 0 2` to the editor build with `--scenario recovered`. This schedules a group at four seconds and a knock of two units along Z a quarter second later. Displacement arguments are elapsed seconds, X change and Z change. They require the mapped surface and active combat. Use `python -B -m scripts.check_patrol_waves` to check both saved patrols and the rejection cases. The script contains the exact schedules in `BRIDGE` and `SILVER`.
+
 Open `BridgePatrol.html` and select **View events**. Jump to the ambush at 209.05 seconds and choose **Layers → Inspect bridge deck** to see the return crossing. **Layers → Load bridge crossing** loads a separate three-point route with fixed heights and a matched replay. Undo restores your plan. Editing the route invalidates its model until the exact document is restored or rebuilt.
 
 The private Silver Landing patrol has 758 planned horizontal units and 10 encounters. The bridge version extends it to 1,020 units with five planned fights and eleven ambushes. Four occur on the deck. The example assumes a successful defense at each encounter.
@@ -48,7 +56,7 @@ python -B -m rift_taxi.route_editor --layers artifacts/route-planner --plan "pat
 
 An attack suspends steering. A strike requires released movement, a selected attacking hostile within reach and a ready ability. Planned fights also check the authored radius. A second encounter during healing needs an observed clear and a distinct encounter ID. Repeated hits alone cannot trigger another strike. Full health and two uninterrupted quiet seconds precede a fresh steering decision. Unsafe displacement, stale feedback, death, release failure or a 12-second recovery timeout ends the run. The controller cannot prove a real ability fired or that terrain between saved points is clear.
 
-On LEGION the **Rehearse a route** shortcut lives next to the planner HTML. Use it to pick a saved route without opening a terminal.
+On LEGION the **Rehearse a route** shortcut lives next to the planner HTML. Pick a saved route with fight stops and enter 1–6 attackers per encounter, or leave 0 to pause at the first fight.
 
 On LEGION, open `WatchPatrol.html` in the same folder to see two example fight areas and a simulated recovery. For your own plan, double-click `scripts/rehearse_editor_route.pyw` with a Windows Python installation including Tk, then choose a saved JSON file. The default pauses at the first planned fight. Choosing recovery tests the controller against synthetic combat and health events. No ability is cast. Each run opens a separate, private HTML page under `artifacts/route-planner/replays`.
 

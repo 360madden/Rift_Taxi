@@ -371,7 +371,19 @@ function createAtlas(canvas, data, requestDraw) {
     stopNames(points,pts);
     if(pts.length){flag(...pts[0],true);if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)flag(...pts.at(-1),false)}
     if(player){
-      const [a,b]=screen(player.xy);dot(a,b,21);fill("#ffcd7666");arrow(a,b,player.angle,"#ffcc70",true);
+      const [a,b]=screen(player.xy);
+      if(player.anchor){
+        const anchor=screen(player.anchor);
+        path([[a,b],anchor]);c.setLineDash([5,4]);stroke("#8dffe4",3);c.setLineDash([]);
+        dot(...anchor,8);stroke("#8dffe4",3);
+      }
+      dot(a,b,21);fill("#ffcd7666");arrow(a,b,player.angle,"#ffcc70",true);
+      if(player.remaining!==undefined){
+        c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
+        c.beginPath();c.roundRect(a-63,b-59,126,23,6);fill("#101c22ed");
+        c.fillStyle=player.remaining?"#ffaf99":"#7beac5";
+        c.fillText(player.remaining+" hostile"+(player.remaining===1?"":"s")+" left",a,b-47);
+      }
       if(player.hit){
         dot(a,b,29);stroke("#ffab79",3);
         c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';

@@ -55,7 +55,7 @@ class LaunchTests(unittest.TestCase):
     def test_picker_opens_a_closed_local_file_and_skips_unplanned_fights(self):
         self.ui.filedialog.askopenfilename.return_value = str(self.plan())
         self.assertEqual(launcher.main([]), 0)
-        self.ui.messagebox.askyesnocancel.assert_not_called()
+        self.ui.simpledialog.askinteger.assert_not_called()
         self.ui.Tk.return_value.destroy.assert_called_once()
         self.assertEqual(self.replay()["status"], "arrived")
         self.assertIn("%20", self.open.call_args.args[0])
@@ -63,20 +63,21 @@ class LaunchTests(unittest.TestCase):
     def test_passing_one_plan_keeps_both_replays_and_the_original(self):
         source = self.plan(fight=True)
         original = source.read_bytes()
-        for choice, status in ((False, "paused"), (True, "arrived")):
-            self.ui.messagebox.askyesnocancel.return_value = choice
+        for choice, status in ((0, "paused"), (1, "arrived"), (6, "arrived")):
+            self.ui.simpledialog.askinteger.return_value = choice
             self.assertEqual(launcher.main([str(source)]), 0)
             report = self.replay()
             self.assertEqual(report["status"], status)
+            self.assertEqual(len(report["simulatedActions"]), (choice+1)//2)
             self.assertFalse(report["gameInputSent"] or report["executionEligible"])
         self.ui.filedialog.askopenfilename.assert_not_called()
-        self.assertEqual(len(list(self.replays.glob("*.html"))), 2)
+        self.assertEqual(len(list(self.replays.glob("*.html"))), 3)
         self.assertEqual(source.read_bytes(), original)
 
     def test_cancel_at_either_dialog_writes_and_opens_nothing(self):
         self.ui.filedialog.askopenfilename.return_value = ""
         self.assertEqual(launcher.main([]), 0)
-        self.ui.messagebox.askyesnocancel.return_value = None
+        self.ui.simpledialog.askinteger.return_value = None
         self.assertEqual(launcher.main([str(self.plan(fight=True))]), 0)
         self.open.assert_not_called()
         self.ui.messagebox.showerror.assert_not_called()

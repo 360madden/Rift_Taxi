@@ -155,17 +155,26 @@
     dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
     $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
       " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
+      (model.hostiles>1?" · "+model.hostiles+" attackers per encounter":"")+
+      (model.displacements.length?" · "+plural(model.displacements.length,"knockback")+" · "+
+        model.rejoins.filter(r=>r.settledAt!==undefined).length+" completed returns":"")+
+      (model.unusedDisplacements.length?" · "+model.unusedDisplacements.length+" unreached knockbacks":"")+
       (model.unusedAttacks.length?" · "+plural(model.unusedAttacks.length,"unreached ambush","unreached ambushes"):"");
     for(const event of model.events){
       const entry=document.createElement("button");entry.type="button";
       const strike=model.simulatedActions.find(a=>a.time===event.time&&event.state==="sweeping-strike");
       entry.textContent=fmt(event.time)+"s · "+(strike?
-        "Sweeping Strike [4] · "+(strike.planned?plan.points[event.pointIndex].name:"Ambush"):
+        "Sweeping Strike [4] · "+(strike.planned?plan.points[event.pointIndex].name:"Ambush")+
+        (strike.targets?" · "+strike.attackers+" → "+strike.remaining+" hostiles":""):
+        event.state==="displaced"?"Knocked off course":
+        event.state==="rejoining"?"Returning to the interrupted route":
+        event.state==="rejoined"?"Back on route":
         event.state+" · "+plan.points[event.pointIndex].name);
       if(strike)entry.style.color="#ffaf99";
       entry.title=event.reason||event.state;
       entry.onclick=()=>{
-        modal.close();progress=event.time*pace;updatePlayer();atlas.center(...plane(event),Math.max(7,atlas.scale()));
+        const zoom=["displaced","rejoining"].includes(event.state)?45:7;
+        modal.close();progress=event.time*pace;updatePlayer();atlas.center(...plane(event),Math.max(zoom,atlas.scale()));
       };
       $("events").append(entry);
     }
@@ -519,7 +528,8 @@
     if(!s)return null;
     const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
     return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
-      health:s.health,hit,combat:s.combat};
+      health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,
+      anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null};
   }
   function clock(d){
     const t=Math.round(d/pace);
@@ -593,7 +603,8 @@
     $("rewind").disabled=!progress&&!playing;
     const p=plan.points[hold];
     $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
-      (position.hit?"Sweeping Strike [4]":position.combat?"Combat":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
+      (position.hit?"Sweeping Strike [4]":position.combat?"Combat":position.anchor?"Rejoining route":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
+      (position.remaining===undefined?"":" · "+position.remaining+" left")+
       " · "+position.health+"% HP · "+plan.points[position.i].name):
       p?(p.action==="fight"?"Fight area · "+p.radius+" u · ":"Required stop · ")+p.name+(atEnd?" · Arrived":""):
       atEnd?"Arrived · "+plan.points.at(-1).name:
