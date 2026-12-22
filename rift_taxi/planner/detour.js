@@ -10,20 +10,21 @@
 (() => {
   "use strict";
 
-  const WIDTH = 12;
+  const WIDTH = 12, BASE_PAD = .6;
   const finite = n => Number.isFinite(n) && Math.abs(n) <= 1000000;
   const point = p => Array.isArray(p) && p.length === 3 && finite(p[0]) && finite(p[1]) && finite(p[2]);
   const distance = (p, q) => Math.hypot(q[0] - p[0], q[2] - p[2]);
   const none = reason => ({points: [], reason});
-  const budget = () => ({samples: 36000, work: 3000000});
+  const budget = () => ({samples: 36000, work: 3000000, trees: false, searched: false});
 
-  function nearby(features, a, b, pad) {
+  function nearby(features, a, b, pad, width) {
     if (!Array.isArray(features) || features.length > 4096) return null;
     const shapes = [];
     let remaining = 24000;
     for (const f of features) {
       if (!f) return null;
-      if (!(f.kind === "rock" || f.kind === "building" || f.kind === "bridge" || f.kind === "trunk" ||
+      if (!(f.kind === "rock" || f.kind === "building" || f.kind === "bridge" ||
+            f.kind === "trunk" || f.kind === "bound" ||
             (f.kind === "other" && typeof f.name === "string" && /^fence\b/i.test(f.name)))) continue;
       const poly = f.polygon;
       if (!Array.isArray(poly) || poly.length < 3 || (remaining -= poly.length) < 0) return null;
@@ -35,9 +36,9 @@
         top = Math.min(top, p[1] - pad);
         bottom = Math.max(bottom, p[1] + pad);
       }
-      if (left <= Math.max(a[0], b[0]) + WIDTH && right >= Math.min(a[0], b[0]) - WIDTH &&
-          top <= Math.max(a[2], b[2]) + WIDTH && bottom >= Math.min(a[2], b[2]) - WIDTH)
-        shapes.push({poly, left, right, top, bottom});
+      if (left <= Math.max(a[0], b[0]) + width && right >= Math.min(a[0], b[0]) - width &&
+          top <= Math.max(a[2], b[2]) + width && bottom >= Math.min(a[2], b[2]) - width)
+        shapes.push({poly, left, right, top, bottom, tree: f.kind === "trunk"});
     }
     return shapes;
   }
@@ -55,20 +56,27 @@
     return inside;
   }
 
-  function solve(a, b, features, ground, remaining, pad, density, offset) {
+  function solve(a, b, features, ground, remaining, pad, density, offset, {spacing=1, taper=false}={}) {
     if (typeof ground !== "function" || !point(a) || !point(b))
       return none("Set both endpoint heights to terrain first.");
     const span = distance(a, b);
     if (span < 1 || span > 64) return none("Choose a leg between 1 and 64 units long.");
-    const shapes = nearby(features, a, b, pad);
+    const width = WIDTH*spacing;
+    const shapes = nearby(features, a, b, pad, width);
     if (!shapes) return none("The footprint layer is incomplete or too large to check.");
+    remaining.trees ||= shapes.some(s => s.tree);
 
     const exhausted = () => remaining.samples <= 0 || remaining.work <= 0;
     function probe(x, z) {
       if (!finite(x) || !finite(z) || --remaining.samples < 0 || (remaining.work -= shapes.length) < 0) return null;
+      // Extra room for steering between the endpoints. Keep the normal
+      // clearance at either authored point and reach 1 unit after 2 units
+      // of travel. Every intervening probe still requires at least 0.6.
+      const clearance = taper ? Math.min(pad, BASE_PAD+.2*Math.min(
+        Math.hypot(x-a[0],z-a[2]), Math.hypot(x-b[0],z-b[2]))) : pad;
       for (const s of shapes) {
         if (x < s.left || x > s.right || z < s.top || z > s.bottom) continue;
-        if ((remaining.work -= s.poly.length) < 0 || blocked(s.poly, x, z, pad)) return null;
+        if ((remaining.work -= s.poly.length) < 0 || blocked(s.poly, x, z, clearance)) return null;
       }
       const y = ground(x, z);
       return finite(y) ? [x, y, z] : null;
@@ -156,6 +164,7 @@
     }
     const checked = (p, q) => visible(p, q) && profileClear(p, q);
     if (checked(a, b)) return none("The direct leg is already clear in this map review.");
+    remaining.searched = true;
 
     // A* on a lattice aligned to the leg. Denser retries can redistribute
     // nodes along its length but never exceed 65 by 25 positions.
@@ -168,8 +177,8 @@
       // the eight standard grid headings, checking each edge in full.
       const nodes = [], radius = wide ? 2 : 1;
       function at(i,j) {
-        const lane = j+offset;
-        if (Math.abs(lane) > WIDTH) return null;
+        const lane = (j+offset)*spacing;
+        if (Math.abs(lane) > width) return null;
         const key = i * (2*WIDTH + 1) + j + WIDTH;
         if (nodes[key] === undefined) {
           if (positions[key] === undefined) {
@@ -227,7 +236,15 @@
   }
 
   globalThis.suggestDetour = function suggestDetour(a, b, features, ground) {
-    return solve(a, b, features, ground, budget(), .6, 1, 0);
+    const shared = budget();
+    const first = solve(a, b, features, ground, shared, BASE_PAD, 1, 0);
+    if (first.points.length || !shared.searched || !shared.trees ||
+        shared.samples <= 0 || shared.work <= 0) return first;
+    // A fallen trunk and adjacent rocks can close the entire 12-unit
+    // strip. Spread the same 25 lanes over 18 units on each side. Rebuild
+    // the obstacle set for that width, keeping the length and work caps.
+    const wider = solve(a, b, features, ground, shared, 1, 1, 0, {spacing:1.5, taper:true});
+    return wider.points.length ? wider : first;
   };
 
   // The desktop editor can ask for alternatives after the original route
@@ -249,6 +266,10 @@
     offer(solve(a, b, features, ground, shared, 1.25, 1.5, 0).points);
     if (shared.samples > 0 && shared.work > 0)
       offer(solve(b, a, features, ground, shared, .85, 1, .5).points.reverse());
+    // A tree near an endpoint can eliminate both fixed-margin retries.
+    // Try one distinct forward approach last, using the remaining budget.
+    if (shared.trees && shared.samples > 0 && shared.work > 0)
+      offer(solve(a, b, features, ground, shared, 1, .75, .5, {taper:true}).points);
     return results;
   };
 })();

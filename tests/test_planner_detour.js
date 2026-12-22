@@ -44,6 +44,14 @@ test("compression can weave between staggered barriers without cutting through e
   assert.ok(path.some(p => p[2] > 0.5) && path.some(p => p[2] < -0.5));
 });
 
+test("a seam body with only a mapped bound still blocks a shortcut", () => {
+  const bound = box("bound","Survey edge");
+  const path = check(a,b,[bound],flat);
+  assert.ok(path.some(p=>Math.abs(p[2])>1));
+  const closed = box("bound","Survey edge",5,6,-25,25);
+  assert.deepEqual(suggestDetour(a,b,[closed],flat).points,[]);
+});
+
 test("two optional retries keep the original proposal and stay inside reviewed space", () => {
   const primary = check(a, b, [rock], flat);
   const copy = structuredClone(primary);
@@ -88,6 +96,54 @@ test("an already clear leg needs no change, including beneath canopy outlines", 
   const result = suggestDetour(a, b, [box("tree"), box("other", "Decoration")], flat);
   assert.deepEqual(result.points, []);
   assert.match(result.reason, /direct|already/i);
+});
+
+test("a long fallen trunk can use wider lanes without missing outer obstacles", () => {
+  // A 12-unit search cannot pass either end. The wider lattice needs to
+  // include additional footprints in its review, even off the first strip.
+  const end = [24,10,0], log = box("trunk","Fallen tree",8,15,-13,13);
+  const path = check(a,end,[log],flat);
+  assert.ok(path.some(p=>Math.abs(p[2])>13));
+  assert.ok(path.every(p=>Math.abs(p[2])<=18));
+  const north = box("other","Fence north",0,24,13.1,22);
+  const south = box("rock","Boulder",0,24,-22,-13.1);
+  assert.deepEqual(suggestDetour(a,end,[log,north,south],flat).points,[]);
+  const oneSide = check(a,end,[log,north],flat);
+  assert.ok(oneSide.some(p=>p[2] < -13));
+});
+
+test("a tree alternate can leave a narrow endpoint while retaining the minimum pad", () => {
+  const log = box("trunk","Tree",4,8,-1,1);
+  // The start clears the normal 0.6 margin. Both older fixed-width
+  // retries reject it immediately at their 1.25 and 0.85 margins.
+  const near = box("rock","Behind",-2,-.7,-1,1);
+  const primary = check(a,b,[log,near],flat);
+  const paths = alternateDetours(a,b,[log,near],flat,primary);
+  assert.equal(paths.length,1);
+  assert.notDeepEqual(paths[0],primary);
+  const via = [a,...paths[0],b].map(xyz=>({xyz}));
+  assert.deepEqual(routeReview(via,[log,near]).legs,[]);
+  assert.deepEqual(terrainReview(via,flat).legs,[]);
+  const blocked = box("rock","Too close",-2,-.59,-1,1);
+  assert.deepEqual(suggestDetour(a,b,[log,blocked],flat).points,[]);
+  assert.deepEqual(alternateDetours(a,b,[log,blocked],flat,primary),[]);
+});
+
+test("additional tree searches share the existing work bounds and cannot cross unknown ground", () => {
+  const tall = box("trunk","Tree",2,6,-13,13);
+  let calls = 0;
+  const missing = (x,z) => {
+    assert.ok(x>=0&&x<=24&&Math.abs(z)<=18);
+    calls++;
+    return Math.abs(z)>12 || x>7&&x<9 ? null : 10;
+  };
+  missing.precise = missing;
+  const end = [24,10,0];
+  assert.deepEqual(suggestDetour(a,end,[tall],missing).points,[]);
+  assert.ok(calls>0 && calls<=36000);
+  calls=0;
+  assert.deepEqual(alternateDetours(a,end,[tall],missing,[[3,10,15]]),[]);
+  assert.ok(calls>0 && calls<=36000);
 });
 
 test("compression rechecks blocked shortcuts, known ground and climb in both directions", () => {
