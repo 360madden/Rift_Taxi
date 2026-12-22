@@ -883,9 +883,28 @@
       const primary=await simulate(pending);
       if(!current())return;
       let winner=primary;
-      // Only retry a motion refusal or a slope in the inserted section.
-      // An unrelated bad height or a combat stop needs a different remedy.
       const {routeIssue:issue,reason,status}=primary.trace,i=pending.i;
+      // An early success with many tight corners can conceal a much
+      // simpler path. Compare at most one grid shortcut, only inside the
+      // proposed leg. Keep the first arrival unless every check improves
+      // or holds, including the rehearsal with all its original fights.
+      if(primary.complete&&!pending.batch&&!pending.move&&!pending.long&&pending.guides.length>=3&&
+         primary.trace.tightBends?.filter(j=>j>=i&&j<i+pending.guides.length).length>=2){
+        const points=suggestLongDetour(plan.points[i-1].xyz,plan.points[i].xyz,data.features,atlas.ground).points;
+        const simpler=points.length<pending.guides.length&&detourShape(i,points);
+        if(simpler&&simpler.added<=pending.added){
+          check.textContent="Comparing a shorter path…";
+          const alternative=await simulate(simpler);
+          if(!current())return;
+          if(alternative.complete&&alternative.trace.elapsedSeconds<primary.trace.elapsedSeconds&&
+             alternative.trace.rejoins.length<=primary.trace.rejoins.length&&
+             alternative.trace.minimumHealth>=primary.trace.minimumHealth){
+            winner=alternative;Object.assign(pending,simpler);describeDetour(pending);
+          }
+        }
+      }
+      // Retry a motion refusal or a slope in the inserted section.
+      // An unrelated bad height or a combat stop needs a different remedy.
       if(!pending.batch&&status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
         ["outside-ground-support","excessive-sweep-grade","predicted-corridor-exit",
          "unsupported movement sweep","no-heading-progress"].includes(reason)||reason.startsWith("mapped obstacle "))){

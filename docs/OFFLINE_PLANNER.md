@@ -69,6 +69,8 @@ The desktop planner can check two to eight flagged legs together. Choose **Find 
 
 If standard steering cuts a corner into a tree, another mapped object or a steep bank, Taxi can replay the same route with tighter turns. **View events** lets you compare both attempts. The replay starts from the beginning, keeps the original stops and checks every movement step. Only a complete arrival can replace the blocked result. A bridge in that part of the route rules out this turn adjustment. Timed blockage tests keep their original steering schedule.
 
+When a local detour needs several tight turns, the desktop editor can compare one simpler path. It selects the alternative only if it needs fewer guides, covers no more distance and finishes sooner without lowering minimum health or increasing the number of route recoveries.
+
 When a trunk blocks an endpoint, Taxi may suggest moving an automatic-height travel point up to four units. Review the displacement and choose **Move start** or **Move destination** to accept. Fixed heights, stops and fights stay put. Taxi will not relocate both ends of the same leg.
 
 ### Rehearse with Taxi

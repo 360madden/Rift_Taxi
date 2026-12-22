@@ -6,6 +6,8 @@ Start with **Examples → Forest fight → Find detours**. The two new guides av
 
 The current map has 120 tree placements, eight terrain tiles and four overlapping object tiles. Of 95 tree-blocked test legs, 77 reached their original endpoints. Nine more succeeded with an explicit start or destination adjustment. Six remained obstructed and three crossed possible water. The model checks the bridge deck separately from the ground and withholds walking support on ground at or below Y = 820 in these local packs. Unmapped and moving hazards remain unresolved.
 
+On a separate fixed set of 1,020 obstacle approaches, careful steering raised arrivals with unchanged endpoints from 841 to 900. Another 63 require accepting a different endpoint. Of the 57 refusals, 31 involve low ground, 16 have obstructed endpoints, nine fail the motion check and one has no path within the search limits. These are development examples drawn from the surveyed area. They cannot estimate coverage or success in another zone.
+
 Open **Zones** for 229 pins across 14 zone labels, six terrain routes checked in both directions, five longer world-map outlines and nine synthetic adventure replays. The [planner guide](OFFLINE_PLANNER.md) covers map coverage, checked detours and bounded replay storage. The [instance roadmap](ROADMAP.md#instanced-runs) starts with identity checks and a two-room fixture. These are offline results. No client session, live survival or unattended journey was tested.
 
 ## LEGION offline route planner and repeated reinforcements

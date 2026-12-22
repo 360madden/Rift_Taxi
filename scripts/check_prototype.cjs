@@ -282,12 +282,18 @@ async function checkLegs(page){
   await click("accept-detour");assert.equal(await text("count"),"4");
   await click("model");assert.match(await text("model-status"),/arrived/);
   await click("undo");assert.equal(await text("count"),"2");
-  // The suggested centerline crosses acceptable triangle edges here,
-  // but the actual turn can cross a grade above 50%. Only install the
-  // alternate shape if its complete steered route arrives.
+  // Careful steering now clears the original proposal on this steep
+  // bank. Keep the full-route alternate-path test on a different slope.
   await leg([7392,2990],[7392,3014]);await click("run-offline");await done();
   assert.match(await text("model-status"),/Leg 1 → 2.*slope/);
   await page.setViewportSize({width:750,height:640});
+  await click("fix-issue");await checkPreview("pass");
+  assert.match(await text("detour-check"),/Tighter turns · arrived/);
+  await click("accept-detour");assert.equal(await text("count"),"7");
+  await click("run-offline");await done();assert.match(await text("model-status"),/arrived/);
+  await click("undo");assert.equal(await text("count"),"2");
+  await leg([7389,3015],[7389,3039]);await click("run-offline");await done();
+  assert.match(await text("model-status"),/Leg 1 → 2.*slope/);
   await click("fix-issue");await checkPreview("pass");
   assert.match(await text("detour-check"),/Alternate path · arrived/);
   assert.ok((await el("proposal").boundingBox()).height<90);
@@ -316,6 +322,17 @@ async function checkLegs(page){
   await buttons.last().click();assert.match(await text("trial-result"),/blocked/);
   await buttons.first().click();assert.match(await text("trial-result"),/arrived/);
   await click("close");
+  // A path around the kiosk starts with a one-unit turn beside a trunk.
+  // Ordinary steering clips the tree. Check the proposed shape and the
+  // original refusal independently and retain one-step undo.
+  await leg([7394,2948],[7394,2972]);await click("suggest");await checkPreview("pass");
+  assert.match(await text("detour-check"),/Tighter turns · arrived/);
+  await click("accept-detour");assert.equal(await text("count"),"5");
+  await click("model");assert.match(await text("model-status"),/Tighter turns · arrived/);
+  await click("model-status");await buttons.last().click();
+  assert.match(await text("trial-result"),/blocked/);
+  assert.match(await text("trial-reason"),/tree/i);
+  await click("close");await click("undo");assert.equal(await text("count"),"2");
   // Direct travel cuts into a measured low tree surface. Its crown is
   // wider than the near-ground blocker. A single guide clears the trunk.
   await leg([7423,2978],[7423,3002]);await click("run-offline");await done();
@@ -366,9 +383,14 @@ async function checkLegs(page){
   await click("suggest");assert.ok(await el("proposal").isHidden());
   await leg([7273.6876,2975.9224,818.2529],[7273.6876,2999.9224,818.0503]);
   await click("run-offline");await done();assert.match(await text("model-status"),/blocked/i);
+  // The first local proposal reaches the far side in nine seconds with
+  // eight guides. Keep the shorter four-guide route after rehearsing it.
+  await leg([7035,2830],[7057,2846]);await click("suggest");await checkPreview("pass");
+  assert.match(await text("detour-check"),/Alternate path · arrived · 6\.3 s/);
+  await click("accept-detour");assert.equal(await text("count"),"6");
+  await click("model");assert.match(await text("model-status"),/arrived/);
   // Dry slopes on each side of the approach require longer searches.
   for(const [a,b,guides] of [
-    [[7035,2830],[7057,2846],4],
     [[7060,2839],[7158,2834],1],
     [[6960,2890],[6960,3160],6],
     [[6930,3030],[7190,3035],13]]){
