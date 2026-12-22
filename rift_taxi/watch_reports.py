@@ -10,8 +10,10 @@ import csv
 from html import escape
 from pathlib import Path
 
+from .steering import _xz_distance
 from .watch_cases import passed
-from .watch_drive import Scenario, run
+from .watch_drive import Policy, Scenario, run
+from .watch_dynamics import MS
 from .watch_verify import canonical, check, identifier
 
 
@@ -21,8 +23,33 @@ def write_json(path, value):
         stream.write(canonical(value))
 
 
-def replay(course, case, policy, output):
-    """Run both arms against the identical calendar, then audit and save.
+def pulse_rows(report):
+    """Summarize settled corrections from the recorded, bounded intervals.
+
+    A correction starts from rest. Until the next tap there may be a turn
+    in place but no other W. Count actual frames to include shortened or
+    canceled commands and allow the coast to finish before measuring.
+    """
+    frames = report["samples"]
+    goal = report["route"][-1]["xyz"]
+    events = [e for e in report["events"] if e["kind"] == "trim"]
+    ends = [e["tick"] for e in events[1:]] + [frames[-1]["tick"]]
+    rows = []
+    for event, end in zip(events, ends):
+        start = event["tick"]
+        intervals = frames[start+1:end+1]
+        rows.append(dict(tick=start, gap=event["gap"], predicted=event.get("predictedTravel"),
+                         bounds=event.get("travelBounds"),
+                         offsetDegrees=event.get("offsetDegrees"), priorTravel=event.get("priorTravel"),
+                         requestedMs=MS*sum("W" in f["request"] for f in intervals),
+                         appliedMs=MS*sum("W" in f["keys"] for f in intervals),
+                         travel=_xz_distance(frames[start]["xyz"], frames[end]["xyz"]),
+                         endXZ=_xz_distance(frames[end]["xyz"], goal)))
+    return rows
+
+
+def replay(course, case, policy, output, *, against=None):
+    """Run each arm against the identical calendar, then audit and save.
 
     The control has identical steering, emergency stop and collision. It
     ignores delivered objects, making the value of active recovery visible.
@@ -31,12 +58,15 @@ def replay(course, case, policy, output):
     if output.exists():
         raise FileExistsError(f"Choose a new output folder. {output} already exists")
     reports = [run(course, case, policy, recovery=b) for b in (True, False)]
+    if against is not None and against != policy:
+        reports.append(run(course, case, against))
     audits = [check(course, report) for report in reports]
-    data = dict(meshes=course.data["meshes"], boxes=course.data["boxes"], runs=reports)
+    data = dict(meshes=course.data["meshes"], boxes=course.data["boxes"], runs=reports,
+                pulses=[pulse_rows(report) for report in reports])
     template = Path(__file__).with_name("watch_dynamics.html").read_text(encoding="utf-8")
     raw = canonical(data).decode().replace("<", "\\u003c")
     output.mkdir(parents=True)
-    for name, report in zip(("journey", "control"), reports):
+    for name, report in zip(("journey", "control", "comparison"), reports):
         write_json(output / (name+".json"), report)
     write_json(output / "audit.json", audits)
     with (output / "replay.html").open("x", encoding="utf-8") as stream:
@@ -51,29 +81,36 @@ def record_batch(output, split, policies, batches):
     ])
     with (output / (split+".csv")).open("x", newline="", encoding="utf-8") as f:
         out = csv.writer(f)
+        # Preserve the original columns for random-clock experiments.
+        extra = ("cadenceId",) if any("gaps_us" in rows[0]["scenario"]["timing"]
+                                      for rows in batches if rows) else ()
         columns = ("seed", "scene", "offset", "speed", "turn", "accel_ms", "brake_ms", "spin_ms",
                    "key_ms", "key_jitter_ms", "read_ms", "read_jitter_ms", "sample_ms",
                    "sample_jitter_ms", "noise", "spike_pct", "loss_pct")
         out.writerow(("policyId", *columns, "passed", "status", "reason", "contacts",
                       "seconds", "turns", "reversals", "corrections", "finalXZ", "finalY",
-                      "ageP95Ms", "keyP95Ms", "minTrafficClearance", "quietSeconds"))
+                      "ageP95Ms", "keyP95Ms", "minTrafficClearance", "quietSeconds", *extra))
         for policy, rows in zip(policies, batches):
             fingerprint = identifier(policy.parameters())
             for r in rows:
                 m = r["metrics"]
                 scene = r["scenario"]
                 inputs = {**scene, **scene["response"], **scene["timing"]}
+                cadence = ()
+                if "gaps_us" in inputs:
+                    cadence = (identifier(inputs["gaps_us"]),)
+                    inputs["sample_ms"] = inputs["sample_jitter_ms"] = ""
                 out.writerow((fingerprint, *(inputs[k] for k in columns),
                               passed(r), r["status"], r["reason"], len(r["contacts"]),
                               m["seconds"], m["turnPresses"], m["reversals"], m["corrections"],
                               m["finalXZ"], m["finalY"], m["ageP95Ms"], m["keyP95Ms"],
-                              m["minTrafficClearance"], m["quietSeconds"]))
+                              m["minTrafficClearance"], m["quietSeconds"], *cadence))
 
 
-def record_traffic(output, active, controls):
+def record_traffic(output, active, controls, *, prefix=""):
     """Keep the matched control data and a compact side-by-side ledger."""
-    write_json(output/"without-recovery.json", controls)
-    with (output/"traffic.csv").open("x", newline="", encoding="utf-8") as f:
+    write_json(output/(prefix+"without-recovery.json"), controls)
+    with (output/(prefix+"traffic.csv")).open("x", newline="", encoding="utf-8") as f:
         out = csv.writer(f)
         out.writerow(("seed", "scene", "outcomeWith", "outcomeWithout",
                       "contactEpisodesWith", "contactEpisodesWithout", "passedWith"))
@@ -83,12 +120,14 @@ def record_traffic(output, active, controls):
                           len(on["contacts"]), len(off["contacts"]), passed(on)))
 
 
-def highlight(course, output, policy, report, name):
+def highlight(course, output, policy, report, name, *, previous=None):
     """Replay a saved outcome. Never substitute a more flattering attempt."""
     episode = Scenario.from_dict(report["scenario"])
-    detailed, _ = replay(course, episode, policy, output/name)
-    if canonical({k: detailed[k] for k in report}) != canonical(report):
-        raise ValueError("detailed replay differs from batch")
+    against = Policy(**previous["policy"]) if previous is not None else None
+    reports = replay(course, episode, policy, output/name, against=against)
+    for expected, detailed in ((report, reports[0]), (previous, reports[-1])):
+        if expected is not None and canonical({k: detailed[k] for k in expected}) != canonical(expected):
+            raise ValueError("detailed replay differs from batch")
     return dict(path=name+"/replay.html", scene=episode.scene, seed=episode.seed,
                 status=report["reason"] or report["status"])
 
@@ -148,6 +187,7 @@ def scorecard(output, summary):
     result = "Trip and fault checks passed" if summary["passed"] else "Review failed checks"
     sections = []
     for split, title in (("holdout", "Held-out trips"), ("faults", "Expected stops"),
+                         ("convoy", "Two crossing carts"),
                          ("stress", "Extra delay, loss and jitter"),
                          ("coast", "Fast start and long coast")):
         if split not in summary["comparisons"]:
@@ -164,7 +204,8 @@ def scorecard(output, summary):
                 continue
             s = comparison[key]
             reasons = ", ".join(f"{count} {reason}" for reason, count in s["failures"].items())
-            rows.append(f'<tr><th>{role}</th><td>{s["passed"]} / {s["count"]}</td>'
+            first = f'{s["firstStopArrivals"]} / {s["cleanArrivals"]}' if s["cleanArrivals"] else "—"
+            rows.append(f'<tr><th>{role}</th><td>{s["passed"]} / {s["count"]}</td><td>{first}</td>'
                         f'<td>{s["contacts"]}</td><td>{_number(s["p95FinalXZ"], 3)}</td>'
                         f'<td>{escape(reasons) or "—"}</td></tr>')
         delta = comparison["vsReference"]
@@ -181,12 +222,25 @@ def scorecard(output, summary):
             vs_base = comparison["vsBase"]
             note += (f' Against the incumbent, {len(vs_base["gainedSeeds"])} gained and '
                      f'{len(vs_base["lostSeeds"])} lost.')
+            old, new = vs_base["commonBefore"], vs_base["commonAfter"]
+            if old:
+                note += (f' On {vs_base["matchedArrivals"]} shared arrivals, mean corrections '
+                         f'{_number(old["meanCorrections"], 3)} → {_number(new["meanCorrections"], 3)}, '
+                         f'total rotation per trip {_number(old["meanTurnDegrees"], 1)}° → '
+                         f'{_number(new["meanTurnDegrees"], 1)}° and time '
+                         f'{_number(old["meanSeconds"])} → {_number(new["meanSeconds"])} s.')
         if split == "faults":
             note += " The unseen wall intentionally produces contact before a no-progress stop."
+        if split == "convoy":
+            carts = summary["convoyTraffic"]
+            note += (" When the first cart clears, the second must take over the wait immediately. "
+                     f'Trips with contact went from {carts["contactsWithout"]} to {carts["contactsWith"]}. '
+                     '<a href="convoy-traffic.csv">Paired traffic results</a> · '
+                     '<a href="convoy-without-recovery.json">Response off</a>')
         if split in ("stress", "coast"):
             note += " This diagnostic split is outside the trip and fault checks."
         sections.append(f'<section><h2>{title}</h2><div><table><thead><tr><th>Controller</th>'
-                        '<th>Passed</th><th>With contact</th><th>95th percentile XZ</th>'
+                        '<th>Passed</th><th>First stop</th><th>With contact</th><th>95th percentile XZ</th>'
                         '<th>Failed checks</th></tr></thead><tbody>'+''.join(rows)+
                         f'</tbody></table></div><p>{note}</p><a href="{split}.csv">All seeds · CSV</a>'
                         f' &nbsp; <a href="{split}.json">Full results · JSON</a></section>')
@@ -201,6 +255,11 @@ def scorecard(output, summary):
         links.append(f'<a class="trip" href="{escape(row["path"])}">{escape(title)}<span>'
                      f'{escape(row["scene"])} · {row["seed"]} · {escape(row["status"])}</span></a>')
     search = summary["trainingRuns"]
+    clock = "Synthetic capture intervals"
+    if "cadence" in summary:
+        cadence = summary["cadence"]
+        clock = (f'<a href="cadence.json">Replayed clock · {cadence["gaps"]} intervals</a> '
+                 f'({cadence["sha256"][:10]}). Key and delivery timing remain simulated')
     note = (f'{search:,} training trips over {summary["policyCount"]} policies and '
             f'{summary["developmentRuns"]:,} development checks. '
             '<a href="selection.json">Search stages</a> · <a href="train.csv">Training</a>'
@@ -220,12 +279,14 @@ table{{width:100%;font-size:14px;border-collapse:collapse;text-align:left}}td,th
 td:last-child{{min-width:165px}}nav{{display:grid;grid-template-columns:repeat(auto-fit,minmax(218px,1fr));gap:10px}}
 .trip{{margin:0;text-decoration:none;font-weight:600}}a:hover{{color:white}}span{{display:block;font-size:13px;font-weight:400}}
 </style><main><small>RIFT TAXI &nbsp; / &nbsp; OFFLINE EXPERIMENT</small>
-<h1>{result}</h1><p>Sanctum Watch → Tavril Plaza · Build {summary['sourceBuild']} · Synthetic timing and traffic</p>
+<h1>{result}</h1><p>Sanctum Watch → Tavril Plaza · Build {summary['sourceBuild']} · Synthetic traffic</p>
+<p>{clock}.</p>
 <nav>{''.join(links)}</nav>{''.join(sections)}{_scene_table(summary)}<p>{note}</p>
 <p>Series {summary["settings"]["series"]} · <a href="policy.json">Selected policy</a> ·
 <a href="incumbent.json">Incumbent</a> · <a href="reference.json">Reference</a> ·
 <a href="summary.json">Paired comparisons and failure seeds</a></p>
-<p>XZ is final horizontal error among clean arrivals in source units. These are repeated tests
+<p>First stop counts clean arrivals that needed no correction. XZ is final horizontal error
+among clean arrivals in source units. These are repeated tests
 of one local course. No game input, live clearance or automatic deployment.</p></main></html>"""
     with (output/"index.html").open("x", encoding="utf-8") as f:
         f.write(doc)

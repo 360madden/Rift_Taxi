@@ -1,5 +1,33 @@
 # Current RIFT Taxi handoff
 
+## December 22, LEGION — Watch approach and clock comparison
+
+Open the [dynamics panel](WATCH_DYNAMICS.md) with
+`python -B -m rift_taxi.app lab artifacts/watch.json`. The offline driver
+learns from delivered launch, release and correction positions. It checks
+for a second cart before restarting. Select **Use saved gaps** for a local
+capture schedule, **Replay batch seed** for a saved case or **Verify batch**
+for the full experiment. The [feedback study](WATCH_FEEDBACK.md) contains
+commands, policy versions, failure seeds and timing limits.
+
+The installed v5 settings passed 6,143/6,144 ordinary journeys, 768/768
+two-cart crossings and 1,152/1,152 expected stops across series 18, 19
+and 28–31. With recovery disabled, 5,286 of the 6,912 trips had contact.
+With recovery enabled, none did. Only the deliberate blind-wall faults
+had contact. Severe delays passed 4,720/6,144 and long coasts passed
+6,134/6,144. These are same-course tests on historical build 1179.
+Seed 31300380 on the recorded clock missed measured confirmation, so
+the series 31 benchmark returns 1. Do not widen the measured 0.28
+arrival threshold or the 300 ms freshness limit.
+
+The series 20 search winner lost ordinary trip 23300550 on series 23
+with random sampling. The installed steering stayed in place. Use
+`python -B -m scripts.watch_confirmation` with a saved search and a new
+series to compare both clocks without retraining. Series 0–31 have been
+used, including training or exploratory trials. Use 32 or later for a new
+evaluation. Keep geometry, recordings and generated outputs private.
+No game input, native motion qualification or M1 admission change.
+
 ## December 20, LEGION — Watch dynamics and recovery
 
 The [Watch dynamics lab](WATCH_DYNAMICS.md) runs the previous private

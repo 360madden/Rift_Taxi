@@ -81,6 +81,23 @@ class Timing:
 
 
 @dataclass(frozen=True, slots=True)
+class TraceTiming(Timing):
+    """An ordered capture clock replaces just sample_ms and sample_jitter_ms.
+
+    Keep the original random timing schema byte-stable for archived runs.
+    Input, delivery, noise and loss still have their normal semantics.
+    """
+    gaps_us: tuple[int, ...] = ()
+
+    def __post_init__(self):
+        Timing.__post_init__(self)
+        if type(self.gaps_us) is not tuple or not 1 <= len(self.gaps_us) <= 1024:
+            raise ValueError("expected 1–1024 capture gaps")
+        for gap in self.gaps_us:
+            bounded(gap, "capture gap in microseconds", MS*1000, 600000, integer=True)
+
+
+@dataclass(frozen=True, slots=True)
 class Motion:
     """World velocity and yaw rate retain momentum independently of held keys."""
     xyz: tuple
@@ -198,6 +215,9 @@ class Link:
         self.read_rng = random.Random(seed ^ 0x673C1)
         self.sample_rng = random.Random(seed ^ 0x523B1)
         self.next_capture = 0
+        if isinstance(timing, TraceTiming):
+            self.phase = self.sample_rng.randrange(len(timing.gaps_us))
+            self.due_us = 0
         self.key_delay = timing.key_ms // MS
         self.pending = []
         self.newest = None
@@ -223,8 +243,16 @@ class Link:
             return
         # A fluctuating reader cadence and a delayed delivery are distinct
         # effects. Advance the sampling clock even if this packet is lost.
-        jitter = cfg.sample_jitter_ms // MS
-        self.next_capture = tick + cfg.sample_ms//MS + self.sample_rng.randint(-jitter, jitter)
+        if isinstance(cfg, TraceTiming):
+            # Advance the original clock even for a lost observation.
+            # Delay to the next 20 ms frame. Rounding every individual
+            # interval would drift and erase the short bursts of reads.
+            self.due_us += cfg.gaps_us[(self.phase+self.captured) % len(cfg.gaps_us)]
+            step = MS*1000
+            self.next_capture = (self.due_us+step-1)//step
+        else:
+            jitter = cfg.sample_jitter_ms // MS
+            self.next_capture = tick + cfg.sample_ms//MS + self.sample_rng.randint(-jitter, jitter)
         self.captured += 1
         rng = self.read_rng
         lost = rng.random()*100 < cfg.loss_pct

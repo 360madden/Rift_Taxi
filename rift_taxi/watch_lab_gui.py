@@ -11,22 +11,58 @@ from queue import Empty, Queue
 from threading import Thread
 import webbrowser
 
-from .watch_cases import PROFILES
+from .watch_cases import MAX_SERIES, PROFILES
 from .watch_drive import Course, Response, Scenario, Timing
-from .watch_driver import TUNED
-from .watch_lab import challenge, experiment, read_policy
+from .watch_driver import PREVIOUS, TUNED
+from .watch_dynamics import bounded
+from .watch_lab import challenge, experiment, read_policy, replay_case, reproduce
+from .watch_observations import read_cadence
 from .watch_reports import replay
 from .watch_surface import Blocked
 from .watch_traffic import SCENARIOS
 from .watch_verify import identifier
 
 
-def manual(values):
+def manual(values, *, cadence=None, loaded=None):
     """Convert strings to the exact same bounded settings used by the CLI."""
+    if cadence is not None:
+        # Disabled clock fields never drive sampling. Keep their original
+        # metadata so a matrix replay agrees with its saved CLI episode.
+        clock = loaded.timing if loaded else Timing()
+        values = dict(values, sample_ms=clock.sample_ms, sample_jitter_ms=clock.sample_jitter_ms)
+
     def parse(defaults):
         return type(defaults)(**{k: type(v)(values[k]) for k, v in asdict(defaults).items()})
-    return Scenario(values["scene"], int(values["seed"]), parse(Response()), parse(Timing()),
+    case = Scenario(values["scene"], int(values["seed"]), parse(Response()), parse(Timing()),
                     float(values["offset"]))
+    if case == loaded:
+        # The form parses degrees as floats. Matrix rows may store integers.
+        case = loaded
+    return case.with_cadence(cadence) if cadence is not None else case
+
+
+SIZES = {
+    "Quick": dict(count=8, training=8, validation=8, repeats=8, faults=4, stress=8, coast=32, convoy=16),
+    "Full": dict(count=32, training=48, validation=64, repeats=128, faults=64, stress=128, coast=500, convoy=128),
+}
+
+
+def audit_status(result):
+    """An accurately reproduced failure is still a failed trip."""
+    verdict = "passed" if result["passed"] else "failed"
+    return f'Reproduced {result["checkedFiles"]} files. The original trip and stop checks {verdict}.'
+
+
+def settings(mode, selected, compare, size, series, *, cadence=None):
+    """Freeze GUI choices on the Tk thread. Search has its own incumbent."""
+    prior = PREVIOUS if selected == TUNED else TUNED
+    options = dict(against=prior if compare and mode != "optimize" else None)
+    if mode != "trip":
+        options.update(SIZES[size], series=int(series), cadence=cadence)
+        bounded(options["series"], "series", 0, MAX_SERIES, integer=True)
+        if mode != "optimize":
+            options["count"] = None
+    return options
 
 
 def panel(root, course):
@@ -51,7 +87,14 @@ def panel(root, course):
     status = tk.StringVar(value="Choose a scenario or keep combined for cargo and crossing traffic.")
     policy = TUNED
     policy_text = tk.StringVar(value="Built-in steering")
+    compare = tk.BooleanVar(value=True)
+    comparison = tk.StringVar(value="Compare with earlier steering")
+    size, series = tk.StringVar(value="Quick"), tk.StringVar(value="0")
     controls = []
+    sample_fields = []
+    cadence = None
+    loaded = None
+    replay_clock = tk.BooleanVar(value=False)
 
     def group(title, column):
         box = ttk.LabelFrame(page, text=title, padding=10)
@@ -88,13 +131,17 @@ def panel(root, course):
         ("Packet loss (%)", "loss_pct"), ("Delay spikes (%)", "spike_pct"),
         ("Pose noise (±units)", "noise"),
     )):
-        field(right, i, label, key)
+        entry = field(right, i, label, key)
+        if key in ("sample_ms", "sample_jitter_ms"):
+            sample_fields.append(entry)
 
     def populate(response, timing):
         for k, value in {**asdict(response), **asdict(timing)}.items():
             fields[k].set(str(value))
 
     def preset(*_):
+        nonlocal loaded
+        loaded = None
         populate(*PROFILES[fields["profile"].get()])
 
     profile.bind("<<ComboboxSelected>>", preset)
@@ -120,6 +167,8 @@ def panel(root, course):
             try:
                 policy = read_policy(Path(path))
                 policy_text.set("Policy "+identifier(policy.parameters())[:10])
+                comparison.set("Compare with earlier steering" if policy == TUNED
+                               else "Compare with built-in steering")
             except (ValueError, OSError) as exc:
                 status.set(str(exc))
 
@@ -127,8 +176,36 @@ def panel(root, course):
         nonlocal policy
         policy = TUNED
         policy_text.set("Built-in steering")
+        comparison.set("Compare with earlier steering")
+
+    def refresh_clock():
+        for entry in sample_fields:
+            entry.state(["disabled" if cadence is not None else "!disabled"])
+
+    def switch_clock():
+        nonlocal cadence
+        cadence = None
+        if replay_clock.get():
+            path = course.parent/"bridge-cadence.json"
+            if not path.is_file():
+                chosen = filedialog.askopenfilename(parent=root, title="Select a saved capture clock",
+                                                    filetypes=[("Watch cadence", "*.json")])
+                if not chosen:
+                    replay_clock.set(False)
+                    return
+                path = Path(chosen)
+            try:
+                cadence = read_cadence(path)
+                status.set(f"Using {len(cadence)} capture gaps from {path.name}. Read delay still applies.")
+            except (ValueError, OSError) as exc:
+                replay_clock.set(False)
+                status.set(str(exc))
+        else:
+            status.set("Using the sample interval and jitter settings.")
+        refresh_clock()
 
     def load_case():
+        nonlocal loaded
         # A matrix seed encodes a complete profile. Setting just the seed
         # field must not silently change the user's other manual settings.
         try:
@@ -137,6 +214,7 @@ def panel(root, course):
             fields["scene"].set(case.scene)
             fields["offset"].set(str(case.offset))
             populate(case.response, case.timing)
+            loaded = case
             status.set("Matrix settings loaded. Use the matching policy for exact reproduction.")
         except ValueError as exc:
             status.set(str(exc))
@@ -146,21 +224,42 @@ def panel(root, course):
     button(params, "Load policy…", select_policy)
     button(params, "Reset steering", reset_policy)
     ttk.Label(params, textvariable=policy_text).pack(side="left")
+    options = row(5)
+    toggle = ttk.Checkbutton(options, variable=compare, textvariable=comparison)
+    toggle.pack(side="left", padx=(0, 14))
+    ttk.Label(options, text="Batch").pack(side="left")
+    batch = ttk.Combobox(options, state="readonly", values=tuple(SIZES), textvariable=size, width=7)
+    batch.pack(side="left", padx=(5, 12))
+    ttk.Label(options, text="Series").pack(side="left")
+    number = ttk.Entry(options, textvariable=series, width=6)
+    number.pack(side="left", padx=5)
+    controls.extend((toggle, batch, number))
     messages = Queue()
     busy = False
 
-    def work(mode, selected, case, output):
+    def work(mode, selected, case, output, config):
         """No Tk objects or callbacks cross into process workers."""
+        def progress(text):
+            messages.put(("progress", text))
+
         try:
-            if mode == "trip":
-                trip, _ = replay(Course.open(course), case, selected, output)
+            if mode == "verify":
+                # The chosen folder is input only. Do not open an HTML
+                # file from it, even if the machine reports matched.
+                result = audit_status(reproduce(course, output, workers=4, progress=progress))
+                path = None
+            elif mode == "saved":
+                audit = replay_case(course, output=output, **config)
+                verdict = "passed" if audit["passed"] else "failed"
+                result = f'Reproduced {audit["seed"]} · check {verdict} · {audit["outcome"]}'
+                path = output/"replay.html"
+            elif mode == "trip":
+                trip = replay(Course.open(course), case, selected, output, **config)[0]
                 path = output/"replay.html"
                 result = trip["reason"] or trip["status"]
             else:
-                report = experiment(course, output, base=selected, workers=4,
-                                    count=8 if mode == "optimize" else None,
-                                    training=8, validation=8, repeats=8, faults=4, stress=8,
-                                    progress=lambda s: messages.put(("progress", s)))
+                report = experiment(course, output, base=selected, workers=4, **config,
+                                    progress=progress)
                 result = "Checks passed" if report["passed"] else "Review failed checks"
                 path = output/"index.html"
             messages.put(("complete", (result, path)))
@@ -181,10 +280,14 @@ def panel(root, course):
                 busy = False
                 for widget in controls:
                     widget.state(["!disabled"])
+                refresh_clock()
                 if kind == "error":
                     status.set(value)
                 else:
                     result, path = value
+                    if path is None:
+                        status.set(result)
+                        return
                     status.set(f"{result} · {path}")
                     try:
                         webbrowser.open(path.resolve().as_uri())
@@ -198,23 +301,49 @@ def panel(root, course):
         nonlocal busy
         if busy:
             return
-        try:
-            case = manual({k: v.get() for k, v in fields.items()}) if mode == "trip" else None
-        except ValueError as exc:
-            status.set(str(exc))
-            return
         output = course.parent/datetime.now().strftime("dynamics-%Y%m%d-%H%M%S-%f")
+        if mode in ("verify", "saved"):
+            config, case = {}, None
+            if mode == "saved":
+                try:
+                    config["seed"] = int(fields["seed"].get())
+                except ValueError:
+                    status.set("Enter the batch seed in Random seed.")
+                    return
+            selected = filedialog.askdirectory(parent=root, initialdir=course.parent,
+                                                title="Select a saved batch", mustexist=True)
+            if not selected:
+                return
+            if mode == "saved":
+                config["folder"] = Path(selected)
+            else:
+                output = Path(selected)
+        else:
+            try:
+                case = (manual({k: v.get() for k, v in fields.items()}, cadence=cadence, loaded=loaded)
+                        if mode == "trip" else None)
+                config = settings(mode, policy, compare.get(), size.get(), series.get(), cadence=cadence)
+            except ValueError as exc:
+                status.set(str(exc))
+                return
         for widget in controls:
             widget.state(["disabled"])
         busy = True
         status.set("Running the offline experiment…")
-        Thread(target=work, args=(mode, policy, case, output)).start()
+        Thread(target=work, args=(mode, policy, case, output, config)).start()
         root.after(100, poll)
 
-    actions = row(5)
+    actions = row(6)
     button(actions, "Run and open replay", lambda: start("trip"))
     button(actions, "Benchmark", lambda: start("benchmark"))
     button(actions, "Optimize and test", lambda: start("optimize"))
-    ttk.Label(page, text="Batch buttons use fixed test matrices. Saved policies are loaded explicitly.").grid(
-        row=6, column=0, columnspan=2, sticky="w", pady=(5, 3))
-    ttk.Label(page, textvariable=status, wraplength=555).grid(row=7, column=0, columnspan=2, sticky="w")
+    clock = ttk.Checkbutton(actions, variable=replay_clock, text="Use saved gaps", command=switch_clock)
+    clock.pack(side="left")
+    controls.append(clock)
+    saved = row(7)
+    button(saved, "Verify batch…", lambda: start("verify"))
+    button(saved, "Replay batch seed…", lambda: start("saved"))
+    ttk.Label(saved, text="Uses Random seed and the saved settings.").pack(side="left")
+    ttk.Label(page, text="Quick tests 64 normal trips. Full tests 1,024. Optimize compares with the current policy.",
+              wraplength=555).grid(row=8, column=0, columnspan=2, sticky="w", pady=(5, 3))
+    ttk.Label(page, textvariable=status, wraplength=555).grid(row=9, column=0, columnspan=2, sticky="w")

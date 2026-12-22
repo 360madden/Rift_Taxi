@@ -15,7 +15,7 @@ from .watch_sim import DT, _lookahead_point, _project, _segments, _xz_distance
 from .watch_surface import Blocked, HEIGHT, RADIUS, STEP
 
 SCENARIOS = ("clear", "cargo", "crossing", "combined", "temporary",
-             "sealed", "surprise", "blackout", "double", "blind", "shift")
+             "sealed", "surprise", "blackout", "double", "blind", "shift", "convoy")
 SIGHT = 13.5
 MAX_BYPASSES = 3
 MAX_WAIT = 200        # Four seconds per encounter.
@@ -121,8 +121,20 @@ def encounters(points, scene, seed, speed):
         place("A", 7263, rng.uniform(.48, .87), "fixed")
     if scene == "shift":
         place("E", 7263, .65, "shift")
-    if scene in ("crossing", "combined"):
+    if scene in ("crossing", "combined", "convoy"):
         place("B", 7313, .50, "moving")
+    if scene == "convoy":
+        # A second cart crosses in the opposite direction 1.5 s later,
+        # in a parallel lane on the near side. It is still approaching
+        # as the first cart clears, while both are within sight.
+        first = actors[-1]
+        shift = math.copysign(6.8, first.lateral_speed)
+
+        def opposite(p):
+            return p[0]-2.2, p[1], p[2]+shift
+
+        other = Box("F", opposite(first.initial.lo), opposite(first.initial.hi))
+        actors.append(Actor(other, first.begin+75, first.end+75, -first.lateral_speed))
     if scene == "double":
         place("C", 7311, rng.uniform(.48, .87), "fixed")
     if scene in ("sealed", "temporary", "surprise", "blind"):

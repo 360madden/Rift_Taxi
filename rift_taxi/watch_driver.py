@@ -5,19 +5,21 @@ only. It never sees actual velocity, the key queue, random stream, future
 obstacles or the simulation's progress and success tests.
 """
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import math
 from statistics import median
 
 from .steering import _angle_delta, _lookahead_point, _project, _segments, _xz_distance
+from .watch_braking import BrakeHistory, QUIET_RADIUS
 from .watch_dynamics import DT, IDLE, MAX_AGE, QUIET_TICKS, Motion, Response, bounded, integrate
-from .watch_traffic import MAX_BYPASSES, MAX_EVENTS, MAX_WAIT, bypass
+from .watch_surface import Blocked
+from .watch_traffic import MAX_BYPASSES, MAX_EVENTS, MAX_WAIT, bypass, safe_chord
 
 # Leave room inside the independent 0.30-unit gate for measurement noise.
 # The same radius is used to decide whether a one-tick correction is close
 # enough to be worth considering after an observed overshoot.
 ARRIVAL_RADIUS = .28
-QUIET_RADIUS = .035
+FORWARD_CONE = 75.
 
 
 def bearing(start, end):
@@ -37,6 +39,12 @@ class Policy:
     trim_bias: float = .13
     trim_guard: bool = False
     check_bypass: bool = False
+    learn_braking: bool = False
+    learn_pulses: bool = False
+    retry_feedback: bool = False
+    # Longest original W request eligible for an extension, in ticks.
+    retry_limit: int = 14
+    aim_inside: bool = False
 
     def __post_init__(self):
         bounded(self.near, "near", 1.5, 4.)
@@ -52,6 +60,15 @@ class Policy:
             raise ValueError("trim_guard must be boolean")
         if type(self.check_bypass) is not bool:
             raise ValueError("check_bypass must be boolean")
+        if type(self.learn_braking) is not bool:
+            raise ValueError("learn_braking must be boolean")
+        if type(self.learn_pulses) is not bool:
+            raise ValueError("learn_pulses must be boolean")
+        if type(self.retry_feedback) is not bool or self.retry_feedback and not self.learn_pulses:
+            raise ValueError("retry_feedback must be boolean and requires learn_pulses")
+        bounded(self.retry_limit, "retry_limit", 1, 14, integer=True)
+        if type(self.aim_inside) is not bool or self.aim_inside and not self.retry_feedback:
+            raise ValueError("aim_inside must be boolean and requires retry_feedback")
 
     def parameters(self):
         """Keep the first lab's policies byte-reproducible when loaded.
@@ -61,7 +78,10 @@ class Policy:
         archived runs stay reproducible with their original policies.
         """
         values = asdict(self)
-        for k in ("trim_guard", "check_bypass"):
+        if self.retry_limit == 14:
+            del values["retry_limit"]
+        for k in ("trim_guard", "check_bypass", "learn_braking", "learn_pulses",
+                  "retry_feedback", "aim_inside"):
             if not values[k]:
                 del values[k]
         return values
@@ -72,8 +92,10 @@ class Policy:
 # documented in WATCH_DYNAMICS.md. These profiles are for offline simulation
 # only. Search results never modify either value on disk.
 REFERENCE = Policy(adaptive=False)
-TUNED = Policy(near=2.526, far=7.599, threshold=7.256, lag=3, buffer=1.123,
-               brake_lead=.134, trim_bias=.068, trim_guard=True, check_bypass=True)
+PREVIOUS = Policy(near=2.526, far=7.599, threshold=7.256, lag=3, buffer=1.123,
+                  brake_lead=.134, trim_bias=.068, trim_guard=True, check_bypass=True)
+TUNED = replace(PREVIOUS, learn_braking=True, learn_pulses=True, retry_feedback=True,
+                retry_limit=2, aim_inside=True)
 
 
 class Forecast:
@@ -160,6 +182,13 @@ class Driver:
         self.goal = points[-1].xyz
         self.policy = policy
         self.forecast = Forecast(policy)
+        self.braking = BrakeHistory() if policy.learn_braking or policy.learn_pulses else None
+        self.pulse_model = None
+        self.retry_model = self.prediction = None
+        self.measured_taps = 0
+        self.last_travel = 0.
+        self.angled = None
+        self.used_angle = False
         self.recovery = recovery
         self.latest = self.estimate = None
         self.progress = 0.
@@ -178,6 +207,8 @@ class Driver:
         self.approaching = set()
         self.turn_end = -100
         self.stuck = self.quiet = self.finishing = None
+        self.straddled = False
+        self.recheck_tick = None
         self.correct_since = self.pulse_start = None
         self.prior_pulse = None
         self.pulse_end = 0
@@ -211,6 +242,8 @@ class Driver:
             return self.stop(tick, "inconsistent-reading")
         self.latest = obs
         self.forecast.observe(old, obs)
+        if self.braking:
+            self.braking.observe(obs, self.forecast.speed)
         upper = min(self.total, self.progress+max(1., 14*elapsed+.5))
         self.progress, _ = _project(self.points, self.arc, obs.xyz, self.progress, upper)
         if self.bypass and self.progress >= self.bypass.end-.15:
@@ -269,6 +302,7 @@ class Driver:
                     self.last_box[box.name] = box
                     self._yield_to(tick, box.name)
                     return
+        released = None
         if self.waiting:
             name, since, cleared = self.waiting
             present = next((b for b in obs.seen if b.name == name), None)
@@ -276,13 +310,14 @@ class Driver:
             # evidence that the obstacle disappeared. An object visibly
             # receding beyond the corridor also permits a restart.
             clear = present is None or self._receding(present)
-            if clear and cleared:
-                self.event(tick, "resume", name=name)
-                self.waiting = None
-            else:
+            if not (clear and cleared):
                 self.waiting = (name, since, clear)
-            self.last_box.update({b.name: b for b in obs.seen})
-            return
+                self.last_box.update({b.name: b for b in obs.seen})
+                return
+            # Clearance of one object does not clear the whole view. Scan
+            # this same capture before committing even one forward tick.
+            released = name
+            self.waiting = None
         for box in sorted(obs.seen, key=lambda b: b.clearance(obs.xyz)):
             if box.name in self.ignored or self._receding(box):
                 continue
@@ -324,8 +359,13 @@ class Driver:
                         self.approaching.add(box.name)
                         self.event(tick, "approach", name=box.name)
                     continue
+                if released:
+                    self.event(tick, "cleared", name=released)
+                    released = None
                 self._yield_to(tick, box.name)
                 break
+        if released:
+            self.event(tick, "resume", name=released)
         self.last_box.update({b.name: b for b in obs.seen})
 
     def _closing(self, box, pos, yaw):
@@ -403,6 +443,46 @@ class Driver:
         horizon = self.policy.near*mix+self.policy.far*(1-mix)
         return _lookahead_point(points, arc, along+horizon)
 
+    def _record_pulse(self, duration, moved):
+        """Collect corroboration separately from the initial ramp fit."""
+        self.retry_model = (self.retry_model or self.pulse_model).refit(duration, moved)
+        self.measured_taps += 1
+        self.last_travel = moved
+
+    def _angled_step(self, tick, origin, duration, gap):
+        """Escape a pair of endpoints just outside the arrival circle.
+
+        In the symmetric case each minimum tap travels twice the gap.
+        A 60° offset leaves about 0.87 taps to go, so a final straight
+        tap lands much nearer the center. Require measured and modeled
+        evidence, room for two attempts and a supported path on both legs.
+        The goal and all independent stop checks remain unchanged.
+        """
+        obs = self.latest
+        move = self.last_travel
+        if (self.used_angle or duration != 1 or self.corrections > 2
+                or tick-self.correct_since >= 175 or move > .85
+                or abs(.5*move-gap) > .06 or move < gap+.24
+                or self.retry_model.travel(1) < gap+.18):
+            return None
+        if sum((origin[i]-self.goal[i])*(obs.xyz[i]-self.goal[i]) for i in (0, 2)) >= 0:
+            return None
+        heading = bearing(obs.xyz, self.goal)
+        side = math.copysign(60., _angle_delta(obs.yaw, heading))
+        x, y, z = obs.xyz
+        for offset in (side, -side):
+            yaw = math.radians(heading+offset)
+            end = x+move*math.cos(yaw), y, z+move*math.sin(yaw)
+            try:
+                level, _ = safe_chord(self.surface, obs.seen, obs.xyz, end, y, .30)
+                exit_y, _ = safe_chord(self.surface, obs.seen, end, self.goal, level, .30)
+            except Blocked:
+                continue
+            if abs(exit_y-self.goal[1]) <= .30:
+                self.used_angle = True
+                return end, offset
+        return None
+
     def _settle(self, tick):
         """Confirm a stopped position from multiple subsequent observations.
 
@@ -413,9 +493,15 @@ class Driver:
         self.mode = "settling"
         if obs.tick < self.finishing + 5:
             return IDLE
+        gap = _xz_distance(obs.xyz, self.goal)
         if (not self.quiet or _xz_distance(obs.xyz, self.quiet.xyz) > QUIET_RADIUS
                 or abs(_angle_delta(obs.yaw, self.quiet.yaw)) > 1.):
             self.quiet = obs
+            self.straddled = False
+            self.recheck_tick = None
+        elif self.policy.learn_pulses:
+            initial_inside = _xz_distance(self.quiet.xyz, self.goal) <= ARRIVAL_RADIUS
+            self.straddled |= initial_inside != (gap <= ARRIVAL_RADIUS)
         # Keep a short margin beyond the acceptance interval because the
         # last fraction of an inertial stop can be below pose resolution.
         if obs.tick - self.quiet.tick < QUIET_TICKS+4:
@@ -424,28 +510,38 @@ class Driver:
             return IDLE
         if abs(obs.xyz[1]-self.goal[1]) > .30:
             return self.stop(tick, "wrong-floor")
-        if _xz_distance(obs.xyz, self.goal) <= ARRIVAL_RADIUS:
+        if self.straddled:
+            # A stationary estimate can flicker across the boundary.
+            # Ask for exactly one more fresh capture on either side,
+            # never keep sampling until a favorable reading appears.
+            if self.recheck_tick is None:
+                self.recheck_tick = obs.tick
+                self.event(tick, "recheck", gap=gap)
+            if obs.tick <= self.recheck_tick:
+                return IDLE
+        if gap <= ARRIVAL_RADIUS:
             self.done = True
             self.event(tick, "confirmed", captured=obs.tick, xyz=obs.xyz)
-        elif self.corrections >= 4 or _xz_distance(obs.xyz, self.goal) > 2.:
+        elif self.corrections >= 4 or gap > 2.:
             return self.stop(tick, "arrival-miss")
         else:
+            self.angled = None
             if self.pulse_start:
-                # Correct for a sluggish/long response only after observing
-                # the last pulse settle. A single short hold is noisy, so
-                # damp the adjustment and bound it in both directions.
                 origin, duration = self.pulse_start
                 moved = _xz_distance(origin, obs.xyz)
-                ratio = moved/(duration*DT*self.forecast.speed)
-                # A short pulse can shrink to one applied tick or double in
-                # length when its edges see different delays. Bound each
-                # innovation before smoothing, so one such sample cannot
-                # make us overshoot on the next, opposite jitter excursion.
-                self.pulse_gain = .75*self.pulse_gain + .25*min(1.45, max(.6, ratio))
+                # Preserve the earlier bounded gain without a measured ramp.
+                if not self.pulse_model:
+                    ratio = moved/(duration*DT*self.forecast.speed)
+                    self.pulse_gain = .75*self.pulse_gain + .25*min(1.45, max(.6, ratio))
+                elif self.policy.retry_feedback:
+                    self._record_pulse(duration, moved)
+                    self.angled = self._angled_step(tick, origin, duration, gap)
                 self.prior_pulse = self.pulse_start
                 self.pulse_start = None
             if self.correct_since is None:
                 self.correct_since = tick
+                if self.policy.learn_pulses:
+                    self.pulse_model = self.braking.response(self.forecast.speed, self.forecast.lag)
             self.corrections += 1
             self.event(tick, "correct", attempt=self.corrections)
             self.quiet = self.finishing = None
@@ -460,8 +556,17 @@ class Driver:
         one nominal tick of travel could already reach the arrival circle.
         A larger gap needs a normal pulse even after a jitter-induced miss.
         """
-        per_tick = DT*self.forecast.speed*self.pulse_gain
-        ticks = max(1, min(14, round((gap-self.policy.trim_bias)/per_tick)))
+        target = gap-self.policy.trim_bias
+        self.prediction = self.pulse_model
+        if self.angled:
+            self.prediction = self.retry_model
+            return 1, None
+        if self.pulse_model:
+            ticks = self.pulse_model.duration(target)
+        else:
+            per_tick = DT*self.forecast.speed*self.pulse_gain
+            ticks = max(1, min(14, round(target/per_tick)))
+        limit = 14
         within_one_tick = gap <= ARRIVAL_RADIUS+DT*self.forecast.speed
         if self.policy.trim_guard and self.prior_pulse and within_one_tick:
             start, prior_ticks = self.prior_pulse
@@ -469,8 +574,31 @@ class Driver:
             crossed = sum((start[k]-self.goal[k])*(end[k]-self.goal[k]) for k in (0, 2)) < 0
             if crossed and gap <= _xz_distance(start, self.goal)+QUIET_RADIUS:
                 limit = max(1, prior_ticks-1)
-                if ticks > limit:
-                    return limit, ticks
+        if self.measured_taps >= 2 and min(ticks, limit) <= self.policy.retry_limit:
+            # Jitter can shorten even a cruise-length hold. Trust the
+            # full-run response there. Only extend short taps, and keep
+            # any repeat that would already reach the circle.
+            repeat = (self.prior_pulse[1] == min(ticks, limit)
+                      and abs(gap-self.last_travel) <= ARRIVAL_RADIUS)
+            if not repeat:
+                proposed = self.retry_model.duration(target)
+                if min(proposed, limit) > min(ticks, limit):
+                    self.prediction = self.retry_model
+                    ticks = proposed
+        if ticks > limit:
+            return limit, ticks
+        if self.policy.aim_inside and self.prediction:
+            # A shorter tap can already land inside the circle and leaves
+            # more room for a delayed release. On the first attempt only,
+            # allow one tick more if the best fit predicts a shortfall
+            # and the extra tick wins strong support across ramps.
+            share = self.prediction.landing_fraction
+            inner = ARRIVAL_RADIUS-.02
+            if within_one_tick and ticks > 1 and share(ticks-1, gap, inner) >= .5:
+                ticks -= 1
+            elif (not self.measured_taps and ticks < limit and self.prediction.travel(ticks) < gap
+                  and share(ticks, gap, inner) < 2/3 and share(ticks+1, gap, inner) >= .8):
+                ticks += 1
         return ticks, None
 
     def _decide(self, tick, obs):
@@ -510,17 +638,31 @@ class Driver:
         # otherwise cause a high-speed U-turn. Corrections start from rest.
         axis = math.radians(bearing(self.points[-2].xyz, self.goal))
         left = (self.goal[0]-coast[0])*math.cos(axis)+(self.goal[2]-coast[2])*math.sin(axis)
-        if (not self.corrections and self.total-along < 2.
-                and (_xz_distance(coast, self.goal) <= self.policy.brake_lead+.02
-                     or left <= self.policy.brake_lead-.03)):
-            self.event(tick, "brake", forecast=coast)
-            self.finishing = tick
-            self.mode = "settling"
-            return IDLE
+        if not self.corrections and self.total-along < 2.:
+            lead = self.policy.brake_lead
+            off_axis = False
+            if self.policy.learn_braking:
+                lead += self.braking.adjustment(self.forecast, lead)
+                # A late turn can cut W before we cross the goal plane.
+                # Settle on that release. Reopening W during the turn
+                # would interrupt the stop and corrupt the coast estimate.
+                off_axis = (self.forecast.forward_ticks >= 25
+                            and _xz_distance(pos, self.goal) <= 1.5
+                            and abs(_angle_delta(bearing(pos, self.goal), yaw)) >= FORWARD_CONE)
+            if off_axis or _xz_distance(coast, self.goal) <= lead+.02 or left <= lead-.03:
+                self.event(tick, "brake", forecast=coast)
+                if off_axis:
+                    self.events[-1]["offAxis"] = True
+                if self.braking and self.braking.travel_seconds is not None:
+                    self.events[-1].update(measuredStop=self.braking.travel_seconds,
+                                           leadChange=lead-self.policy.brake_lead)
+                self.finishing = tick
+                self.mode = "settling"
+                return IDLE
         self.mode = "bypass" if self.bypass else "driving"
         target = self._aim(pos, along)
         if self.corrections:
-            target = self.goal
+            target = self.angled[0] if self.angled else self.goal
             self.mode = "correcting"
         delta = _angle_delta(bearing(pos, target), yaw)
         ongoing = self.previous[-1] if self.previous[-1] in "AD" else ""
@@ -542,10 +684,24 @@ class Driver:
             if self.latest.tick < self.turn_end+self.forecast.lag+3:
                 return IDLE
             gap = _xz_distance(self.latest.xyz, self.goal)
+            if self.policy.learn_pulses and gap <= ARRIVAL_RADIUS:
+                # A later view after realignment may already be inside.
+                # Keep this attempt charged and require a full new rest.
+                self.event(tick, "recheck", gap=gap)
+                self.finishing = tick
+                self.mode = "settling"
+                return IDLE
             duration, shortened = self._trim_ticks(gap)
             self.pulse_start = self.latest.xyz, duration
             self.pulse_end = tick+duration
             self.event(tick, "trim", ticks=duration, gap=gap, gain=self.pulse_gain)
+            if self.prediction:
+                self.events[-1].update(predictedTravel=self.prediction.travel(duration),
+                                       travelBounds=self.prediction.bounds(duration))
+                if self.prediction is self.retry_model:
+                    self.events[-1].update(priorTravel=self.last_travel)
+                if self.angled:
+                    self.events[-1].update(offsetDegrees=self.angled[1])
             if shortened:
                 self.events[-1]["shortenedFrom"] = shortened
             return "W"
@@ -559,11 +715,19 @@ class Driver:
                 return turn or IDLE
         if self.policy.check_bypass and self._realign(tick, pos, yaw):
             return IDLE if self.reason else (turn or IDLE)
-        return (("W" if abs(delta) < 75 else "") + turn) or IDLE
+        return (("W" if abs(delta) < FORWARD_CONE else "") + turn) or IDLE
 
     def step(self, tick, fresh):
         """Issue one command per interval. Nothing pending is read back."""
         request = self._decide(tick, fresh)
+        if self.braking and not self.corrections:
+            if "W" in request and "W" not in self.previous:
+                if not self.started or self.braking.fall:
+                    self.braking.launch(tick, self.latest)
+                else:
+                    self.braking.restart()
+            elif "W" not in request and self.forecast.forward_ticks >= 25:
+                self.braking.release(tick, self.latest)
         self.started |= "W" in request
         self.forecast.commit(request)
         self.previous = request

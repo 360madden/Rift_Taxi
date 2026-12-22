@@ -11,10 +11,13 @@ import json
 import math
 from statistics import mean, median
 
+from .contracts import _read_bounded, _strict_json
 from .watch_cases import PROFILES
 from .watch_drive import percentile
-from .watch_dynamics import IDLE, Motion, integrate
+from .watch_dynamics import IDLE, Motion, TraceTiming, integrate
 from .watch_import import pinned
+from .watch_reports import write_json
+from .watch_verify import identifier
 
 LOGS = {
     "return-live-r1.jsonl": "39a35b172efe56733e80de71d7eb2f075fda90ea1d7bb73e0cf4b6f768ae37fd",
@@ -72,7 +75,26 @@ def _residuals(segments, response, timing):
     return dict(meanAbsXZ=mean(errors), firstMeanAbsXZ=mean(first), endMeanAbsXZ=mean(last))
 
 
-def observe(folder):
+def save_cadence(path, gaps):
+    """Private clocks contain only the ordered gaps and a consistency digest."""
+    TraceTiming(gaps_us=gaps)
+    write_json(path, dict(schema="taxi.watch-cadence/1", gapsUs=gaps, sha256=identifier(gaps)))
+
+
+def read_cadence(path):
+    """Accept a bounded gap schedule. Its digest does not certify origin."""
+    data = _strict_json(_read_bounded(path, 32768, "Watch cadence"), "Watch cadence")
+    if (type(data) is not dict or set(data) != {"schema", "gapsUs", "sha256"}
+            or data["schema"] != "taxi.watch-cadence/1" or type(data["gapsUs"]) is not list):
+        raise ValueError("invalid Watch cadence")
+    gaps = tuple(data["gapsUs"])
+    TraceTiming(gaps_us=gaps)
+    if identifier(gaps) != data["sha256"]:
+        raise ValueError("Watch cadence digest mismatch")
+    return gaps
+
+
+def observe(folder, *, save_to=None):
     """Refuse unreviewed sources before using their timestamps or positions."""
     segments = []
     for name, digest in LOGS.items():
@@ -84,8 +106,12 @@ def observe(folder):
         raise ValueError("unexpected number of eligible bridge segments")
     gaps = [(b-a)*1000 for hold, _, samples in segments
             for (a, _), (b, _) in zip(samples, samples[1:]) if b < hold]
+    clock = tuple(round(ms*1000) for ms in gaps)
+    if save_to is not None:
+        save_cadence(save_to, clock)
     return dict(classification="HISTORICAL_OFFLINE_COMPARISON", sources=LOGS,
                 segments=len(segments), medianCruiseXZ=median(s[1] for s in segments),
+                cadenceSHA256=identifier(clock), meanGapMs=mean(gaps),
                 captureGaps=len(gaps), medianGapMs=median(gaps), p95GapMs=percentile(gaps, .95),
                 profiles={k: _residuals(segments, *p) for k, p in PROFILES.items()},
                 detectsActuationDelay=False, physicalQualification=False, gameInputSent=False)

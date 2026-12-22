@@ -44,9 +44,11 @@ RIFT Taxi is being built to treat the **destination** as the objective—not eac
 Open the [Watch dynamics lab](docs/WATCH_DYNAMICS.md) with
 `python -B -m rift_taxi.app lab artifacts/watch.json`. Drive on the private
 RiftWorld course with acceleration, coasting, variable key latency and
-delayed position reads. Compare obstacle recovery against ignoring traffic.
-Run matched tests or search steering settings from the panel. The report
-links each scenario to an offline replay and preserves failed seeds.
+delayed position reads. Watch the driver wait for two crossing carts or
+learn how far a short W tap carries it. Compare steering policies under
+the same delays, inspect individual position deliveries and rerun a saved
+batch from the panel. The [feedback study](docs/WATCH_FEEDBACK.md) includes
+the earlier misses, the recorded capture schedule and fresh test results.
 
 The [offline Watch simulator](docs/WATCH_SIMULATOR.md) uses a private,
 hash-pinned RiftWorld course and a delayed W/A/D model. Open it from the

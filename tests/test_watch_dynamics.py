@@ -243,6 +243,33 @@ class TripTests(unittest.TestCase):
         missing = run(Course(c))
         self.assertEqual(missing["reason"], "missing-deck-witness")
 
+    def test_clearing_one_cart_rechecks_the_same_capture_before_resuming(self):
+        d = Driver(self.course.surface, self.course.points, TUNED)
+        d._yield_to(0, "first")
+        box = Box("second", (7214., -1., -.5), (7215., 2., .5))
+        for i in range(2):
+            reading = Observation(i, self.course.start, 0., (box,))
+            self.assertEqual(d.step(i, reading), IDLE)
+        self.assertEqual(d.waiting, ("second", 1, False))
+        self.assertEqual([(e["kind"], e["name"]) for e in d.events[-2:]],
+                         [("cleared", "first"), ("yield", "second")])
+        self.assertEqual(d.step(2, Observation(2, self.course.start, 0.)), IDLE)
+        self.assertEqual(d.step(3, None), IDLE)
+        self.assertEqual(d.step(4, Observation(4, self.course.start, 0.)), "W")
+
+    def test_two_carts_cross_without_a_spurious_forward_command_between_them(self):
+        report = run(self.course, Scenario("convoy"))
+        self.assertTrue(passed(report))
+        self.assertEqual(check(self.course, report)["outcome"], "model-arrived")
+        waits = [e for e in report["events"] if e["kind"] in ("yield", "cleared", "resume")]
+        self.assertEqual([(e["name"], e["kind"]) for e in waits],
+                         [("B", "yield"), ("B", "cleared"), ("F", "yield"), ("F", "resume")])
+        self.assertEqual(waits[1]["tick"], waits[2]["tick"])
+        self.assertTrue(all(s["request"] == IDLE for s in
+                            report["samples"][waits[0]["tick"]+1:waits[-1]["tick"]+1]))
+        waits[2]["tick"] += 1
+        self.assertFalse(passed(report))
+
     def test_watchdogs_latch_and_keep_residual_motion(self):
         r = self.trips["blackout"]
         stop = r["events"][-1]

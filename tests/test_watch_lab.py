@@ -21,9 +21,9 @@ from test_watch_sim import fixture
 from rift_taxi import app, watch_lab as lab, watch_observations as observations
 from rift_taxi.watch_cases import PROFILES, RANGES, TRIPS, cases, passed
 from rift_taxi.watch_drive import Course, Scenario, run
-from rift_taxi.watch_driver import Policy, REFERENCE, TUNED
+from rift_taxi.watch_driver import Policy, PREVIOUS, REFERENCE, TUNED
 from rift_taxi.watch_dynamics import Response, Timing
-from rift_taxi.watch_lab_gui import manual
+from rift_taxi import watch_lab_gui as gui
 from rift_taxi.watch_reports import replay
 from rift_taxi.watch_verify import canonical, check, identifier, verify
 
@@ -131,6 +131,39 @@ class LabTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(cases("train", 1, series=lab.MAX_SERIES+1))
 
+    def test_optional_convoy_uses_separate_seeds_and_an_independent_traffic_control(self):
+        ordinary = list(cases("holdout", 1))
+        self.assertEqual(len(ordinary), 8)
+        self.assertEqual(ordinary[-1].seed, 300007)
+        extras = list(cases("convoy", 2, 3))
+        self.assertEqual([c.scene for c in extras], ["convoy", "convoy"])
+        self.assertEqual([lab.challenge(c.seed) for c in extras], extras)
+        drive = run(self.course, extras[0], detail=False)
+        self.assertTrue(passed(drive))
+        out = self.folder/"convoy"
+        original = lab.Runner.measure
+
+        def measure(runner, policies, batch, *, recovery=True):
+            results = original(runner, policies, batch, recovery=recovery)
+            if recovery and batch[0].scene == "convoy":
+                for rows in results:
+                    for r in rows:
+                        r["events"] = [e for e in r["events"] if e["kind"] != "cleared"]
+            return results
+
+        with patch.object(Course, "open", return_value=self.course), \
+                patch.object(lab.Runner, "measure", new=measure), \
+                patch.object(lab, "_examples", return_value={}):
+            result = lab.experiment(self.folder, out, workers=1, repeats=1, faults=1, stress=1,
+                                    series=3, convoy=2)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["comparisons"]["convoy"]["selected"]["failures"],
+                         {"missing-recovery": 2})
+        self.assertEqual(result["traffic"]["count"], 8)
+        self.assertEqual(result["convoyTraffic"]["count"], 2)
+        self.assertTrue((out/"convoy-traffic.csv").is_file())
+        self.assertIn("convoy-traffic.csv", (out/"index.html").read_text(encoding="utf8"))
+
     def test_coast_diagnostic_is_separate_reproducible_and_bounded(self):
         rows = list(lab.coast_cases(20))
         self.assertEqual(rows, list(lab.coast_cases(24))[:20])
@@ -141,6 +174,15 @@ class LabTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(lab.coast_cases(1025))
 
+    def test_braking_screen_and_coast_diagnostic_have_independent_replayable_draws(self):
+        for series in (0, lab.MAX_SERIES):
+            screen = list(lab.coast_cases(6, series, development=True))
+            final = list(lab.coast_cases(6, series))
+            self.assertEqual([lab.challenge(c.seed) for c in screen], screen)
+            self.assertTrue({c.seed for c in screen}.isdisjoint(c.seed for c in final))
+            self.assertNotEqual([c.timing for c in screen], [c.timing for c in final])
+            self.assertTrue(all(c.response.accel_ms < c.response.brake_ms for c in screen))
+
     def test_recovery_must_match_the_detected_object_and_event_order(self):
         events = copy.deepcopy(self.row["events"])
         events[1], events[2] = events[2], events[1]
@@ -149,16 +191,49 @@ class LabTests(unittest.TestCase):
         events[2]["name"] = "C"
         self.assertFalse(passed(dict(self.row, events=events)))
 
+    def test_first_stop_count_excludes_misses_and_corrections(self):
+        def row(n):
+            return dict(self.row, metrics=dict(self.row["metrics"], corrections=n))
+        result = lab.summarize([row(0), row(1), dict(row(0), status="blocked", reason="time-limit")])
+        self.assertEqual(result["cleanArrivals"], 2)
+        self.assertEqual(result["firstStopArrivals"], 1)
+        self.assertEqual(result["meanCorrections"], .5)
+
     def test_released_policy_is_a_reproducible_search_candidate(self):
         initial = Path(__file__).resolve().parents[1]/"samples"/"watch_search_start.policy.json"
         choices = lab.proposals(lab.read_policy(initial), 64)
         self.assertEqual(len(choices), 66)
-        original = replace(TUNED, trim_guard=False, check_bypass=False)
+        original = replace(PREVIOUS, trim_guard=False, check_bypass=False)
         self.assertIn(original, choices)
         self.assertEqual(identifier(original.parameters()),
                          "af6c8d5e86edcf084fb8076bc22b4202bdd5abde1903b00145ea92f5b0d5056a")
         self.assertTrue(all(p.trim_guard and p.check_bypass for p in lab.proposals(TUNED, 8)))
         self.assertNotIn("trim_guard", original.parameters())
+
+    def test_previous_release_reproduces_and_new_search_keeps_learned_feedback(self):
+        self.assertTrue(TUNED.learn_braking and TUNED.learn_pulses)
+        self.assertTrue(all(p.learn_braking and p.learn_pulses and p.retry_feedback
+                            and p.retry_limit == 2 and p.aim_inside
+                            for p in lab.proposals(TUNED, 8)))
+        v4 = replace(TUNED, aim_inside=False)
+        v3 = replace(v4, retry_limit=14)
+        v2 = replace(v3, retry_feedback=False)
+        self.assertEqual(identifier(v4.parameters()),
+                         "d2467b5101413c4d51a9a45cd396d60b10b5cce7502f721d82b205f169630f37")
+        self.assertEqual(identifier(v3.parameters()),
+                         "55fcdde511a8ecab8ef06f1bc8eb163aa4638ac2a1fd43f97ff9132f9e36f4d7")
+        self.assertEqual(identifier(v2.parameters()),
+                         "5648c8cc8be8bb925a4e40f986197f978193381a6f215706dfc15b856830292c")
+        initial = Path(__file__).resolve().parents[1]/"samples"/"watch_dynamics_v1.policy.json"
+        self.assertEqual(lab.read_policy(initial.with_name("watch_dynamics_v2.policy.json")), v2)
+        self.assertEqual(lab.read_policy(initial.with_name("watch_dynamics_v3.policy.json")), v3)
+        self.assertEqual(lab.read_policy(initial.with_name("watch_dynamics_v4.policy.json")), v4)
+        previous = lab.read_policy(initial)
+        self.assertEqual(previous, PREVIOUS)
+        self.assertEqual(identifier(previous.parameters()),
+                         "6cba1992e2ec7e618c2185d75b0c10180a37a977ca563d3a4ca3f131dbe7a11c")
+        self.assertTrue(all(not p.learn_braking and not p.learn_pulses
+                            for p in lab.proposals(previous, 8)))
 
     def test_policy_input_is_complete_and_bounded(self):
         path = self.folder/"policy.json"
@@ -166,7 +241,13 @@ class LabTests(unittest.TestCase):
         self.assertEqual(lab.read_policy(path), REFERENCE)
         for bad in ({}, dict(asdict(TUNED), speed=8.), dict(asdict(TUNED), adaptive=1),
                     dict(asdict(TUNED), lag=100), dict(asdict(TUNED), lag=True),
-                    dict(asdict(TUNED), trim_guard=1), dict(asdict(TUNED), check_bypass=1)):
+                    dict(asdict(TUNED), trim_guard=1), dict(asdict(TUNED), check_bypass=1),
+                    dict(asdict(TUNED), learn_braking="no"), dict(asdict(TUNED), learn_pulses=1),
+                    dict(asdict(TUNED), retry_feedback=1), dict(asdict(TUNED), retry_limit=True),
+                    dict(asdict(TUNED), retry_limit=0), dict(asdict(TUNED), retry_limit=15),
+                    dict(asdict(TUNED), aim_inside="yes"),
+                    dict(asdict(TUNED), aim_inside=True, retry_feedback=False),
+                    dict(asdict(TUNED), retry_feedback=True, learn_pulses=False)):
             path.write_bytes(canonical(bad))
             with self.assertRaises(ValueError):
                 lab.read_policy(path)
@@ -258,18 +339,40 @@ class LabTests(unittest.TestCase):
         b = dict(a, scenario=dict(a["scenario"], seed=1178))
         miss = lambda r: dict(r, status="blocked", reason="time-limit")
         fast = dict(b, metrics=dict(b["metrics"], seconds=2))
-        training = {TUNED: [a], Policy(): [a]}
+        training = {PREVIOUS: [a], Policy(): [a]}
 
         def measure(policies, batch):
             self.assertTrue(all(200000 <= c.seed < 300000 for c in batch))
             return [[a, miss(b)], [miss(a), fast]]
 
-        chosen, scores, _ = lab.screen(SimpleNamespace(measure=measure), TUNED,
+        chosen, scores, _ = lab.screen(SimpleNamespace(measure=measure), PREVIOUS,
                                        [Policy()], training, 1)
-        self.assertEqual(chosen, TUNED)
+        self.assertEqual(chosen, PREVIOUS)
         self.assertFalse(scores[-1]["eligible"])
         self.assertEqual(scores[-1]["lostSeeds"], [1179])
         self.assertEqual(scores[-1]["gainedSeeds"], [1178])
+
+    def test_new_search_vetoes_a_lost_coasting_trip_before_holdout(self):
+        candidate = replace(TUNED, lag=2)
+        regular = list(cases("development", 2, series=1))
+        guard = list(lab.coast_cases(8, 1, development=True))
+        def measure(policies, batch):
+            self.assertEqual(policies, [TUNED, candidate])
+            self.assertEqual(batch, regular+guard)
+            # Keep the fictional combined journey and its required events.
+            slow = [dict(self.row, scenario=dict(self.row["scenario"], seed=c.seed)) for c in batch]
+            fast = [dict(r, metrics=dict(r["metrics"], seconds=1)) for r in slow]
+            fast[-1] = dict(fast[-1], status="blocked", reason="arrival-miss")
+            return [slow, fast]
+
+        training = {TUNED: [self.row], candidate: [self.row]}
+        chosen, scores, trials = lab.screen(SimpleNamespace(measure=measure), TUNED,
+                                            [candidate], training, 2, series=1)
+        self.assertEqual(chosen, TUNED)
+        self.assertEqual(len(trials[TUNED]), len(regular)+len(guard))
+        self.assertEqual(scores[-1]["lostSeeds"], [guard[-1].seed])
+        self.assertFalse(scores[-1]["eligible"])
+        self.assertEqual(scores[-1]["coastDevelopment"]["failures"], {"arrival-miss": 1})
 
     def test_benchmark_locks_policy_before_holdout_and_keeps_failed_seeds(self):
         # Reuse the fictional trip for this reporting test. Full integration
@@ -295,6 +398,7 @@ class LabTests(unittest.TestCase):
         self.assertEqual(result["comparisons"]["holdout"]["selected"]["failures"],
                          {"time-limit": len(TRIPS)})
         self.assertIn("300003", (out/"holdout.csv").read_text())
+        self.assertNotIn("cadenceId", (out/"holdout.csv").read_text())
         self.assertEqual(result["traffic"]["count"], len(TRIPS))
         self.assertEqual(result["traffic"]["arrivedWithout"], 0)
         self.assertIn("300003,combined", (out/"traffic.csv").read_text())
@@ -305,6 +409,7 @@ class LabTests(unittest.TestCase):
         self.assertIn("700002", (out/"coast.csv").read_text())
         self.assertEqual(result["comparisons"]["coast"]["selected"]["count"], 3)
         self.assertIn("Review failed checks", (out/"index.html").read_text(encoding="utf-8"))
+        self.assertIn("First stop", (out/"index.html").read_text(encoding="utf-8"))
         self.assertFalse(result["automaticDeployment"])
 
     def test_bad_course_and_invalid_options_produce_no_output(self):
@@ -315,6 +420,90 @@ class LabTests(unittest.TestCase):
                 lab.main([cmd, str(path), "--out", str(self.folder/"result")])
             self.assertEqual(caught.exception.code, 2)
             self.assertFalse((self.folder/"result").exists())
+
+    def test_saved_batch_rechecks_the_complete_experiment_without_changing_its_files(self):
+        out = self.folder/"study"
+        with patch.object(Course, "open", return_value=self.course):
+            result = lab.experiment(self.folder, out, workers=1, repeats=1, stress=1, faults=1,
+                                    convoy=1, coast=1, against=PREVIOUS, cadence=(78000, 33000))
+            stamp = (out/"summary.json").stat().st_mtime_ns
+            with redirect_stdout(io.StringIO()) as answer, redirect_stderr(io.StringIO()):
+                code = lab.main(["verify-batch", str(self.folder), str(out), "--workers", "1"])
+        self.assertEqual(code, 0)
+        audit = json.loads(answer.getvalue())
+        self.assertTrue(audit["reproduced"])
+        self.assertEqual(audit["passed"], result["passed"])
+        self.assertEqual(audit["policyId"], result["policyId"])
+        self.assertEqual(audit["checkedFiles"],
+                         sum(1 for p in out.rglob("*") if p.suffix in (".csv", ".json")))
+        self.assertEqual((out/"summary.json").stat().st_mtime_ns, stamp)
+        self.assertFalse(audit["gameInputSent"])
+
+    def test_batch_verification_detects_changed_rows_and_missing_replays(self):
+        prior = self.folder/"prior"
+        new = self.folder/"new"
+        for root in (prior, new):
+            (root/"example-1").mkdir(parents=True)
+            (root/"example-1"/"audit.json").write_text("[]")
+            (root/"holdout.csv").write_text("seed,passed\n3,False\n")
+        (prior/"index.html").write_text("presentation may change")
+        self.assertEqual(lab.compare_files(prior, new), 2)
+        (prior/"holdout.csv").write_text("seed,passed\n3,True\n")
+        with self.assertRaisesRegex(ValueError, "holdout.csv"):
+            lab.compare_files(prior, new)
+        (prior/"example-1"/"audit.json").unlink()
+        with self.assertRaisesRegex(ValueError, "audit.json"):
+            lab.compare_files(prior, new)
+
+    def test_replay_one_seed_loads_its_saved_clock_and_steering_before_publishing(self):
+        # Use the smallest actual two-cart split and skip unrelated batches.
+        folder, out = self.folder/"archive", self.folder/"opened"
+        folder.mkdir()
+        clock = (79000, 31000)
+        case = lab.challenge(3800000).with_cadence(clock)
+        selected, prior = PREVIOUS, TUNED
+        summary = dict(schema="taxi.watch-lab/1", classification="OFFLINE_SIMULATION_ONLY",
+                       courseSHA256=self.course.digest, selected=selected.parameters(),
+                       base=prior.parameters(), policyId=identifier(selected.parameters()),
+                       cadence=dict(gaps=len(clock), sha256=identifier(clock)),
+                       settings=dict(series=3, candidates=None, training=None, validation=None,
+                                     repeats=1, stress=1, faults=1, coast=0, convoy=1))
+        for name, value in (("summary", summary), ("incumbent", prior.parameters()),
+                            ("policy", selected.parameters())):
+            (folder/(name+".json")).write_bytes(canonical(value))
+        observations.save_cadence(folder/"cadence.json", clock)
+        decisions = [[run(self.course, case, p, detail=False)] for p in (prior, selected)]
+        lab.record_batch(folder, "convoy", [prior, selected], decisions)
+        with patch.object(Course, "open", return_value=self.course), \
+                patch.object(lab, "experiment", side_effect=AssertionError("full rerun")):
+            with redirect_stdout(io.StringIO()) as text:
+                self.assertEqual(lab.main(["replay-case", "unused", str(folder), "3800000",
+                                           "--out", str(out)]), 0)
+            result = json.loads(text.getvalue())
+            self.assertTrue(result["reproduced"])
+            self.assertEqual(result["passed"], passed(decisions[1][0]))
+            for name, p in (("journey", selected), ("comparison", prior)):
+                self.assertEqual((out/(name+".json")).read_bytes(),
+                                 canonical(run(self.course, case, p)))
+            self.assertFalse(json.loads((out/"control.json").read_bytes())["recovery"])
+            untouched = self.folder/"refused"
+            for bad in (2800000, 3800010, 3100000, 3700000):
+                with self.assertRaises(ValueError):
+                    lab.replay_case(None, folder, bad, untouched)
+            arm = json.loads((folder/"convoy.json").read_bytes())
+            arm[0]["runs"][0]["metrics"]["seconds"] += .02
+            (folder/"convoy.json").write_bytes(canonical(arm))
+            with self.assertRaisesRegex(ValueError, "differ"):
+                lab.replay_case(None, folder, case.seed, untouched)
+            self.assertFalse(untouched.exists())
+
+    def test_batch_verification_refuses_changed_course_and_invalid_archive_before_rerunning(self):
+        with patch.object(Course, "open", return_value=self.course), patch.object(lab, "experiment") as launch:
+            for row in ([], {}, {"schema":"taxi.watch-lab/1", "courseSHA256":"other"}):
+                (self.folder/"summary.json").write_bytes(canonical(row))
+                with self.assertRaises(ValueError):
+                    lab.reproduce(self.folder, self.folder)
+            launch.assert_not_called()
 
     def test_cli_drive_status_distinguishes_arrival_and_intentional_stop(self):
         with patch.object(Course, "open", return_value=self.course):
@@ -328,15 +517,62 @@ class LabTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(lab.main(["verify", "fiction", str(out/"journey.json")]), 0)
 
+    def test_cli_case_and_against_produce_a_third_run_without_overriding_timing(self):
+        base = self.folder/"prior.json"
+        base.write_bytes(canonical(REFERENCE.parameters()))
+        output = self.folder/"trip"
+        with patch.object(Course, "open", return_value=self.course), redirect_stdout(io.StringIO()):
+            lab.main(["drive", "fiction", "--case", "300003", "--against", str(base),
+                      "--out", str(output)])
+        prior = json.loads((output/"comparison.json").read_bytes())
+        active = json.loads((output/"journey.json").read_bytes())
+        self.assertEqual(prior["policy"], REFERENCE.parameters())
+        self.assertEqual(active["policy"], TUNED.parameters())
+        self.assertEqual(prior["scenario"], active["scenario"])
+        self.assertEqual(prior["scenario"], asdict(lab.challenge(300003)))
+
+    def test_batch_highlights_a_lost_trip_even_if_a_prior_miss_had_the_same_reason(self):
+        first = dict(self.row, status="blocked", reason="time-limit")
+        second = dict(first, scenario=dict(first["scenario"], seed=1180))
+        prior = dict(second, status="model-arrived", reason=None, policy=REFERENCE.parameters())
+        pairs = lab.changed_examples([first, second], [first, prior])
+        self.assertEqual(pairs, {"Lost trip": (second, prior)})
+        self.assertEqual(lab.changed_examples([prior], [second]), {"Recovered trip": (prior, second)})
+        with self.assertRaises(ValueError):
+            lab.changed_examples([first], [prior])
+
     def test_desktop_uses_same_model_and_dispatch_without_tk(self):
         defaults = {**asdict(Response()), **asdict(Timing()), "scene": "combined",
                     "seed": "1179", "offset": "0"}
-        self.assertEqual(manual({k: str(v) for k, v in defaults.items()}), Scenario())
+        self.assertEqual(gui.manual({k: str(v) for k, v in defaults.items()}), Scenario())
         fake = SimpleNamespace(mainloop=lambda: None)
         tk = SimpleNamespace(Tk=lambda: fake, TclError=Exception)
         with patch.dict(sys.modules, {"tkinter": tk}), patch("rift_taxi.watch_lab_gui.panel") as panel:
             self.assertEqual(app.main(["lab", "fixture.json"]), 0)
             panel.assert_called_once_with(fake, Path("fixture.json"))
+
+    def test_desktop_uses_fixed_reproducible_presets_and_an_explicit_comparison(self):
+        quick = gui.settings("benchmark", TUNED, True, "Quick", "9")
+        self.assertEqual(quick["series"], 9)
+        self.assertEqual(quick["against"], PREVIOUS)
+        self.assertEqual(quick["repeats"], 8)
+        self.assertIsNone(quick["count"])
+        self.assertEqual(gui.settings("trip", PREVIOUS, True, "unused", "bad"), {"against": TUNED})
+        self.assertEqual(gui.settings("trip", TUNED, False, "Quick", "0"), {"against": None})
+        full = gui.settings("optimize", PREVIOUS, True, "Full", "4000")
+        self.assertEqual(full["repeats"], 128)
+        self.assertEqual(full["coast"], 500)
+        self.assertGreater(full["count"], 8)
+        self.assertIsNone(full["against"])
+        for invalid in ("-1", "1.0", "4001", "bad"):
+            with self.assertRaises(ValueError):
+                gui.settings("benchmark", PREVIOUS, False, "Quick", invalid)
+
+    def test_desktop_distinguishes_exact_reproduction_from_passing_checks(self):
+        result = {"passed": False, "checkedFiles": 18, "reproduced": True}
+        self.assertIn("18 files", gui.audit_status(result))
+        self.assertIn("failed", gui.audit_status(result))
+        self.assertIn("passed", gui.audit_status(dict(result, passed=True)))
 
     def test_observation_comparison_uses_raw_hold_and_clips_cruise_edges(self):
         start = datetime(2000, 1, 1, tzinfo=timezone.utc)

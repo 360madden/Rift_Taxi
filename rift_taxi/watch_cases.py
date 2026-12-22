@@ -21,14 +21,16 @@ REQUIRED = {
     "double": (("A", "bypass rejoin"), ("C", "bypass rejoin")),
     "combined": (("A", "bypass rejoin"), ("B", "yield resume")),
     "crossing": (("B", "yield resume"),),
+    "convoy": (("B", "yield"), ("F", "yield resume")),
     "temporary": (("D", "yield resume"),),
     "surprise": (("D", "yield resume"),),
     "shift": (("E", "bypass invalidate yield resume"),),
 }
 RANGES = {"train": 100000, "development": 200000, "holdout": 300000,
-          "stress": 400000, "faults": 500000}
+          "stress": 400000, "faults": 500000, "convoy": 800000}
 SERIES_STEP = 1_000_000
 MAX_SERIES = 4000  # Even the last fault seed fits the simulator's uint32.
+COAST_DEVELOPMENT = 600000
 COAST_START = 700000
 MAX_COAST = 1024
 
@@ -56,7 +58,7 @@ def cases(split, repeats, series=0):
         raise ValueError("unknown split or repeat count outside 1–128")
     if type(series) is not int or not 0 <= series <= MAX_SERIES:
         raise ValueError("invalid series")
-    scenes = FAULTS if split == "faults" else TRIPS
+    scenes = {"faults": FAULTS, "convoy": ("convoy",)}.get(split, TRIPS)
     for i in range(repeats):
         for j, scene in enumerate(scenes):
             # New series give a future policy independent draws without
@@ -94,19 +96,20 @@ def cases(split, repeats, series=0):
             yield Scenario(scene, seed, physics, timing, offset)
 
 
-def coast_cases(count, series=0):
+def coast_cases(count, series=0, *, development=False):
     """Challenge short W taps when the acceleration and brake ramps differ.
 
-    A deliberately skewed diagnostic distribution, excluded from policy
-    selection and the ordinary trip gate. Use the original deterministic
-    draw order so a longer study contains the same prefix as a short one.
-    The count is individual trips, with scenes sampled uniformly.
+    Use independent seed ranges and streams for development and diagnostics.
+    The original diagnostic sequence remains excluded from policy selection
+    and the trip gate. A longer study has the same prefix as a short one.
+    Count individual trips with scenes sampled uniformly.
     """
     if type(count) is not int or not 1 <= count <= MAX_COAST:
         raise ValueError("invalid coast count")
     if type(series) is not int or not 0 <= series <= MAX_SERIES:
         raise ValueError("invalid series")
-    rng = random.Random(170249+series*SERIES_STEP)
+    start = COAST_DEVELOPMENT if development else COAST_START
+    rng = random.Random((270249 if development else 170249)+series*SERIES_STEP)
     for i in range(count):
         scene = rng.choice(TRIPS)
         response = Response(rng.choice((5.9, 6.1, 6.35, 6.5, 6.7)),
@@ -115,7 +118,7 @@ def coast_cases(count, series=0):
         timing = Timing(rng.choice((20, 60, 80)), rng.choice((20, 40, 60)),
                         rng.choice((60, 80, 100)), rng.choice((20, 40, 60)),
                         rng.choice((60, 80, 100)), noise=.006, sample_jitter_ms=20)
-        yield Scenario(scene, series*SERIES_STEP+COAST_START+i,
+        yield Scenario(scene, series*SERIES_STEP+start+i,
                        response, timing, rng.randint(-35, 35))
 
 
@@ -131,6 +134,15 @@ def passed(row):
             or row["metrics"]["finalXZ"] > .30 or row["metrics"]["finalY"] > .30
             or [w["section"] for w in row["witnesses"]] != ["ramp", "crown", "landing"]):
         return False
+    if scene == "convoy":
+        # A delayed stop for the second cart can still finish the trip.
+        # Require a same-decision transfer of the wait between blockers.
+        actions = [(e["kind"], e.get("name"), e["tick"]) for e in row["events"]
+                   if e["kind"] in ("yield", "resume", "cleared")]
+        if ([a[:2] for a in actions] != [("yield", "B"), ("cleared", "B"),
+                                         ("yield", "F"), ("resume", "F")]
+                or actions[1][2] != actions[2][2]):
+            return False
     events = iter((e.get("name"), e["kind"]) for e in row["events"])
     return all((name, kind) in events for name, kinds in REQUIRED[scene]
                for kind in ("detected", *kinds.split()))

@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from rift_taxi import watch_import, watch_sim as sim
+from rift_taxi import watch_import, watch_sim as sim, watch_surface
 from rift_taxi.watch_surface import Blocked, Surface
 
 
@@ -29,6 +29,39 @@ def fixture():
 
 
 class WatchTests(unittest.TestCase):
+    def test_spatial_index_skips_wall_cluster_across_the_next_walkable_strip(self):
+        c = fixture()
+        c["meshes"]["wall"] = [[(7211.65, 0, -.2), (7211.65, 3, 0),
+                                 (7211.65, 0, .2)]] * 40
+        surface = Surface(c)
+        cell = (math.floor(7210.1/watch_surface.CELL), 0)
+        self.assertEqual(surface.stand(7210.1, 0, 0)[1], sim.DECK)
+        self.assertEqual({row[2] for row in surface.cells[cell]}, {sim.DECK})
+        # A footprint crossing a bucket seam must still find the wall.
+        with self.assertRaisesRegex(Blocked, "wall"):
+            surface.stand(7212.02, 0, 0)
+
+    def test_index_matches_unfiltered_queries_at_seams_and_floor_edges(self):
+        c = fixture()
+        c["meshes"]["upper"] = floor(7211, 7215, 3., -2., 2.)
+        c["meshes"]["wall"] = [[(7212.2, 0, -1.), (7212.2, 2., 0.), (7212.2, 0, 1.)]]
+        c["boxes"]["pole"] = [[7213.4, 0, -.1], [7213.6, 5, .1]]
+
+        def results(surface):
+            for x in (7210.6, 7211., 7211.4, 7211.8, 7212., 7212.6, 7213., 7214., 7214.6):
+                for u in (math.nextafter(x, -math.inf), x, math.nextafter(x, math.inf)):
+                    for z in (-2., -1.6, -.4, 0., .5, 1., 1.6, 2.):
+                        for y in (0., 3.):
+                            try:
+                                yield surface.stand(u, y, z)
+                            except Blocked as exc:
+                                yield str(exc)
+        # All test faces cross z=0 in this fixture. One oversized bucket
+        # on either side therefore supplies every face to every query.
+        with patch.object(watch_surface, "CELL", 10000.):
+            expected = list(results(Surface(c)))
+        self.assertEqual(list(results(Surface(c))), expected)
+
     def test_pinned_inputs_and_refusal_before_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"bad.json"

@@ -22,8 +22,12 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 section{padding:14px 16px;background:#10212e;border:1px solid var(--line);border-radius:12px;min-width:0}
 canvas{display:block;width:100%;height:244px;border-radius:6px;margin:10px 0;background:#0b1720}
 #graph{height:75px;margin-top:6px;margin-bottom:2px;cursor:crosshair}
+#packets{height:44px;margin:5px 0;cursor:crosshair}
+#transport{margin:10px 0 6px}
+#peak{font-size:13px;padding:4px 9px;color:var(--lilac)}
 .legend{gap:13px}.legend span:before{display:inline-block;content:"";width:9px;height:9px;background:currentColor;border-radius:50%;margin-right:6px}
 .green{color:var(--mint)}.amber{color:var(--gold)}.purple{color:var(--lilac)}.red{color:var(--coral)}
+#goal-key{color:#9cceff}
 #result{font-weight:600}#outcome{text-align:right;margin-top:6px}
 .readings{display:grid;grid-template-columns:1.2fr 1.2fr 1fr 1fr 1fr 1fr;gap:12px;margin:12px 0;padding:11px 16px}
 .readings>div+div{border-left:1px solid var(--line);padding-left:16px}
@@ -35,9 +39,19 @@ kbd.on{background:var(--mint);border-color:var(--mint);color:#09201c}
 #clock{font-size:15px;color:#d8ebf6}#mode{color:var(--mint);font-weight:600}
 #jumps{gap:7px;margin:14px 0}#jumps button{font-size:13px;padding:6px 10px}
 #jumps button.active{color:var(--mint);border-color:var(--mint)}
+#compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:10px;margin-top:14px}
+#compare:empty{display:none}#compare button{display:grid;gap:3px;text-align:left;padding:12px 15px}
+#compare [aria-pressed="true"]{border-color:var(--mint);background:#163531}
+#compare b{font-weight:600}#compare span{color:#c0cfdb}
+#finish{margin-top:12px}#finish p{margin-top:7px}
+#taps{display:grid;gap:6px;margin-top:8px}#taps:empty{display:none}
+#taps button{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;text-align:left}
+#taps span{display:block;font-size:12px;white-space:nowrap}#taps strong{font-weight:550}
+#taps .bounds{grid-column:1/-1;white-space:normal;color:var(--mint)}
 label{font-size:13px;color:#d4e5ef;white-space:nowrap;cursor:pointer}label input{accent-color:var(--mint);vertical-align:middle}
 footer{margin-top:14px}details{padding:10px 0;border-bottom:1px solid var(--line)}details p{margin-top:6px}
 @media(max-width:860px){
+#taps button{grid-template-columns:repeat(3,1fr)}
 .grid{grid-template-columns:minmax(0,1fr)}canvas{height:216px}#overview{height:155px}
 .readings{grid-template-columns:1fr 1fr 1fr}.readings>div:nth-child(4){border:none;padding:0}
 main{padding:14px}.readings b{font-size:17px}#outcome{text-align:left}section{padding:12px}
@@ -52,7 +66,7 @@ kbd{font-size:13px;padding:2px 5px}.keys{gap:3px}span,p,summary{font-size:12px}
 <header>
 <div><small>Rift Taxi &nbsp; / &nbsp; Offline dynamics</small>
 <h1>Sanctum Watch → Tavril Plaza</h1><p id="setup"></p></div>
-<div><select id="scenario" aria-label="Traffic response">
+<div><select id="scenario" aria-label="Steering and traffic response">
 <option>Automatic obstacle recovery</option><option>Control · Ignore traffic</option>
 </select><div id="outcome"><span id="result"></span></div></div>
 </header>
@@ -64,7 +78,8 @@ kbd{font-size:13px;padding:2px 5px}.keys{gap:3px}span,p,summary{font-size:12px}
 <label><input type="checkbox" id="close"> Close view</label></div>
 <canvas id="detail" aria-label="Current body, last measured pose, predicted position and nearby traffic"></canvas>
 <div class="legend"><span class="green">Actual</span><span class="purple">Delayed read</span>
-<span class="amber">Forecast</span><span class="red">Traffic</span></div></section>
+<span class="amber">Forecast</span><span class="red">Traffic</span>
+<span id="goal-key" hidden>Goal · 0.30 u</span></div></section>
 </div>
 <section class="readings">
 <div><span>Requested</span><div class="keys" id="asked"><kbd>A</kbd><kbd>W</kbd><kbd>D</kbd></div></div>
@@ -77,6 +92,12 @@ kbd{font-size:13px;padding:2px 5px}.keys{gap:3px}span,p,summary{font-size:12px}
 <span class="amber">Requested W</span><span>Applied W</span></div>
 <label><input type="checkbox" id="window"> 2 s window</label><span id="mode"></span></div>
 <canvas id="graph" aria-label="Speed, read age and requested versus applied forward intervals"></canvas>
+<div id="transport" hidden>
+<div class="bar"><h2>Position reads</h2><span id="read-info"></span></div>
+<canvas id="packets" aria-label="Capture times above, delivery times below. Crosses indicate drops."></canvas>
+<p>Top dots show captures. Lines run to delivery below. Crosses mark drops.
+The highlighted read is the one the driver used.</p>
+</div>
 <input type="range" min="0" value="0" id="scrub" aria-label="Replay time">
 <div class="bar"><nav><button id="play">Play</button><button id="reset">Restart</button>
 <select id="rate" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option>
@@ -84,19 +105,29 @@ kbd{font-size:13px;padding:2px 5px}.keys{gap:3px}span,p,summary{font-size:12px}
 <span id="clock"></span></nav><span id="event"></span></div>
 </section>
 <nav id="jumps" aria-label="Jump to a recorded event"></nav>
-<div class="bar"><span id="stats"></span><span id="timing"></span></div>
+<div class="bar"><span id="stats"></span><span id="timing"></span><button id="peak">Peak read age</button></div>
+<div id="compare"></div>
+<section id="finish" hidden>
+<div class="bar"><h2>Final approach</h2><span id="braking"></span></div>
+<p id="stop-note"></p>
+<div id="taps"></div>
+<p id="tap-note">Select a tap to inspect the two seconds around W-down. Gap uses the delayed reading.
+The prediction assumes W lasts as requested. The range covers plausible acceleration and brake ramps.
+Travel and end XZ use the actual simulated position after coasting.</p>
+</section>
 <details><summary>Model, timing and chart scales</summary><p id="parameters"></p>
 <p>Forecast predicts position when the next command takes effect. Purple outlines show the last delivered snapshot.
 Orange boxes are current simulated traffic. Dashed lines show the static course and any active bypass.
 Read age is measured at decision time, before the next 20 ms of motion. The lag estimate includes turn response.</p>
 <p id="scales"></p></details>
-<footer>Historical build 1179 · Source coordinates, +X right and +Z down · Synthetic traffic and timing · No game input or live clearance</footer>
+<footer>Historical build 1179 · Source coordinates, +X right and +Z down · Simulated traffic and delays · No game input or live clearance</footer>
 </main>
 <script>
 // Local playback of saved samples. No browser steering, simulation clock,
 // external requests, or interpolation through gaps in a measured path.
 const data=__DYNAMICS_DATA__;
 const el=id=>document.getElementById(id), scrub=el('scrub');
+if(data.runs.length===3)el('scenario').add(new Option('Comparison · other policy'));
 const mint='#76f0c6',gold='#f9cc7f',lilac='#d2b4ff',coral='#ff9177';
 let run,frame,index=0,time=0,playing=false,last=0,animation=0,chart,background;
 const faces=[];
@@ -144,9 +175,12 @@ function map(detail){
   const {g,w,h}=surface(detail?'detail':'overview');
   const [x,y,z]=frame.xyz, yaw=frame.yaw*Math.PI/180;
   const close=el('close').checked;
-  const scale=detail?(close?Math.min(w/6,h/4):Math.min(w/21,h/14)):Math.min((w-38)/164,(h-42)/42);
-  const offset=close?0:2.2;
-  const cx=detail?x+Math.cos(yaw)*offset:7300,cz=detail?z+Math.sin(yaw)*offset:3050;
+  const goal=run.route.at(-1).xyz, gap=Math.hypot(goal[0]-x,goal[2]-z);
+  const zoom=close?Math.max(0,Math.min(1,(3-gap)/2)):0;
+  const scale=detail?(close?(1+zoom)*Math.min(w/6,h/4):Math.min(w/21,h/14)):Math.min((w-38)/164,(h-42)/42);
+  const offset=close?0:Math.min(2.2,gap);
+  const cx=detail?x+Math.cos(yaw)*offset+(goal[0]-x)*zoom/2:7300;
+  const cz=detail?z+Math.sin(yaw)*offset+(goal[2]-z)*zoom/2:3050;
   const X=a=>w/2+(a-cx)*scale,Z=a=>h/2+(a-cz)*scale;
   function line(pts,color,width,dash=[]){
     g.beginPath();for(const p of pts)g.lineTo(X(p[0]),Z(p[2]));
@@ -189,6 +223,17 @@ function map(detail){
   if(plan)line(plan,lilac,detail?2.5:2,[6,4]);
   const history=run.samples.slice(detail?Math.max(0,index-280):0,index+1);
   line(history.map(p=>p.xyz),mint,detail?3:2.6);
+  if(detail){
+    const visible=X(goal[0])>=0&&X(goal[0])<w&&Z(goal[2])>=0&&Z(goal[2])<h;
+    el('goal-key').hidden=!visible;
+    if(visible){
+      g.beginPath();g.arc(X(goal[0]),Z(goal[2]),.30*scale,0,Math.PI*2);
+      g.fillStyle='#9cceff26';g.fill();g.lineWidth=2;g.setLineDash([5,3]);
+      g.strokeStyle='#9cceff';g.stroke();g.setLineDash([]);
+      dot(goal,2,'#9cceff',true);
+      if(close)line([frame.xyz,goal],'#9cceff',1.6,[3,3]);
+    }
+  }
   for(const [name,lo,hi] of frame.traffic){
     box(lo,hi,coral);
     if(detail)label(name,X((lo[0]+hi[0])/2),Math.max(14,Z(lo[2])-7),coral);
@@ -213,9 +258,10 @@ function map(detail){
       g.beginPath();g.moveTo(a-5,b);g.lineTo(a+5,b);g.moveTo(a,b-5);g.lineTo(a,b+5);
       g.strokeStyle='#15222a';g.lineWidth=4;g.stroke();g.strokeStyle=gold;g.lineWidth=2;g.stroke();
     }
+    const units=scale>75 ? .5 : 2;
     g.strokeStyle='#c6d6df';g.lineWidth=1;
-    g.beginPath();g.moveTo(14,h-14);g.lineTo(14+scale*2,h-14);g.stroke();
-    label('2 u',14,h-20,'#bacedd','left');
+    g.beginPath();g.moveTo(14,h-14);g.lineTo(14+scale*units,h-14);g.stroke();
+    label(units+' u',14,h-20,'#bacedd','left');
   }
 }
 function bounds(){
@@ -256,11 +302,44 @@ function graph(){
 function keys(id,value){
   for(const k of el(id).children)k.classList.toggle('on',value.includes(k.textContent));
 }
-const names={bypass:'Bypass',invalidate:'Plan canceled',rejoin:'Rejoin',yield:'Yield',resume:'Resume',
-             brake:'Brake',correct:'Realign',trim:'Short W',stop:'Stop',confirmed:'Arrived',
+function packets(){
+  el('transport').hidden=!el('window').checked;
+  if(el('transport').hidden)return;
+  const {g,w,h}=surface('packets'),[a,b]=bounds();
+  const X=t=>w*(t+1-a)/(b-a),last=run.samples.at(-1).tick;
+  const read=frame.observedTick;
+  let info='No delivered position yet';
+  function dot(x,y,r){
+    g.beginPath();g.arc(x,y,r,0,2*Math.PI);g.fill();
+  }
+  // Show original capture and delivery ticks. A receive loop can
+  // discard late arrivals, so only the selected observation is lit.
+  for(const [t,due] of run.packets){
+    const used=read===t;
+    if(used)info='Captured at '+(t*.02).toFixed(2)+' s · Delivery '+(due-t)*20+' ms'+
+      ' · Used for '+Math.max(0,decision()-due)*20+' ms';
+    if(t+1>b||(due??t)+1<a)continue;
+    const x=X(t);
+    g.fillStyle=g.strokeStyle=used?lilac:due==null?coral:'#718fa5';
+    g.lineWidth=used?2.5:1.25;
+    if(due==null){
+      g.beginPath();g.moveTo(x-3,5);g.lineTo(x+3,11);g.moveTo(x-3,11);g.lineTo(x+3,5);g.stroke();
+      continue;
+    }
+    dot(x,8,used?4:2);
+    if(due>last)continue;
+    g.beginPath();g.moveTo(x,8);g.lineTo(X(due),h-8);g.stroke();
+    dot(X(due),h-8,used?4:2);
+  }
+  g.fillStyle='#fff';g.fillRect(Math.max(0,Math.min(w-2,X(index-1)-1)),0,2,h);
+  el('read-info').textContent=info;
+}
+const names={bypass:'Bypass',invalidate:'Plan canceled',rejoin:'Rejoin',yield:'Yield',resume:'Resume',cleared:'Cleared',
+             brake:'Brake',correct:'Realign',trim:'Short W',stop:'Stop',confirmed:'Arrived',recheck:'Recheck',
              realign:'Realign around',continue:'Continue past',detected:'Detected',approach:'Approach'};
 function describe(e){
-  if(e.kind==='trim')return 'Short W · '+(e.shortenedFrom?e.shortenedFrom*20+' → ':'')+e.ticks*20+' ms';
+  if(e.kind==='trim')return (e.offsetDegrees?'Angled W':'Short W')+' · '+
+    (e.shortenedFrom?e.shortenedFrom*20+' → ':'')+e.ticks*20+' ms';
   const suffix=e.name?' '+e.name:e.reason?' · '+e.reason:e.attempt?' '+e.attempt:'';
   return (names[e.kind]||e.kind)+suffix;
 }
@@ -269,14 +348,16 @@ function draw(){
   // A minimized or rapidly resizing window may briefly have no usable
   // drawing area. Never try to cache a zero-sized canvas.
   if(!['graph','overview','detail'].every(k=>el(k).clientWidth>80&&el(k).clientHeight>50))return;
-  map(false);map(true);graph();
+  map(false);map(true);graph();packets();
   const ms=age(index,frame);
   el('speed').textContent=frame.speed.toFixed(2);
   el('omega').textContent=frame.omega.toFixed(1);
   el('age').textContent=ms==null?'—':ms+' ms';
   el('lag').textContent=frame.estimatedLagMs+' ms';
   el('mode').textContent=frame.hit?'Contact · '+frame.hit:frame.mode[0].toUpperCase()+frame.mode.slice(1);
-  el('sight').textContent=frame.seen.length?'Read · '+frame.seen.join(', '):'No traffic reported';
+  const goal=run.route.at(-1).xyz,gap=Math.hypot(goal[0]-frame.xyz[0],goal[2]-frame.xyz[2]);
+  el('sight').textContent=frame.seen.length?'Read · '+frame.seen.join(', '):
+    gap<=4?'XZ '+gap.toFixed(3)+' / 0.300':'No traffic reported';
   el('progress').textContent=frame.progress.toFixed(1)+' / '+run.metrics.routeXZ.toFixed(1)+' units';
   el('coords').textContent='XYZ   '+frame.xyz.map(n=>n.toFixed(2)).join(' · ');
   el('body').textContent=frame.body==='p0384-body02'?'Bridge deck':frame.body==='p0223-body00'?'Temple':frame.body;
@@ -315,17 +396,78 @@ function jump(label,tick){
   b.dataset.at=tick;b.onclick=()=>seek(tick);el('jumps').append(b);
 }
 
+function reviewStop(){
+  const i=el('scenario').selectedIndex,brake=run.events.find(e=>e.kind==='brake');
+  const mm=x=>x==null?'—':x.toFixed(3);
+  el('compare').replaceChildren();
+  if(data.runs.length===3){
+    for(const j of [0,2]){
+      const r=data.runs[j],m=r.metrics,b=document.createElement('button');
+      const title=document.createElement('b'),body=document.createElement('span');
+      title.textContent=(j===0?'Selected':'Comparison')+' · '+(r.reason?'Stopped · '+r.reason:'Arrived');
+      body.textContent=m.seconds.toFixed(2)+' s · '+mm(m.finalXZ)+' XZ · '+m.corrections+
+        (m.corrections===1?' correction':' corrections')+' · Inspect '+(r.events.some(e=>e.kind==='brake')?'brake':'stop');
+      b.setAttribute('aria-pressed',String(i===j));b.append(title,body);
+      b.onclick=()=>{
+        el('scenario').selectedIndex=j;select();
+        const e=run.events.find(x=>x.kind==='brake'||x.kind==='stop');
+        inspect(e?e.tick:run.samples.at(-1).tick);
+      };
+      el('compare').append(b);
+    }
+  }
+  el('finish').hidden=!brake;
+  el('taps').replaceChildren();
+  if(!brake)return;
+  const pulses=data.pulses[i],lead=brake.leadChange;
+  el('braking').textContent=brake.offAxis?'Stopped to realign':lead==null?'Initial brake':
+    'Earlier stop · '+Math.round(1000*brake.measuredStop)+' ms of cruise travel';
+  const msg=lead==null?'':'Braking threshold shifted by '+(lead>=0?'+':'')+lead.toFixed(3)+' units. ';
+  el('stop-note').textContent=msg+(pulses.length?'Corrective W taps from rest.':
+    run.reason?'No corrective taps before the stop.':run.metrics.corrections?
+    'Confirmed after realignment without another W tap.':'Arrived on the first stop.');
+  el('tap-note').hidden=!pulses.length;
+  pulses.forEach((p,n)=>{
+    const item=document.createElement('button');
+    const cells=[['Tap '+(n+1)+' · gap',mm(p.gap)],['Requested',p.requestedMs+' ms'],
+      ['Applied',p.appliedMs+' ms'],['Predicted',mm(p.predicted)],['Travel',mm(p.travel)],['End XZ',mm(p.endXZ)]];
+    for(const [label,value] of cells){
+      const cell=document.createElement('div'),key=document.createElement('span'),v=document.createElement('strong');
+      key.textContent=label;v.textContent=value;cell.append(key,v);item.append(cell);
+    }
+    if(p.bounds){
+      const range=document.createElement('span');
+      range.className='bounds';
+      range.textContent='Estimated travel at '+p.requestedMs+' ms · '+p.bounds.map(mm).join(' – ')+' units';
+      if(p.priorTravel!=null)range.textContent+=' · Prior tap '+mm(p.priorTravel)+' units';
+      if(p.offsetDegrees)range.textContent+=' · '+Math.abs(p.offsetDegrees)+'° offset to avoid another overshoot';
+      item.append(range);
+    }
+    item.onclick=()=>inspect(p.tick);el('taps').append(item);
+  });
+}
+function inspect(tick){
+  el('close').checked=el('window').checked=true;
+  seek(Math.min(tick+1,+scrub.max));
+  el('detail').scrollIntoView({block:'center'});
+}
 function select(){
   run=data.runs[el('scenario').selectedIndex];chart=background=null;
   const m=run.metrics,p=run.scenario.response,t=run.scenario.timing;
   const delay=(base,jitter)=>base+(jitter?' ± '+jitter:'')+' ms';
+  const cadence=t.gaps_us?'Replayed cycle · '+t.gaps_us.length+' gaps':
+    'Sample '+delay(t.sample_ms,t.sample_jitter_ms);
   el('setup').textContent=run.scenario.scene+' · Seed '+run.scenario.seed+' · Keys '+delay(t.key_ms,t.key_jitter_ms)+
-    ' · Reads '+delay(t.read_ms,t.read_jitter_ms)+' · Sample '+delay(t.sample_ms,t.sample_jitter_ms);
+    ' · Reads '+delay(t.read_ms,t.read_jitter_ms)+' · '+cadence;
   el('result').textContent=run.reason?'Stopped · '+run.reason:'Arrived · '+m.finalXZ.toFixed(3)+' XZ error in '+m.seconds.toFixed(2)+' s';
   el('result').style.color=run.reason?coral:mint;
   el('stats').textContent=(100*m.forwardDuty).toFixed(1)+'% W · '+m.turnPresses+' turns · '+m.waitSeconds.toFixed(2)+
     ' s yielding · '+m.contactEpisodes+' contacts';
   el('timing').textContent='95th percentile · Key delay '+(m.keyP95Ms??'—')+' ms · Read age '+(m.ageP95Ms??'—')+' ms';
+  const peak=run.samples.findIndex((s,i)=>m.maxAgeMs!=null&&age(i,s)===m.maxAgeMs);
+  el('peak').hidden=peak<0;
+  el('peak').textContent='Inspect peak read age · '+m.maxAgeMs+' ms';
+  el('peak').onclick=()=>inspect(peak-1);
   el('parameters').textContent=p.speed+' units/s · '+p.turn+'°/s · Acceleration '+p.accel_ms+' ms · Braking '+p.brake_ms+
     ' ms · Turn ramp '+p.spin_ms+' ms · Offset '+run.scenario.offset+'° · Noise ±'+t.noise+' units · Loss '+
     t.loss_pct+'% · Spikes '+t.spike_pct+'% · '+run.telemetry.dropped+' dropped · '+run.telemetry.discarded+' late';
@@ -341,11 +483,11 @@ function select(){
   for(const w of run.witnesses)marks.push([w.section[0].toUpperCase()+w.section.slice(1),w.tick]);
   for(const c of run.contacts)marks.push(['Contact '+c.name,c.tick]);
   for(const [label,tick] of marks.sort((a,b)=>a[1]-b[1]))jump(label,tick);
-  jump('End',+scrub.max);seek(0);
+  jump('End',+scrub.max);reviewStop();seek(0);
 }
 el('play').onclick=play;el('reset').onclick=()=>seek(0);scrub.oninput=()=>seek(scrub.value);
-el('graph').onclick=e=>{
-  const [a,b]=bounds();seek(Math.round(a+e.offsetX/el('graph').clientWidth*(b-a)));
+el('graph').onclick=el('packets').onclick=e=>{
+  const [a,b]=bounds();seek(Math.round(a+e.offsetX/e.currentTarget.clientWidth*(b-a)));
 };
 el('window').onchange=el('close').onchange=draw;
 el('scenario').onchange=select;

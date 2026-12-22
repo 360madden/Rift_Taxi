@@ -8,14 +8,14 @@ delayed captures and its own nominal model. Units are source XYZ and seconds.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import math
 
 from .steering import _angle_delta, _project, _segments, _xz_distance
 from .watch_driver import Driver, Policy, TUNED, bearing
 from .watch_dynamics import (
     DT, IDLE, MAX_TICKS, MS, QUIET_TICKS, KeyChannel, Link, Motion, Response,
-    Timing, bounded, integrate,
+    Timing, TraceTiming, bounded, integrate,
 )
 from .watch_sim import COURSE_SHA, DECK, detour, guides, load_course
 from .watch_surface import Blocked, Surface, HEIGHT, RADIUS, STEP
@@ -39,10 +39,19 @@ class Scenario:
         if not isinstance(self.response, Response) or not isinstance(self.timing, Timing):
             raise ValueError("invalid scenario settings")
 
+    def with_cadence(self, gaps):
+        params = dict(asdict(self.timing), gaps_us=gaps)
+        return replace(self, timing=TraceTiming(**params))
+
     @classmethod
     def from_dict(cls, row):
+        timing = row["timing"]
+        if "gaps_us" in timing:
+            timing = TraceTiming(**dict(timing, gaps_us=tuple(timing["gaps_us"])))
+        else:
+            timing = Timing(**timing)
         return cls(**{**row, "response": Response(**row["response"]),
-                      "timing": Timing(**row["timing"])})
+                      "timing": timing})
 
 
 class Course:
