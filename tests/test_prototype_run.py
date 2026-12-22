@@ -85,6 +85,21 @@ class PrototypeRunTests(unittest.TestCase):
             dict(self.plan["points"][-1 if i == len(xs) - 1 else 0], xyz=[x, 10, 3040])
             for i, x in enumerate(xs)])
 
+    def test_hand_drawn_plan_cannot_walk_with_half_a_foot_over_an_unknown_edge(self):
+        # The endpoints and all centers are on level supported ground.
+        # Only the full actor width reaches beyond the first row.
+        self.data["adventureSha256"] = "e"*64
+        plan = self._road([7120, 7126])
+        for p in plan["points"]:
+            p["xyz"][2] = 3030.2
+        model = adapter.run(encode(plan), self.data)["model"]
+        self.assertEqual(model["status"], "blocked")
+        self.assertEqual(model["reason"], "unsupported terrain edge")
+        self.assertTrue(model["releasedAtEnd"])
+        for p in plan["points"]:
+            p["xyz"][2] = 3030.4
+        self.assertEqual(adapter.run(encode(plan), self.data)["model"]["status"], "arrived")
+
     def _hillside(self):
         # The two authored arms stay level. Cutting inside this 45° bend
         # leaves the 0.10-unit band on a perfectly known triangulated bank.

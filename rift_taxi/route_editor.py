@@ -282,7 +282,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
         if surface is None:
             surface = RouteSurface(data)
         options.update(surface_profile=surface.profile, height_at=surface.height_at,
-                       validate_sweep=surface.validate_sweep, bridge_bounds=surface.bridge_bounds)
+                       validate_sweep=surface.validate_motion, bridge_bounds=surface.bridge_bounds)
         if data["bridgeMesh"]:
             crossing = bridge_plan(data, surface)
             result = rehearse_bytes(dumps_plan(crossing).encode(), **options)

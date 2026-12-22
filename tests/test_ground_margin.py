@@ -1,7 +1,7 @@
 """Synthetic banks and incomplete cells for the extra ground trail check.
 
 Run python -B -m unittest discover -s tests -p test_ground_margin.py.
-Only pinned ground trails need this additional screen. Centerline support,
+Checked ground trails and user routes on the survey get an extra screen. Centerline support,
 slope, mesh collision and deliberate bridge crossings have separate tests.
 """
 from itertools import product
@@ -16,6 +16,35 @@ def grid(x, y, **kwargs):
 
 
 class GroundMarginTests(unittest.TestCase):
+    def test_editor_motion_uses_dry_width_only_on_a_bound_survey(self):
+        # The path center is clear, but the right edge hangs off the map.
+        a, b = (1.1, 5., 1.), (1.7, 5., 1.)
+        data = dict(terrain=[grid(0, 5.)])
+        RouteSurface(data).validate_motion(a, b)
+        s = RouteSurface(dict(data, adventureSha256="c"*64))
+        s.validate_motion(a, a)
+        s.validate_sweep(a, b)
+        with self.assertRaisesRegex(TraceError, "unsupported terrain edge"):
+            s.validate_motion(a, b)
+
+    def test_a_known_bridge_exception_never_applies_to_a_second_outline(self):
+        known = dict(kind="bridge", polygon=[[1.3,.5], [1.7,.5], [1.7,1.5], [1.3,1.5]])
+        p = (1., 5., 1.)
+        for bridges in [[known], [known,dict(known,outlineOnly=True)]]:
+            s = RouteSurface(dict(terrain=[grid(0,5.)], features=bridges, adventureSha256="c"*64))
+            # Only the margin touches the bank. Simulate the measured deck
+            # being present without replacing any centerline floor queries.
+            with self.assertRaisesRegex(TraceError, "bridge-near"):
+                s.validate_motion(p,p)
+            s.faces = [object()]
+            if len(bridges) == 1:
+                s.validate_motion(p,p)
+            else:
+                with self.assertRaisesRegex(TraceError, "bridge-near"):
+                    s.validate_motion(p,p)
+            with self.assertRaisesRegex(TraceError, "bridge-near"):
+                s.validate_footprint(p,p)
+
     def test_shared_lake_review_applies_only_where_the_footprint_touches(self):
         # The first grid supplies a dry center. A slightly higher second
         # grid must not hide the lake cutoff on the first grid's last edge.

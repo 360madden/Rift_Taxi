@@ -235,7 +235,9 @@
       "last-stand-health":"Health fell outside the safe reserve",
       "outside-ground-support":"The path left the supported ground. Add a guide near this turn.",
       "missing-ground":"Ground height is unknown here. Move the route onto mapped terrain.",
-      "possible-water":"Possible water at this height. Move onto higher ground or use a checked bridge.",
+      "possible-water":"Possible water underfoot. Move farther from the bank or use a checked bridge.",
+      "unsupported terrain edge":"Part of the path extends beyond known ground. Move the route inward.",
+      "bridge-near-ground-trail":"Too close to a bridge with no checked crossing. Give the outline more room.",
       "unsupported-surface":"The route crosses ground with no verified walking surface.",
       "unsupported movement sweep":"A movement step crossed unsupported terrain.",
       "excessive-sweep-grade":"The simulated path crossed a slope steeper than 50%. Widen the turn.",
@@ -920,7 +922,8 @@
       // An unrelated bad height or a combat stop needs a different remedy.
       if(!pending.batch&&status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
         ["outside-ground-support","excessive-sweep-grade","predicted-corridor-exit",
-         "unsupported movement sweep","no-heading-progress"].includes(reason)||reason.startsWith("mapped obstacle "))){
+         "unsupported movement sweep","unsupported terrain edge","possible-water","bridge-near-ground-trail",
+         "no-heading-progress"].includes(reason)||reason.startsWith("mapped obstacle "))){
         const variants=function*(){
           // Give the nearest alternative endpoint priority. The second
           // pass through the local planner can make the turn wider.

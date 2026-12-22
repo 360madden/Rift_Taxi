@@ -120,7 +120,8 @@ def _try_turns(first, raw, settings):
     cause = first["reason"]
     if (first["status"] != "blocked" or first.get("routeIssue") or first["rejoins"]
             or not first["releasedAtEnd"] or not first["samples"]
-            or (cause not in {"outside-ground-support", "excessive-sweep-grade"}
+            or (cause not in {"outside-ground-support", "excessive-sweep-grade",
+                              "unsupported terrain edge", "possible-water", "bridge-near-ground-trail"}
                 and not cause.startswith("mapped obstacle "))):
         return None
     # The previous position is a steering hint only. Restart from the
@@ -175,7 +176,7 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
     elif type(surface) is not RouteSurface or not surface.matches(data):
         raise TraceError("rehearsal surface does not match this map")
     settings.update(surface_profile=surface.profile, height_at=surface.height_at,
-                    validate_sweep=surface.validate_sweep, bridge_bounds=surface.bridge_bounds)
+                    validate_sweep=surface.validate_motion, bridge_bounds=surface.bridge_bounds)
     repeated = settings.pop("repeated", False)
     counts = settings.pop("late_counts", ())
     result = {"model": rehearse_bytes(raw, repeated=repeated, late_counts=counts, **settings)}

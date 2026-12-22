@@ -353,19 +353,43 @@ class RouteSurface:
         steps. A bank or a bridge outline cannot grant terrain under the
         whole body. Deliberate Guardian deck journeys use their own model.
         """
-        distance = math.hypot(b[0]-a[0], b[2]-a[2])
-        if not distance <= 1.01:
+        if not math.hypot(b[0]-a[0], b[2]-a[2]) <= 1.01:
             raise TraceError("oversize ground footprint")
-        if self._margin is None:
-            self._margin = GroundMargin(self.grids, self._near, self._lattices, self.water_review_y)
-        self._margin.check(a,b)
+        self._ground_width(a, b, walking_deck=False)
+
+    def validate_motion(self, a, b):
+        """Use survey-width checks on actual movement in the offline editor.
+
+        Retain the original sweep as the first authority on floor, slope,
+        tree and deck contact. A new or edited plan gets the same bank and
+        missing-edge protection as a checked ground trail. Older maps do
+        not necessarily have the common lattice required for this test.
+        """
+        self.validate_sweep(a,b)
+        if self._source.get("adventureSha256"):
+            self._ground_width(a, b, walking_deck=True)
+
+    def _ground_width(self, a, b, *, walking_deck):
+        """Screen the body at the shore, even if only a corner touches.
+
+        A verified structural crossing has its own floor. Do not compare
+        that deck to the riverbed. Its exception never applies to a second
+        overlapping outline, nor to a ground-only trail check.
+        """
         x, z = (a[0]+b[0])/2, (a[2]+b[2])/2
         # .35*sqrt(2)+1.01/2 < 1.01. The actual rectangle's farthest
         # corner is < 1, within the bridge index's one-unit halo.
         pad = math.hypot(.35+abs(b[0]-a[0])/2, .35+abs(b[2]-a[2])/2)
-        for box, polygon, _ in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
+        deck_contact = False
+        for box, polygon, outline in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
             if _inside(x,z,box,pad) and _near_polygon(x,z,polygon,pad):
-                raise TraceError("bridge-near-ground-trail")
+                if outline or not walking_deck or not self.faces:
+                    raise TraceError("bridge-near-ground-trail")
+                deck_contact = True
+        if not deck_contact:
+            if self._margin is None:
+                self._margin = GroundMargin(self.grids, self._near, self._lattices, self.water_review_y)
+            self._margin.check(a,b)
 
     def validate_sweep(self, a, b):
         """Check support, local grade and structural clearance on the actual step.
