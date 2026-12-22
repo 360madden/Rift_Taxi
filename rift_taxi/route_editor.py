@@ -158,7 +158,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           hostiles=1, displacements=(), wave_at=(), waves_per_fight=1, blockers=(), prolonged=False,
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
           last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-          repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0):
+          repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0, examples=()):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -166,6 +166,10 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
     or trace can specify scripts, authorize inputs or set controller flags.
     """
     data = _map(Path(layers) if layers is not None else None)
+    if examples:
+        # The desktop build embeds optional inert sample trials. Rehearsal
+        # still parses every selected document independently in Python.
+        data["examples"] = list(examples)
     options = {}
     if data["alternatingTriangles"]:
         surface = RouteSurface(data)

@@ -81,11 +81,25 @@ aside{width:clamp(304px,24vw,365px);background:var(--panel);border-right:1px sol
 .route-heading{gap:6px;margin:6px 0 16px}.route-heading h1{margin:0;font-size:22px;line-height:1.26;font-weight:620;letter-spacing:-.55px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .stats{gap:0}.stats>div{flex:1;display:flex;flex-direction:column;gap:2px;padding-right:10px}.stats>div+div{border-left:1px solid var(--line);padding-left:16px}.stats>div:last-child{padding-right:0}
 .stats b{font-size:19px;font-variant-numeric:tabular-nums;letter-spacing:-.4px;font-weight:600}.stats span,.dim{color:var(--muted);font-size:12px}
+.defense-toggle{display:flex;gap:6px;align-items:center;white-space:nowrap;cursor:pointer;color:#cbdbdf}
+.defense-toggle:has(input:checked){color:var(--mint)}
+.subtitle #zone{min-width:0}
+.desktop header{gap:8px;padding-inline:18px}
+.desktop #run-offline{background:var(--mint);color:#12372d}
+.desktop #run-offline:hover{background:#9cf4de}
+.desktop .brand strong,.desktop .brand i{display:none}
+.desktop #new{color:var(--text)}
+.desktop #save{background:#27343e}
+.desktop #save:hover{background:#374852}
+.desktop #recent{display:none}
+.desktop #save-trial{height:32px;justify-self:start;padding-inline:0;color:var(--mint);font-size:13px}
 h2,h3,p{margin:0}h2,h3{font-size:15px;font-weight:600}#count{font-size:12px;background:#27333b;color:#c1cdd4;padding:1px 7px 2px;border-radius:5px;margin-left:5px}
 .rowtop{gap:2px;padding:11px 14px 9px 17px}#add-coord{background:#26333b;margin-left:5px;height:29px;gap:3px;padding:0 7px;font-size:12px}
 #points{min-height:78px;overflow:auto;flex:1;padding:0 10px 12px;scrollbar-width:thin;scrollbar-color:#465460 transparent}
 .way{display:flex;align-items:center;gap:9px;min-height:42px;border-radius:7px;border:1px solid transparent;padding:6px 9px 6px 4px;position:relative;user-select:none;cursor:pointer}
-.way:hover{background:#202b33}.way.chosen{background:#2e393f;border-color:#465861}.way.drop{border-top:2px solid var(--gold)}.way:focus-visible{outline:1px solid var(--gold)}
+.way:hover{background:#202b33}.way.chosen{background:#2e393f;border-color:#465861}.way:focus-visible{outline:1px solid var(--gold)}
+.way.drop{box-shadow:inset 0 2px 0 var(--gold)}.way.drop.after{box-shadow:inset 0 -2px 0 var(--gold)}
+#title{cursor:pointer}#title:hover{color:var(--gold)}
 .grip{cursor:grab;color:#596974;font-size:15px;letter-spacing:-2px}.way:hover .grip{color:var(--muted)}
 .way .point-name{flex:1;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font-weight:500;font-size:13.5px}
 .way .dist{font:12px var(--mono);color:#99aab5;white-space:nowrap}
@@ -101,8 +115,9 @@ h2,h3,p{margin:0}h2,h3{font-size:15px;font-weight:600}#count{font-size:12px;back
 #action [data-action=stop][aria-pressed=true]{color:#ffda94;background:#4a3b25}
 #action [data-action=fight][aria-pressed=true]{color:#ffab9d;background:#522f32}
 .radius-row{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
-.radius-row label{flex:1;color:#ffb2a4;font-size:13px}
-.radius-row #radius{width:70px;height:30px}
+.radius-row label{color:#ffb2a4;font-size:13px}
+.radius-row #radius{width:61px;height:30px}
+#radius-drag{min-width:32px;width:100%;flex:1;cursor:pointer;accent-color:#ffa491;margin-inline:2px}
 #detail #remove{padding:0 6px;width:auto;font-size:12px;gap:4px;color:#d8aaa5}
 #detail #remove:hover{color:#ffc4b9;background:#4c3030}
 #detail .editorhead button{height:28px}
@@ -174,6 +189,22 @@ dialog p,dialog li{font-size:13.5px;color:#b8c6cc;line-height:1.55}dialog ul{mar
   #view-tools button.icon{height:29px;width:29px}
 }
 @media(max-width:370px){.brand b,#save .glyph,#recent{display:none}#tools button{width:26px}.lefttools button{width:30px}#tools .divider{display:none}}
+@media(max-width:1120px){
+  .desktop header{gap:5px;padding-inline:10px}
+  .desktop header button{padding-inline:9px;font-size:13px}
+  .desktop #save-state,.desktop .divider,.desktop #help{display:none}
+}
+@media(max-width:910px){
+  .desktop header .offline,.desktop #save .glyph,.desktop #open .glyph,.desktop #new .glyph{display:none}
+  .desktop header button{font-size:12px;padding-inline:6px}
+}
+@media(max-width:740px){
+  .desktop header{flex-wrap:wrap;height:auto;padding-block:7px;gap:4px}
+  .desktop #open,.desktop #new{width:auto;font-size:12px}
+  .desktop .brand svg{width:23px;height:30px}
+  .desktop header button{height:30px}
+  .desktop .brand b{font-size:16px}
+}
 @media(min-width:741px) and (max-width:1250px){
   .lefttools{left:10px}#layers,#find{font-size:0;gap:0;padding:0 9px}
   #tools button{padding:0 8px;gap:5px}

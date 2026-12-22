@@ -122,7 +122,7 @@
         (q.action==="fight"&&q.kind!=="hard_stop")))throw Error("Invalid waypoint type.");
     if(p.points[0]?.kind==="hard_stop")throw Error("Start with a travel point before a stop or fight.");
   }
-  let plan=data.initial?imported(data.initial):data.example?imported(data.example,true):blank(), selected=plan.points.length?0:-1;
+  let plan=data.initial?imported(data.initial,!!data.examples):data.example?imported(data.example,true):blank(), selected=plan.points.length?0:-1;
   let mode=plan.points.length?"select":"draw",past=[],future=[],base=JSON.stringify(plan),draft=false;
   let review={legs:[],missingHeight:0}, warnings=new Set(), distances=[],length=0,altitudes=[];
   let terrain={legs:[]};
@@ -130,10 +130,15 @@
   // Only the unmodified embedded plan owns the recorded controller trace.
   // Changing a fight radius, label or point detaches it until a full match.
   const models=new Map();
-  if(data.crossing)models.set(TaxiPlan.stringify(data.crossing),data.crossingModel);
-  if(data.model)models.set(TaxiPlan.stringify(data.initial||data.example),data.model);
+  function restoreExamples(){
+    models.clear();
+    if(data.crossing)models.set(TaxiPlan.stringify(data.crossing),data.crossingModel);
+    if(data.model)models.set(TaxiPlan.stringify(data.initial||data.example),data.model);
+  }
+  restoreExamples();
   let model=data.model, deckReview=false;
-  const comparable=()=>data.singlePairModel&&(model===data.model||model===data.singlePairModel);
+  let comparison=data.singlePairModel?[data.model,data.singlePairModel]:[];
+  const comparable=()=>comparison.includes(model);
   const defenseName=trace=>trace.repeated?"Repeated pairs":"One pair";
   // Arrival and exhausting an encounter schedule are separate results.
   const incomplete=trace=>trace.status==="arrived" && trace.lateTrialIncomplete;
@@ -157,7 +162,13 @@
     };
     return reason[trace.reason]||trace.reason;
   }
-  let useModel=!!data.initial;
+  let useModel=!!data.initial&&!desktop;
+  let currentKey, lastResultKey, lastTrial, running=false, editVersion=0, saving=null;
+  function clearRun(){
+    restoreExamples();lastResultKey=lastTrial=null;
+    comparison=data.singlePairModel?[data.model,data.singlePairModel]:[];
+  }
+  const activeTest=()=>currentKey&&currentKey===lastResultKey?lastTrial:null;
   const duration=()=>useModel?model.elapsedSeconds*pace:length;
   function updateModel(){
     const match=!!model;
@@ -165,6 +176,15 @@
     $("model").hidden=!match;
     $("model").setAttribute("aria-pressed",String(useModel));
     const status=$("model-status");status.hidden=!useModel;
+    $("clear-test").hidden=!desktop||!activeTest();
+    if(desktop){
+      for(const id of ["clear-test","examples","open"])$(id).disabled=running;
+      $("run-offline").disabled=running||plan.points.length<2;
+      $("test-block").disabled=running||!plan.points.some((p,i)=>i>0&&i<plan.points.length-1&&p.kind==="guide");
+      $("run-offline").innerHTML=icon("play")+(activeTest()?"Run test":"Run route");
+      $("test-block").textContent=activeTest()?"Edit blockage":"Test blockage";
+      $("save").disabled=!!saving||plan.points.length<2;
+    }
     if(useModel){
       status.textContent=(comparable()?defenseName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
         model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
@@ -188,13 +208,13 @@
     if(comparable()){
       const box=$("compare-defense");
       box.hidden=false;
-      for(const trace of [data.model,data.singlePairModel]){
+      for(const trace of comparison){
         const button=document.createElement("button");button.type="button";
         button.setAttribute("aria-pressed",String(trace===model));
         button.textContent=defenseName(trace)+" · "+outcome(trace);
         button.onclick=()=>{
           if(model===trace)return;
-          modal.close();models.set(TaxiPlan.stringify(data.initial||data.example),trace);
+          modal.close();models.set(currentKey,trace);
           render();$("model-status").click();
         };
         box.append(button);
@@ -348,9 +368,10 @@
     try{
       if(dirty||draft){
         localStorage.setItem(draftKey,JSON.stringify(snapshot()));
-        if(dirty)label="Local draft";
+        if(dirty)label=desktop?"Unsaved changes":"Local draft";
       }else localStorage.removeItem(draftKey);
     }catch{if(dirty)label="Unsaved changes"}
+    if(desktop&&!dirty&&!draft&&data.examples)label="Example";
     $("save-state").textContent=plan.points.length||dirty?label:"New route";
   }
   function recover(){
@@ -375,6 +396,7 @@
     });
   }
   function change(fn,previous=snapshot(),raise=false){
+    if(failedEdit)$("notice").hidden=true;
     failedEdit=false;
     try{
       fn();
@@ -395,16 +417,22 @@
   }
   $("undo").onclick=()=>history(past,future);
   $("redo").onclick=()=>history(future,past);
-  function swap(p,isFile){
+  function swap(p,isFile,example=false){
     const old=snapshot();
     verify(p);
     try{archive(plan)}catch{
       if(plan.points.length&&JSON.stringify(plan)!==base&&
           !confirm("This browser cannot keep the previous draft. Switch routes anyway? Undo is available until you close the planner."))return false;
     }
+    // End playback against the old route. Its target index cannot be
+    // looked up in a new, possibly empty, waypoint list.
+    reset();useModel=false;
+    // The same coordinates can belong to either a saved trial or a bare
+    // route. Opening another file must not silently resurrect a blockage.
+    if(desktop)clearRun();
     plan=p;selected=p.points.length?0:-1;failedEdit=false;
     past.push(old);if(past.length>60)past.shift();future=[];
-    base=isFile?JSON.stringify(plan):"";draft=isFile;
+    base=isFile||example?JSON.stringify(plan):"";draft=isFile;
     setMode(p.points.length?"select":"draw");render(true);
     if(p.points.length)fit();
     return true;
@@ -457,19 +485,25 @@
   }
   function waypoints(){
     const pts=plan.points;
-    list.replaceChildren();
     if(!pts.length){
       list.innerHTML='<div class="empty"><b>Click the map to start</b>Each click extends your route. Drag a marker to move it, or click the line to insert a waypoint.</div>';
       return;
     }
+    // A value edit commits on blur between pointerdown and click. Keep
+    // each row alive so clicking another waypoint works on the first try.
+    if(list.children.length!==pts.length||!list.firstElementChild?.classList.contains("way"))
+      list.replaceChildren();
     let from=-1;
     pts.forEach((p,i)=>{
-      const row=document.createElement("div");
+      const row=list.children[i]||document.createElement("div");
       const symbol=!i?"start":p.action==="fight"?"fight":i===pts.length-1?"end":p.kind==="hard_stop"?"stop":"";
       row.className="way";row.tabIndex=0;row.role="option";
-      row.innerHTML='<span class="grip" title="Drag to reorder">⋮⋮</span><span class="symbol '+symbol+'">'+
-        (symbol?icon(symbol==="end"?"flag":symbol):String(i+1))+
-        '</span><span class="point-name"></span><span class="dist"></span>';
+      if(row.dataset.symbol!==symbol){
+        row.dataset.symbol=symbol;
+        row.innerHTML='<span class="grip" title="Drag to reorder">⋮⋮</span><span class="symbol '+symbol+'">'+
+          (symbol?icon(symbol==="end"?"flag":symbol):String(i+1))+
+          '</span><span class="point-name"></span><span class="dist"></span>';
+      }
       row.querySelector(".point-name").textContent=p.name;
       row.querySelector(".dist").textContent=i?display(distances[i])+" u":"0 u";
       row.setAttribute("aria-label",p.name+", "+(!i?"start":p.action==="fight"?"fight":i===pts.length-1?"destination":p.kind==="hard_stop"?"stop":"waypoint"));
@@ -485,11 +519,15 @@
       };
       row.draggable=true;
       row.ondragstart=e=>{from=i;e.dataTransfer.setData("text/plain",i);e.dataTransfer.effectAllowed="move"};
-      row.ondragover=e=>{if(from>=0){e.preventDefault();row.classList.add("drop")}};
-      row.ondragleave=()=>row.classList.remove("drop");
-      row.ondrop=e=>{if(from>=0){e.preventDefault();row.classList.remove("drop");move(from,i)}};
-      row.ondragend=()=>{from=-1;each(".drop",r=>r.classList.remove("drop"))};
-      list.append(row);
+      row.ondragover=e=>{
+        if(from<0||from===i)return;
+        e.preventDefault();
+        row.classList.add("drop");row.classList.toggle("after",from<i);
+      };
+      row.ondragleave=()=>row.classList.remove("drop","after");
+      row.ondrop=e=>{if(from>=0){e.preventDefault();row.classList.remove("drop","after");move(from,i)}};
+      row.ondragend=()=>{from=-1;each(".drop",r=>r.classList.remove("drop","after"))};
+      if(!row.parentElement)list.append(row);
     });
   }
   const numField=(id,label,required=true)=>'<label>'+label+'<input type="number" step="any" min="-1000000" max="1000000" id="'+id+'"'+(required?" required":"")+'></label>';
@@ -511,7 +549,9 @@
       button("down","Move later","later")+'<button id="remove" title="Delete waypoint" class="quiet">'+icon("trash")+'Delete</button></div>'+
       '<input type="text" id="point-name" aria-label="Waypoint name" title="Waypoint name" autocomplete="off" maxlength="100">'+
       (selected?actions:"")+
-      (fight?'<div class="radius-row"><label for="radius">Fight radius</label><input type="number" id="radius" step="any" min="1" max="50"><span>units</span></div>':'')+
+      (fight?'<div class="radius-row"><label for="radius">Fight radius</label>'+
+        '<input type="range" min="1" max="50" step=".5" id="radius-drag" aria-label="Adjust fight radius">'+
+        '<input type="number" id="radius" step="any" min="1" max="50"><span>u</span></div>':'')+
       coords("p")+'<div class="auto-row"><label class="auto-height"><input type="checkbox" id="auto-y"><span></span></label>'+
       '<button id="suggest" title="Suggest guides around mapped obstacles on the leg ending here">Find detour</button></div>';
     box.dataset.layout=layout;
@@ -536,6 +576,13 @@
     if(fight){
       $("radius").value=p.radius;
       $("radius").onchange=e=>change(()=>p.radius=e.target.valueAsNumber);
+      // Preview the circle while dragging. Store just one undo entry for
+      // the committed radius and leave the route unchanged on cancellation.
+      const slider=$("radius-drag");
+      slider.value=p.radius;
+      slider.oninput=()=>{stopPlaying();$("radius").value=slider.value;requestDraw()};
+      slider.onchange=()=>change(()=>p.radius=slider.valueAsNumber);
+      slider.onpointercancel=()=>{slider.value=$("radius").value=p.radius;requestDraw()};
     }
     $("point-name").onchange=e=>change(()=>{p.name=e.target.value.trim();p.autoName=!p.name});
     ["px","py","pz"].forEach((id,j)=>{
@@ -639,8 +686,10 @@
   }
   function render(changed=false){
     clearProposal();reset();
+    if(changed)editVersion++;
     const pts=plan.points;
     $("title").textContent=$("title").title=plan.name;
+    $("defend").checked=plan.intent==="travel_and_defend";
     $("zone").textContent=plan.zone;$("zone").title="Edit route · "+(plan.intent==="travel"?"Travel":"Travel and defend");
     document.title=plan.name+" · RiftTaxi";
     $("undo").disabled=!past.length;$("redo").disabled=!future.length;
@@ -650,9 +699,10 @@
     $("add-coord").disabled=pts.length>=500;
     distances=[];length=0;
     pts.forEach((p,i)=>{if(i)length+=span(plane(pts[i-1]),plane(p));distances.push(length)});
-    $("distance").textContent=display(length);$("duration").textContent=clock(length);
+    $("distance").textContent=display(length)+" u";$("duration").textContent=clock(length);
     $("fights").textContent=pts.filter(p=>p.action==="fight").length;
-    model=pts.length>1?models.get(TaxiPlan.stringify(exported(plan))):null;
+    currentKey=pts.length>1?TaxiPlan.stringify(exported(plan)):null;
+    model=currentKey?models.get(currentKey):null;
     review=routeReview(pts,data.features);
     deckReview=!!model?.surfaceModel&&model.status==="arrived"&&review.legs.some(w=>w.kind==="bridge");
     if(deckReview)review.legs=review.legs.filter(w=>w.kind!=="bridge");
@@ -816,7 +866,11 @@
       if(playing)tick(t);
       const insertion=mouse&&!drag&&!space&&!playing&&hover<0&&mode!=="pan"&&mode!=="trace"?
         segment(mouse)?.projected:null;
-      atlas.draw({points:plan.points,selected,hover,drag,mode:space?"pan":mode,mouse,player,warnings,insertion,
+      const points=plan.points;
+      const radius=$("radius-drag");
+      const preview=radius&&radius.matches(":active")?points.map((p,i)=>
+        i===selected?{...p,radius:radius.valueAsNumber}:p):points;
+      atlas.draw({points:preview,selected,hover,drag,mode:space?"pan":mode,mouse,player,warnings,insertion,
         trace:useModel?model.samples:null,blockers:useModel?model.blockers:[],suggestion:proposal?.line});
       pointerText();
     });
@@ -833,9 +887,9 @@
   function fit(){atlas.fit(plan.points.map(plane))}
   function hint(){
     const count=plan.points.length;
-    const drawing=!space&&!playing&&["draw","fight","stop","trace"].includes(mode);
+    const drawing=!space&&!playing&&(["draw","fight","stop","trace"].includes(mode)||count<2&&mode==="select");
     $("draw-help").hidden=!drawing;
-    $("finish-drawing").hidden=!count;
+    $("finish-drawing").hidden=count<2;
     $("draw-prompt").textContent=mode==="trace"?"Drag to trace a path":!count?"Click the map to set your start":
       mode==="fight"?"Click the map or a marker to add a fight":
       mode==="stop"?"Click the map or a marker to add a stop":
@@ -852,7 +906,8 @@
     hint();cursor();requestDraw();
   }
   function cursor(near=false){
-    map.style.cursor=space||mode==="pan"?(drag?"grabbing":"grab"):mode==="trace"?"crosshair":hover>=0?"move":mode==="select"?(near?"copy":"grab"):"crosshair";
+    map.style.cursor=space||mode==="pan"?(drag?"grabbing":"grab"):mode==="trace"?"crosshair":hover>=0?"move":
+      mode==="select"&&plan.points.length>=2?(near?"copy":"grab"):"crosshair";
   }
   function pixel(e){
     const box=map.getBoundingClientRect();return [e.clientX-box.left,e.clientY-box.top];
@@ -953,6 +1008,12 @@
   map.onpointercancel=map.onlostpointercapture=cancelDrag;
   map.onpointerup=e=>{
     if(!drag||e.pointerId!==drag.id)return;
+    if(drag.i>=0&&drag.moved){
+      const [u,v]=pixel(e);
+      if(u<0||v<0||u>=map.clientWidth||v>=map.clientHeight){
+        mouse=null;cancelDrag();notice("Move cancelled. Drop the marker inside the map.");return;
+      }
+    }
     const d=drag;drag=null;
     map.releasePointerCapture(e.pointerId);
     mouse=pixel(e);cursor();
@@ -963,10 +1024,14 @@
       if(d.i>=0)change(()=>{},d.previous);
     }else if(!d.pan){
       if(d.i>=0){
-        if(d.i>0&&(mode==="fight"||mode==="stop"))change(()=>typePoint(plan.points[d.i],mode));
+        if(!d.i&&(mode==="fight"||mode==="stop"))notice("The start is for travel. Choose another waypoint.");
+        else if(d.i>0&&(mode==="fight"||mode==="stop"))change(()=>typePoint(plan.points[d.i],mode));
         else choose(d.i);
       }else{
         const near=segment(mouse);
+        // A blank plan and a lone start both need another click even if
+        // Delete, Undo or Escape put the toolbar in Edit mode.
+        if(mode==="select"&&plan.points.length<2)setMode("draw");
         if(mode!=="select"||near){
           const [x,z]=atlas.world(near?near.projected:mouse).map(round);
           try{add([x,z],!plan.points.length||mode==="select"?"draw":mode,near?.i)}
@@ -1006,7 +1071,7 @@
   $("load-crossing").hidden=!data.crossing;
   $("load-crossing").onclick=()=>{
     closeLayers();
-    if(swap(imported(data.crossing),false)){
+    if(swap(imported(data.crossing),false,true)){
       useModel=true;updateModel();profile();updatePlayer();requestDraw();
       notice("Bridge crossing loaded · Undo restores the previous route");
     }
@@ -1024,7 +1089,7 @@
   };
   $("deck-close").onclick=()=>{atlas.layers.deck=false;$("deck-info").hidden=true;requestDraw()};
   $("example").hidden=!data.example;
-  $("example").onclick=()=>{closeLayers();if(swap(imported(data.example,true),false))notice("Watch example loaded · Undo restores the previous route")};
+  $("example").onclick=()=>{closeLayers();if(swap(imported(data.example,true),false,true))notice("Watch example loaded · Undo restores the previous route")};
   $("add-coord").onclick=()=>{
     dialog("Add a waypoint",textField("add-name","Name (optional)")+types("add-type")+coords("add-")+
       '<p>With Y blank, the planner uses local terrain where available. Check heights manually on elevated structures.</p>',()=>{
@@ -1050,7 +1115,8 @@
     $("route-name").select();
   }
   $("new").onclick=()=>settings(true);
-  $("rename").onclick=$("zone").onclick=()=>settings(false);
+  $("rename").onclick=$("zone").onclick=$("title").onclick=()=>settings(false);
+  $("defend").onchange=()=>change(()=>{plan.intent=$("defend").checked?"travel_and_defend":"travel"});
   // Return legs keep existing actions exactly once. A mirrored return adds
   // only guides, so a previously planned fight is never doubled implicitly.
   $("actions").onclick=()=>{
@@ -1079,27 +1145,135 @@
     trial.id="blocked-trial";trial.type="button";trial.className="operation";
     trial.innerHTML='Test a blocked section<span class="dim">Preview a closure and rehearse late reinforcements offline.</span>';
     trial.disabled=!pts.some((p,i)=>i>0&&i<n-1&&p.kind==="guide");
-    trial.onclick=()=>{
-      modal.close();
-      try{
-        if(!data.alternatingTriangles||plan.mapSha256!==data.mapSha256)
-          throw Error("Use the matching terrain map to test blocked sections.");
-        const copy=TaxiPlan.parse(TaxiPlan.stringify(exported(plan)));
-        showBlockedTrial(copy,selected,dialog,downloadPlan,notice);
-      }catch(error){notice(error.message)}
-    };
+    trial.onclick=()=>{modal.close();openTest()};
     $("modal-content").append(trial);
   };
-  $("open").onclick=()=>$("file").click();
+  function openTest(){
+    try{
+      if(running)throw Error("Wait for this run to finish.");
+      if(!data.alternatingTriangles||plan.mapSha256!==data.mapSha256)
+        throw Error("Use the matching terrain map to test blocked sections.");
+      const copy=TaxiPlan.parse(TaxiPlan.stringify(exported(plan)));
+      showBlockedTrial(copy,selected,dialog,downloadPlan,notice,desktop?runOffline:null,activeTest());
+    }catch(error){notice(error.message)}
+  }
+  // The desktop host runs one bounded copy of the actual planner. No
+  // result is allowed to replace a newer edit, even after an undo.
+  async function runOffline(trial=null,raw=null,open=false) {
+    if(!desktop)return;
+    if(running){notice("Wait for this run to finish.");return}
+    if(failedEdit&&!open){failedEdit=false;notice("Edit rejected. Check the restored waypoint before running.");return}
+    const version=editVersion;
+    try{
+      const route=open?TaxiPlan.validate(trial.plan):TaxiPlan.parse(TaxiPlan.stringify(exported(plan)));
+      if(route.mapSha256!==data.mapSha256||route.mapId!==data.mapId)
+        throw Error("Open a route saved with this terrain map.");
+      if(!open){
+        const missing=route.points.findIndex(p=>p.xyz[1]===null);
+        if(missing>=0){
+          choose(missing,true);
+          throw Error("Waypoint "+(missing+1)+" needs a height. Move it onto mapped ground or enter Y.");
+        }
+      }
+      running=true;stopPlaying();updateModel();$("running").hidden=false;
+      const result=await window.taxiRunOffline(raw??(trial?JSON.stringify(trial):currentKey));
+      if(version!==editVersion||drag||modal.open){
+        notice("The route changed. Run again to use your latest edits.");return;
+      }
+      const trace=result.model;
+      if(!trace?.releasedAtEnd||trace.executionEligible!==false||trace.gameInputSent!==false)
+        throw Error("Invalid offline result.");
+      if(open&&!swap(imported(route,!raw),!!raw,!raw))return;
+      clearRun();
+      lastResultKey=currentKey;lastTrial=trial;
+      models.set(currentKey,trace);
+      comparison=result.singlePairModel?[trace,result.singlePairModel]:[];
+      setMode("select");useModel=true;render();fit();
+      if(trace.status==="arrived"&&trace.elapsedSeconds>0)$("play").click();
+      else{
+        // Put a rejected run at its exact failing position. Let the user
+        // scrub back or replay from the beginning without losing the draft.
+        progress=duration();updatePlayer();
+        notice(stopExplanation(trace));
+      }
+    }catch(error){notice(error.message)}
+    finally{running=false;$("running").hidden=true;updateModel()}
+  }
+  if(desktop){
+    $("save").classList.remove("primary");
+    $("test-block").hidden=$("run-offline").hidden=$("examples").hidden=false;
+    $("speed").value="2";
+    $("test-block").onclick=openTest;
+    $("run-offline").onclick=()=>runOffline(activeTest());
+    $("clear-test").onclick=()=>{
+      if(running)return;
+      clearRun();
+      useModel=false;render();notice("Test removed. Your route is unchanged.");
+    };
+    $("new").onclick=()=>swap(blank("New route",plan.zone),false);
+    $("examples").onclick=()=>{
+      dialog("Example routes",'<p>Choose a route to edit or run. Undo takes you back to your previous route.</p>');
+      function example(label,info,load){
+        const row=document.createElement("button"),sub=document.createElement("span");
+        row.type="button";row.className="operation";row.textContent=label;sub.className="dim";
+        sub.textContent=info;row.append(sub);$("modal-content").append(row);
+        row.onclick=()=>{modal.close();load()};
+      }
+      if(data.initial)example(data.initial.name,"Seven waypoints and a fight stop",()=>swap(imported(data.initial,true),false,true));
+      for(const trial of data.examples||[])example(trial.plan.name,trial.additionalSections?
+        "Two blockages with a fight between them · Run test":"Eight switchbacks and four late pairs per fight · Run test",
+        ()=>runOffline(trial,null,true));
+      if(data.crossing)example("Guardian Bridge","Cross the surveyed deck",()=>$("load-crossing").click());
+    };
+  }
+  $("open").onclick=async()=>{
+    if(!desktop||!window.taxiListRoutes){$("file").click();return}
+    dialog("Open a route",'<button id="browse" type="button">Browse files…</button>'+
+      '<div id="recent-list"><p>Loading saved routes…</p></div>');
+    $("browse").onclick=()=>{modal.close();$("file").click()};
+    const box=$("recent-list");
+    try{
+      const rows=await window.taxiListRoutes();
+      if(!box.isConnected)return;
+      box.replaceChildren();
+      if(!rows.length)box.textContent="Routes you save here will appear in this list.";
+      for(const {name,time} of rows){
+        const row=document.createElement("button"),label=document.createElement("span"),sub=document.createElement("span");
+        label.textContent=name.replace(/\.(?:route|trial)\.json$/i,"");
+        sub.className="dim";sub.textContent=(/\.trial\.json$/i.test(name)?"Test with route":"Route")+" · "+new Date(time).toLocaleString();
+        row.type="button";row.append(label,sub);box.append(row);
+        row.onclick=async()=>{
+          row.disabled=true;
+          try{
+            const raw=await window.taxiReadSaved(name);
+            if(!modal.open||!box.isConnected)return;
+            modal.close();await openText(raw);
+          }catch(error){
+            if(modal.open&&box.isConnected)$("problem").textContent=error.message;
+            else notice(error.message);
+          }finally{row.disabled=false}
+        };
+      }
+    }catch(error){box.textContent=error.message}
+  };
+  async function openText(raw){
+    if(desktop){
+      const doc=JSON.parse(raw);
+      // Forward the original bytes for strict duplicate-key and nested
+      // route checks. Never install an imported test before validation.
+      if(doc?.schema==="taxi.blocked-trial/1")return runOffline(doc,raw,true);
+    }
+    const p=imported(TaxiPlan.parse(raw));
+    if(!swap(p,true))return;
+    notice(p.mapSha256===data.mapSha256?"Route opened · Saved heights stay fixed. The destination stays a stop if extended.":"Map revision differs · Check the route notes");
+  }
   async function openFile(f){
     if(!f)return;
     stopPlaying();cancelDrag();
     try{
-      if(f.size>1048576)throw Error("Route plan exceeds 1 MiB.");
+      if(f.size>(desktop?2097152:1048576))throw Error("File exceeds the local size limit.");
       const raw=new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer());
-      const p=imported(TaxiPlan.parse(raw));
-      if(!swap(p,true))return;
-      notice(p.mapSha256===data.mapSha256?"Route opened · Saved heights stay fixed. The destination stays a stop if extended.":"Map revision differs · Check the route notes");
+      await openText(raw);
     }catch(error){notice("Could not open file. "+error.message)}
   }
   $("file").onchange=e=>{const f=e.target.files[0];e.target.value="";openFile(f)};
@@ -1116,17 +1290,42 @@
     openFile(e.dataTransfer.files[0]);
   });
   function downloadPlan(text,extension){
+    if(desktop&&saving)throw Error("A save is still in progress.");
     const link=document.createElement("a");
     link.download=plan.name.replace(/[^\p{L}\p{N} ._-]/gu,"_").slice(0,90)+extension;
     link.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));
+    if(desktop){
+      saving={name:link.download,route:extension===".route.json",version:editVersion};
+      $("save").disabled=true;
+    }
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
     return link.download;
   }
+  if(desktop)window.addEventListener("taxi-download",({detail})=>{
+    if(!saving||saving.name!==detail.requested)return;
+    const saved=saving;saving=null;
+    $("save").disabled=plan.points.length<2;
+    const button=$("save-trial");
+    if(button&&!saved.route)button.textContent=detail.error?"Retry save":"Test saved · Open to reload";
+    if(detail.error){
+      if(modal.open)$("problem").textContent=detail.error;
+      else notice(detail.error);
+      return;
+    }
+    if(saved.route&&saved.version===editVersion){
+      try{archive(plan)}catch{}
+      draft=true;base=JSON.stringify(plan);remember();
+      $("save-state").textContent="Saved";
+      $("save-state").title=detail.path;
+    }
+    notice("Saved "+detail.path.split(/[\\/]/).at(-1)+" · Find it in Open");
+  });
   $("save").onclick=()=>{
     if(failedEdit){failedEdit=false;notice("Edit rejected. Check the restored point before saving again.");return}
     try{
       const text=TaxiPlan.stringify(exported(plan));
       const filename=downloadPlan(text,".route.json");
+      if(desktop)return;
       try{archive(plan)}catch{/* File downloads work without draft storage. */}
       draft=true;base=JSON.stringify(plan);remember();notice("Route download requested · "+filename);
     }catch(error){notice(error.message)}
@@ -1190,7 +1389,8 @@
     '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
     '<li><b>Preview</b> follows straight legs and pauses at stops. Amber dashes mark possible crossings or steep slopes. A blank Y means height is unknown.</li>'+
     '<li>For a short leg, select its end and use <b>Find detour</b>. Check warnings in Route notes. Use the three dots by the title to reverse or retrace.</li>'+
-    '<li><b>Save route</b> downloads a portable JSON file. Use Open or drop the file onto the planner. Browser drafts may be cleared.</li></ul>'+
+    (desktop?'<li><b>Run route</b> checks terrain and plays the result. <b>Test blockage</b> adds obstacles and optional ambushes. Save routes and tests separately, then select <b>Open</b> to find them.</li>':
+    '<li><b>Save route</b> downloads a portable JSON file. Use Open or drop the file onto the planner. Browser drafts may be cleared.</li>')+'</ul>'+
     '<p>V Edit · D Draw · T Trace · S Stop · F Fight · H Pan · 0 Fit · Delete removes a point · Ctrl+Z Undo · Ctrl+S Save</p>');
   document.addEventListener("keydown",e=>{
     if(modal.open)return;

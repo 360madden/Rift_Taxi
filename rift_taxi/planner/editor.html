@@ -35,7 +35,12 @@
 <main>
   <aside id="side">
     <section class="summary">
-      <div class="subtitle"><span data-icon="pin"></span><button id="zone" class="text" title="Edit route details">Sanctum Watch</button></div>
+      <div class="subtitle"><span data-icon="pin"></span><button id="zone" class="text" title="Edit route details">Sanctum Watch</button>
+        <span class="spacer"></span>
+        <label class="defense-toggle" title="Allow defensive combat while traveling. Planned fight stops are separate.">
+          <input type="checkbox" id="defend">Auto-defend
+        </label>
+      </div>
       <div class="route-heading"><h1 id="title"></h1><button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button><div class="spacer"></div><button id="actions" data-icon="more" title="Route tools" class="icon quiet small"></button></div>
       <div class="stats">
         <div><b id="distance"></b><span>Distance</span></div>

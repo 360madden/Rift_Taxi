@@ -61,7 +61,7 @@ function blockedTrialRanges(points) {
   return {path,interior,starts,ends,section,next};
 }
 
-function showBlockedTrial(plan, selected, dialog, download, notice) {
+function showBlockedTrial(plan, selected, dialog, download, notice, run, previous) {
   "use strict";
   const points = plan.points, end = points.length - 1;
   const {path,interior,starts,ends,section,next}=blockedTrialRanges(points);
@@ -72,8 +72,18 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
   const first = starts.includes(selected) ? selected : starts[0];
   const saved=[];
   const $ = id => document.getElementById(id);
+  function documentForTest(){
+    const {a,b}=current();
+    if (!choices.includes(a) || !ends(a,budget).includes(b))
+      throw Error("Keep the selection between required stops.");
+    const [primary,...more]=[...saved,{a,b}].map(r=>({firstGuide:r.a+1,lastGuide:r.b+1}));
+    const trial={schema:"taxi.blocked-trial/1",plan,...primary,mode:$("trial-mode").value};
+    if (more.length) trial.additionalSections=more;
+    if (trial.mode!=="travel" && $("trial-pressure").checked) trial.extraDamage=true;
+    return trial;
+  }
   dialog("Test a blocked section",
-    '<p>Block consecutive guides. The start and required stops keep 3 units of clearance.</p>'+
+    '<p>Choose where the blockage starts and ends. The orange line shows the section Taxi must avoid.</p>'+
     '<div class="trial-range"><label>First guide<select id="trial-first"></select></label>'+
     '<label>Last guide<select id="trial-last"></select></label></div>'+
     '<canvas id="trial-preview" width="880" height="310" aria-label="Selected guides in orange, planned route in blue"></canvas>'+
@@ -83,19 +93,18 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
     '<label>During the detour<select id="trial-mode"></select></label>'+
     '<label class="trial-pressure"><input type="checkbox" id="trial-pressure"> Add 1 HP/s of damage per surviving reinforcement</label>'+
     '<p id="trial-about"></p>'+
-    '<p>Open the downloaded <b>.trial.json</b> in <b>Rehearse a route</b> on LEGION to run the offline test.</p>',
+    (run?'<button type="button" class="quiet" id="save-trial">Save test with route</button>':
+      '<p>Open the downloaded <b>.trial.json</b> in <b>Rehearse a route</b> on LEGION to run the offline test.</p>'),
     () => {
-      const {a,b}=current();
-      if (!choices.includes(a) || !ends(a,budget).includes(b)) {
-        throw Error("Keep the selection between required stops.");
-      }
-      const [primary,...more]=[...saved,{a,b}].map(r=>({firstGuide:r.a+1,lastGuide:r.b+1}));
-      const trial={schema:"taxi.blocked-trial/1",plan,...primary,mode:$("trial-mode").value};
-      if (more.length) trial.additionalSections=more;
-      if (trial.mode!=="travel" && $("trial-pressure").checked) trial.extraDamage=true;
-      download(JSON.stringify(trial), ".trial.json");
+      const trial=documentForTest();
+      if(run)return run(trial);
+      download(JSON.stringify(trial),".trial.json");
       notice("Trial downloaded · Choose it in Rehearse a route.");
-    }, "Download trial");
+    }, run?"Run test":"Download trial");
+  if(run)$("save-trial").onclick=()=>{
+    download(JSON.stringify(documentForTest()),".trial.json");
+    $("save-trial").textContent="Saving test…";
+  };
   const from=$("trial-first"), to=$("trial-last"), mode=$("trial-mode");
   const add=$("trial-add"), back=$("trial-back");
   const label=i=>(i+1)+" · "+points[i].name;
@@ -110,11 +119,12 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
   for (const [key,title] of modes) {
     if (defending || key==="travel") mode.add(new Option(title,key));
   }
-  mode.value=defending?"four":"travel";
+  mode.value=previous?.mode || (defending?"four":"travel");
+  $("trial-pressure").checked=!!previous?.extraDamage;
   mode.onchange=()=>{
     $("trial-pressure").parentElement.hidden=mode.value==="travel";
     $("trial-about").textContent=defending?modes.find(c=>c[0]===mode.value)[2]:
-      "For ambushes, choose Travel and defend in the route details.";
+      "For ambushes, turn on Auto-defend next to the zone.";
   };
   mode.onchange();
 
@@ -178,5 +188,14 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
   };
   from.onchange=()=>changeStart();
   to.onchange=preview;
-  populate(first);
+  // Reopen a test exactly as run. Never carry ranges across a route edit.
+  if(previous){
+    const ranges=[previous,...(previous.additionalSections||[])];
+    const last=ranges.pop();
+    for(const r of ranges){
+      const a=r.firstGuide-1,b=r.lastGuide-1;
+      saved.push({a,b,...section(a,b)});
+    }
+    populate(last.firstGuide-1,last.lastGuide-1);
+  }else populate(first);
 }

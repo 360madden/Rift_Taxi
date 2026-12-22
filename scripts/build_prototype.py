@@ -1,0 +1,69 @@
+"""Build LEGION's private, self-contained planner window and editable examples.
+
+Run python -B -m scripts.build_prototype from the Taxi root after changing
+planner assets. Only the generated RiftTaxiPrototype.html is replaced.
+Opening it as a normal local file keeps the standard static editor. The
+desktop launcher supplies the separate, offline Python rehearsal binding.
+"""
+import json
+import os
+from pathlib import Path
+import tempfile
+
+from rift_taxi import blocked_trial, route_editor, route_plan
+from rift_taxi.route_surface import RouteSurface
+from scripts import check_chain_patrol as chain
+from scripts.check_switchback_patrol import plan as short_patrol
+
+
+FOLDER = Path(__file__).resolve().parents[1] / "artifacts" / "route-planner"
+
+
+def examples(data, surface):
+    """Make sample routes from mapped heights, independent of user files."""
+    starter = short_patrol(data, surface)
+    starter["name"] = "Silverwood patrol"
+    coords = ((7151, 3056), (7163, 3045), (7170, 3041), (7184, 3048),
+              (7197, 3051), (7204, 3049), (7216, 3038))
+    names = ("West trail", "Approach", "North bend", "Guard post",
+             "Low road", "East bend", "Lookout")
+    for point, (x, z), name in zip(starter["points"], coords, names, strict=True):
+        point.update(name=name, xyz=[x, surface.height_at(x, z), z])
+
+    full = chain.plan(data, surface)
+    split = chain.rounded(full, surface)
+    split["name"] = "Two mountain posts"
+    split["points"].insert(17, dict(name="Halfway post", xyz=[7167, surface.height_at(7167, 3045), 3045],
+                                    kind="hard_stop", action="fight", radius=4))
+    single = dict(schema=blocked_trial.SCHEMA, plan=full, firstGuide=2, lastGuide=17, mode="four")
+    double = dict(schema=blocked_trial.SCHEMA, plan=split, firstGuide=2, lastGuide=17, mode="three",
+                  extraDamage=True, additionalSections=[dict(firstGuide=19, lastGuide=34)])
+    for doc in (single, double):
+        blocked_trial.loads_trial(json.dumps(doc).encode())
+    return route_plan.validate_plan(starter), [single, double]
+
+
+def build():
+    data = route_editor._map(FOLDER)
+    if not data["alternatingTriangles"]:
+        raise ValueError("Install the verified private planner terrain first.")
+    starter, trials = examples(data, RouteSurface(data))
+    guide = FOLDER.parent / "watch-guide-1182-v1.json"
+    page = route_editor.build(layers=FOLDER, guide=guide if guide.exists() else None,
+                              plan=route_plan.dumps_plan(starter).encode(), scenario="recovered",
+                              examples=trials)
+    # The browser host accepts one fixed page. Commit it atomically so an
+    # interrupted rebuild leaves the last working private copy usable.
+    target = FOLDER / "RiftTaxiPrototype.html"
+    with tempfile.NamedTemporaryFile(dir=FOLDER, suffix=".tmp", delete=False) as temp:
+        path = Path(temp.name)
+    try:
+        path.write_text(page, encoding="utf-8")
+        os.replace(path, target)
+    finally:
+        path.unlink(missing_ok=True)
+    return target
+
+
+if __name__ == "__main__":
+    print(build())

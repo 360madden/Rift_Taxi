@@ -8,7 +8,7 @@ import unittest
 from rift_taxi.contracts import TraceError
 from rift_taxi.route_plan import dumps_plan
 from rift_taxi.route_surface import RouteSurface
-from scripts import check_chain_patrol, prototype_run as adapter
+from scripts import build_prototype, check_chain_patrol, prototype_run as adapter
 
 
 def encode(value):
@@ -17,7 +17,7 @@ def encode(value):
 
 class PrototypeRunTests(unittest.TestCase):
     def setUp(self):
-        grid = dict(xMin=7110, zMin=3030, step=2, rows=21, cols=49, heights=[10.]*1029)
+        grid = dict(xMin=7110, zMin=3030, step=2, rows=21, cols=60, heights=[10.]*(21*60))
         self.data = dict(mapId="telara-world", mapSha256="a"*64,
                          alternatingTriangles=True, terrain=[grid])
         self.plan = check_chain_patrol.plan(self.data, RouteSurface(self.data))
@@ -39,6 +39,25 @@ class PrototypeRunTests(unittest.TestCase):
             self.assertEqual(model["status"], "arrived")
             self.assertFalse(model["blockers"])
             self.assertEqual([a["pointIndex"] for a in model["simulatedActions"]], [17] if fight else [])
+
+    def test_startup_and_gallery_examples_are_complete_editable_routes(self):
+        # Ship the same starter geometry tested from a fresh window, without
+        # depending on any mutable user route or private terrain pack here.
+        starter, examples = build_prototype.examples(self.data, RouteSurface(self.data))
+        self.assertEqual(len(starter["points"]), 7)
+        for doc, groups, turns in ((starter, 0, []), (examples[0], 20, [8]), (examples[1], 18, [4, 4])):
+            result = adapter.run(encode(doc), self.data)
+            model = result["model"]
+            self.assertEqual(model["status"], "arrived")
+            self.assertEqual(model["requiredStops"], model["settledStops"])
+            self.assertFalse(model["lateTrialIncomplete"])
+            self.assertEqual([len(j["passedTurns"]) for j in model["rejoins"]], turns)
+            self.assertEqual(len(model["reinforcements"]), groups)
+            self.assertTrue(model["releasedAtEnd"])
+            if groups:
+                self.assertEqual(result["singlePairModel"]["reason"], "last-stand-reinforced")
+            else:
+                self.assertEqual(len(model["simulatedActions"]), 1)
 
     def test_split_trial_shares_plan_and_barriers_with_single_pair_comparison(self):
         self.plan["points"].insert(9, dict(name="Post", kind="hard_stop", action="fight",

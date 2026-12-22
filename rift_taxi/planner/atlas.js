@@ -431,7 +431,7 @@ function createAtlas(canvas, data, requestDraw) {
       path(pts.length?[pts.at(-1),...drag.stroke]:drag.stroke);
       stroke("#12352bd9",7);stroke("#a7ffe5",3);
     }
-    if(mouse&&pts.length&&["draw","stop","fight"].includes(mode)&&!drag&&hover<0){
+    if(mouse&&pts.length&&["draw","stop","fight"].includes(mode)&&!drag&&hover<0&&!insertion){
       const from=pts[pts.length-1];
       path([from,mouse]);c.setLineDash([5,6]);stroke("#ffe6aa",2);c.setLineDash([]);
     }
