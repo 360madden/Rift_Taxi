@@ -52,6 +52,7 @@
         <div><b id="duration"></b><span id="duration-label">Travel time</span></div>
         <div><b id="fights"></b><span>Fight areas</span></div>
       </div>
+      <div id="route-zones" aria-label="Zone visits" hidden></div>
     </section>
     <div class="rowtop">
       <h2>Waypoints <span id="count"></span></h2>
@@ -68,6 +69,7 @@
     <div id="mapwrap">
       <canvas id="map" tabindex="0" aria-label="Map of Telara. Choose Add points and click to place waypoints. Drag any marker to move it."></canvas>
       <div class="lefttools floating">
+        <button id="zones" data-icon="world" title="Plan across zones (G)">Zones</button>
         <button id="layers" data-icon="layers" title="Map layers">Layers</button>
         <button id="find" data-icon="search" title="Search places or coordinates">Find</button>
       </div>
@@ -78,11 +80,13 @@
         <label><input type="checkbox" data-layer="terrain" checked>Terrain shading</label>
         <label><input type="checkbox" data-layer="contours">Elevation contours</label>
         <label><input type="checkbox" data-layer="features" checked>Object footprints</label>
+        <label><input type="checkbox" data-layer="coverage" id="coverage">Survey coverage</label>
         <label><input type="checkbox" data-layer="grid" checked>Coordinate grid</label>
         <label><input type="checkbox" data-layer="reference">Watch reference path</label>
         <label><input type="checkbox" data-layer="labels" checked>Map labels</label>
         <hr>
         <button id="atlas-extent" data-icon="expand">View whole map</button>
+        <button id="survey-extent" data-icon="fit">View surveyed area</button>
         <button id="inspect-bridge" data-icon="layers">Inspect bridge deck</button>
         <button id="load-crossing" data-icon="route" hidden>Load bridge crossing</button>
         <button id="example" data-icon="route">Load Watch example</button>
@@ -104,6 +108,8 @@
       </div>
       <div id="cursor-data"><span data-icon="crosshair"></span><span id="coords"></span></div>
       <div id="scale"></div>
+      <div id="coverage-legend" class="panel" hidden><span>Terrain</span><span>Object survey</span>
+        <button id="hide-coverage" class="icon small" data-icon="x" title="Hide coverage"></button></div>
       <div id="hint"></div><div id="tooltip" hidden></div><div id="notice" role="status" hidden></div>
       <div id="draw-help" class="panel" hidden><span id="draw-prompt"></span><button id="finish-drawing">Done</button></div>
       <div id="running" class="panel" role="status" hidden>Checking terrain and encounters…</div>
@@ -133,7 +139,7 @@
           <canvas id="elevation" aria-hidden="true"></canvas>
           <input id="scrub" type="range" min="0" max="10000" value="0" aria-label="Preview progress">
         </div>
-        <select id="speed" aria-label="Preview speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+        <select id="speed" aria-label="Preview speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="32">32×</option><option value="128">128×</option></select>
       </div>
       <div class="footnote"><span id="play-info"></span><span id="elev-info"></span></div>
     </footer>

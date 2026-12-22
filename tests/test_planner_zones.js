@@ -7,6 +7,14 @@ require("../rift_taxi/planner/zones.js");
 const pin=(zone,name,x,z,kind="questhub")=>Object.freeze({zone,name,x,z,kind});
 const point=(x,z,y=null)=>({xyz:[x,y,z],name:"Renamed point"});
 
+test("a city portal without floor data stays distinct from a surveyed quest hub",()=>{
+  const zoneId="z487C9102D2EA79BE";
+  assert.equal(TaxiZones.placementHeight({zoneId,kind:"portal",x:7460,z:3050}),null);
+  assert.equal(TaxiZones.placementHeight({zoneId,kind:"portalworld",x:7455,z:3060}),null);
+  assert.equal(TaxiZones.placementHeight({zoneId,kind:"questhub",x:7385,z:3050}),undefined);
+  assert.equal(TaxiZones.placementHeight({zoneId:"different",kind:"portal",x:7460,z:3050}),undefined);
+});
+
 test("directory sorts real pins without mutating the pack or using centers",()=>{
   const gate=pin("West","Gate",3,4),portal=pin("West","Gate",4,5,"portal");
   const camp=pin("West","Camp",0,0),east=pin("East","Gate",1,2);

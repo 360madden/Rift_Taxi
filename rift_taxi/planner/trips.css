@@ -1,0 +1,115 @@
+/* Shared by the standalone file and the offline desktop window. */
+#choose-places{display:flex;margin-top:14px}
+#zones{color:var(--mint)}
+#route-zones,#trip-stops,#objective-progress{display:flex;align-items:center;gap:5px;overflow-x:auto;scrollbar-width:thin;min-width:0}
+#route-zones{margin-top:8px;padding-bottom:2px}
+#route-zones button{padding:3px 7px;font-size:12px;height:25px;color:#bddbd7}
+#route-zones button+button:before{content:"→";color:#839da0}
+#coverage-legend{display:flex;align-items:center;gap:14px;top:78px;right:17px;padding:3px 6px 3px 12px;font-size:12px}
+#coverage-legend span{display:flex;align-items:center;gap:6px}
+#coverage-legend span:before{content:"";width:12px;height:12px;border-radius:3px;background:#72beff}
+#coverage-legend span+span:before{background:#79f2cf}
+#speed{width:73px}
+dialog:has(#trip-picker){width:min(980px,96vw);padding:20px 22px;max-height:96vh;scrollbar-width:thin}
+dialog:has(#trip-picker) .modal-head{margin-bottom:14px}
+dialog:has(#trip-picker) .modal-buttons{margin-top:12px}
+dialog:has(#trip-picker) #problem:empty{display:none}
+#trip-picker,#trip-body,#trip-browser,#trip-preview{display:grid;min-width:0;min-height:0}
+#trip-picker{gap:14px;grid-template-columns:minmax(0,1fr)}
+#trip-tabs{display:flex;gap:3px;padding:3px;justify-self:start;background:#10191e;border:1px solid #344449;border-radius:9px}
+#trip-tabs button{height:31px;background:none;color:#afc1c8;border-color:transparent;font-size:13px}
+#trip-tabs button:hover{color:#fff}
+#trip-tabs button[aria-pressed=true],.trip-row[aria-pressed=true]{color:var(--mint);background:#213e3b;border-color:#3d7169}
+#trip-body{grid-template-columns: minmax(220px,31.5%) minmax(0,1fr);height:clamp(310px,100vh - 302px,516px);gap:18px}
+#trip-browser{grid-template-rows:auto auto minmax(0,1fr);overflow:hidden}
+#trip-browser input{width:100%;background:#10191f;border:1px solid #3a4d59;border-radius:8px;padding:7px 11px}
+#trip-results{overflow:auto;scrollbar-width:thin;padding:2px 5px 2px 2px}
+#trip-context,#trip-caption,#trip-bottom,#adventure-controls{display:flex;align-items:center;gap:8px}
+#trip-context{min-height:36px;justify-content:space-between;color:#adbbc2;font-size:12.5px;padding:0 3px}
+#trip-context button{font-size:13px;padding:0 5px;color:var(--mint);height:28px}
+.trip-row{width:100%;display:flex;text-align:left;height:auto;min-height:49px;padding:7px 10px;justify-content:space-between;border-color:transparent;background:transparent}
+.trip-row+.trip-row{margin-top:2px}
+.trip-row:hover{background:#27353f}
+.trip-row>span:first-child{display:grid;min-width:0;gap:1px}
+.trip-row>span>span,.trip-row small,#trip-title,#trip-details{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trip-row small{color:#a0b6c1;font-size:12px;font-weight:400}
+.trip-row .glyph{height:16px;width:16px;color:#84bfb3}
+#trip-preview{background:#121b21;border:1px solid #33444d;border-radius:11px;overflow:hidden;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto auto auto}
+#trip-view{position:relative;background:#152832;min-height:0}
+#trip-map,#trip-markers{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+#trip-markers{pointer-events:none}
+.trip-anchor,.trip-leader{position:absolute;pointer-events:none;background:#ffdf99}
+.trip-anchor{width:7px;height:7px;transform:translate(-50%,-50%);border-radius:50%;border:1px solid #0b151c}
+.trip-anchor.actor{background:var(--mint)}
+.trip-leader{height:1px;transform-origin:left center;opacity:.85}
+.trip-pin{position:absolute;display:flex;align-items:center;font-size:11px;font-weight:600;line-height:1;color:#ffedc7;
+  background:#0b151ce6;border:1px solid #c8a76b85;box-shadow:0 2px 5px #0006;border-radius:5px;padding:4px 6px;height:22px;white-space:nowrap;max-width:100%;overflow:hidden}
+button.trip-pin{pointer-events:auto}
+button.trip-pin:hover,.trip-pin.actor{color:var(--mint);border-color:var(--mint);background:#102b2a}
+.trip-pin.goal{color:#191408;background:#ffce85}
+#trip-caption{padding:13px 15px 8px;justify-content:space-between}
+#trip-caption>div{min-width:0}
+#trip-title{font-size:16px;letter-spacing:-.1px;font-weight:600;text-transform:none;color:var(--text);line-height:1.4}
+#trip-details{font-size:12.5px;margin-top:3px;color:#a1b5be}
+#trip-clear{height:28px;padding:0 5px;font-size:13px}
+#trip-stops,#objective-progress{margin:0 15px;min-height:30px;font-size:13px;color:#bac9cf}
+.trip-chip{flex:none;height:26px;max-width:100%;padding:0 6px;font-size:12px;font-weight:500;background:#223039;border-color:#334752}
+.trip-chip .glyph{width:13px;height:13px;color:#99abb4}
+#trip-safety{font-size:12.5px;color:#9fdac7;padding:7px 15px 12px}
+#trip-safety.caution{color:var(--gold)}
+#trip-bottom{min-height:24px}
+#trip-bottom:has(label[hidden]):has(button[hidden]){display:none}
+#trip-bottom label{display:flex;align-items:center;gap:7px;cursor:pointer;color:#b6c6ce;font-size:13px}
+#trip-guides{height:30px;font-size:12.5px;color:var(--mint)}
+#trip-playback{min-width:0}
+#objective-progress span{font-size:12px;white-space:nowrap;padding:4px 7px;border:1px solid #42505b;border-radius:5px}
+#objective-progress .active{color:var(--gold);border-color:#a58a5c}
+#objective-progress .done:before{content:"✓ ";color:var(--mint)}
+#adventure-controls{padding:9px 15px;gap:5px}
+#adventure-controls button{height:31px}
+#adventure-prev{transform:rotate(180deg)}
+#adventure-seek{width:0;min-width:30px;flex:1;accent-color:var(--mint)}
+#adventure-time{font-size:12.5px;color:#b9c5cb;font-variant-numeric:tabular-nums}
+#adventure-play{font-size:13px;min-width:85px}
+@media(max-width:1430px){
+  .lefttools #find,.lefttools #layers{font-size:0;gap:0;width:35px;padding:0}
+}
+@media(min-width:741px) and (max-width:1210px){
+  #tools{left:calc(50% + 35px)}
+  .lefttools #zones{font-size:0;gap:0;width:35px;padding:0}
+}
+@media(min-width:741px) and (max-width:840px){
+  #tools{left:auto;right:9px;transform:none}#compass{display:none}
+}
+@media(max-width:740px){
+  #route-zones{display:none}
+  #speed{width:60px}
+  #trip-body{grid-template-columns:minmax(155px,36%) minmax(0,1fr);gap:9px}
+  dialog:has(#trip-picker){padding:12px}
+  #trip-caption{padding:8px 10px}
+  #trip-tabs button{padding:0 8px;font-size:12px}
+  .trip-row{font-size:13px;padding:5px 4px;gap:2px}
+  .trip-row small,#trip-details,#trip-context{font-size:11px}
+  #trip-title{font-size:14px}
+  #trip-safety{padding:5px 10px 9px;font-size:12px}
+}
+@media(max-width:600px){
+  #trip-browser{max-height:200px}
+  #trip-body{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(270px,38vh)}
+  #trip-picker{gap:8px}
+  #trip-tabs{justify-self:stretch;justify-content:space-between}
+  #trip-tabs button{padding:0 3px}
+  #trip-context{min-height:28px}
+  #trip-caption{padding:6px 9px}
+  #trip-bottom{flex-wrap:wrap}
+  #trip-stops,#objective-progress{margin:0 8px;min-height:25px}
+  #adventure-controls{padding:6px;gap:2px}
+  #adventure-play{padding:0 6px;min-width:67px}
+  dialog:has(#trip-picker) .modal-buttons{margin-top:6px;position:sticky;bottom:-12px;background:#1a242b;padding:7px 0}
+  dialog:has(#trip-picker) .modal-head{margin-bottom:6px}
+  .lefttools #zones{font-size:0;width:30px;padding:0;gap:0}
+  #coverage-legend{top:71px;right:7px}
+}
+@media(max-width:370px){
+  .lefttools #find,.lefttools #layers,.lefttools #zones{width:26px}
+}

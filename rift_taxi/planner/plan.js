@@ -105,12 +105,12 @@
   // Native JSON parsing discards earlier duplicate keys. Scan the structure
   // first, comparing decoded names even when one spelling uses Unicode escapes.
   // JSON.parse remains responsible for grammar and number conversion.
-  function uniqueKeys(text) {
+  function uniqueKeys(text, depth=4) {
     const stack = [];
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];
       if (ch === "{" || ch === "[") {
-        check(stack.length < 4, "Unexpected nesting in route plan.");
+        check(stack.length < depth, "Unexpected nesting in route plan.");
         stack.push(ch === "{" ? new Set() : null);
       } else if (ch === "}" || ch === "]") {
         stack.pop();
@@ -154,5 +154,5 @@
     return JSON.stringify(validate(plan), null, 2).replace(/</g, "\\u003c") + "\n";
   }
 
-  globalThis.TaxiPlan = Object.freeze({parse, validate, stringify});
+  globalThis.TaxiPlan = Object.freeze({parse, validate, stringify, uniqueKeys});
 })();

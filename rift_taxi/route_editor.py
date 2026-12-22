@@ -233,8 +233,9 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
     read = lambda name: (base / name).read_text(encoding="utf-8")
     js = "\n".join(read(name) for name in (
         "plan.js", "review.js", "terrain.js", "detour.js", "trace.js", "atlas.js", "trial.js",
-        "search.js", "editor.js"))
-    return (read("editor.html").replace("/*__CSS__*/", read("editor.css"))
+        "search.js", "zones.js", "adventure.js", "adventure_samples.js",
+        "adventure_view.js", "trips.js", "editor.js"))
+    return (read("editor.html").replace("/*__CSS__*/", read("editor.css") + "\n" + read("trips.css"))
             .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
 
 

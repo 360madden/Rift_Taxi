@@ -357,6 +357,12 @@ async function checkRecovery(python){
       assert.equal(await el("count").textContent(),"3");
       await click("run-offline");await el("running").waitFor({state:"hidden"});
       assert.match(await el("model-status").textContent(),/arrived/);
+      // Save the trip in this isolated folder. The main check deliberately
+      // disables host writes and only receives a single browser download.
+      const errors=[];
+      page.on("pageerror",error=>errors.push(error.message));
+      await require("./check_trips.cjs").checkTrips(page,true);
+      assert.deepEqual(errors,[]);
     });
     console.log("Draft recovery, saved routes and blocked tests passed across three launches.");
   }finally{await dir.remove()}

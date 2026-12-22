@@ -127,8 +127,19 @@ async function check(page,file){
     }
     await click("new");await click("apply");
     await add(7155,"",3066);await add(7165,"",3066,"fight");
-    await click("suggest");await click("accept-detour");
-    assert.equal(await text("count"),"4");
+    await click("suggest");
+    // The tree-enabled pack puts a physical sapling at the old fight.
+    // Never substitute a different fight location without an edit.
+    const blocked=await el("proposal").isHidden();
+    if(blocked){
+      assert.match(await text("notice"),/clear of mapped footprints/);
+      assert.equal(await el("px").inputValue(),"7165");
+      assert.equal(await text("count"),"2");
+      await fill("px",7168);await fill("pz",3064);await press("Tab");
+      await click("suggest");
+    }
+    await click("accept-detour");
+    assert.equal(await text("count"),blocked?"6":"4");
     assert.equal(await el("action").locator("[data-action=fight]").getAttribute("aria-pressed"),"true");
     assert.doesNotMatch(await text("check-label"),/to review/);
     // Verify the downloaded trial stays separate from the original route.
@@ -164,6 +175,7 @@ async function check(page,file){
         additionalSections:[{firstGuide:6,lastGuide:6}]});
     assert.deepEqual(await download(),original);
   }
+  await require("./check_trips.cjs").checkTrips(page,false);
   assert.deepEqual(errors,[]);
 }
 

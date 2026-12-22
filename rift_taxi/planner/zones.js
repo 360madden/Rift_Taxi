@@ -101,5 +101,14 @@
     return {zones,places,at,summary,presets};
   }
 
-  globalThis.TaxiZones={index};
+  // The raw hillside below these two city portals drops over 60 units
+  // below the known arrival floor. No surveyed entrance surface exists.
+  // Preserve the map marker, leave the elevation blank on insertion.
+  function placementHeight(p){
+    if(p.zoneId==="z487C9102D2EA79BE"&&(
+      (p.kind==="portal"&&p.x===7460&&p.z===3050)||
+      (p.kind==="portalworld"&&p.x===7455&&p.z===3060)))return null;
+    return undefined;
+  }
+  globalThis.TaxiZones={index,placementHeight};
 })();

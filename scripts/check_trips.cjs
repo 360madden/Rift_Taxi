@@ -1,0 +1,91 @@
+/* Shared browser exercise for the two private offline builds. No profile,
+ * published route, real character, or saved user capture is needed. */
+"use strict";
+const assert=require("node:assert/strict");
+const fs=require("node:fs/promises");
+async function checkTrips(page,desktop){
+  const el=id=>page.locator("#"+id),click=id=>el(id).click(),text=id=>el(id).textContent();
+  if(await el("zones").isHidden())return;
+  const rows=page.locator("#trip-results .trip-row");
+  const select=async name=>rows.filter({hasText:name}).first().click();
+  const find=async name=>{await el("trip-search").fill(name);await el("trip-search").press("Enter")};
+  const open=async raw=>el("file").setInputFiles({
+    name:"offline.json",mimeType:"application/json",buffer:Buffer.from(raw)});
+  const startTitle=await text("title");
+  await page.keyboard.press("g");
+  await el("trip-picker").waitFor({state:"visible"});
+  assert.match(await text("trip-context"),/14 zones · 229 places/);
+  await select("Freemarch");await select("Eliam Fields");
+  assert.equal(await text("apply"),"Start here");
+  await click("cancel");assert.equal(await text("title"),startTitle);
+  await click("zones");await click("trip-routes");await select("Sanctum to Stillmoor");
+  assert.match(await text("trip-details"),/6 zones · 18 points/);
+  assert.match(await text("trip-safety"),/Map preview only/);
+  await click("apply");
+  assert.equal(await text("count"),"18");
+  assert.equal(await page.locator("#route-zones button").count(),6);
+  await page.locator("#route-zones button").filter({hasText:"Gloamwood"}).first().click();
+  assert.equal(await el("point-name").inputValue(),"Silkweb Outpost");
+  if(desktop){
+    assert.equal(await text("run-offline"),"Preview trip");
+    assert.ok(await el("test-block").isDisabled());
+    await click("run-offline");assert.match(await text("play-info"),/Map preview only/);
+    assert.ok(await el("model-status").isHidden());await click("rewind");
+  }
+  const [download]=await Promise.all([page.waitForEvent("download"),click("save")]);
+  const raw=await fs.readFile(await download.path(),"utf8"),doc=JSON.parse(raw);
+  assert.equal(doc.points.at(-1).name,"Zareph's Return");
+  assert.equal(doc.points.at(-1).xyz[1],null);
+  assert.equal(doc.executionEligible,false);
+  await click("undo");assert.equal(await text("title"),startTitle);
+  await open(raw);await page.waitForFunction(()=>document.querySelector("#title").textContent==="Sanctum to Stillmoor");
+  await click("zones");await find("Granite Falls");await el("trip-extend").check();await click("apply");
+  assert.equal(await text("count"),"19");
+  await click("undo");assert.equal(await text("count"),"18");
+  await click("zones");await find("Silver Landing");await find("Sanctum quest hub");
+  assert.equal(await page.locator(".trip-chip").count(),2);
+  if(desktop){
+    await click("trip-guides");assert.equal(await page.locator(".trip-chip").count(),15);
+    await click("apply");assert.ok(await el("defend").isChecked());
+    assert.equal(await text("fights"),"1");
+    await click("undo");
+  }else await click("cancel");
+  await click("layers");await click("survey-extent");
+  assert.ok(await el("coverage-legend").isVisible());await click("hide-coverage");
+  assert.ok(await el("coverage-legend").isHidden());
+  await click("zones");await click("trip-adventure");
+  assert.equal(await rows.count(),desktop?9:8);
+  await select("King's Retreat practice");
+  assert.equal(await el("trip-safety").getAttribute("data-state"),"target");
+  await click("adventure-next");await click("adventure-next");
+  assert.ok(await el("apply").isDisabled());
+  assert.equal(await el("trip-safety").getAttribute("data-state"),"combat");
+  assert.equal(await page.locator(".trip-pin.goal").count(),0);
+  await click("adventure-next");await click("adventure-next");
+  assert.match(await text("trip-title"),/Kelari Refuge/);
+  await click("adventure-next");await click("adventure-next");
+  assert.equal(await el("trip-safety").getAttribute("data-state"),"complete");
+  assert.ok(await el("apply").isDisabled());
+  await click("adventure-play");
+  await page.waitForFunction(()=>document.getElementById("adventure-seek").value==="1");
+  await click("adventure-play");
+  if(desktop){
+    await select("Guard post practice");await click("apply");
+    assert.equal(await text("count"),"2");assert.equal(await text("fights"),"0");
+    assert.ok(!await el("defend").isChecked());
+    await click("run-offline");await el("running").waitFor({state:"hidden"});
+    assert.match(await text("model-status"),/arrived.*0 strikes/);
+  }else await click("cancel");
+  const previous=await text("title");
+  const captured=JSON.stringify({schema:"taxi.adventure/1",mapId:"telara-world",name:"<i>Snapshot</i>",
+    frames:[{time:0,zoneId:null,xyz:[3000,null,3000],alive:true,instance:true,combat:false,quest:null}]});
+  await open(captured);
+  await el("trip-safety").waitFor({state:"visible"});
+  assert.equal(await el("trip-safety").getAttribute("data-state"),"instance");
+  assert.ok(await el("apply").isDisabled());
+  assert.equal(await page.locator("#trip-picker i").count(),0);await click("cancel");
+  await open(captured.replace('"time":0','"time":1,"time":0'));
+  await page.waitForFunction(()=>document.getElementById("notice").textContent.includes("duplicate"));
+  assert.ok(await el("modal").isHidden());assert.equal(await text("title"),previous);
+}
+module.exports={checkTrips};
