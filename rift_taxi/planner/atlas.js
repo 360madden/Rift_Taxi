@@ -388,8 +388,20 @@ function createAtlas(canvas, data, requestDraw) {
       if(player.anchor){
         const anchor=screen(player.anchor);
         const guides=player.correction?.guides;
-        path(guides?guides.map(([x,,z])=>screen([x,z])):[[a,b],anchor]);
+        const line=guides?guides.map(([x,,z])=>screen([x,z])):[[a,b],anchor];
+        path(line);
         c.setLineDash([5,4]);stroke("#8dffe4",3);c.setLineDash([]);
+        // Color only the portion completed at observed switchback exits.
+        // The dashed line still shows the unwalked portion during combat.
+        const exits=player.correction?.turnExits;
+        if(exits?.length){
+          if(player.turnsPassed){
+            path(line.slice(0,exits[player.turnsPassed-1]+1));stroke("#64e0b3",4);
+          }
+          exits.forEach((index,i)=>{
+            dot(...line[index],5);fill(i<player.turnsPassed?"#64e0b3":"#0c222a");stroke("#8dffe4",2);
+          });
+        }
         dot(...anchor,8);stroke("#8dffe4",3);
         if(player.correction?.advanceXZ>0){
           const [u,v]=anchor;

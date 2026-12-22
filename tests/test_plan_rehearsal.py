@@ -235,6 +235,60 @@ class PlanRehearsalTests(unittest.TestCase):
         self.assertTrue(report["releasedAtEnd"])
         self.assertFalse(report["reinforcements"])
 
+    def test_four_late_groups_preserve_each_fresh_roster_and_deadline(self):
+        for counts in ((1, 2, 1, 2), (2, 1, 2, 1), (1, 1, 1, 1), (2, 2, 2, 2)):
+            with self.subTest(counts=counts):
+                report = self.reinforced(hostiles=2, waves_per_fight=7, damage_per_second=5,
+                                         prolonged=True, repeated=True, late_hostiles=0,
+                                         late_counts=counts, late_delays=(.25, 1.25, 2.25, 3.25))
+                self.assertEqual(report["status"], "arrived")
+                stand, = report["lastStands"]
+                groups = report["reinforcements"]
+                self.assertEqual([g["count"] for g in groups], list(counts))
+                self.assertEqual([g["ordinal"] for g in groups], [1, 2, 3, 4])
+                self.assertEqual([g["deadline"] for g in groups], [stand["deadline"]]*4)
+                self.assertEqual([g["reserve"] for g in groups], [41, 36, 31, 26])
+                self.assertFalse(report["pendingLateArrivals"])
+                self.assertEqual(report["minimumHealth"], 33)
+                for wave, cast, group in zip(report["waves"][-4:], report["simulatedActions"][-4:], groups):
+                    self.assertEqual(wave["encounter"], group["encounter"])
+                    self.assertEqual(cast["encounter"], group["encounter"])
+                    self.assertEqual(len(cast["targets"]), wave["count"])
+                    self.assertLess(group["time"], cast["time"])
+                    self.assertLess(cast["time"], stand["clearedAt"])
+                self.assertTrue(all(s["health"] == 100 for s in report["samples"] if s["movement"]))
+
+    def test_repeated_groups_do_not_override_health_or_progress(self):
+        # The regular 7 HP/s missed-shield case cannot fund two more
+        # strikes safely. Changing the schedule must never award extra HP.
+        report = self.reinforced(repeated=True, late_delays=(.4, 1.4, 2.4))
+        self.assertEqual(report["reason"], "last-stand-health")
+        self.assertEqual(len(report["reinforcements"]), 1)
+        self.assertEqual(len(report["pendingLateArrivals"]), 1)
+        self.assertTrue(report["releasedAtEnd"])
+        self.assertNotIn("clearedAt", report["lastStands"][0])
+
+    def test_invalid_repeated_schedules(self):
+        for change in (dict(repeated=1), dict(repeated=True,reinforce=False),
+                       dict(late_delays=(.4,.4)),dict(late_delays=(1,.9)),
+                       dict(late_delays=(.051,)),dict(late_delays=(5.55,)),
+                       dict(late_delays=(.25,),late_delay=.25), dict(late_delays=[1,2,3,4,5,5.5]),
+                       dict(late_counts=(1,2)), dict(late_counts=(1,2),late_hostiles=0,repeated=True),
+                       dict(late_counts=(True,),late_hostiles=0,repeated=True)):
+            with self.subTest(change=change), self.assertRaises(TraceError):
+                self.reinforced(**change)
+
+    def test_cli_repeats_late_offsets_and_sizes(self):
+        args = [str(self.path), "--scenario", "recovered", "--hostiles", "2", "--waves-per-fight", "7",
+                "--damage-per-second", "5", "--prolonged", "--emergency", "--no-heal-response",
+                "--no-emergency-response", "--last-stand", "--reinforce", "--repeated",
+                "--late-delay", ".25", "--late-delay", "1.25", "--late-count", "1", "--late-count", "2"]
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(model.main(args), 0)
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual([g["count"] for g in report["reinforcements"]], [1, 2])
+
     def test_long_barriers_are_bounded_and_final_disk_is_checked(self):
         disks = [(500,500,.3)]*511+[(0,0,.6)]
         self.assertEqual(self.terrain_run(blockers=disks)["status"], "blocked")

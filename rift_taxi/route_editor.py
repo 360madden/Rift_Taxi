@@ -146,7 +146,8 @@ def bridge_plan(data, surface):
 def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           hostiles=1, displacements=(), wave_at=(), waves_per_fight=1, blockers=(), prolonged=False,
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
-          last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4):
+          last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
+          repeated=False, late_delays=(), late_counts=()):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -178,14 +179,22 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
             raw = dumps_plan(data["example"]).encode("utf-8")
         if options and (data.get("initial") or data["example"])["mapSha256"] != data["mapSha256"]:
             raise TraceError("plan does not match the terrain map digest")
-        data["model"] = rehearse_bytes(raw, scenario=scenario, attack_at=attack_at,
-                                       hostiles=hostiles, displacements=displacements, wave_at=wave_at,
-                                       waves_per_fight=waves_per_fight, blockers=blockers,
-                                       prolonged=prolonged, damage_per_second=damage_per_second,
-                                       heal_response=heal_response, emergency=emergency,
-                                       emergency_response=emergency_response, last_stand=last_stand,
-                                       reinforce=reinforce, late_hostiles=late_hostiles, late_delay=late_delay, **options)
+        # Compare the same plan snapshot and scheduled threats with a
+        # single-pair limit. Both traces are computed offline, so changing
+        # views never needs the source layers or another Python session.
+        settings = dict(scenario=scenario, attack_at=tuple(attack_at), hostiles=hostiles,
+                        displacements=tuple(displacements), wave_at=tuple(wave_at),
+                        waves_per_fight=waves_per_fight, blockers=tuple(blockers),
+                        prolonged=prolonged, damage_per_second=damage_per_second,
+                        heal_response=heal_response, emergency=emergency,
+                        emergency_response=emergency_response, last_stand=last_stand,
+                        reinforce=reinforce, late_hostiles=late_hostiles, late_delay=late_delay,
+                        late_delays=late_delays, **options)
+        data["model"] = rehearse_bytes(raw, repeated=repeated, late_counts=late_counts, **settings)
         data["model"]["surfaceModel"] = bool(options)
+        if repeated and len(late_delays) > 1 and late_hostiles == 2:
+            data["singlePairModel"] = rehearse_bytes(raw, repeated=False, **settings)
+            data["singlePairModel"]["surfaceModel"] = bool(options)
     data.pop("bridgeMesh", None)
     base = Path(__file__).with_name("planner")
     # Nothing from an imported map is interpreted as markup, CSS or script.
@@ -213,7 +222,11 @@ def main(argv=None):
     parser.add_argument("--emergency", action="store_true", help="test one temporary shield if healing fails or runs out")
     parser.add_argument("--reinforce", action="store_true", help="reassess one small group after shield loss")
     parser.add_argument("--late-hostiles", type=int, default=0, help="add 2–6 attackers during the last stand")
-    parser.add_argument("--late-delay", type=float, default=.4, help="seconds from shield loss to reinforcements")
+    parser.add_argument("--late-count", type=int, action="append", default=[],
+                        help="one or two late attackers per delay, instead of --late-hostiles")
+    parser.add_argument("--repeated", action="store_true", help="reassess successive late pairs after shield loss")
+    parser.add_argument("--late-delay", type=float, action="append", default=[],
+                        help="seconds from shield loss to each group, repeat for multiple arrivals")
     parser.add_argument("--last-stand", action="store_true", help="test finishing a small group after shield loss")
     parser.add_argument("--no-emergency-response", action="store_true", help="let incoming damage through the shield")
     parser.add_argument("--no-heal-response", action="store_true", help="simulate a missed recovery")
@@ -235,7 +248,8 @@ def main(argv=None):
         if (args.scenario != "pause" or args.attack_at or args.displace or args.hostiles != 1
                 or args.wave_at or args.waves_per_fight != 1 or args.blocker or args.prolonged
                 or args.damage_per_second or args.no_heal_response or args.emergency or args.no_emergency_response
-                or args.last_stand or args.reinforce or args.late_hostiles or args.late_delay != .4) and not args.plan:
+                or args.last_stand or args.reinforce or args.late_hostiles or args.late_count
+                or args.late_delay or args.repeated) and not args.plan:
             raise TraceError("select a saved plan for an encounter scenario")
         page = build(layers=args.layers, guide=args.guide, plan=args.plan, scenario=args.scenario,
                      attack_at=args.attack_at, hostiles=args.hostiles, displacements=args.displace,
@@ -243,7 +257,8 @@ def main(argv=None):
                      prolonged=args.prolonged, damage_per_second=args.damage_per_second,
                      heal_response=not args.no_heal_response, emergency=args.emergency,
                      emergency_response=not args.no_emergency_response,
-                     last_stand=args.last_stand, reinforce=args.reinforce, late_hostiles=args.late_hostiles, late_delay=args.late_delay)
+                     last_stand=args.last_stand, reinforce=args.reinforce, late_hostiles=args.late_hostiles,
+                     repeated=args.repeated, late_delays=args.late_delay, late_counts=args.late_count)
         temp = tempfile.NamedTemporaryFile(mode="w", delete=False, dir=args.out.parent,
                                            encoding="utf-8", suffix=".tmp")
         tmp = Path(temp.name)

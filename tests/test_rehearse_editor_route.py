@@ -126,6 +126,19 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(report["reinforcements"][0]["remaining"], 4)
         self.assertEqual(report["minimumHealth"], 35)
 
+    def test_multiple_late_pairs_include_a_same_plan_comparison(self):
+        self.ui.simpledialog.askstring.return_value = "2x7 @ 5!! +2x4"
+        self.assertEqual(launcher.main([str(self.plan(fight=True))]), 0)
+        page, = self.replays.glob("*.html")
+        data = json.loads(re.search(r'id="local-data">(.*?)</script>', page.read_text(encoding="utf-8"), re.S)[1])
+        first, second = data["model"], data["singlePairModel"]
+        self.assertEqual(first["planSha256"], second["planSha256"])
+        self.assertEqual(first["lateDelays"], second["lateDelays"])
+        self.assertEqual(first["status"], "arrived")
+        self.assertEqual(len(first["reinforcements"]), 4)
+        self.assertEqual(second["status"], "stopped")
+        self.assertEqual(len(second["reinforcements"]), 1)
+
     def test_six_waves_enable_prolonged_rehearsal(self):
         self.ui.simpledialog.askstring.return_value = "4x6"
         self.assertEqual(launcher.main([str(self.plan(fight=True))]),0)

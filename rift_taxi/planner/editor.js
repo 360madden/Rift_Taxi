@@ -130,6 +130,8 @@
   if(data.crossing)models.set(TaxiPlan.stringify(data.crossing),data.crossingModel);
   if(data.model)models.set(TaxiPlan.stringify(data.initial||data.example),data.model);
   let model=data.model, deckReview=false;
+  const comparable=()=>data.singlePairModel&&(model===data.model||model===data.singlePairModel);
+  const defenseName=trace=>trace.repeated?"Repeated pairs":"One pair";
   let useModel=!!data.initial;
   const duration=()=>useModel?model.elapsedSeconds*pace:length;
   function updateModel(){
@@ -139,7 +141,7 @@
     $("model").setAttribute("aria-pressed",String(useModel));
     const status=$("model-status");status.hidden=!useModel;
     if(useModel){
-      status.textContent="Simulation · "+model.status+" · "+model.settledStops.length+" / "+
+      status.textContent=(comparable()?defenseName(model):"Simulation")+" · "+model.status+" · "+model.settledStops.length+" / "+
         model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
       status.classList.toggle("warn",model.status!=="arrived");
     }
@@ -152,12 +154,31 @@
   };
   $("model-status").onclick=()=>{
     const method=model.surfaceModel?"Sampled terrain and static obstacles"+(deckReview?" including the bridge deck":""):"Interpolated waypoint heights";
-    dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="event-filters"></div><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
+    dialog("Taxi rehearsal",'<div id="compare-defense" hidden></div><p id="model-summary"></p><div id="event-filters"></div><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
+    // Compare traces recorded from the same route and encounter schedule.
+    // Editing the plan still detaches both traces through the plan-key lookup.
+    if(comparable()){
+      const box=$("compare-defense");
+      box.hidden=false;
+      for(const trace of [data.model,data.singlePairModel]){
+        const button=document.createElement("button");button.type="button";
+        button.setAttribute("aria-pressed",String(trace===model));
+        button.textContent=defenseName(trace)+" · "+trace.status;
+        button.onclick=()=>{
+          if(model===trace)return;
+          modal.close();models.set(TaxiPlan.stringify(data.initial||data.example),trace);
+          render();$("model-status").click();
+        };
+        box.append(button);
+      }
+    }
     $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
       " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
       (model.hostiles>1?" · "+plural(model.waves.length,"wave")+
         (model.waves.some(w=>w.count!==model.hostiles)?" · "+model.waves.reduce((n,w)=>n+w.count,0)+" attackers total":" of "+model.hostiles):"")+
       (model.reinforcements?.length?" · "+plural(model.reinforcements.length,"late group engaged","late groups engaged"):"")+
+      (model.repeated&&model.reinforcements.length?" · Lowest projected reserve "+
+        Math.min(...model.reinforcements.map(g=>g.reserve))+"%":"")+
       (model.damagePerSecond?" · Lowest HP "+model.minimumHealth+"% · "+
         model.defenses.filter(d=>d.confirmedAt!==undefined).length+"/"+model.defenses.length+" simulated heals confirmed":"")+
       (model.prolonged?" · Longest hold "+fmt(Math.max(0,...model.holds.map(h=>h.seconds)))+" s":"")+
@@ -178,8 +199,9 @@
       entry.textContent=fmt(event.time)+"s · "+(strike?
         "Sweeping Strike [4] · "+(strike.planned?plan.points[event.pointIndex].name:"Ambush")+
         (strike.targets?" · "+strike.attackers+" → "+strike.remaining+" hostiles":""):
-        event.state==="wave"?(event.reason==="late-arrival"?"Reinforcements arrived":"Wave arrived")+" · "+event.count+" attackers":
-        event.state==="reinforced"?"Fighting "+event.remaining+" after reinforcements · "+event.reserve+"% projected reserve":
+        event.state==="wave"?(event.reason==="late-arrival"?"Reinforcements arrived":"Wave arrived")+" · "+plural(event.count,"attacker"):
+        event.state==="reinforced"?(model.repeated?(model.lateHostiles===2?"Pair ":"Group ")+event.lateGroup+" · ":"")+"Fighting "+event.remaining+
+          " after reinforcements · "+event.reserve+"% projected reserve":
         event.state==="recovery-request"?"Simulated heal requested · "+event.hp+"% HP":
         event.state==="recovery-confirmed"?"HP rose to "+event.hp+"%":
         event.state==="emergency"?"Backup shield · "+({"recovery-unconfirmed":"heal failed",
@@ -191,6 +213,9 @@
         event.state==="resting"?"Fight cleared · resting at "+event.hp+"% HP":
         event.state==="extended"?(event.restOnly?"Hold extended · rest only":"Hold extended · confirmed progress"):
         event.state==="displaced"?"Knocked off course":
+        event.state==="switchback"?"Switchback "+event.turn+" of "+event.total+" complete":
+        event.state==="detour-paused"?"Detour interrupted after "+event.turnsPassed+" of "+event.total+" turns":
+        event.state==="detour-resumed"?"Detour resumed after "+event.turnsPassed+" of "+event.total+" turns":
         event.state==="rejoining"&&event.reroute?"Reroute · "+(event.switchbacks?plural(event.switchbacks,"switchback")+" · ":event.tight?"tight turn · ":"")+
           (event.bends?plural(event.bends,"bend")+" · ":"")+"rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"&&event.advanceXZ>0?"Rejoin "+fmt(event.advanceXZ)+" units ahead":
@@ -200,10 +225,10 @@
       if(strike)entry.style.color="#ffaf99";
       if(event.state==="recovery-confirmed")entry.style.color="var(--mint)";
       entry.dataset.state=event.state;
-      if(event.state==="rejoining"||event.state==="rejoined")entry.style.color="var(--mint)";
+      if(["rejoining","rejoined","switchback","detour-resumed"].includes(event.state))entry.style.color="var(--mint)";
       entry.title=event.reason||event.state;
       entry.onclick=()=>{
-        const zoom=["displaced","rejoining","rejoined"].includes(event.state)?80:7;
+        const zoom=["displaced","rejoining","rejoined"].includes(event.state)?80:event.state==="switchback"?22:7;
         modal.close();progress=event.time*pace;updatePlayer();
         if(event.advanceXZ>0){
           const leg=model.rejoins.find(r=>r.time===event.time);
@@ -221,6 +246,8 @@
     const events=$("events"),filters=$("event-filters");
     if(model.events.length>12){
       for(const [name,states] of [["All",null],["Waves",["wave","reinforced"]],["Strikes",["sweeping-strike"]],
+          [model.lateHostiles===2?"Late pairs":"Late groups",model.repeated?["reinforced","stand-clear","stopped"]:[]],
+          ["Turns",model.rejoins.some(r=>r.turnExits?.length)?["rejoining","switchback","detour-paused","detour-resumed","rejoined","blocked","stopped"]:[]],
           ["Health",["recovery-request","recovery-confirmed","emergency","last-stand","reinforced","stand-clear","resting","stopped"]],
           ["Long holds",["extended"]],["Recovery",["displaced","rejoining","rejoined","blocked","stopped"]]]){
         if(states&&!model.events.some(e=>states.includes(e.state)))continue;
@@ -587,7 +614,8 @@
     return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
       health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,held:s.heldSeconds,
       defense:s.defense,emergency:s.emergency,lastStand:s.lastStand,reinforced:s.reinforced,restOnly:s.restOnly,showHealth:model.damagePerSecond>0,
-      anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null,
+      turnsPassed:s.turnsPassed,lateGroup:s.lateGroup,
+      anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:s.turnsPassed!==undefined?plane({xyz:model.rejoins[s.returnIndex].anchor}):null,
       correction:model.rejoins[s.returnIndex]};
   }
   function clock(d){
@@ -673,13 +701,15 @@
     const p=plan.points[hold];
     $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
       (position.defense==="requested"?"Simulated heal requested":position.defense==="confirmed"?"Health restored":
-        position.reinforced?"Shield down · +"+position.reinforced+" attackers":position.restOnly?"Resting after combat":
+        position.reinforced?"Shield down · "+(model.repeated?(model.lateHostiles===2?"pair ":"group ")+position.lateGroup:
+          "+"+plural(position.reinforced,"attacker")):position.restOnly?"Resting after combat":
         position.lastStand?"Shield down":position.emergency?"Backup shield test":position.hit?"Sweeping Strike [4]":
         position.combat?"Combat":position.correction?.reroute?"Rerouting":
         position.anchor?"Rejoining route":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
       (position.remaining===undefined?"":" · "+position.remaining+" left")+
       (position.held===undefined?"":" · Hold "+fmt(position.held)+" s")+
-      (position.correction?.advanceXZ>0?" · "+fmt(position.correction.advanceXZ)+" units ahead":"")+
+      (position.turnsPassed!==undefined?" · "+position.turnsPassed+"/"+position.correction.switchbacks+" turns":
+        position.correction?.advanceXZ>0?" · "+fmt(position.correction.advanceXZ)+" units ahead":"")+
       " · "+position.health+"% HP · "+plan.points[position.i].name):
       p?(p.action==="fight"?"Fight area · "+p.radius+" u · ":"Required stop · ")+p.name+(atEnd?" · Arrived":""):
       atEnd?"Arrived · "+plan.points.at(-1).name:

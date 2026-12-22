@@ -21,17 +21,18 @@ from rift_taxi.route_editor import build
 from rift_taxi.route_plan import load_plan
 
 
-def _save(plan, scenario, hostiles, waves, damage, failures, late):
+def _save(plan, scenario, hostiles, waves, damage, failures, late, pairs):
     layers = ROOT / "artifacts" / "route-planner"
     guide = layers.parent / "watch-guide-1182-v1.json"
     folder = layers / "replays"
     if folder.resolve() != folder:
         raise ValueError("The private replay folder is redirected.")
     page = build(layers=layers, guide=guide if guide.is_file() else None, plan=plan,
-                 scenario=scenario, hostiles=hostiles, waves_per_fight=waves, prolonged=waves>3,
+                 scenario=scenario, hostiles=hostiles, waves_per_fight=waves, prolonged=waves>3 or pairs>1,
                  damage_per_second=damage, emergency=bool(damage), heal_response=not failures,
                  emergency_response=failures < 2, last_stand=bool(failures),
-                 reinforce=bool(late), late_hostiles=late)
+                 reinforce=bool(late), late_hostiles=late, repeated=pairs>1,
+                 late_delays=tuple(.25+i for i in range(pairs)) if pairs>1 else ())
 
     # Exclusive random names prevent collisions and keep plan names out of
     # filenames. Close the file before handing it to the Windows browser.
@@ -70,6 +71,7 @@ def main(argv=None):
         damage = 0
         failures = 0
         late = 0
+        pairs = 0
         if any(point["action"] == "fight" for point in load_plan(plan)["points"]):
             choice = simpledialog.askstring(
                 title, "Attackers per planned fight (1–6), or 0 to pause.\n"
@@ -79,21 +81,24 @@ def main(argv=None):
                 "4x4 @ 6 adds 6 damage per second and backup protection.\n"
                 "4x4 @ 7! tests a missed heal and shield expiry.\n"
                 "4x3 @ 7!! tests both heal and shield failure.\n"
-                "Add +2 for two late attackers, e.g. 4x3 @ 7!! +2.", parent=parent, initialvalue="0")
+                "Add +2 for two late attackers or +2x4 for four pairs.\n"
+                "Try 2x7 @ 5!! +2x4 to compare both defenses.", parent=parent, initialvalue="0")
             if choice is None:
                 return 0
             match = re.fullmatch(r"([0-6])(?:\s*[xX×]\s*([1-9]))?"
-                                 r"(?:\s*@\s*([0-9]{1,3})(!{1,2}(?:\s*\+([2-6]))?)?)?", choice.strip())
+                                 r"(?:\s*@\s*([0-9]{1,3})(!{1,2}(?:\s*\+([2-6])(?:[xX×]([2-4]))?)?)?)?", choice.strip())
             if (not match or ((match[2] or match[3]) and int(match[1]) < 2)
-                    or match[3] and not 1 <= int(match[3]) <= 100):
-                raise ValueError("Use 0–6 or 2–6 attackers in 1–9 waves with 1–100 damage, such as 4x3 @ 7!.")
+                    or match[3] and not 1 <= int(match[3]) <= 100 or match[6] and match[5] != "2"):
+                raise ValueError("Use 0–6 or 2–6 attackers in 1–9 waves with 1–100 damage. "
+                                 "Repeat up to four late pairs as in 2x7 @ 5!! +2x4.")
             if match[1] != "0":
                 scenario = "recovered"
                 hostiles, waves = int(match[1]), int(match[2] or 1)
                 damage = int(match[3] or 0)
                 failures = (match[4] or "").count("!")
                 late = int(match[5] or 0)
-        replay = _save(plan, scenario, hostiles, waves, damage, failures, late)
+                pairs = int(match[6] or bool(late))
+        replay = _save(plan, scenario, hostiles, waves, damage, failures, late, pairs)
         if not webbrowser.open_new_tab(replay.as_uri()):
             raise OSError(f"The browser could not open the saved replay.\n\n{replay}")
         return 0
