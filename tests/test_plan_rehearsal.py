@@ -168,3 +168,49 @@ class PlanRehearsalTests(unittest.TestCase):
         for attacks in ([2, 1], [-1], [1, 1], [float("nan")]):
             with self.assertRaises(model.TraceError):
                 model.rehearse_plan(self.path, attack_at=attacks)
+
+    def test_followup_attack_cannot_delay_stop_or_enable_a_strike(self):
+        for scenario in ("death", "stop", "release-failed", "stale"):
+            result = model.rehearse_plan(self.path, scenario=scenario, attack_at=[.25, .26, .30])
+            self.assertEqual(result["elapsedSeconds"], .30)
+            self.assertEqual(result["status"], "stopped")
+            self.assertEqual(result["simulatedActions"], [])
+            self.assertTrue(result["releasedAtEnd"])
+            if scenario == "release-failed":
+                self.assertFalse(result["lastObservedRelease"])
+
+    def test_final_fight_recovery_is_not_a_movement_resume(self):
+        self.plan["points"].pop()
+        self.plan["points"][-1]["kind"] = "destination"
+        save_plan(self.path, self.plan, overwrite=True)
+        result = model.rehearse_plan(self.path, scenario="recovered")
+        self.assertEqual((result["recoveries"], result["resumes"]), (1, 0))
+
+    def test_short_final_step_releases_before_next_frame(self):
+        # A whole .05s movement would leave just .005 before the stop plane.
+        # Verify the actual inert controller call, not only the reported XYZ.
+        calls = []
+
+        class RecordingGate(model.HeldInputController):
+            def apply(self, requested_keys, pose):
+                calls.append((self._clock(), tuple(requested_keys)))
+                return super().apply(requested_keys, pose)
+
+        start, end = self.plan["points"][0], self.plan["points"][-1]
+        end["xyz"] = [0, 10, 3.305]
+        save_plan(self.path, dict(self.plan, points=[start, end]), overwrite=True)
+        with patch.object(model, "HeldInputController", RecordingGate):
+            result = model.rehearse_plan(self.path)
+        release = next(t for t, keys in calls if not keys)
+        self.assertAlmostEqual(release, .5475)
+        self.assertEqual(result["status"], "arrived")
+        self.assertAlmostEqual(result["samples"][10]["forwardSeconds"], .0475)
+
+    def test_new_attack_while_healing_requires_an_observed_clear(self):
+        result = model.rehearse_plan(self.path, scenario="recovered", attack_at=[.25, .4, 1.3])
+        self.assertEqual(result["status"], "arrived")
+        strikes = [a for a in result["simulatedActions"] if not a["planned"]]
+        self.assertEqual([a["time"] for a in strikes], [.30, 1.30])
+        # Both threats share one uninterrupted movement hold.
+        self.assertEqual(result["resumes"], 2)  # includes later planned stop
+        self.assertFalse(any(r["movement"] for r in result["samples"] if .25 <= r["time"] < 4.5))

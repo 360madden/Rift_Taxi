@@ -75,7 +75,25 @@ class SavedRouteTests(unittest.TestCase):
         self.settle()
         self.assertEqual(self.step(3.9).motion.reason,"checking-area")
         self.assertEqual(self.step(3.9,evidence=CombatFrame(area_clear=True)).motion.state,"quiet")
-        self.assertIsNone(self.step(3.9,replace(self.clean,current=90),self.hostile).ability)
+        self.assertIsNone(self.step(3.9,replace(self.clean,current=90)).ability)
+
+    def test_unresolved_attacker_cannot_be_treated_as_quiet(self):
+        self.assertEqual(self.step(0,self.clean,self.hostile).motion.state,"stopped")
+        self.driver=SavedRoute(route(),"actor")
+        self.settle()
+        self.step(3.9,self.hit,replace(self.hostile,hostile_xyz=(5,1,4)))
+        for _ in range(45):
+            result=self.step(3.9)
+        self.assertEqual(result.motion.reason,"checking-area")
+
+    def test_drift_across_stop_plane_cannot_complete_fight(self):
+        for i in range(13):
+            self.step(i*.3)
+        for _ in range(7):
+            self.step(3.95)
+        result=self.step(4.03,self.hit,self.hostile)
+        self.assertEqual(result.motion.reason,"outside-settled-stop")
+        self.assertIsNone(result.ability)
 
     def test_displaced_actor_and_stale_feed_latch(self):
         self.step(0,self.hit,self.hostile)
@@ -92,3 +110,13 @@ class SavedRouteTests(unittest.TestCase):
             result=self.step(0,self.hit,self.hostile)
             self.assertEqual(result.motion.state,"holding")
             self.assertIsNone(result.ability)
+
+    def test_new_id_alone_and_replayed_id_cannot_trigger_extra_strikes(self):
+        a = replace(self.hostile,encounter_id="a")
+        b = replace(self.hostile,encounter_id="b")
+        self.assertEqual(self.step(0,self.hit,a).ability,"sweeping-strike")
+        self.assertIsNone(self.step(0,self.hit,b).ability)
+        self.step(0,evidence=CombatFrame(area_clear=True))
+        self.assertIsNone(self.step(0,self.hit,a).ability)
+        self.step(0,evidence=CombatFrame(area_clear=True))
+        self.assertEqual(self.step(0,self.hit,b).ability,"sweeping-strike")

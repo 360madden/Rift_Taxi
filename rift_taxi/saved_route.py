@@ -26,6 +26,7 @@ class CombatFrame:
     in_reach: bool = False
     ready: bool = False
     area_clear: bool = False
+    encounter_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,8 @@ class SavedRoute:
         self.waiting = self.engaged = self.spent = False
         self.previous = 0
         self.was_moving = False
+        self.seen = set()
+        self.cleared = False
 
     def _end(self, state, reason):
         self.terminal = Decision(Intent(state, reason), self.target)
@@ -63,7 +66,11 @@ class SavedRoute:
 
     def _strike(self, sample, combat, planned):
         """Require a confirmed release frame before issuing the one-shot intent."""
-        if (self.spent or self.was_moving or not (planned or self.defend) or not sample.released
+        token = combat.encounter_id
+        # A new verified encounter can arrive during healing. An ID change
+        # alone, a second damage event or a cooldown refresh cannot rearm.
+        if (self.spent and not (self.cleared and token and sample.attacked)
+                or token in self.seen or self.was_moving or not (planned or self.defend) or not sample.released
                 or not (sample.combat or sample.attacked) or not sample.target
                 or not combat.in_reach or not combat.ready or combat.hostile_xyz is None):
             return None
@@ -72,6 +79,9 @@ class SavedRoute:
             if math.dist(combat.hostile_xyz[::2], point["xyz"][::2]) > point["radius"]:
                 return None
         self.spent = True
+        self.cleared = False
+        if token is not None:
+            self.seen.add(token)
         return "sweeping-strike"
 
     def update(self, xyz, yaw, sample: HealthSample, combat=CombatFrame()):
@@ -87,21 +97,34 @@ class SavedRoute:
             if type(combat) is not CombatFrame or any(type(v) is not bool for v in
                     (combat.ready, combat.in_reach, combat.area_clear)):
                 raise TraceError("invalid-combat-frame")
+            if combat.encounter_id is not None and (type(combat.encounter_id) is not str
+                    or not combat.encounter_id.strip() or len(combat.encounter_id) > 128):
+                raise TraceError("invalid-encounter")
             if combat.hostile_xyz is not None:
                 _xyz(combat.hostile_xyz)
+                if not (sample.combat or sample.attacked):
+                    raise TraceError("attacker-without-combat")
             if combat.area_clear and (combat.hostile_xyz is not None or sample.combat
                                       or sample.attacked or sample.target):
                 raise TraceError("contradictory-combat-frame")
         except TraceError:
             return self._end("stopped", "invalid-observation")
+        if self.spent and combat.area_clear:
+            self.cleared = True
 
         if self.station is not None:
             if not sample.released:
                 return self._end("stopped", "release-failed")
             if math.dist(xyz, self.station) > .10:
                 return self._end("blocked", "displaced-at-stop")
+            end = self.points[self.target]["xyz"]
+            if (self.follower.path.end_room(xyz) < .01 or math.dist(xyz[::2], end[::2]) > .30
+                    or abs(end[1]-xyz[1]) > .10):
+                return self._end("blocked", "outside-settled-stop")
             if self.waiting:
-                self.engaged |= sample.combat or sample.attacked
+                if (combat.hostile_xyz is not None and
+                        math.dist(combat.hostile_xyz[::2], end[::2]) <= self.points[self.target]["radius"]):
+                    self.engaged = True
                 if gate == "hold":
                     return Decision(Intent("holding", self.guard.reason), self.target,
                                     self._strike(sample, combat, True))

@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 from .contracts import TraceError, _read_bounded
@@ -63,7 +64,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     attacks = [_bounded_number(a, "attack time", 0, 400) for a in attack_at]
     if len(attacks) > 32 or any(a >= b for a, b in zip(attacks, attacks[1:])):
         raise TraceError("use at most 32 increasing attack times")
-    index = 0
+    index = resumes = 0
+    interrupted = clear_seen = False
     start = strike_tick = None
     status, reason = "blocked", "sample-budget"
     target = route.target
@@ -80,8 +82,15 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                     status, reason = "paused", "fight-not-modeled"
                     break
                 start = i
-            if index < len(attacks) and tick >= attacks[index]:
-                start, strike_tick = i, None
+            new_hit = False
+            while index < len(attacks) and tick >= attacks[index]:
+                # Repeated damage during a single battle does not create
+                # another encounter or reset the fault schedule. A new
+                # attacker after an observed clear can interrupt healing.
+                new_hit = True
+                if start is None or (strike_tick is not None and clear_seen):
+                    start = i
+                    strike_tick = None
                 index += 1
             # Recovery in this scenario depends on the simulated strike.
             # A withheld or out-of-range action cannot silently win a fight.
@@ -92,7 +101,11 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 if strike_tick is not None:
                     age = (i-strike_tick)*dt
             health = _health(tick, age, outcome, not backend.keys)
-            combat = CombatFrame(xyz, True, True) if health.combat else CombatFrame()
+            if new_hit:
+                health = replace(health, attacked=True)
+            combat = (CombatFrame(xyz, True, True, encounter_id=str(start)) if health.combat
+                      else CombatFrame(area_clear=not health.attacked))
+            clear_seen = combat.area_clear
             if xyz[1] is None:
                 status, reason = "blocked", "unknown-height"
                 break
@@ -111,6 +124,11 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 controller.apply(keys, pose)
             if backend.keys != set(keys):
                 raise TraceError("offline movement gate mismatch")
+            if state == "holding":
+                interrupted = True
+            elif interrupted and keys:
+                resumes += 1
+                interrupted = False
             if d.ability:
                 if backend.keys or not health.released:
                     raise TraceError("combat without confirmed movement release")
@@ -118,7 +136,10 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 actions.append(dict(time=tick, pointIndex=target, ability=d.ability,
                                     binding="4", planned=route.waiting, xyz=list(xyz)))
             row = dict(time=tick, pointIndex=target, xyz=list(xyz), state=state)
+            turn_seconds = abs(motion.turn_degrees)/route.follower.rate if motion.turn_degrees else 0.
             samples.append(dict(row, yaw=yaw, released=health.released,
+                                forwardSeconds=motion.forward_seconds, turnDegrees=motion.turn_degrees,
+                                turnSeconds=turn_seconds,
                                 movement=keys, ability=d.ability, health=health.current,
                                 combat=health.combat))
             if not events or (events[-1]["state"], events[-1]["pointIndex"]) != (state, target):
@@ -132,7 +153,15 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 start = strike_tick = None
             # Integrate only admitted motion. Project height locally, keeping
             # lateral tracking error and the measured yaw between spans.
-            if "W" in backend.keys:
+            # Release each partial command at its own deadline. Otherwise
+            # W would outlive the modeled braking step or a small final turn
+            # would be applied for an entire observation interval.
+            deadlines = {key: motion.forward_seconds if key == "W" else turn_seconds for key in keys}
+            for duration in sorted(set(deadlines.values())):
+                if duration < dt-1e-10:
+                    tick = row["time"]+duration
+                    controller.apply([k for k in keys if deadlines[k] > duration], pose)
+            if "W" in keys:
                 follower = route.follower
                 travel = follower.speed*motion.forward_seconds
                 mid = math.radians(yaw+motion.turn_degrees/2)
@@ -148,7 +177,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 planSha256=hashlib.sha256(raw).hexdigest(), scenario=scenario, halfWidth=width,
                 status=status, reason=reason, elapsedSeconds=elapsed, requiredStops=route.targets,
                 settledStops=route.settled, missingHeightIndices=missing, samples=samples, events=events,
-                simulatedActions=actions, resumes=route.guard.resumes, unusedAttacks=attacks[index:],
+                simulatedActions=actions, resumes=resumes, recoveries=route.guard.resumes,
+                unusedAttacks=attacks[index:], lastObservedRelease=samples[-1]["released"] if samples else None,
                 movementEdges=backend.edges, releasedAtEnd=not backend.keys,
                 gameInputSent=False, physicalQualification=False, worldCollisionVerified=False,
                 combatOutcomeVerified=False, requiresFreshQualification=True, executionEligible=False)
