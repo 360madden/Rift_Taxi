@@ -28,6 +28,62 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
+    def test_unconfirmed_emergency_holds_keys_and_stops_on_further_damage(self):
+        for count in (4,6):
+            route = make_wave(recovery=True, emergency=True)
+            route.observe_wave("first",ORIGIN,count,True)
+            for n in range(23):
+                result = step(route,n,current=max(60,62-n))
+            self.assertTrue(route.emergency_active)
+            self.assertEqual(route.emergency_request["reason"],"recovery-unconfirmed")
+            self.assertIsNone(result.ability)
+            self.assertFalse(result.motion.forward or result.motion.turn_degrees)
+            self.assertTrue(step(route,23,current=60).ability)
+            self.assertEqual(route.survivors,count-4)
+            # A hit during residual combat matters even after the last target.
+            result = step(route,24,current=59)
+            self.assertEqual(result.motion.reason,"emergency-health-loss")
+            self.assertIsNone(result.ability)
+
+    def test_emergency_cannot_roll_forward_or_rearm_on_reinforcement(self):
+        route = make_wave(recovery=True,emergency=True)
+        route.observe_wave("first",ORIGIN,6,True)
+        requests = []
+        for n in range(73):
+            if n in (25,50):
+                route.observe_wave(str(n),ORIGIN,6,True)
+            result = step(route,n,current=max(60,62-n))
+            if route.emergency_request:
+                requests.append(n)
+        self.assertEqual(requests,[22])
+        self.assertEqual(result.motion.reason,"emergency-expired")
+        self.assertGreater(route.survivors,0)
+        self.assertIsNone(result.ability)
+
+    def test_depletion_can_finish_on_confirmed_progress_and_real_rest(self):
+        route = make_wave(prolonged=True,recovery=True,emergency=True)
+        for i,count in enumerate((6,6,4)):
+            route.observe_wave(str(i),ORIGIN,count,True)
+        for n in range(141):
+            hp = 60 if n in (2,62) or n>=122 else 63 if n in (1,61,121) else 95
+            result = step(route,n,current=hp)
+            if n==122:
+                self.assertEqual(route.emergency_request["reason"],"recovery-depleted")
+                self.assertIsNone(result.ability)
+        self.assertEqual(route.survivors,0)
+        for n in range(141,181):
+            step(route,n,current=60,fighting=False)
+        self.assertFalse(route.rest_only)
+        for n in range(181,211):
+            result = step(route,n,current=70,fighting=False)
+            self.assertTrue(route.rest_only)
+            self.assertEqual(route.guard.hold_deadline,181/20+4)
+            self.assertIsNone(result.ability)
+        for n in range(211,251):
+            self.assertEqual(step(route,n,fighting=False).motion.state,"holding")
+        self.assertTrue(step(route,251,fighting=False).motion.forward)
+        self.assertFalse(route.rest_only)
+
     def test_falling_health_preempts_a_due_strike_until_a_verified_response(self):
         route = make_wave(recovery=True)
         route.observe_wave("a",ORIGIN,6,True)

@@ -68,6 +68,8 @@ class TravelSafety:
         self._deadline: float | None = None
         self._hold_peak = 0
         self._sample: HealthSample | None = None
+        self._previous_hp = None
+        self._rest_only = False
         self._quiet_since: float | None = None
         self._stopped = False
         self.reason = "awaiting-sample"
@@ -77,6 +79,29 @@ class TravelSafety:
     def hold_deadline(self) -> float | None:
         """Elapsed seconds on the sample clock at which this hold must stop."""
         return self._deadline
+
+    @property
+    def rest_only(self):
+        return self._rest_only
+
+    def _credit_rest(self, sample, peers):
+        """Grant a single post-emergency wait on an observed HP increase."""
+        if (type(sample) is not HealthSample or not sample.released or sample.combat
+                or sample.target or sample.attacked):
+            return False
+        guards = (self, *peers)
+        for gate in guards:
+            if (gate._sample is not sample or gate._stopped or gate._held_since is None
+                    or gate._rest_only or gate._previous_hp is None
+                    or sample.current <= gate._previous_hp or sample.tick >= gate._deadline):
+                return False
+        deadline = min(sample.tick+4., min(gate._held_since for gate in guards)+30.)
+        if deadline <= self._deadline:
+            return False
+        for gate in guards:
+            gate._deadline = deadline
+            gate._rest_only = True
+        return True
 
     def _credit_reduction(self, sample, before, remaining, peers) -> bool:
         """Extend one modeled hold only after a confirmed reduction of 1–2.
@@ -91,7 +116,7 @@ class TravelSafety:
             return False
         guards = (self, *peers)
         for gate in guards:
-            if (gate._sample is not sample or gate._stopped or gate._held_since is None
+            if (gate._sample is not sample or gate._stopped or gate._rest_only or gate._held_since is None
                     or sample.tick >= gate._deadline or sample.current < gate._hold_peak
                     or 2*sample.current <= sample.maximum):
                 return False
@@ -138,9 +163,13 @@ class TravelSafety:
         if (self._previous is None or self._held_since is not None) and not sample.released:
             return self._stop("release-failed")
         self._previous = now
+        self._previous_hp = self._sample.current if self._sample else None
         self._sample = sample
         if self._deadline is not None and now >= self._deadline:
             return self._stop("recovery-timeout")
+        if self._rest_only and (sample.combat or sample.target or sample.attacked
+                                or sample.current < self._previous_hp):
+            return self._stop("rest-interrupted")
         if self._held_since is not None:
             self._hold_peak = max(self._hold_peak, sample.current)
         if sample.attacked or sample.combat or sample.target or sample.current < sample.maximum:
@@ -161,6 +190,7 @@ class TravelSafety:
                 self.reason = "awaiting-quiet"
                 return "hold"
             self._held_since = self._quiet_since = self._deadline = None
+            self._rest_only = False
             self.resumes += 1
         self.reason = "clear"
         return "move"

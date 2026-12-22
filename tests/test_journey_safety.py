@@ -15,6 +15,21 @@ CLEAR = HealthSample(tick=0.0, identity=IDENTITY, current=100, maximum=100, comb
 
 
 class JourneySafetyTests(unittest.TestCase):
+    def test_extra_rest_only_on_observed_rise_and_pressure_always_terminates(self):
+        for fault in (dict(current=69),dict(combat=True),dict(target=True),dict(attacked=True)):
+            gate = TravelSafety(IDENTITY)
+            for n in range(21):
+                sample = replace(CLEAR,tick=n/2,current=60)
+                gate.update(sample)
+            self.assertFalse(gate._credit_rest(sample,[]))
+            rise = replace(sample,tick=10.5,current=70)
+            gate.update(rise)
+            self.assertTrue(gate._credit_rest(rise,[]))
+            self.assertFalse(gate._credit_rest(rise,[]))
+            self.assertEqual(gate.hold_deadline,14.5)
+            self.assertEqual(gate.update(replace(rise,tick=11,**fault)),"stop")
+            self.assertEqual(gate.reason,"rest-interrupted")
+
     def setUp(self):
         self.gate = TravelSafety(IDENTITY)
         self.assertEqual(self.gate.update(CLEAR), "move")

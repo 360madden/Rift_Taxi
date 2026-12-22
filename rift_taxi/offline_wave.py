@@ -23,20 +23,45 @@ class _Wave:
 class _Recovery:
     """Offline request budget for one hold. No ability names or bindings."""
 
-    def __init__(self):
+    def __init__(self, emergency):
+        self.emergency = emergency
         self.available = 0.
         self.reset_hold()
 
     def reset_hold(self):
         self.previous = self.last_drop = self.pending = None
+        self.deadline = None
+        self.rest_considered = False
         self.charges = 0
 
-    def observe(self, sample, eligible):
+    def observe(self, sample, eligible, survivors):
         """Use only frames already admitted by the route and release guards."""
         now, hp, maximum = sample.tick, sample.current, sample.maximum
         if 5*hp <= maximum:
             raise TraceError("danger-health")
         previous, self.previous = self.previous, hp
+        if self.deadline is not None:
+            # Suppression is a scenario input. Never infer it from the
+            # request, adjust HP or renew the window for reinforcements.
+            if survivors and now >= self.deadline:
+                raise TraceError("emergency-expired")
+            if (survivors or sample.combat) and hp < previous:
+                raise TraceError("emergency-health-loss")
+            return None, False, None
+        try:
+            request, confirmed = self._observe_response(now,hp,maximum,previous,eligible)
+            return request, confirmed, None
+        except TraceError as exc:
+            reason = str(exc)
+            if (not self.emergency or not eligible or not sample.target
+                    or reason not in ("recovery-unconfirmed","recovery-depleted","recovery-cooldown")):
+                raise
+            self.pending = None
+            self.deadline = now+2.5
+            return None, False, dict(time=now,before=hp,maximum=maximum,
+                                     reason=reason,deadline=self.deadline)
+
+    def _observe_response(self, now, hp, maximum, previous, eligible):
         if self.pending is not None:
             issued, before = self.pending
             if issued < now <= issued+1. and 10*(hp-before) >= maximum:
@@ -66,13 +91,16 @@ class _Recovery:
 class WaveRoute(SavedRoute):
     """Each active roster has its own policy. All share a single cooldown."""
 
-    def __init__(self, *args, prolonged=False, recovery=False, **kwargs):
+    def __init__(self, *args, prolonged=False, recovery=False, emergency=False, **kwargs):
         if type(prolonged) is not bool:
             raise TraceError("invalid-prolonged-mode")
         if type(recovery) is not bool:
             raise TraceError("invalid-recovery-mode")
+        if type(emergency) is not bool or emergency and not recovery:
+            raise TraceError("emergency-requires-recovery")
         super().__init__(*args, **kwargs)
-        self._recovery = _Recovery() if recovery else None
+        self._recovery = _Recovery(emergency) if recovery else None
+        self.emergency_request = None
         self.recovery_request = None
         self.recovery_confirmed = False
         self.prolonged = prolonged
@@ -85,6 +113,15 @@ class WaveRoute(SavedRoute):
     @property
     def survivors(self):
         return sum(len(w.members) for w in self._waves.values())
+
+    @property
+    def emergency_active(self):
+        return bool(self._recovery and self._recovery.deadline is not None
+                    and self._waves and not self.terminal)
+
+    @property
+    def rest_only(self):
+        return self.guard.rest_only and not self.terminal
 
     @property
     def members(self):
@@ -125,8 +162,10 @@ class WaveRoute(SavedRoute):
         """Refresh actor position independently of arrivals, including knockbacks."""
         self.actor = xyz
         self.hit = None
+        self.emergency_request = None
         self.recovery_request = None
         self.recovery_confirmed = False
+        previous_hp = self._recovery.previous if self._recovery else None
         try:
             result = super().update(xyz, yaw, sample, combat)
         except TraceError as exc:
@@ -136,19 +175,25 @@ class WaveRoute(SavedRoute):
             return self._end("stopped", "unresolved-hostiles")
         if self._recovery and self.guard.hold_deadline is None:
             self._recovery.reset_hold()
+        elif (self.prolonged and self._recovery and self._recovery.deadline is not None
+              and not self._recovery.rest_considered and not self._waves
+              and result.motion.state == "holding" and sample.released and not sample.combat
+              and not sample.target and not sample.attacked and sample.current > previous_hp):
+            self._recovery.rest_considered = True
+            self.guard._credit_rest(sample,self._active_guards())
         return result
 
     def _strike(self, sample, combat, planned):
         """Admit at most one cast while feeding every active group each frame."""
         eligible = (not self.was_moving and sample.released and sample.combat
                     and bool(self._waves) and (planned or self.defend))
-        request, confirmed = None, False
+        request, confirmed, emergency = None, False, None
         if self._recovery:
-            request, confirmed = self._recovery.observe(sample, eligible)
+            request, confirmed, emergency = self._recovery.observe(sample, eligible, bool(self._waves))
         if not eligible:
             return None
         stop = self.points[self.target] if planned else None
-        ready = (not self._unconfirmed and combat.ready and combat.in_reach
+        ready = (emergency is None and not self._unconfirmed and combat.ready and combat.in_reach
                  and (self._recovery is None or self._recovery.pending is None)
                  and (self.last_cast is None or sample.tick >= self.last_cast+1.))
         choice = None
@@ -164,6 +209,7 @@ class WaveRoute(SavedRoute):
             if selected:
                 choice = token, wave, selected
         self.recovery_request, self.recovery_confirmed = request, confirmed
+        self.emergency_request = emergency
         if choice is None:
             return None
         token, wave, selected = choice
