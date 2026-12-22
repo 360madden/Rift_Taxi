@@ -58,6 +58,30 @@ function atlasCache(bytes, entries){
   };
 }
 
+// Index immutable source rectangles in 256-unit XZ bins once per atlas.
+// Put both ends into the index, including an exact maximum on a tile edge.
+// A query there must still see the first valid grid in source order. Generic
+// very coarse maps fall back to a scan instead of allocating a huge index.
+function atlasCandidates(items,box){
+  const columns=new Map(),empty=[],bin=n=>Math.floor(n/256);
+  let remaining=4096;
+  for(const item of items){
+    const {xMin,zMin,xMax,zMax}=box(item);
+    const a=bin(xMin),b=bin(xMax),d=bin(zMin),e=bin(zMax);
+    if(![a,b,d,e].every(Number.isSafeInteger)||a>b||d>e||
+       (remaining-=(b-a+1)*(e-d+1))<0)return ()=>items;
+    for(let i=a;i<=b;i++){
+      if(!columns.has(i))columns.set(i,new Map());
+      const rows=columns.get(i);
+      for(let j=d;j<=e;j++){
+        if(!rows.has(j))rows.set(j,[]);
+        rows.get(j).push(item);
+      }
+    }
+  }
+  return (x,z)=>columns.get(bin(x))?.get(bin(z))??empty;
+}
+
 function createAtlas(canvas, data, requestDraw, options) {
   "use strict";
   const mini=options?.mini===true;
@@ -73,13 +97,29 @@ function createAtlas(canvas, data, requestDraw, options) {
   // Do not change a grid another open atlas might already be using.
   const grids=data.terrain.map((g,index)=>({...g,index,gaps:null,holes:new Set(g.invalidCells||[]),
     xMax:g.xMin+(g.cols-1)*g.step,zMax:g.zMin+(g.rows-1)*g.step}));
-  const features=data.features.map(f=>{
-    const u=f.polygon.map(q=>q[0]),v=f.polygon.map(q=>q[1]);
-    return {...f,xMin:Math.min(...u),xMax:Math.max(...u),zMin:Math.min(...v),zMax:Math.max(...v)};
-  });
+  const gridsAt=atlasCandidates(grids,g=>g);
+  // Keep the original array identity so route review, hover and rendering
+  // share one footprint index. Only compute drawing bounds for a candidate.
+  const features=data.features,boxes=new WeakMap();
+  function bounds(f){
+    let box=boxes.get(f);
+    if(!box){
+      let xMin=Infinity,xMax=-Infinity,zMin=Infinity,zMax=-Infinity;
+      for(const [a,b] of f.polygon){
+        xMin=Math.min(xMin,a);xMax=Math.max(xMax,a);
+        zMin=Math.min(zMin,b);zMax=Math.max(zMax,b);
+      }
+      box={xMin,xMax,zMin,zMax};
+      boxes.set(f,box);
+    }
+    return box;
+  }
+  // A standalone display without the optional index still checks every
+  // outline. An empty query result is different from an unavailable index.
+  const nearby=(a,b)=>globalThis.TaxiFootprints?.near?.(features,a,b,0)??features;
   const bridge=features.filter(f=>f.kind==="bridge");
-  const trunks=features.filter(f=>f.kind==="trunk");
-  const outlinesInOrder=trunks.length?features.filter(f=>f.kind!=="trunk").concat(trunks):features;
+  const bridgesAt=atlasCandidates(bridge,bounds);
+  let view={};
   function inside(poly,a,b){
     let hit=false;
     for(let i=0,j=poly.length-1;i<poly.length;j=i++){
@@ -90,8 +130,12 @@ function createAtlas(canvas, data, requestDraw, options) {
     }
     return hit;
   }
-  const contains=(f,a,b)=>a>=f.xMin&&a<=f.xMax&&b>=f.zMin&&b<=f.zMax&&inside(f.polygon,a,b);
-  const isBridge=(a,b)=>bridge.some(f=>contains(f,a,b));
+  const inBox=(box,a,b)=>a>=box.xMin&&a<=box.xMax&&b>=box.zMin&&b<=box.zMax;
+  const contains=(f,a,b)=>inBox(bounds(f),a,b)&&inside(f.polygon,a,b);
+  function isBridge(a,b){
+    for(const f of bridgesAt(a,b))if(contains(f,a,b))return true;
+    return false;
+  }
   // This raw mesh sample is display-only. Do not apply a historical actor
   // offset, extrapolate through ramps, or feed the result to route authors.
   function deckHeight(a,b){
@@ -112,16 +156,26 @@ function createAtlas(canvas, data, requestDraw, options) {
   // ground queries share the same bridge veto and missing terrain rules.
   const roundedHeight=h=>h===null?null:+h.toFixed(4);
   function ground(a,b){return roundedHeight(ground.precise(a,b))}
-  const low=y=>y!==null&&Number.isFinite(data.waterReviewY)&&y<=data.waterReviewY;
-  const possibleWater=(a,b)=>!isBridge(a,b)&&low(sampleHeight(a,b));
+  // A higher lake can span the seam between two tiles. Compare against
+  // every containing threshold, even if the first valid sample came from
+  // the other grid. A threshold alone can never supply a missing height.
+  const localWater=grids.some(g=>Number.isFinite(g.waterReviewY));
+  function low(y,a,b){
+    if(y===null)return false;
+    if(Number.isFinite(data.waterReviewY)&&y<=data.waterReviewY)return true;
+    if(localWater)for(const g of gridsAt(a,b))
+      if(Number.isFinite(g.waterReviewY)&&y<=g.waterReviewY&&inBox(g,a,b))return true;
+    return false;
+  }
+  const possibleWater=(a,b)=>!isBridge(a,b)&&low(sampleHeight(a,b),a,b);
   ground.precise=(a,b)=>{
     if(isBridge(a,b))return null;
     const y=sampleHeight(a,b);
-    return low(y)?null:y;
+    return low(y,a,b)?null:y;
   };
   function terrainHeight(a,b){return roundedHeight(sampleHeight(a,b))}
   function sampleHeight(a,b){
-    for(const g of grids){
+    for(const g of gridsAt(a,b)){
       const u=(a-g.xMin)/g.step,v=(b-g.zMin)/g.step;
       if(u<0||v<0||u>g.cols-1||v>g.rows-1)continue;
       const i=Math.min(Math.floor(u),g.cols-2),j=Math.min(Math.floor(v),g.rows-2);
@@ -142,12 +196,13 @@ function createAtlas(canvas, data, requestDraw, options) {
     return null;
   }
   function resize(){
+    view={};
     const box=canvas.getBoundingClientRect();
     width=box.width; height=box.height; ratio=clamp(window.devicePixelRatio||1,1,2.5);
     canvas.width=Math.max(1,Math.round(width*ratio));
     canvas.height=Math.max(1,Math.round(height*ratio));
   }
-  function center(a,b,s=scale){x=a;z=b;scale=clamp(s,.012,96);requestDraw()}
+  function center(a,b,s=scale){x=a;z=b;scale=clamp(s,.012,96);view={};requestDraw()}
   function fit(points){
     if(!points.length)return;
     const u=points.map(p=>p[0]), v=points.map(p=>p[1]);
@@ -194,12 +249,13 @@ function createAtlas(canvas, data, requestDraw, options) {
     c.drawImage(im,u,v,s-u+.7/ratio,h-v+.7/ratio);
     c.restore();
   }
-  function imagery(){
+  // Pointer redraws and asynchronous image callbacks share the current
+  // viewport. Pan, zoom, resize and release invalidate both visible lists.
+  function visibleTiles(limit){
     // Keep a wide overview to one request. Without an overview (older
     // packs), prefer the 380 tiles nearest the view center. Cancel stale
     // callbacks before recycling slots so a pan cannot trigger evictions
     // and redraws of the same visible images in a loop.
-    const limit=380;
     let tiles=data.overview&&scale<.65?[data.overview]:data.tiles.filter(visible);
     if(tiles.length>limit){
       if(data.overview)tiles=[data.overview];
@@ -208,10 +264,15 @@ function createAtlas(canvas, data, requestDraw, options) {
         tiles=tiles.sort((a,b)=>distance(a)-distance(b)).slice(0,limit);
       }
     }
-    if(images.size+tiles.length>limit){
+    return tiles;
+  }
+  function imagery(){
+    const limit=380,tiles=view.tiles??=visibleTiles(limit);
+    if(!view.trimmed&&images.size+tiles.length>limit){
       const keep=new Set(tiles);
       for(const [t,img] of images)if(!keep.has(t)){img.onload=null;images.delete(t)}
     }
+    view.trimmed=true;
     for(const t of tiles)raster(t);
   }
   function shade(g){
@@ -226,7 +287,7 @@ function createAtlas(canvas, data, requestDraw, options) {
       if(![h[k],h[k+1],h[k+col+1],h[k+col],h[k-col],h[k-1]].every(Number.isFinite))continue;
       const dx=(h[k+1]-h[k-1])/(2*g.step), dz=(h[k+col]-h[k-col])/(2*g.step);
       const light=(dx+dz+.85)/Math.hypot(1,dx,dz)-.85;
-      if(low(h[k])){pixels.data.set([28,90,140,132],4*k);continue}
+      if(low(h[k],g.xMin+i*g.step,g.zMin+j*g.step)){pixels.data.set([28,90,140,132],4*k);continue}
       pixels.data.set(light>0?[255,246,197,Math.min(118,light*180)]:[2,19,24,Math.min(170,-light*165)],4*k);
     }
     ctx.putImageData(pixels,0,0);
@@ -307,19 +368,35 @@ function createAtlas(canvas, data, requestDraw, options) {
     }
     stroke("#edfffa1a",1);
   }
-  function outlines(){
-    if(scale<.72)return;
+  const colors={bridge:["#eab56a0d","#edc48988"],rock:["#bfc3bc36","#eee7cf75"],
+    tree:["#62ac820e","#91d3a063"],trunk:["#db995764","#ffc27bf2"],
+    building:["#c9985821","#e4c48c88"],bound:["#e490572a","#efa465ad"]};
+  function visibleOutlines(){
     // Crown projections can cover walkable space around a tree. Keep
     // smaller walk-height trunk outlines visible above those projections.
-    for(const f of outlinesInOrder){
-      if(!visible(f))continue;
-      const size=Math.max(f.xMax-f.xMin,f.zMax-f.zMin)*scale;
-      if(size<(f.kind==="trunk"?1.5:4))continue;
-      const color={bridge:["#eab56a0d","#edc48988"],rock:["#bfc3bc36","#eee7cf75"],
-                   tree:["#62ac820e","#91d3a063"],trunk:["#db995764","#ffc27bf2"],
-                   building:["#c9985821","#e4c48c88"],bound:["#e490572a","#efa465ad"]}[f.kind];
-      if(!color)continue;
-      path(f.polygon.map(screen),true);fill(color[0]);stroke(color[1],f.kind==="trunk"?1.7:1);
+    const ordinary=[],trunks=[];
+    for(const f of nearby(world([0,0]),world([width,height]))){
+      if(!colors[f.kind])continue;
+      const box=bounds(f);
+      if(!visible(box))continue;
+      const size=Math.max(box.xMax-box.xMin,box.zMax-box.zMin)*scale;
+      const trunk=f.kind==="trunk";
+      if(size<(trunk?1.5:4))continue;
+      (trunk?trunks:ordinary).push(f);
+    }
+    return ordinary.concat(trunks);
+  }
+  function outlines(){
+    if(scale<.72)return;
+    for(const f of view.outlines??=visibleOutlines()){
+      // Avoid allocating a projected point array per face on every frame.
+      const color=colors[f.kind],poly=f.polygon;
+      c.beginPath();
+      for(let i=0;i<poly.length;i++){
+        const u=(poly[i][0]-x)*scale+width/2,v=(poly[i][1]-z)*scale+height/2;
+        if(i)c.lineTo(u,v);else c.moveTo(u,v);
+      }
+      c.closePath();fill(color[0]);stroke(color[1],f.kind==="trunk"?1.7:1);
     }
   }
   // These colored regions show measured source coverage only. A body
@@ -345,6 +422,26 @@ function createAtlas(canvas, data, requestDraw, options) {
     }
     return missing===(n-1)*(g.rows-1)?false:runs;
   }
+  // Survey tiles describe the inventory that owns an XZ origin. Unlike a
+  // height vertex, a pointer on the upper edge belongs to the next tile.
+  // More limited evidence wins if an origin occurs in multiple lists.
+  const survey=new Map(),tileSize=data.provenance?.tileSize;
+  if(Number.isFinite(tileSize)&&tileSize>0){
+    for(const [key,kind] of [["bodyTilesXZ","objects"],["boundsOnlyTilesXZ","bounds"],["partialTilesXZ","partial"]]){
+      const list=data.provenance[key];
+      if(!Array.isArray(list))continue;
+      for(const p of list){
+        if(!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite))continue;
+        const [xMin,zMin]=p;
+        survey.set(xMin+"/"+zMin,{xMin,zMin,xMax:xMin+tileSize,zMax:zMin+tileSize,kind});
+      }
+    }
+  }
+  function coverageAt(a,b){
+    for(const box of survey.values())
+      if(a>=box.xMin&&a<box.xMax&&b>=box.zMin&&b<box.zMax)return box.kind;
+    return null;
+  }
   function coverage(){
     for(const g of grids){
       if(!visible(g))continue;
@@ -357,16 +454,11 @@ function createAtlas(canvas, data, requestDraw, options) {
       c.fillStyle="#72beff36";c.fill("evenodd");
       c.beginPath();c.rect(u,v,w,h);stroke("#72beff",1.5);
     }
-    const {bodyTilesXZ,tileSize}=data.provenance||{};
-    if(!Array.isArray(bodyTilesXZ)||!Number.isFinite(tileSize)||tileSize<=0)return;
-    for(const p of bodyTilesXZ){
-      if(!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite))continue;
-      const [xMin,zMin]=p;
-      if(!visible({xMin,zMin,xMax:xMin+tileSize,zMax:zMin+tileSize}))continue;
-      const side=tileSize*scale;
-      const bounds=data.provenance.boundsOnlyTilesXZ?.some(([a,b])=>a===xMin&&b===zMin);
-      c.beginPath();c.rect(...screen(p),side,side);
-      fill(bounds?"#f2c27840":"#79f2cf40");stroke(bounds?"#f2c278":"#79f2cf",1.5);
+    for(const box of survey.values()){
+      if(!visible(box))continue;
+      const side=tileSize*scale,color=box.kind==="partial"?"#ffa46b":box.kind==="bounds"?"#f2c278":"#79f2cf";
+      c.beginPath();c.rect(...screen([box.xMin,box.zMin]),side,side);
+      fill(color+"40");stroke(color,1.5);
     }
   }
   function label(name,a,b,size){
@@ -787,6 +879,7 @@ function createAtlas(canvas, data, requestDraw, options) {
   // The dialog can be reopened with this same atlas after closing it.
   // Pending image callbacks and buffers belong only to this canvas.
   function release(){
+    view={};
     for(const image of images.values())image.onload=null;
     images.clear();relief.clear();contours.clear();
     for(const g of grids)delete g.gaps;
@@ -794,9 +887,16 @@ function createAtlas(canvas, data, requestDraw, options) {
   }
   function feature(a,b){
     if(!layers.features)return;
-    return trunks.find(f=>contains(f,a,b))||features.find(f=>f.kind!=="other"&&contains(f,a,b));
+    const point=[a,b];
+    let first;
+    for(const f of nearby(point,point)){
+      if(f.kind==="other"||(first&&f.kind!=="trunk")||!contains(f,a,b))continue;
+      if(f.kind==="trunk")return f;
+      first=f;
+    }
+    return first;
   }
   resize();
   return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,release,hit,radiusHandle,ground,isBridge,deckHeight,terrainHeight,possibleWater,
-          location:()=>[x,z],scale:()=>scale,feature};
+          location:()=>[x,z],scale:()=>scale,feature,coverageAt};
 }
