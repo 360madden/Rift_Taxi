@@ -16,9 +16,11 @@ INDEX_SHA256 = "868d144d41a524dfb0482267c9ba865daf718d0209a6b135254340d06dc17d29
 REGION_SHA256 = "a048e2f3a556523d7d98c4ebb720b53e6140314fab0cfc8de84e125d3ceef904"
 LINK_SHA256 = "be6ad2ecdcd4fa2beba10423f23d90a2b1526fca4fffb0f1fffa85d1f946b56d"
 HUB_SHA256 = "6e0f58beaff9565b914721b52a38fc18a44c8f6b648656a55fd3861fc5e30eab"
+PASSAGE_SHA256 = "894716c54420d586cff965537f5f447533af87f24934525a6385a1046f234ba9"
 OUTLINE_SHA256 = "91992362da7a72b34373c941d5e290daa43535fceb8a81275ff051b51ba193d3"
 LINK_OUTLINE_SHA256 = "08b4333494d8c0befd2ab268ae70bfe936c300ced5efc01afe0629e4847b9843"
 HUB_OUTLINE_SHA256 = "d76a83fb71b943e9eb94cae88377d9f744cd8bf2f4de0ae8438fe256bf6c3eb5"
+PASSAGE_OUTLINE_SHA256 = "7b0b110585d5c157b7348afb2f4e66321c38b358a7a9b575a130db43e6288fa9"
 SCHEMA = "taxi.adventure-atlas/1"
 BUILD = "STABLE-1-1182-a-1256710"
 FRAME = "rift-source-xyz"
@@ -68,7 +70,16 @@ def surveys():
         ("regions", REGION_SHA256, "regionSha256", "regionalSurvey", "taxi.region-terrain/1"),
         ("links", LINK_SHA256, "linkSha256", "linkSurvey", "taxi.link-terrain/1"),
         ("hubs", HUB_SHA256, "hubSha256", "hubSurvey", "taxi.hub-terrain/1"),
+        ("passages", PASSAGE_SHA256, "passageSha256", "passageSurvey", "taxi.passage-terrain/1"),
     )
+
+
+def outlines():
+    """Each exact projection depends on the first N surveyed inventories."""
+    return {"zone": (OUTLINE_SHA256, "outlineSha256", 2),
+            "link": (LINK_OUTLINE_SHA256, "linkOutlineSha256", 3),
+            "hub": (HUB_OUTLINE_SHA256, "hubOutlineSha256", 4),
+            "passage": (PASSAGE_OUTLINE_SHA256, "passageOutlineSha256", 5)}
 
 
 def attach(folder, data, *, geometry_sha, places_sha, region=None):
@@ -85,35 +96,36 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     # Load *all* requested ground first. A tree over the boundary of
     # two different surveys is still a candidate for the same sweep.
     pending = []
-    for name, sha, key, summary, schema in surveys():
+    sources = surveys()
+    for i,(name, sha, key, summary, schema) in enumerate(sources):
         root = folder / name
         index = _grids(root, sha, schema, data, geometry_sha, places_sha, region)
         if index is None:
             continue
-        if name != "adventure" and (not data.get("adventureSha256")
-                                    or index.get("adventureSha256") != data["adventureSha256"]):
-            raise TraceError("regional survey requires its matching adventure survey")
-        if name in ("links","hubs") and (not data.get("regionSha256")
-                                          or index.get("regionSha256") != data["regionSha256"]):
-            raise TraceError("link survey requires its matching regional survey")
-        if name == "hubs" and (not data.get("linkSha256") or index.get("linkSha256") != data["linkSha256"]):
-            raise TraceError("hub survey requires its matching link survey")
+        # Later packs rely on their neighbors for low branch projections.
+        # An otherwise valid new index cannot replace a missing parent.
+        for _,_,parent,_,_ in sources[:i]:
+            if not data.get(parent) or index.get(parent) != data[parent]:
+                label = "regional" if parent == "regionSha256" else parent.removesuffix("Sha256")
+                raise TraceError(f"{name} requires its matching {label} survey")
         data[key] = sha
         data[summary] = index["summary"]
         if name == "hubs":
             data["provenance"]["omittedTilesXZ"] = [list(_tile(row)) for row in index["omittedTiles"]]
         pending.extend((root,row) for row in index["tiles"])
+    overlays = {k: folder / (k+"-outlines.json") for k in outlines()}
     if not pending:
-        if any((folder / name).exists() or (folder / name).is_symlink()
-               for name in ("zone-outlines.json", "link-outlines.json", "hub-outlines.json")):
+        if any(path.exists() or path.is_symlink() for path in overlays.values()):
             raise TraceError("zone outlines require the installed surveys")
         return
     if len({_tile(row) for _,row in pending}) != len(pending):
         raise TraceError("overlapping object surveys")
+    omitted = set(map(tuple,data["provenance"].get("omittedTilesXZ",())))
+    if any(_tile(row) in omitted for _,row in pending):
+        raise TraceError("omitted ground requires a new source survey")
     _objects(data, pending, region)
-    _outlines(folder / "zone-outlines.json", data)
-    _outlines(folder / "link-outlines.json", data, links=True)
-    _outlines(folder / "hub-outlines.json", data, hubs=True)
+    for name,path in overlays.items():
+        _outlines(path, data, name=name)
 
 
 def _grids(root, sha, schema, data, geometry_sha, places_sha, region):
@@ -180,7 +192,7 @@ def _objects(data, pending, region):
     data["provenance"]["partialTilesXZ"] = tiles
 
 
-def _outlines(path, data, *, links=False, hubs=False):
+def _outlines(path, data, *, name="zone"):
     """Replace only the pinned building/rock polygon of an existing body.
 
     The projection includes every triangle, including overhangs. A recess
@@ -189,18 +201,10 @@ def _outlines(path, data, *, links=False, hubs=False):
     """
     if not path.exists() and not path.is_symlink():
         return
-    digest, key = OUTLINE_SHA256, "outlineSha256"
-    if hubs:
-        digest, key = HUB_OUTLINE_SHA256, "hubOutlineSha256"
-    elif links:
-        digest, key = LINK_OUTLINE_SHA256, "linkOutlineSha256"
+    digest, key, count = outlines()[name]
     layer = _read(path, 4 << 20, digest, "taxi.zone-outlines/1")
     p = layer["provenance"]
-    parents = ["adventureSha256", "regionSha256"]
-    if links or hubs:
-        parents.append("linkSha256")
-    if hubs:
-        parents.append("hubSha256")
+    parents = [row[2] for row in surveys()[:count]]
     if (p.get("source") != "RiftWorld" or p.get("build") != BUILD or p.get("frame") != FRAME
             or any(p.get(k) is not flag for k, flag in OFFLINE.items())
             or any(not data.get(k) or data[k] != p.get(k) for k in parents)

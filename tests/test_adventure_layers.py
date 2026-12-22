@@ -216,6 +216,14 @@ class ZoneLayerTests(unittest.TestCase):
                 self.assertEqual(surface.height_at(780,1),850.)
                 data["hubSha256"] = "stale"
                 self.assertFalse(surface.matches(data))
+                # The last survey may add a nearby corridor, but cannot
+                # silently turn an earlier explicitly missing tile into
+                # trusted ground even if a new index lists it.
+                fifth = extra("passages", "taxi.passage-terrain/1", 1280,
+                              regionSha256=second, linkSha256=third, hubSha256=fourth)
+                with patch.object(atlas, "PASSAGE_SHA256", fifth):
+                    with self.assertRaisesRegex(TraceError,"omitted ground"):
+                        self.load()
                 prior = self.layers / "links/atlas.json"
                 saved = prior.read_bytes()
                 prior.unlink()
@@ -259,10 +267,10 @@ class ZoneLayerTests(unittest.TestCase):
         data["provenance"]["partialTilesXZ"] = [[0,0]]
         with patch.object(atlas, "LINK_OUTLINE_SHA256", _sha(extra)):
             with self.assertRaisesRegex(TraceError,"installed surveys"):
-                atlas._outlines(new_path, data, links=True)
+                atlas._outlines(new_path, data, name="link")
             data["linkSha256"] = "third"
             surface = RouteSurface(data)
-            atlas._outlines(new_path, data, links=True)
+            atlas._outlines(new_path, data, name="link")
             self.assertFalse(surface.matches(data))
             self.assertEqual(data["features"], [shape])
             self.assertEqual(data["linkOutlineSha256"], _sha(extra))
@@ -274,10 +282,10 @@ class ZoneLayerTests(unittest.TestCase):
         data.update(features=[box.copy()])
         with patch.object(atlas, "HUB_OUTLINE_SHA256", _sha(latest)):
             with self.assertRaisesRegex(TraceError,"installed surveys"):
-                atlas._outlines(hub_path, data, hubs=True)
+                atlas._outlines(hub_path, data, name="hub")
             data["hubSha256"] = "fourth"
             surface = RouteSurface(data)
-            atlas._outlines(hub_path, data, hubs=True)
+            atlas._outlines(hub_path, data, name="hub")
             self.assertFalse(surface.matches(data))
             self.assertEqual(data["hubOutlineSha256"], _sha(latest))
         with self.assertRaisesRegex(TraceError,"mapped obstacle Courtyard"):

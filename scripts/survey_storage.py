@@ -43,9 +43,7 @@ def _groups():
         candidate = folder / "objects/candidate"
         if candidate.is_dir():
             yield candidate, objects
-    yield LAYERS, {"zone-outlines.json": atlas.OUTLINE_SHA256,
-                   "link-outlines.json": atlas.LINK_OUTLINE_SHA256,
-                   "hub-outlines.json": atlas.HUB_OUTLINE_SHA256}
+    yield LAYERS, {name+"-outlines.json": row[0] for name,row in atlas.outlines().items()}
 
 
 def inventory(*, compact=False):

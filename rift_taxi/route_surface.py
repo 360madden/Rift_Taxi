@@ -9,6 +9,7 @@ from itertools import pairwise
 import math
 
 from .contracts import TraceError
+from .ground_margin import GroundMargin
 
 
 def _bounds(points):
@@ -65,6 +66,7 @@ class RouteSurface:
         self._pins = self._identity(data)
         self.grids = [(g, set(g.get("invalidCells", ()))) for g in data["terrain"]]
         self._near = self._index_grids()
+        self._margin = None
         # Every cell edge and both diagonals occur on the same lattice
         # in adjacent source tiles. Intersect each distinct lattice once.
         self._lattices = {}
@@ -135,8 +137,8 @@ class RouteSurface:
     def _identity(data):
         return tuple(data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
                                            "waterReviewY", "adventureSha256", "regionSha256",
-                                           "linkSha256", "hubSha256", "outlineSha256",
-                                           "linkOutlineSha256", "hubOutlineSha256"))
+                                           "linkSha256", "hubSha256", "passageSha256", "outlineSha256",
+                                           "linkOutlineSha256", "hubOutlineSha256", "passageOutlineSha256"))
 
     def matches(self, data):
         """Only reuse a prepared index for its original, unmodified map snapshot."""
@@ -343,6 +345,27 @@ class RouteSurface:
                 raise TraceError("wrong-surface-height")
             out.append(tuple(b))
         return out
+
+    def validate_footprint(self, a, b):
+        """Extra dry-ground requirement for a published adventure trail.
+
+        Call alongside validate_sweep, including on the actual steering
+        steps. A bank or a bridge outline cannot grant terrain under the
+        whole body. Deliberate Guardian deck journeys use their own model.
+        """
+        distance = math.hypot(b[0]-a[0], b[2]-a[2])
+        if not distance <= 1.01:
+            raise TraceError("oversize ground footprint")
+        if self._margin is None:
+            self._margin = GroundMargin(self.grids, self._near, self._lattices, self.water_review_y)
+        self._margin.check(a,b)
+        x, z = (a[0]+b[0])/2, (a[2]+b[2])/2
+        # .35*sqrt(2)+1.01/2 < 1.01. The actual rectangle's farthest
+        # corner is < 1, within the bridge index's one-unit halo.
+        pad = math.hypot(.35+abs(b[0]-a[0])/2, .35+abs(b[2]-a[2])/2)
+        for box, polygon, _ in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
+            if _inside(x,z,box,pad) and _near_polygon(x,z,polygon,pad):
+                raise TraceError("bridge-near-ground-trail")
 
     def validate_sweep(self, a, b):
         """Check support, local grade and structural clearance on the actual step.

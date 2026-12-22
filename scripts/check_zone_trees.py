@@ -267,8 +267,9 @@ def check(*, hubs=False):
                 repairedDirections=sum(directions.values()), directDirections=directions,
                 maps={k: data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
                                                "adventureSha256", "regionSha256", "linkSha256",
-                                               "hubSha256", "outlineSha256", "linkOutlineSha256",
-                                               "hubOutlineSha256")},
+                                               "hubSha256", "passageSha256", "outlineSha256",
+                                               "linkOutlineSha256", "hubOutlineSha256",
+                                               "passageOutlineSha256")},
                 screening=stats, rejected=rejected, examples=examples, gameInputSent=False,
                 executionEligible=False, worldCollisionVerified=False)
 
