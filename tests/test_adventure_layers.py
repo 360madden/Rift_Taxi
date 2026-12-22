@@ -64,6 +64,11 @@ class ZoneLayerTests(unittest.TestCase):
         for g in self.grids:
             x = g["xMin"]
             item = _tree(x)
+            # Duplicate the same unqualified origin in consecutive
+            # inventories. It must not create any collision or ground.
+            if x < 512:
+                item["provenance"]["unknowns"] = [
+                    dict(name="n_tree_bare", status="no-7318", xyz=[254, 855, 1])]
             (self.root / f"objects/{x}_0.json").write_bytes(_raw(item))
             rows.append(dict(tileXZ=[x,0], objectsSha256=_sha(item), gridSha256=_sha(g),
                              extent=[x-.3,0,x+256,256], waterReviewY=880. if x==1024 else None))
@@ -96,6 +101,17 @@ class ZoneLayerTests(unittest.TestCase):
         self.assertTrue(RouteSurface(full).possible_water(1030,1))
         self.assertIsNone(RouteSurface(part).terrain(260,1))
         self.assertEqual(RouteSurface(full).terrain(260,1),850.)
+
+    def test_unverified_origin_is_deduplicated_and_only_for_full_map_display(self):
+        full = self.load()
+        self.assertEqual(full["reviewMarkers"],
+                         [dict(kind="tree", name="Unverified tree", xyz=[254, 855, 1])])
+        part = self.load((250, 0, 255, 1))
+        self.assertNotIn("reviewMarkers", part)
+        for data in (full, part):
+            surface = RouteSurface(data)
+            self.assertEqual(surface.terrain(254, 1), 850.)
+            surface.validate_sweep((254, 850, 1), (254, 850, 1))
 
     def test_out_of_area_files_are_not_parsed_but_cannot_qualify_any_ground(self):
         (self.root / "objects/1024_0.json").write_bytes(b"changed")

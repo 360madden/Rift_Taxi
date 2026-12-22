@@ -1491,8 +1491,10 @@
     else if(near)text="Click to insert "+(mode==="fight"?"a fight":mode==="stop"?"a stop":"a point")+" · Drag to bend the route";
     else{
       const [x,z]=atlas.world(mouse);
+      const mark=atlas.reviewAt(mouse);
       const f=atlas.scale()>.7&&atlas.feature(x,z);
-      if(f)text=f.name+(f.kind==="bridge"?" · Check deck height":f.kind==="trunk"?" · Near ground":
+      if(mark)text=mark.name+" · Extent unknown\nX "+fmt(mark.xyz[0])+"   Z "+fmt(mark.xyz[2]);
+      else if(f)text=f.name+(f.kind==="bridge"?" · Check deck height":f.kind==="trunk"?" · Near ground":
         f.kind==="tree"?" · Full tree outline":f.kind==="bound"?" · Conservative bounds":"");
     }
     if(grip)map.style.cursor=grip.cursor;else cursor(near);
@@ -1641,14 +1643,17 @@
   };
   function closeLayers(){$("layerpanel").hidden=true;$("layers").classList.remove("active")}
   document.addEventListener("pointerdown",e=>{if(!e.target.closest("#layers,#layerpanel"))closeLayers()});
+  $("review-layer").hidden=!data.reviewMarkers?.length;
   each("[data-layer]",el=>{
     const key=el.dataset.layer;
     const available={imagery:data.tiles.length,crisp:data.tiles.length,terrain:data.terrain.length,contours:data.terrain.length,
-      coverage:data.terrain.length,reference:data.reference,features:data.features.length,grid:true,labels:true}[key];
+      coverage:data.terrain.length,reference:data.reference,features:data.features.length,
+      markers:data.reviewMarkers?.length,grid:true,labels:true}[key];
     if(!available){el.checked=false;atlas.layers[key]=false;el.disabled=true;el.parentElement.classList.add("unavailable")}
     el.onchange=()=>{
       atlas.layers[key]=el.checked;
       if(key==="coverage")$("coverage-legend").hidden=!el.checked;
+      if(key==="markers"&&el.checked)notice("Unverified locations · Hover over a marker for details");
       requestDraw();
     };
   });

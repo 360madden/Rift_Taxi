@@ -87,7 +87,7 @@ function createAtlas(canvas, data, requestDraw, options) {
   const mini=options?.mini===true;
   const c = canvas.getContext("2d", {alpha:false});
   const layers = {imagery:true, terrain:!mini, features:!mini, contours:false, coverage:false,
-    grid:!mini, labels:!mini, reference:false};
+    grid:!mini, labels:!mini, reference:false, markers:false};
   let x=7200,z=3050,scale=3, width=1,height=1,ratio=1;
   const clamp=(a,l,h)=>Math.max(l,Math.min(h,a));
   const screen=([a,b])=>[(a-x)*scale+width/2,(b-z)*scale+height/2];
@@ -399,6 +399,40 @@ function createAtlas(canvas, data, requestDraw, options) {
       c.closePath();fill(color[0]);stroke(color[1],f.kind==="trunk"?1.7:1);
     }
   }
+  // These points have neither a footprint nor a walkable height. Keep
+  // them out of collision queries and draw a fixed-size symbol instead.
+  // At broad zoom retain a single pin per small area. Canvas, tooltip
+  // and hit testing always use the same positions, reset when panning.
+  function reviewPins(){
+    if(!layers.markers||mini||!data.reviewMarkers?.length)return [];
+    if(view.review)return view.review;
+    const colors={tree:"#aae2a1",water:"#8edcff",lava:"#ffa16f"};
+    const output=view.review=[];
+    const gap=scale<2?9:13;
+    for(const mark of data.reviewMarkers){
+      const [u,v]=screen(plane(mark));
+      if(u<0||v<0||u>width||v>height)continue;
+      if(output.some(p=>(u-p.u)**2+(v-p.v)**2<gap*gap))continue;
+      output.push({mark,u,v,color:colors[mark.kind]});
+    }
+    return output;
+  }
+  function reviewAt([u,v]){
+    let best=8*8,match=null;
+    for(const p of reviewPins()){
+      const d=(p.u-u)**2+(p.v-v)**2;
+      if(d<=best){match=p.mark;best=d}
+    }
+    return match;
+  }
+  function drawReview(){
+    c.save();c.textAlign="center";c.textBaseline="middle";c.font="bold 10px system-ui";
+    for(const {u,v,color} of reviewPins()){
+      dot(u,v,scale<2?3.5:6);fill(color);stroke("#0b1b22",1.5);
+      if(scale>=2){c.fillStyle="#102027";c.fillText("?",u,v+.3)}
+    }
+    c.restore();
+  }
   // These colored regions show measured source coverage only. A body
   // inventory is independent of terrain and does not prove clearance.
   function gaps(g){
@@ -510,6 +544,7 @@ function createAtlas(canvas, data, requestDraw, options) {
     deck();
     if(layers.grid&&!mini)grid();
     if(layers.labels&&!mini)names();
+    if(layers.markers&&!mini)drawReview();
     if(layers.reference && data.reference){
       path(data.reference.map(([a,,b])=>screen([a,b])));
       stroke("#f8e1a290",Math.max(3,2*scale));stroke("#ffe7ab",1);
@@ -898,5 +933,5 @@ function createAtlas(canvas, data, requestDraw, options) {
   }
   resize();
   return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,release,hit,radiusHandle,ground,isBridge,deckHeight,terrainHeight,possibleWater,
-          location:()=>[x,z],scale:()=>scale,feature,coverageAt};
+          location:()=>[x,z],scale:()=>scale,feature,coverageAt,reviewAt};
 }

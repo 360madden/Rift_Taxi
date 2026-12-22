@@ -10,6 +10,7 @@ from hashlib import sha256
 import json
 
 from .contracts import TraceError, _read_bounded
+from .survey_markers import review_markers
 
 
 INDEX_SHA256 = "868d144d41a524dfb0482267c9ba865daf718d0209a6b135254340d06dc17d29"
@@ -168,6 +169,7 @@ def _objects(data, pending, region):
     """Include objects overlapping any retained ground, however it was sourced."""
     support = [_extent(g) for g in data["terrain"]]
     tiles = []
+    markers = {}
     bodies = data["treeMesh"]["bodies"]
     for root, row in pending:
         if region is not None and not any(_near(row["extent"], rect, 1) for rect in support):
@@ -186,6 +188,14 @@ def _objects(data, pending, region):
         data["features"].extend(item["footprints"])
         bodies.extend(item["bodies"])
         tiles.append([x, z])
+        # An object origin supplies no solid, footprint or travel height.
+        # Only the editor needs these labels. Two neighboring tiles may
+        # refer to the very same local pond or sheet of ice.
+        if region is None:
+            for marker in review_markers(item["provenance"]):
+                markers[marker["kind"], tuple(marker["xyz"])] = marker
+    if markers:
+        data["reviewMarkers"] = [markers[key] for key in sorted(markers)]
     # Only these compact review facts are embedded. Raw unknown placement
     # lists, source receipts, and 3-D body meshes stay out of browser JSON.
     data["provenance"]["bodyTilesXZ"].extend(tiles)

@@ -15,6 +15,26 @@ function atlas(overrides={}){
   return create(canvas,data,()=>{});
 }
 
+test("uncertain markers declutter in screen space without changing ground or solids",()=>{
+  const tree={name:"Unverified tree",kind:"tree",xyz:[1,55,1]};
+  const water={name:"Possible water",kind:"water",xyz:[2,77,1]};
+  const a=atlas({reviewMarkers:[tree,water]});
+  a.center(1,1,10);
+  assert.equal(a.reviewAt([480,270]),null);
+  a.layers.markers=true;
+  assert.equal(a.reviewAt([480,270]),tree);
+  assert.equal(a.reviewAt([490,270]),null); // hidden neighbor must not have a tooltip
+  assert.equal(a.ground(1,1),4);
+  assert.ok(!a.feature(1,1));
+  a.zoom(2);
+  assert.equal(a.reviewAt([500,270]),water);
+  a.pan(-20,0);
+  assert.equal(a.reviewAt([480,270]),water);
+  assert.equal(a.reviewAt([500,270]),null);
+  a.layers.markers=false;
+  assert.equal(a.reviewAt([480,270]),null);
+});
+
 test("local water review keeps the bed visible but unavailable for walking",()=>{
   const a=atlas({alternatingTriangles:true,waterReviewY:5});
   assert.equal(a.ground(1,1),null);
