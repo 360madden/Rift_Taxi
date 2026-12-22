@@ -48,6 +48,23 @@ class EditorBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(TraceError,"tree overlay"):
             build(layers=self.root)
 
+    def test_seam_boxes_cannot_be_supplied_by_an_unverified_map(self):
+        self.layer("east-bounds.json", dict(schema="taxi.planner-bounds/1", features=[]))
+        with self.assertRaisesRegex(TraceError, "object bounds"):
+            build(layers=self.root)
+
+    def test_identified_static_props_only(self):
+        from rift_taxi.route_editor import _static_props
+        # Each static part retains its source height. A similarly named
+        # decorative body or a moving cart must keep its original class.
+        features = [dict(kind="other", name=name, ymin=4, ymax=6) for name in
+                    ("Silverwood Lamp Post 01", "Iron Fence 01", "Sawbench Med 01",
+                     "Lamp Wood 02", "Cart Crates 01", "Underwater Plant 04")]
+        out = _static_props(features)
+        self.assertEqual([f["kind"] for f in out], ["bound"]*3 + ["other"]*3)
+        self.assertTrue(all(f["kind"] == "other" for f in features))
+        self.assertEqual(out[0], dict(features[0], kind="bound"))
+
     def test_untrusted_layer_name_cannot_escape_json(self):
         name = "</script><img src=x onerror=alert(1)>"
         self.layer("places.json", [dict(name=name, x=1, z=2, kind="questhub", zone="Zone")])

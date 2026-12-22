@@ -9,6 +9,7 @@
 #coverage-legend span{display:flex;align-items:center;gap:6px}
 #coverage-legend span:before{content:"";width:12px;height:12px;border-radius:3px;background:#72beff}
 #coverage-legend span+span:before{background:#79f2cf}
+#coverage-legend span:nth-child(3):before{background:#f2c278}
 #speed{width:73px}
 dialog:has(#trip-picker){width:min(980px,96vw);padding:20px 22px;max-height:96vh;scrollbar-width:thin}
 dialog:has(#trip-picker) .modal-head{margin-bottom:14px}

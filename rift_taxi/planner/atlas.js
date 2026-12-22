@@ -310,7 +310,7 @@ function createAtlas(canvas, data, requestDraw, options) {
       if(size<(f.kind==="trunk"?1.5:4))continue;
       const color={bridge:["#eab56a0d","#edc48988"],rock:["#bfc3bc36","#eee7cf75"],
                    tree:["#62ac820e","#91d3a063"],trunk:["#db995764","#ffc27bf2"],
-                   building:["#c9985821","#e4c48c88"]}[f.kind];
+                   building:["#c9985821","#e4c48c88"],bound:["#e490572a","#efa465ad"]}[f.kind];
       if(!color)continue;
       path(f.polygon.map(screen),true);fill(color[0]);stroke(color[1],f.kind==="trunk"?1.7:1);
     }
@@ -357,7 +357,9 @@ function createAtlas(canvas, data, requestDraw, options) {
       const [xMin,zMin]=p;
       if(!visible({xMin,zMin,xMax:xMin+tileSize,zMax:zMin+tileSize}))continue;
       const side=tileSize*scale;
-      c.beginPath();c.rect(...screen(p),side,side);fill("#79f2cf40");stroke("#79f2cf",1.5);
+      const bounds=data.provenance.boundsOnlyTilesXZ?.some(([a,b])=>a===xMin&&b===zMin);
+      c.beginPath();c.rect(...screen(p),side,side);
+      fill(bounds?"#f2c27840":"#79f2cf40");stroke(bounds?"#f2c278":"#79f2cf",1.5);
     }
   }
   function label(name,a,b,size){

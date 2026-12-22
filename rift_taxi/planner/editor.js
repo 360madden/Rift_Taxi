@@ -765,6 +765,8 @@
       throw Error("Invalid offline result.");
     if((trace.treeSha256??null)!==(data.treeSha256??null))
       throw Error("The tree map changed. Reopen the planner before running.");
+    if((trace.boundsSha256??null)!==(data.boundsSha256??null))
+      throw Error("The obstacle map changed. Reopen the planner before running.");
     return trace;
   }
   function detourShape(i,points){
@@ -1013,7 +1015,7 @@
     pointIssues=new Map();
     for(const w of terrain.legs)pointIssues.set(w.index+1,w.maxGrade>.5?"Steep slope":
       w.kind==="unknown"?"Unknown terrain":"Partial terrain");
-    for(const w of review.legs)pointIssues.set(w.index+1,w.kind==="bridge"?"Bridge height":w.kind==="trunk"?"Tree crossing":"Object crossing");
+    for(const w of review.legs)pointIssues.set(w.index+1,w.kind==="bridge"?"Bridge height":w.id.includes("#trunk-")?"Tree crossing":"Object crossing");
     pts.forEach((p,i)=>{if(p.xyz[1]===null)pointIssues.set(i,"Unknown height")});
     if(model?.routeIssue){
       const issue=model.routeIssue;
@@ -1434,6 +1436,7 @@
     };
   });
   $("coverage-legend").children[1].hidden=!data.provenance?.bodyTilesXZ?.length;
+  $("coverage-legend").children[2].hidden=!data.provenance?.boundsOnlyTilesXZ?.length;
   $("hide-coverage").onclick=()=>$("coverage").click();
   $("survey-extent").hidden=!data.terrain.length;
   $("survey-extent").onclick=()=>{

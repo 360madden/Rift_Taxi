@@ -20,7 +20,7 @@
     let vertices=24000;
     for(const f of features){
       if(!f||typeof f.kind!=="string")return;
-      if(!["bridge","trunk","building","rock"].includes(f.kind)&&
+      if(!["bridge","trunk","building","rock","bound"].includes(f.kind)&&
          !(f.kind==="other"&&typeof f.name==="string"&&/^fence\b/i.test(f.name)))continue;
       const poly=f.polygon;
       if(!Array.isArray(poly)||poly.length<3||(vertices-=poly.length)<0)return;

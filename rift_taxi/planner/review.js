@@ -19,7 +19,7 @@
       // are blockers. The full-height envelope may include a broad canopy.
       const {kind, name} = feature;
       if (kind === "bridge") bridges.push(feature);
-      else if (kind === "building" || kind === "rock" || kind === "trunk" ||
+      else if (kind === "building" || kind === "rock" || kind === "trunk" || kind === "bound" ||
                (kind === "other" && /^fence\b/i.test(name))) structures.push(feature);
     }
     // Separate budgets prevent structures earlier in the layer from

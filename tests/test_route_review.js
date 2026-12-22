@@ -18,6 +18,12 @@ const far = box("Far", "rock", 6, 7);
 const bridge = box("Bridge", "bridge", 8, 10);
 const line = [point(0, 1), point(12, 1)];
 
+test("conservative object bounds warn without claiming collision", () => {
+  const seam=box("Seam", "bound", 1, 2);
+  assert.deepEqual(review(line,[seam]).legs,
+    [{index:0,kind:"footprint",name:"Seam",id:"Seam-id"}]);
+});
+
 test("first footprint follows plotted direction and retains original leg indices", () => {
   const result = review([point(-1, 1), ...line, line[0]], [far, near]);
   assert.deepEqual(result, {legs: [

@@ -145,3 +145,18 @@ class SurfaceTests(unittest.TestCase):
                                      polygon=[[2,0],[2,4],[2.1,4],[2.1,0]]))
         with self.assertRaisesRegex(TraceError, "mapped obstacle"):
             RouteSurface(data).validate_sweep((1.3,4,2),(1.7,4,2))
+
+    def test_bound_elevation_relative_to_the_walkable_floor(self):
+        # Overlapping XZ is insufficient. The actor crosses this box on
+        # the deck, clear of objects in the river or far above their head.
+        data = scene()
+        prop = dict(name="Seam box", kind="bound", ymin=1, ymax=2,
+                    polygon=[[2,0],[2,4],[2.1,4],[2.1,0]])
+        data["features"].append(prop)
+        a, b = (1.3,4,2), (1.7,4,2)
+        RouteSurface(data).validate_sweep(a, b)
+        prop.update(ymin=6.01, ymax=8)
+        RouteSurface(data).validate_sweep(a, b)
+        prop["ymin"] = 6
+        with self.assertRaisesRegex(TraceError, "mapped obstacle Seam box"):
+            RouteSurface(data).validate_sweep(a, b)

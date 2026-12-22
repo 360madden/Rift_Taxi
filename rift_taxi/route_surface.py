@@ -69,7 +69,7 @@ class RouteSurface:
             box = _bounds(poly)
             if f["kind"] == "bridge":
                 self.bridges.append((box, poly))
-            elif f["kind"] in ("building", "rock") or f["name"].lower().startswith("fence"):
+            elif f["kind"] in ("building", "rock", "bound") or f["name"].lower().startswith("fence"):
                 for i in range(math.floor((box[0][0]-1)/8), math.floor((box[0][1]+1)/8)+1):
                     for j in range(math.floor((box[1][0]-1)/8), math.floor((box[1][1]+1)/8)+1):
                         self.objects[i,j].append((box, f))

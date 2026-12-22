@@ -64,6 +64,23 @@ _TRIANGLE_PACKS = frozenset({
 _DECK_PACK = "2c5f404a127c5a85646f1085138021dbf3aef08003b61397d1a2bf53b98c4519"
 _BRIDGE_MESH = "e8e3a30cbe887146b399f53faf38c8bd7ac9628c9d243b163b160dea7421f72e"
 _TREE_MESH = "91b6bb22fc9010ea6d950e0b24593d23a1a2804c04d3731b5815cc85cb906ccc"
+_EAST_BOUNDS = "fa493fce1247e22d3fb4d7d5408c901a1df5307663f94fdd7f31ec5e080c4705"
+
+# The verified geometry groups plants, props and effects under "other".
+# These are the small fixed objects with individually identified collision
+# bodies. Keep each box's own Y range. Do not promote an entire placement,
+# a broad prop prefix or an origin with no recorded shape.
+_FIXED_PROPS = frozenset({
+    "Silverwood Lamp Post 01", "Guardian Lamp Post 01", "Lamp Wood 01",
+    "Iron Fence 01", "Sawbench Med 01", "Bench 01", "Barrel Group 01",
+    "Barrel 01", "Butter Churn 01", "Banner Guardian Pole 01",
+    "Crate Group 03", "Armorrack 02", "Rack Weapon 01",
+})
+
+
+def _static_props(features):
+    return [dict(f, kind="bound") if f.get("kind") == "other"
+            and f.get("name") in _FIXED_PROPS else f for f in features]
 
 
 def _map(folder):
@@ -84,9 +101,22 @@ def _map(folder):
     trees, tree_sha = _layer(folder, "tree-mesh.json", "taxi.tree-mesh/1")
     if tree_sha and (tree_sha != _TREE_MESH or trees.get("geometrySha256") != h1):
         raise TraceError("tree overlay does not match the verified geometry")
+    bounds, bounds_sha = _layer(folder, "east-bounds.json", "taxi.planner-bounds/1")
+    if bounds_sha and (bounds_sha != _EAST_BOUNDS or bounds.get("geometrySha256") != h1):
+        raise TraceError("object bounds do not match the verified geometry")
     name = next((n for n in _IMAGERY if folder and (folder / n).is_file()), "tiles.json")
     imagery, h2 = _layer(folder, name, "taxi.planner-tiles/1")
     grids, features, tiles = terrain.get("terrain", []), terrain.get("features", []), imagery.get("tiles", [])
+    provenance = terrain.get("provenance")
+    if h1 in _TRIANGLE_PACKS:
+        features = _static_props(features)
+    if bounds_sha:
+        # This tile contributes conservative bounds only. It cannot fill
+        # terrain holes, supply a bridge deck or establish a tree mesh.
+        tile = bounds["provenance"]["tileXZ"]
+        provenance = dict(provenance, bodyTilesXZ=[*provenance["bodyTilesXZ"], tile],
+                          boundsOnlyTilesXZ=[tile])
+        features += bounds["features"]
     features = features + trees.get("footprints", [])
     for grid in grids:
         rows, cols = grid["rows"], grid["cols"]
@@ -114,7 +144,7 @@ def _map(folder):
     return dict(terrain=grids, features=features, tiles=tiles, overview=overview, bridgeMesh=mesh,
                 places=_places(folder), deck=deck or None, mapId="telara-world", mapSha256=pin,
                 treeMesh=trees, treeSha256=tree_sha,
-                provenance=terrain.get("provenance"), alternatingTriangles=h1 in _TRIANGLE_PACKS)
+                boundsSha256=bounds_sha, provenance=provenance, alternatingTriangles=h1 in _TRIANGLE_PACKS)
 
 
 def _example(guide, data):
