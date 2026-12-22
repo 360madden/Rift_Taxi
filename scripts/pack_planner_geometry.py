@@ -5,7 +5,8 @@ where WORLD is a RiftWorld artifacts directory and PATCH is the retained
 patch-20261219-01 directory containing the western RiftWorld exports.
 No sibling code is imported or run. Only the new ignored Taxi file
 artifacts/route-planner/geometry.json is written. Add --extended to write
-geometry-extended.json instead, with incomplete cells masked. This layer cannot
+geometry-extended.json instead, with incomplete cells masked. Use --verify-diagonals
+to check the selected existing layer without writing. This layer cannot
 certify terrain support, collision behavior, a safe route or a bridge crossing.
 """
 from __future__ import annotations
@@ -19,6 +20,13 @@ from pathlib import Path
 
 
 OUTPUT = Path(__file__).resolve().parents[1] / "artifacts/route-planner/geometry.json"
+
+# Existing serialized layers. Only these exact files can use the retained
+# triangulation. The verification mode never changes the packer's output.
+LAYER_SHA256 = {
+    "geometry.json": "0d0018d9c36b21a270b385390fff9bd0fb3f2c10367e28194305daa9092c5514",
+    "geometry-extended.json": "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e",
+}
 
 # The ignored private files stay external. These hashes pin both the Watch
 # body index and its per-mesh digests, two western source-body inventories,
@@ -157,6 +165,53 @@ def extend_terrain(world: Path, data):
         "(row * (cols - 1) + column). Partial cells are excluded in full.")
 
 
+def diagonal_counts(grid, cells):
+    """Verify every source triangle and mask entry in one retained grid."""
+    if grid["step"] != 2 or grid["xMin"] % 4 or grid["zMin"] % 4:
+        raise ValueError("unexpected diagonal grid origin or step")
+    # terrain_mesh records the omitted corner of each triangle. For even
+    # parity the two shared corners run from (0,0) to (2,2), for odd parity
+    # from (0,2) to (2,0). A single surviving triangle still has a parity.
+    omitted = ({(0, 2), (2, 0)}, {(0, 0), (2, 2)})
+    counts, invalid = Counter(), []
+    for j in range(grid["rows"] - 1):
+        for i in range(grid["cols"] - 1):
+            key = (grid["xMin"] + i*2, grid["zMin"] + j*2)
+            halves = cells.get(key, set())
+            parity = (i + j) % 2
+            if not halves <= omitted[parity]:
+                raise ValueError(f"source diagonal mismatch at {key}")
+            if len(halves) < 2:
+                invalid.append(j * (grid["cols"] - 1) + i)
+                counts["partial" if halves else "empty"] += 1
+            else:
+                counts["odd" if parity else "even"] += 1
+    if invalid != grid.get("invalidCells", []):
+        raise ValueError("terrain mask disagrees with source faces")
+    return counts
+
+
+def verify_diagonals(world, patch, output):
+    """Read only known private layers and their exact retained OBJ inputs."""
+    pin = LAYER_SHA256[output.name]
+    data = json.loads(checked(output, pin))
+    scenes = (*SCENES, SIX) if output.name == "geometry-extended.json" else SCENES
+    if data["provenance"]["sceneSha256"] != dict(scenes):
+        raise ValueError("source scene provenance mismatch")
+    cells = {}
+    for folder, digest in scenes:
+        root = patch if folder == "livecheck-terrain-01/map" else world
+        scene, = (root / folder / "scenes").glob("*/scene.obj")
+        _, faces = terrain_mesh(checked(scene, digest))
+        for key, halves in faces.items():
+            if cells.setdefault(key, halves) != halves:
+                raise ValueError(f"overlapping source faces disagree at {key}")
+    counts = Counter()
+    for grid in data["terrain"]:
+        counts.update(diagonal_counts(grid, cells))
+    return dict(sha256=pin, **counts)
+
+
 def hull(points):
     """Monotone chain around each individual body's projected vertices.
 
@@ -263,12 +318,19 @@ def main():
     parser.add_argument("world", type=Path)
     parser.add_argument("patch", type=Path)
     parser.add_argument("--extended", action="store_true", help="Include four extra terrain tiles")
+    parser.add_argument("--verify-diagonals", action="store_true",
+                        help="Check the selected existing file and its source triangles without writing")
     args = parser.parse_args()
     output = OUTPUT.with_name("geometry-extended.json") if args.extended else OUTPUT
     try:
         # Never follow a redirected output directory into a source archive.
-        if output.parent.resolve() != output.parent or output.is_symlink() or output.exists():
-            raise ValueError(f"private {output.name} already exists or its path is redirected")
+        if output.parent.resolve() != output.parent or output.is_symlink():
+            raise ValueError(f"private {output.name} path is redirected")
+        if args.verify_diagonals:
+            print(json.dumps(verify_diagonals(args.world, args.patch, output)))
+            return
+        if output.exists():
+            raise ValueError(f"private {output.name} already exists")
         data = pack(args.world, args.patch)
         if args.extended:
             extend_terrain(args.world, data)

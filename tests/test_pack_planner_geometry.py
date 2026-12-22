@@ -47,6 +47,32 @@ class TerrainCoverageTests(unittest.TestCase):
             with self.subTest(face=face), self.assertRaises(ValueError):
                 self.grid(face)
 
+    def test_diagonal_pattern_matches_source_faces_and_mask(self):
+        # Even cells share the (0,0) to (2,2) diagonal. Odd cells share
+        # the other diagonal. Each set below records the two omitted corners.
+        even, odd = {(0, 2), (2, 0)}, {(0, 0), (2, 2)}
+        grid = dict(xMin=8, zMin=20, step=2, cols=3, rows=3, invalidCells=[2, 3])
+        faces = {(8, 20): even, (10, 20): odd, (8, 22): {(0, 0)}}
+        self.assertEqual(geometry.diagonal_counts(grid, faces),
+                         {"even": 1, "odd": 1, "partial": 1, "empty": 1})
+        for key, wrong in [((8, 20), odd), ((10, 20), even), ((8, 22), {(2, 0)})]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "diagonal"):
+                geometry.diagonal_counts(grid, {**faces, key: wrong})
+        for mask in ([3], [2], [1, 2, 3]):
+            with self.subTest(mask=mask), self.assertRaisesRegex(ValueError, "mask"):
+                geometry.diagonal_counts(dict(grid, invalidCells=mask), faces)
+
+    def test_read_only_check_refuses_changed_output_before_opening_archives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve() / "geometry.json"
+            base.write_bytes(b"edited")
+            with (patch.object(geometry, "OUTPUT", base),
+                  patch("sys.argv", ["pack", "world", "patch", "--verify-diagonals"]),
+                  patch("sys.stderr", StringIO()) as err, self.assertRaises(SystemExit)):
+                geometry.main()
+            self.assertIn("changed", err.getvalue())
+            self.assertEqual(base.read_bytes(), b"edited")
+
     def test_extended_option_is_separate_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve() / "geometry.json"
