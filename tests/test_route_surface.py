@@ -21,6 +21,33 @@ def scene():
 
 
 class SurfaceTests(unittest.TestCase):
+    def test_bed_is_not_walking_support_but_deck_above_it_is(self):
+        data = scene()
+        data["waterReviewY"] = 1
+        surface = RouteSurface(data)
+        self.assertEqual(surface.terrain(2, 2), 0)
+        self.assertEqual(surface.height_at(2, 2), 4)
+        self.assertFalse(surface.possible_water(2, 2))
+        surface.validate_sweep((1,4,2), (2,4,2))
+        # A low-lying deck would not be sufficient either.
+        data["waterReviewY"] = 4
+        self.assertIsNone(RouteSurface(data).height_at(2, 2))
+
+    def test_short_submerged_dip_between_dry_waypoints(self):
+        # Both dry ends and the intermediate probes stay inside the
+        # support tolerance. Only the exact center reaches water level.
+        grid = dict(xMin=0,zMin=0,step=1,rows=2,cols=3,heights=[1.1,1,1.1]*2)
+        s = RouteSurface(dict(terrain=[grid],waterReviewY=1))
+        self.assertEqual(s.terrain(1, .5), 1)
+        self.assertEqual(s.height_at(0, .5), 1.1)
+        self.assertTrue(s.possible_water(1, .5))
+        self.assertFalse(s.possible_water(3, .5))
+        with self.assertRaisesRegex(TraceError, "possible-water"):
+            s.profile([(0,1.1,.5),(2,1.1,.5)])
+        with self.assertRaisesRegex(TraceError, "possible-water"):
+            s.validate_sweep((.5,1.05,.5),(1.5,1.05,.5))
+        self.assertEqual(RouteSurface(dict(terrain=[grid])).height_at(1, .5),1)
+
     def test_tree_finds_a_low_limb_between_steps_but_clears_the_crown(self):
         # Two disconnected triangles have a large combined outline. Only
         # the independently measured low face can impede ground movement.

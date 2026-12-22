@@ -55,9 +55,13 @@
         if(d>=1e-5){
           points.push(point(target,objective.name));
           pins.unshift({xy:plane(target),label:"Objective",type:"goal"});
-          status.textContent=Number(d.toFixed(1))+" u · "+
+          status.textContent=(d<.1?"<0.1":Number(d.toFixed(1)))+" u · "+
             (points.some(p=>p.xyz[1]===null)?"Map preview only · Missing terrain":"Plot this leg to check the path.");
-        }else status.textContent="At the marker · Waiting for progress";
+        }else{
+          const y=frame.xyz[1],v=target.xyz[1];
+          status.textContent=y===null||v===null?"Same map position · Height unknown":
+            Math.abs(y-v)>.1?"Same map position · Height differs":"At the marker · Waiting for progress";
+        }
       }else status.textContent=state==="complete"?"All objectives finished.":state==="combat"?
         "Travel paused · The next clear snapshot selects a fresh marker.":"No travel target · "+reason;
       const area=points.length===1?[[frame.xyz[0]-60,frame.xyz[2]-60],[frame.xyz[0]+60,frame.xyz[2]+60]]:

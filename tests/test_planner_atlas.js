@@ -15,6 +15,16 @@ function atlas(overrides={}){
   return create(canvas,data,()=>{});
 }
 
+test("local water review keeps the bed visible but unavailable for walking",()=>{
+  const a=atlas({alternatingTriangles:true,waterReviewY:5});
+  assert.equal(a.ground(1,1),null);
+  assert.equal(a.ground.precise(1,1),null);
+  assert.equal(a.terrainHeight(1,1),5);
+  assert.ok(a.possibleWater(1,1));
+  assert.ok(!a.possibleWater(-2,2));
+  assert.equal(a.ground(3,1),8);
+});
+
 test("alternate diagonals change center heights only for verified triangle layouts",()=>{
   const generic=atlas(),mapped=atlas({alternatingTriangles:true});
   assert.equal(generic.ground(1,1),4);

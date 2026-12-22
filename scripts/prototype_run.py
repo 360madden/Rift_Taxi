@@ -35,7 +35,7 @@ def _route_issue(model, plan, surface):
     budget = ("surface profile too long", "invalid-surface-profile")
     if model["status"] != "blocked" or reason not in (
             "unknown-height", "missing-ground", "outside-ground-support",
-            "unsupported-surface", "surface leg too long", steep, *budget):
+            "unsupported-surface", "possible-water", "surface leg too long", steep, *budget):
         return None
 
     event, samples = model["events"][-1], model["samples"]
@@ -62,6 +62,8 @@ def _route_issue(model, plan, surface):
         x, saved, z = event["xyz"] if index == start else plan["points"][index]["xyz"]
         y = surface.height_at(x, z)
         if y is None:
+            if reason in ("missing-ground", "possible-water") and surface.possible_water(x, z):
+                return issue("water", index, atWaypoint=True)
             return issue("unknown", index, atWaypoint=True) if reason == "missing-ground" else None
         if saved is None:
             return None
@@ -83,6 +85,8 @@ def _route_issue(model, plan, surface):
             knots = surface.profile(edge)
         except TraceError as error:
             if str(error) == reason:
+                if reason == "possible-water":
+                    return issue("water", index, atWaypoint=False)
                 if reason == "unsupported-surface":
                     return issue("unknown", index, atWaypoint=False)
                 if reason in ("surface leg too long", "surface profile too long"):
@@ -171,8 +175,8 @@ def run(raw, data=None, *, allow_tight=True):
         if tighter:
             result["standardModel"] = result["model"]
             result["model"] = tighter
-    for layer in ("treeSha256", "boundsSha256"):
-        if data.get(layer):
+    for layer in ("treeSha256", "boundsSha256", "waterReviewY"):
+        if data.get(layer) is not None:
             for model in result.values():
                 model[layer] = data[layer]
     return result

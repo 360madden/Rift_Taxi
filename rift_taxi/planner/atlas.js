@@ -112,7 +112,13 @@ function createAtlas(canvas, data, requestDraw, options) {
   // ground queries share the same bridge veto and missing terrain rules.
   const roundedHeight=h=>h===null?null:+h.toFixed(4);
   function ground(a,b){return roundedHeight(ground.precise(a,b))}
-  ground.precise=(a,b)=>isBridge(a,b)?null:sampleHeight(a,b);
+  const low=y=>y!==null&&Number.isFinite(data.waterReviewY)&&y<=data.waterReviewY;
+  const possibleWater=(a,b)=>!isBridge(a,b)&&low(sampleHeight(a,b));
+  ground.precise=(a,b)=>{
+    if(isBridge(a,b))return null;
+    const y=sampleHeight(a,b);
+    return low(y)?null:y;
+  };
   function terrainHeight(a,b){return roundedHeight(sampleHeight(a,b))}
   function sampleHeight(a,b){
     for(const g of grids){
@@ -220,6 +226,7 @@ function createAtlas(canvas, data, requestDraw, options) {
       if(![h[k],h[k+1],h[k+col+1],h[k+col],h[k-col],h[k-1]].every(Number.isFinite))continue;
       const dx=(h[k+1]-h[k-1])/(2*g.step), dz=(h[k+col]-h[k-col])/(2*g.step);
       const light=(dx+dz+.85)/Math.hypot(1,dx,dz)-.85;
+      if(low(h[k])){pixels.data.set([28,90,140,132],4*k);continue}
       pixels.data.set(light>0?[255,246,197,Math.min(118,light*180)]:[2,19,24,Math.min(170,-light*165)],4*k);
     }
     ctx.putImageData(pixels,0,0);
@@ -593,7 +600,7 @@ function createAtlas(canvas, data, requestDraw, options) {
     c.font='600 12px "Segoe UI",sans-serif';c.textAlign="center";c.textBaseline="middle";
     c.fillStyle="#ffcfbe";c.fillText(value+" u",x,y);
   }
-  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion,insertion}){
+  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion,insertion,relocation}){
     const blocked=!!(trace?.length&&blockers.length);
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
     background();
@@ -693,6 +700,14 @@ function createAtlas(canvas, data, requestDraw, options) {
         c.fillText(String(i+1),u,v+.5);
       }
     }
+    if(relocation){
+      // This marks a change in the plan, not a suggested walk through a
+      // trunk. The current endpoint stays visible until the user accepts.
+      const [u,v]=screen([relocation.xyz[0],relocation.xyz[2]]);
+      dot(u,v,11);fill("#aadeff");stroke("#0c2739",2);
+      path([[u-5,v],[u+5,v]]);stroke("#0c2739",2);
+      path([[u,v-5],[u,v+5]]);stroke("#0c2739",2);
+    }
     if(insertion){
       const [u,v]=insertion;
       dot(u,v,8.5);fill("#99ffe2");stroke("#10272b",2);
@@ -782,6 +797,6 @@ function createAtlas(canvas, data, requestDraw, options) {
     return trunks.find(f=>contains(f,a,b))||features.find(f=>f.kind!=="other"&&contains(f,a,b));
   }
   resize();
-  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,release,hit,radiusHandle,ground,isBridge,deckHeight,terrainHeight,
+  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,release,hit,radiusHandle,ground,isBridge,deckHeight,terrainHeight,possibleWater,
           location:()=>[x,z],scale:()=>scale,feature};
 }

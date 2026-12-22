@@ -57,14 +57,22 @@ def _places(folder):
 _IMAGERY = ("tiles-world.json", "tiles-silverwood.json", "tiles.json")
 # Exact retained packs whose OBJ faces were checked for alternating cell
 # diagonals. A new export must not inherit a triangulation by filename.
-_TRIANGLE_PACKS = frozenset({
+_WATCH_PACKS = frozenset({
     "0d0018d9c36b21a270b385390fff9bd0fb3f2c10367e28194305daa9092c5514",
     "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e",
 })
+# Other worlds may share this triangulation but have different water
+# levels and object inventories. Keep those qualifications independent.
+_TRIANGLE_PACKS = _WATCH_PACKS
 _DECK_PACK = "2c5f404a127c5a85646f1085138021dbf3aef08003b61397d1a2bf53b98c4519"
 _BRIDGE_MESH = "e8e3a30cbe887146b399f53faf38c8bd7ac9628c9d243b163b160dea7421f72e"
 _TREE_MESH = "91b6bb22fc9010ea6d950e0b24593d23a1a2804c04d3731b5815cc85cb906ccc"
 _EAST_BOUNDS = "fa493fce1247e22d3fb4d7d5408c901a1df5307663f94fdd7f31ec5e080c4705"
+# The four adjacent Watch inventories all place water_chunk_test at
+# Y=820. The export contains the riverbed, not a wet/dry cell mask.
+# Withhold walking support on low ground throughout these local packs.
+# This is a conservative review threshold, not a universal sea level.
+_WATER_REVIEW_Y = 820.
 
 # The verified geometry groups plants, props and effects under "other".
 # These are the small fixed objects with individually identified collision
@@ -108,7 +116,7 @@ def _map(folder):
     imagery, h2 = _layer(folder, name, "taxi.planner-tiles/1")
     grids, features, tiles = terrain.get("terrain", []), terrain.get("features", []), imagery.get("tiles", [])
     provenance = terrain.get("provenance")
-    if h1 in _TRIANGLE_PACKS:
+    if h1 in _WATCH_PACKS:
         features = _static_props(features)
     if bounds_sha:
         # This tile contributes conservative bounds only. It cannot fill
@@ -144,7 +152,8 @@ def _map(folder):
     return dict(terrain=grids, features=features, tiles=tiles, overview=overview, bridgeMesh=mesh,
                 places=_places(folder), deck=deck or None, mapId="telara-world", mapSha256=pin,
                 treeMesh=trees, treeSha256=tree_sha,
-                boundsSha256=bounds_sha, provenance=provenance, alternatingTriangles=h1 in _TRIANGLE_PACKS)
+                boundsSha256=bounds_sha, provenance=provenance, alternatingTriangles=h1 in _TRIANGLE_PACKS,
+                waterReviewY=_WATER_REVIEW_Y if h1 in _WATCH_PACKS else None)
 
 
 def _example(guide, data):
@@ -268,7 +277,8 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
     packed = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
     read = lambda name: (base / name).read_text(encoding="utf-8")
     js = "\n".join(read(name) for name in (
-        "plan.js", "review.js", "terrain.js", "detour.js", "trace.js", "atlas.js", "trial.js",
+        "plan.js", "review.js", "terrain.js", "detour.js", "long_detour.js", "relocate.js",
+        "trace.js", "atlas.js", "trial.js",
         "search.js", "zones.js", "adventure.js", "adventure_samples.js",
         "adventure_view.js", "trips.js", "editor.js"))
     return (read("editor.html").replace("/*__CSS__*/", read("editor.css") + "\n" + read("trips.css"))

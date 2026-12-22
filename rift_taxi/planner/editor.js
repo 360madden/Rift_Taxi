@@ -162,6 +162,8 @@
     const name="#"+(issue.pointIndex+1)+" · "+plan.points[issue.pointIndex].name;
     const leg="Leg "+(issue.from+1)+" → "+(issue.to+1);
     if(issue.kind==="tree")return leg+" · "+(brief?"Tree":issue.name+" blocks the route");
+    if(issue.kind==="object")return leg+" · "+issue.name+(brief?"":" blocks the route");
+    if(issue.kind==="water")return leg+" · Possible water"+(brief?"":" · Walking surface unverified");
     if(issue.kind==="height")return brief?"#"+(issue.pointIndex+1)+" · Height mismatch":
       name+" · Saved Y "+fmt(issue.savedY)+" · Surface Y "+fmt(issue.surfaceY);
     if(issue.kind==="steep")return leg+" · "+fmt(issue.grade*100)+"% slope"+(brief?"":" exceeds 50%");
@@ -181,7 +183,8 @@
       const y=atlas.ground(...plane(plan.points[issue.pointIndex]));
       if(y!==null&&Math.abs(y-issue.surfaceY)<.001)return "Use terrain height";
     }
-    if(["steep","tree"].includes(issue.kind)&&span(a,b)>=1&&span(a,b)<=64&&
+    if((["steep","tree","object"].includes(issue.kind)||issue.kind==="water"&&!issue.atWaypoint)&&
+       span(a,b)>=1&&span(a,b)<=512&&
        !review.legs.some(w=>w.index===issue.from&&w.kind==="bridge"))return "Find detour";
     return "Edit leg";
   }
@@ -221,6 +224,7 @@
       "last-stand-health":"Health fell outside the safe reserve",
       "outside-ground-support":"The path left the supported ground. Add a guide near this turn.",
       "missing-ground":"Ground height is unknown here. Move the route onto mapped terrain.",
+      "possible-water":"Possible water at this height. Move onto higher ground or use a checked bridge.",
       "unsupported-surface":"The route crosses ground with no verified walking surface.",
       "unsupported movement sweep":"A movement step crossed unsupported terrain.",
       "excessive-sweep-grade":"The simulated path crossed a slope steeper than 50%. Widen the turn.",
@@ -235,7 +239,9 @@
   // Typing does not commit a waypoint until blur (or leaving the entire
   // coordinate group). A worker reply must not repaint an in-progress edit.
   let inputVersion=0;
-  const markTyping=()=>inputVersion++;
+  // Hide a checked proposal on the first keystroke, before blur commits
+  // the field. Keyboard activation must never apply a stale endpoint.
+  const markTyping=()=>{inputVersion++;if(proposal)clearProposal()};
   $("detail").addEventListener("input",markTyping);
   $("draft-name").addEventListener("input",markTyping);
   function clearRun(){
@@ -691,7 +697,7 @@
       '<button id="suggest" title="Suggest guides around mapped obstacles on the leg ending here">Find detour</button></div>';
     box.dataset.layout=layout;
     $("auto-y").checked=p.autoY??p.xyz[1]===null;
-    $("auto-y").nextElementSibling.textContent="Terrain height";
+    $("auto-y").nextElementSibling.textContent=atlas.possibleWater(...plane(p))?"Possible water":"Terrain height";
     $("auto-y").title="When enabled, moving the point updates Y where ground is known. Uncheck to keep the height fixed.";
     $("suggest").hidden=!selected||!data.terrain.length;
     $("suggest").onclick=propose;
@@ -768,19 +774,55 @@
       throw Error("The tree map changed. Reopen the planner before running.");
     if((trace.boundsSha256??null)!==(data.boundsSha256??null))
       throw Error("The obstacle map changed. Reopen the planner before running.");
+    if((trace.waterReviewY??null)!==(data.waterReviewY??null))
+      throw Error("The walking map changed. Reopen the planner before running.");
     return trace;
   }
-  function detourShape(i,points){
-    if(!points.length||plan.points.length+points.length>500)return null;
+  function detourShape(i,points,move=null){
+    if((!move&&!points.length)||plan.points.length+points.length>500)return null;
     const guides=points.map((xyz,j)=>({name:"Detour "+i+"."+(j+1),xyz,autoY:true,
       kind:"guide",action:"travel",radius:null}));
-    const via=[plan.points[i-1],...guides,plan.points[i]],line=via.map(plane);
+    const at=index=>move?.index===index?{...plan.points[index],xyz:move.xyz}:plan.points[index];
+    const via=[at(i-1),...guides,at(i)],line=via.map(plane);
     if(routeReview(via,data.features).legs.length||terrainReview(via,atlas.ground).legs.length)return null;
     const added=line.slice(1).reduce((sum,p,j)=>sum+span(line[j],p),0)-span(line[0],line.at(-1));
-    return {i,guides,line,added};
+    return {i,guides,line,added,move};
   }
-  function describeDetour({guides,added}){
-    $("detour-summary").textContent=plural(guides.length,"guide")+" · +"+fmt(added)+" units"+(desktop?"":" · Map estimate");
+  // Never move a stop, a fixed-height point or a combat zone. A freehand
+  // destination is a travel guide in draft form. Mark it as a destination
+  // on the detached list so the geometry helper can check the route roles.
+  function* nearbyShapes(i){
+    if(!desktop||activeTest()||plan.points.at(-1)?.kind!=="guide")return;
+    const detached=plan.points.slice();
+    detached[detached.length-1]={...detached.at(-1),kind:"destination"};
+    for(const index of [i-1,i]){
+      for(const xyz of suggestRelocations(detached,index,data.features,atlas.ground)){
+        const move={index,xyz,old:plane(plan.points[index])};
+        const start=index===i-1?xyz:plan.points[i-1].xyz,end=index===i?xyz:plan.points[i].xyz;
+        const next=suggestDetour(start,end,data.features,atlas.ground);
+        if(!next.direct&&!next.points.length)continue;
+        const shape=detourShape(i,next.points,move);
+        if(shape)yield shape;
+      }
+    }
+  }
+  function applyShape(route,shape){
+    // Write the endpoint before inserting guides, while its index still
+    // matches the original route. One acceptance means one undo step.
+    if(shape.move)route.points[shape.move.index].xyz=shape.move.xyz.slice();
+    route.points.splice(shape.i,0,...shape.guides);
+  }
+  function describeDetour({guides,added,move}){
+    const label=$("detour-summary");
+    if(move){
+      const [x,,z]=move.xyz;
+      label.textContent="Move "+(move.index?"destination":"start")+" "+fmt(span(move.old,[x,z]))+" u · "+
+        (guides.length?plural(guides.length,"guide"):"Direct path");
+      label.title="New X "+fmt(x)+" · Z "+fmt(z);
+    }else{
+      label.textContent=plural(guides.length,"guide")+" · +"+fmt(added)+" units"+(desktop?"":" · Map estimate");
+      label.title="";
+    }
   }
   function frameProposal(){
     if(!proposal)return;
@@ -789,8 +831,9 @@
     // or zoom while the worker is checking it belongs to the user.
     if(proposal.view?.some((n,i)=>view()[i]!==n))return;
     const top=$("tools").offsetTop+$("tools").offsetHeight+23,bottom=$("proposal").offsetTop-23;
-    const z=proposal.line.map(p=>p[1]);
-    atlas.fit(proposal.line);
+    const bounds=proposal.move?[...proposal.line,proposal.move.old]:proposal.line;
+    const z=bounds.map(p=>p[1]);
+    atlas.fit(bounds);
     const height=atlas.scale()*(Math.max(...z)-Math.min(...z));
     atlas.zoom(Math.min(.82,Math.max(24,bottom-top)/Math.max(1,height)));
     atlas.pan(0,(top+bottom-map.clientHeight)/2);
@@ -805,7 +848,7 @@
     const current=()=>proposal===pending&&version===editVersion&&typing===inputVersion&&!drag;
     const simulate=async shape=>{
       const candidate=structuredClone(plan);
-      candidate.points.splice(shape.i,0,...shape.guides);
+      applyShape(candidate,shape);
       labelNewPoints(candidate);
       if(candidate.mapSha256!==data.mapSha256||candidate.points.some(p=>p.xyz[1]===null))
         throw Error("Finish mapping the route first.");
@@ -829,11 +872,28 @@
       if(status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
         ["outside-ground-support","excessive-sweep-grade","predicted-corridor-exit",
          "unsupported movement sweep"].includes(reason)||reason.startsWith("mapped obstacle "))){
-        const variants=alternateDetours(plan.points[i-1].xyz,plan.points[i].xyz,data.features,atlas.ground,
-          pending.guides.map(p=>p.xyz));
-        for(const points of variants){
-          const shape=detourShape(i,points);
-          if(!shape)continue;
+        const variants=function*(){
+          // Give the nearest alternative endpoint priority. The second
+          // pass through the local planner can make the turn wider.
+          const start=pending.move?.index===i-1?pending.move.xyz:plan.points[i-1].xyz;
+          const end=pending.move?.index===i?pending.move.xyz:plan.points[i].xyz;
+          const first=pending.guides.map(p=>p.xyz);
+          const alt=alternateDetours(start,end,data.features,atlas.ground,first);
+          for(const points of alt){
+            const shape=detourShape(i,points,pending.move);
+            if(shape)yield shape;
+          }
+          if(pending.move){
+            yield* pending.more;
+          }else if(!pending.long){
+            const points=suggestLongDetour(start,end,data.features,atlas.ground).points;
+            if(points.length&&![first,...alt].some(p=>JSON.stringify(p)===JSON.stringify(points))){
+              const shape=detourShape(i,points);
+              if(shape)yield shape;
+            }
+          }
+        };
+        for(const shape of variants()){
           check.textContent="Checking another path…";
           const alternative=await simulate(shape);
           if(!current())return;
@@ -859,8 +919,11 @@
       if(proposal===pending&&!current())clearProposal();
       if(proposal===pending){
         check.dataset.state=passed?"pass":"warn";
-        accept.textContent=passed?"Use detour":"Keep as draft";
-        accept.disabled=false;frameProposal();requestDraw();
+        // A relocation changes where a journey begins or ends. With no
+        // complete rehearsal, leave the original endpoint untouched.
+        accept.textContent=pending.move?(pending.move.index?"Move destination":"Move start"):
+          passed?"Use detour":"Keep as draft";
+        accept.disabled=!!pending.move&&!passed;frameProposal();requestDraw();
       }
     }
   }
@@ -874,12 +937,25 @@
       notice("Bridge crossing needs a verified deck surface. No terrain detour applied.");return;
     }
     if([a,b].some(p=>atlas.ground(...plane(p))===null)){
-      notice("No local terrain at an endpoint. Choose two points on covered ground.");return;
+      notice([a,b].some(p=>atlas.possibleWater(...plane(p)))?"Possible water at an endpoint. Choose higher ground.":
+        "No local terrain at an endpoint. Choose two points on covered ground.");return;
     }
-    const result=suggestDetour(a.xyz,b.xyz,data.features,atlas.ground);
-    if(!result.points.length){notice(result.reason);return}
+    let long=span(plane(a),plane(b))>64;
+    let result=(long?suggestLongDetour:suggestDetour)(a.xyz,b.xyz,data.features,atlas.ground);
+    if(!long&&!result.points.length&&!result.endpoint&&!result.direct){
+      long=true;result=suggestLongDetour(a.xyz,b.xyz,data.features,atlas.ground);
+    }
+    if(!result.points.length&&!result.endpoint){notice(result.reason);return}
     if(plan.points.length+result.points.length>500){notice("Detour exceeds the 500-point limit.");return}
-    proposal=detourShape(i,result.points);
+    if(result.endpoint){
+      const more=nearbyShapes(i);
+      const first=more.next().value;
+      if(!first){notice(result.reason);return}
+      proposal={...first,more};
+    }else{
+      proposal=detourShape(i,result.points);
+      if(proposal)proposal.long=long;
+    }
     if(!proposal){
       notice("No detour passed the available terrain and footprint checks.");return;
     }
@@ -892,9 +968,9 @@
   }
   $("decline-detour").onclick=clearProposal;
   $("accept-detour").onclick=()=>{
-    if(!proposal||running)return;
-    const {i,guides,checked}=proposal;
-    change(()=>{plan.points.splice(i,0,...guides);selected=i+guides.length});
+    if(!proposal||running||proposal.move&&!proposal.checked)return;
+    const {i,guides,checked,move}=proposal;
+    change(()=>{applyShape(plan,proposal);selected=move?.index===0?0:i+guides.length});
     // Offer Show run immediately, without interrupting continued editing
     // or replaying a trace that belongs to another route or stress test.
     if(checked&&checked.key===currentKey&&!lastTrial){
@@ -911,7 +987,7 @@
       "Route notes · "+plural(plan.points.filter(p=>p.kind==="hard_stop").length,"planned stop");
   }
   $("checks").onclick=()=>{
-    dialog("Route notes",'<div id="items"></div><p>Amber dashes mark possible object crossings or terrain steeper than a 50% grade. Projections can span open space or a different floor. Height samples and outlines cover only part of the map.</p>'+
+    dialog("Route notes",'<div id="items"></div><p>Amber dashes mark uncertain terrain, object crossings or slopes over 50%. Projections can span open space or a different floor. The map covers only part of the world.</p>'+
       '<p>Travel time assumes 6 units per second and excludes stops. Each fight is a planned pause with a radius. Online use needs fresh position, clearance, and combat checks.</p>');
     const parent=$("items");
     function item(text,fn){
@@ -928,6 +1004,8 @@
         fmt(terrain.uphill)+" · Fall "+fmt(terrain.downhill)+" · Peak grade "+fmt(terrain.maxGrade*100)+"%"));
     }
     if(review.missingHeight)item(plural(review.missingHeight,"point")+" with unknown height. On a bridge, ground height can be far below the deck.");
+    if(terrain.legs.some(w=>w.water))item("Possible water at or below Y "+data.waterReviewY+
+      ". Walking requires higher ground or a supported deck. Swimming is not modeled.");
     if(model?.routeIssue)item(issueText(model.routeIssue),()=>focusIssue(model.routeIssue));
     if(deckReview)item("Modeled across the bridge using deck triangles and static collision checks. Moving objects remain uncertain.");
     else if(!review.legs.length)item(plan.points.length<2?"Add at least two points to save a route.":"No marked footprint crossings found. Unmapped hazards may remain.");
@@ -938,7 +1016,7 @@
     }
     for(const w of review.legs)legNote(w.index,(w.name||w.kind)+(w.kind==="bridge"?" · check deck height":""));
     for(const w of terrain.legs){
-      if(w.kind!=="steep")legNote(w.index,w.kind==="unknown"?"Terrain unknown":"Partial terrain");
+      if(w.kind!=="steep")legNote(w.index,w.water?"Possible water":w.kind==="unknown"?"Terrain unknown":"Partial terrain");
       if(w.maxGrade>.5)legNote(w.index,"Steep · "+fmt(w.maxGrade*100)+"% grade");
     }
     for(const [i,issues] of [...notes].sort(([a],[b])=>a-b)){
@@ -994,30 +1072,35 @@
     currentKey=pts.length>1?TaxiPlan.stringify(exported(plan)):null;
     model=currentKey?models.get(currentKey):null;
     review=routeReview(pts,data.features);
-    // A sweep can hit a trunk even if the authored centerline misses it.
-    // Only jump to a specific leg when that same body intersects exactly
-    // one guide interval on the blocked span. Never guess at a loop.
-    if(model?.status==="blocked"&&!model.routeIssue&&model.reason.startsWith("mapped obstacle tree ")){
-      const id=model.reason.slice("mapped obstacle tree ".length),start=model.settledStops.at(-1)??0;
+    // The first projected object on a leg can differ from the object
+    // actually hit by the actor. Check the reported body independently.
+    // A single outgoing leg is unambiguous even with a lateral contact.
+    if(model?.status==="blocked"&&!model.routeIssue&&model.reason.startsWith("mapped obstacle ")){
+      const label=model.reason.slice("mapped obstacle ".length),start=model.settledStops.at(-1)??0;
       const end=model.requiredStops[model.settledStops.length];
-      const matches=review.legs.filter(w=>w.index>=start&&w.index<end&&w.id.startsWith(id+"#trunk-"));
-      if(matches.length===1){
-        const {name,index:from}=matches[0];
-        model.routeIssue={kind:"tree",pointIndex:from+1,from,to:from+1,name};
+      const tree=label.startsWith("tree "),prefix=label.slice(5)+"#trunk-";
+      const shapes=data.features.filter(f=>tree?f.id?.startsWith(prefix):f.name===label);
+      const matches=routeReview(pts,shapes).legs.filter(w=>w.index>=start&&w.index<end);
+      const from=end===start+1?start:matches.length===1?matches[0].index:null;
+      if(shapes.length&&from!==null){
+        model.routeIssue={kind:tree?"tree":"object",pointIndex:from+1,from,to:from+1,name:shapes[0].name};
       }
     }
     deckReview=!!model?.surfaceModel&&model.status==="arrived"&&review.legs.some(w=>w.kind==="bridge");
     if(deckReview)review.legs=review.legs.filter(w=>w.kind!=="bridge");
-    terrain=terrainReview(pts,profileHeight);
+    terrain=terrainReview(pts,profileHeight,atlas.possibleWater);
     warnings=new Set([...review.legs,...terrain.legs].map(w=>w.index));
     mapOnly=pts.length>=2&&!model&&pts.some(p=>p.xyz[1]===null);
     // Use the arrival waypoint for leg warnings, just like Route notes.
     // An unknown waypoint height is more specific than a partial leg.
     pointIssues=new Map();
-    for(const w of terrain.legs)pointIssues.set(w.index+1,w.maxGrade>.5?"Steep slope":
+    for(const w of terrain.legs)pointIssues.set(w.index+1,w.water?"Possible water":w.maxGrade>.5?"Steep slope":
       w.kind==="unknown"?"Unknown terrain":"Partial terrain");
     for(const w of review.legs)pointIssues.set(w.index+1,w.kind==="bridge"?"Bridge height":w.id.includes("#trunk-")?"Tree crossing":"Object crossing");
-    pts.forEach((p,i)=>{if(p.xyz[1]===null)pointIssues.set(i,"Unknown height")});
+    pts.forEach((p,i)=>{
+      if(atlas.possibleWater(...plane(p)))pointIssues.set(i,"Possible water");
+      else if(p.xyz[1]===null)pointIssues.set(i,"Unknown height");
+    });
     if(model?.routeIssue){
       const issue=model.routeIssue;
       warnings.add(issue.from);
@@ -1149,7 +1232,7 @@
       "Offline preview · 6 units/s · Stops excluded from time";
     if(!useModel&&length&&terrain.legs.some(w=>w.kind==="unknown"||w.kind==="partial")){
       $("play-info").textContent="Map preview only · "+(position?
-        atEnd?"End of outline":$("play-info").textContent:"Terrain incomplete");
+        atEnd?"End of outline":$("play-info").textContent:terrain.legs.some(w=>w.water)?"Possible water":"Terrain incomplete");
     }else if(mapOnly&&!useModel){
       $("play-info").textContent="Map preview only · "+(position?
         atEnd?"End of outline":$("play-info").textContent:"Missing terrain heights");
@@ -1208,13 +1291,13 @@
       const editing=bending||drag?.moved&&drag.i>=0, replay=useModel&&!editing;
       atlas.draw({points:preview,selected:bending?bending.i:selected,hover,drag,mode:space?"pan":mode,mouse,
         player:editing?null:player,warnings:editing?null:warnings,insertion,
-        trace:replay?model.samples:null,blockers:replay?model.blockers:[],suggestion:proposal?.line});
+        trace:replay?model.samples:null,blockers:replay?model.blockers:[],suggestion:proposal?.line,relocation:proposal?.move});
       pointerText();
     });
   }
   function pointerText(){
     const [x,z]=mouse?atlas.world(mouse):atlas.location();
-    $("coords").textContent="X "+fmt(x)+"   Z "+fmt(z)+"   Y "+fmt(atlas.ground(x,z));
+    $("coords").textContent="X "+fmt(x)+"   Z "+fmt(z)+(atlas.possibleWater(x,z)?"   Possible water":"   Y "+fmt(atlas.ground(x,z)));
     if(atlas.layers.deck){
       const y=atlas.deckHeight(x,z),p=data.deck.center[9];
       const floor=y===null?atlas.terrainHeight(p[0],p[2]):atlas.terrainHeight(x,z);
@@ -1280,7 +1363,7 @@
       const [x,z]=atlas.world(mouse);
       const f=atlas.scale()>.7&&atlas.feature(x,z);
       if(f)text=f.name+(f.kind==="bridge"?" · Check deck height":f.kind==="trunk"?" · Near ground":
-        f.kind==="tree"?" · Full tree outline":"");
+        f.kind==="tree"?" · Full tree outline":f.kind==="bound"?" · Conservative bounds":"");
     }
     if(grip)map.style.cursor=grip.cursor;else cursor(near);
     if(!text)return;
@@ -1887,7 +1970,7 @@
     '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight, then drag the arrow on its circle or the radius slider. <b>Auto-defend</b> covers ambushes during travel.</li>'+
     '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
     '<li><b>Preview</b> follows straight legs and pauses at stops. Amber dashes mark possible crossings or steep slopes. A blank Y means height is unknown.</li>'+
-    '<li>For a short leg, select its end and use <b>Find detour</b>. Check warnings in Route notes. Use the three dots by the title to reverse or retrace.</li>'+
+    '<li>For a leg up to 512 units, select its end and use <b>Find detour</b>. Review any proposed move of the start or destination before accepting.</li>'+
     (desktop?'<li><b>Run route</b> checks terrain and plays the result. <b>Test blockage</b> adds obstacles and optional ambushes. Save routes and tests separately, then select <b>Open</b> to find them.</li>':
     '<li><b>Save route</b> downloads a portable JSON file. Use Open or drop the file onto the planner. Browser drafts may be cleared.</li>')+'</ul>'+
     '<p>V Edit · D Draw · T Trace · S Stop · F Fight · H Pan · 0 Fit · Delete removes a point · Ctrl+Z Undo · Ctrl+S Save</p>');

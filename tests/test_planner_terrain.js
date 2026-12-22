@@ -8,6 +8,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 require("../rift_taxi/planner/terrain.js");
 const review = globalThis.terrainReview;
+
+test("mark a water risk separately from a missing cell",()=>{
+  const p=[{xyz:[0,1,0]},{xyz:[1,1,0]}], ground=x=>x===.5?null:1;
+  assert.equal(review(p,ground,x=>x===.5).legs[0].water,true);
+  assert.equal(review(p,ground,()=>false).legs[0].water,undefined);
+});
 const point = (x, z = 0, y = null) => ({xyz: [x, y, z]});
 
 test("a ridge between level waypoints contributes both ascent and descent", () => {

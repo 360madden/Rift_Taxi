@@ -85,7 +85,7 @@
     const endpoints = new Map();
     for (const p of [a, b]) {
       const q = probe(p[0], p[2]);
-      if (!q) return none("Move both endpoints onto known ground clear of mapped footprints.");
+      if (!q) return {...none("Move both endpoints onto known ground clear of mapped footprints."),endpoint:true};
       endpoints.set(p, q);
       if (Math.abs(q[1] - p[1]) > 0.01)
         return none("Set both endpoint heights to terrain before suggesting a detour.");
@@ -163,7 +163,7 @@
       return true;
     }
     const checked = (p, q) => visible(p, q) && profileClear(p, q);
-    if (checked(a, b)) return none("The direct leg is already clear in this map review.");
+    if (checked(a, b)) return {...none("The direct leg is already clear in this map review."),direct:true};
     remaining.searched = true;
 
     // A* on a lattice aligned to the leg. Denser retries can redistribute

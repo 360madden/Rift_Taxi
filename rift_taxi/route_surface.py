@@ -62,6 +62,7 @@ class RouteSurface:
     """
     def __init__(self, data):
         self.grids = [(g, set(g.get("invalidCells", ()))) for g in data["terrain"]]
+        self.water_review_y = data.get("waterReviewY")
         self.bridges = []
         self.objects = defaultdict(list)
         for f in data.get("features", []):
@@ -166,6 +167,18 @@ class RouteSurface:
         return None
 
     def height_at(self, x, z):
+        # Resolve the actual walking layer before comparing to the local
+        # water reference. The bed beneath a supported deck is irrelevant.
+        y = self._floor(x, z)
+        if y is not None and self.water_review_y is not None and y <= self.water_review_y:
+            return None
+        return y
+
+    def possible_water(self, x, z):
+        y = self._floor(x, z)
+        return y is not None and self.water_review_y is not None and y <= self.water_review_y
+
+    def _floor(self, x, z):
         ground = self.terrain(x,z)
         if not any(_inside(x,z,b) and _near_polygon(x,z,p,1e-8) for b,p in self.bridges):
             return ground
@@ -232,7 +245,10 @@ class RouteSurface:
             for t,v in pairwise(self._cuts(a,b)):
                 x,z = a[0]+t*dx,a[2]+t*dz
                 y = self.height_at(x,z)
-                if y is None or self.height_at(a[0]+(v+t)*dx/2,a[2]+(v+t)*dz/2) is None:
+                mid = a[0]+(v+t)*dx/2, a[2]+(v+t)*dz/2
+                if y is None or self.height_at(*mid) is None:
+                    if self.possible_water(x,z) or self.possible_water(*mid):
+                        raise TraceError("possible-water")
                     raise TraceError("unsupported-surface")
                 if not t and abs(a[1]-y) > .1:
                     raise TraceError("wrong-surface-height")
@@ -241,6 +257,8 @@ class RouteSurface:
                 if len(out)>4096:
                     raise TraceError("surface profile too long")
             end = self.height_at(b[0],b[2])
+            if end is None and self.possible_water(b[0], b[2]):
+                raise TraceError("possible-water")
             if end is None or abs(end-b[1]) > .1:
                 raise TraceError("wrong-surface-height")
             out.append(tuple(b))
@@ -263,6 +281,8 @@ class RouteSurface:
             for t in (left,(left+right)/2,right):
                 x,z = a[0]+t*dx,a[2]+t*dz
                 y = self.height_at(x,z)
+                if y is None and self.possible_water(x,z):
+                    raise TraceError("possible-water")
                 if y is None or not math.isfinite(y) or abs(y-a[1]-t*(b[1]-a[1])) > .1:
                     raise TraceError("unsupported movement sweep")
                 if previous is not None:

@@ -11,7 +11,7 @@
   const STEEP = 0.5;
   const INTERVAL_BUDGET = 4096;
 
-  globalThis.terrainReview = function terrainReview(points, ground) {
+  globalThis.terrainReview = function terrainReview(points, ground, possibleWater) {
     const legs = [];
     let uphill = 0, downhill = 0, knownXZ = 0, totalXZ = 0, maxGrade = null;
 
@@ -46,7 +46,7 @@
         return {x, z, y: ground(x, z)};
       };
 
-      let known = 0, any = false, peak = null, last = -1, previous;
+      let known = 0, any = false, water = false, peak = null, last = -1, previous;
       for (let i = 0; i < selected; i++) {
         // The two-unit Watch grid is sampled at most half a unit apart.
         // On long legs distribute *short intervals* over the entire span.
@@ -57,7 +57,11 @@
         last = j + 1;
         previous = end;
         any ||= Number.isFinite(start.y) || Number.isFinite(end.y);
-        if (!Number.isFinite(start.y) || !Number.isFinite(end.y)) continue;
+        if (!Number.isFinite(start.y) || !Number.isFinite(end.y)) {
+          if (possibleWater && !water) water =
+            (start.y===null && possibleWater(start.x,start.z)) || (end.y===null && possibleWater(end.x,end.z));
+          continue;
+        }
         // Use the actual XZ samples. Rounding a fractional step at large X
         // can otherwise push an exactly 50% slope above the threshold.
         const rise = end.y - start.y;
@@ -74,7 +78,7 @@
       // Partial coverage takes precedence. Keep its known peak so a steep
       // section can still be displayed alongside the missing-data warning.
       const kind = !any ? "unknown" : known < intervals ? "partial" : peak > STEEP ? "steep" : null;
-      if (kind) legs.push({index, kind, maxGrade: peak});
+      if (kind) legs.push({index, kind, maxGrade: peak,...(water?{water:true}:{})});
     }
     // A route without a single observed interval has no ascent estimate.
     return {legs, uphill: knownXZ ? uphill : null, downhill: knownXZ ? downhill : null,
