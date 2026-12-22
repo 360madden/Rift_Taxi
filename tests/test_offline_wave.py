@@ -28,6 +28,72 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
+    def _repeated(self, repeated=True):
+        route = make_wave(recovery=True,emergency=True,last_stand=True,
+                          reinforce=True,repeated=repeated)
+        route.observe_wave("first",ORIGIN,4,True)
+        for n in range(51):
+            step(route,n,current=62-n//10)
+        self.assertEqual(route.last_stand_request["remaining"],0)
+        return route
+
+    def test_four_pairs_share_the_original_clock_and_need_actual_clear(self):
+        route = self._repeated()
+        deadline = route.last_stand_request["deadline"]
+        self.assertEqual(deadline,8.)
+        casts = []
+        for n in range(51,137):
+            arrival = n in (55,75,95,115)
+            if arrival:
+                route.observe_wave(str(n),ORIGIN,2,True)
+            result = step(route,n,current=62-n//10)
+            self.assertTrue(route.last_stand_active)
+            self.assertEqual(result.motion.state,"holding")
+            self.assertIsNone(route.emergency_request)
+            self.assertIsNone(route.recovery_request)
+            self.assertEqual(bool(route.reinforcement_admitted),arrival)
+            if arrival:
+                event = route.reinforcement_admitted
+                self.assertEqual(event["ordinal"],(n-55)//20+1)
+                self.assertEqual(event["deadline"],deadline)
+                self.assertGreater(event["reserve"],25)
+                self.assertIsNone(result.ability)
+            if result.ability:
+                casts.append(n)
+                self.assertEqual(route.hit["remaining"],0)
+        self.assertEqual(casts,[61,81,101,121])
+        self.assertEqual(route.guard.hold_deadline,12.)
+        self.assertEqual(step(route,137,current=49,fighting=False).motion.state,"holding")
+        self.assertFalse(route.last_stand_active)
+
+    def test_unearned_disabled_or_fifth_reinforcement_stops_before_an_action(self):
+        with self.assertRaises(TraceError):
+            make_wave(repeated=True)
+        for repeated,arrivals in ((False,[55,75]),(True,[55,56]),(True,[55,75,95,115,135])):
+            route = self._repeated(repeated)
+            for n in range(51,arrivals[-1]+1):
+                if n in arrivals:
+                    route.observe_wave(str(n),ORIGIN,2,True)
+                result = step(route,n,current=62-n//10)
+            self.assertEqual(result.motion.reason,"last-stand-reinforced")
+            self.assertIsNone(route.reinforcement_admitted)
+            self.assertIsNone(result.ability)
+
+    def test_repeated_projection_tracks_real_pulses_and_refuses_faster_losses(self):
+        for n,hp in ((56,56),(60,52),(61,56)):
+            route = self._repeated()
+            for i in range(51,n):
+                if i==55:
+                    route.observe_wave("late",ORIGIN,2,True)
+                step(route,i,current=57)
+                if i==55:
+                    # 2.75s through 3.85s has two expected losses after the
+                    # latest observed 2.50s pulse, plus one reserve pulse.
+                    self.assertEqual(route.reinforcement_admitted["reserve"],57-3*4)
+            result = step(route,n,current=hp)
+            self.assertEqual(result.motion.reason,"last-stand-damage-rate")
+            self.assertIsNone(result.ability)
+
     def _missed_shield(self, *counts, reinforce=False, hp=60):
         route = make_wave(recovery=True,emergency=True,last_stand=True,reinforce=reinforce)
         for i,count in enumerate(counts):

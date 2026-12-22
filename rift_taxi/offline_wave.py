@@ -25,8 +25,12 @@ class _Wave:
 class _Finish:
     deadline: float
     roster: frozenset
+    loss_limit: int
+    regular: bool
     clear: bool = False
-    reinforced: bool = False
+    waves: int = 0
+    last_arrival: float | None = None
+    casts: int = 0
 
 
 class _Recovery:
@@ -45,6 +49,7 @@ class _Recovery:
         self.reduced_at = self.finish = None
         self.losses = deque()
         self.peak_loss = 0
+        self.regular_intervals = 0
 
     def observe(self, sample, eligible, survivors):
         """Use only frames already admitted by the route and release guards."""
@@ -53,6 +58,16 @@ class _Recovery:
             raise TraceError("danger-health")
         previous, self.previous = self.previous, hp
         if previous is not None and hp < previous:
+            if self.losses:
+                gap = now-self.losses[-1][0]
+                if abs(gap-.5) < 1e-8:
+                    self.regular_intervals += 1
+                elif gap < .5 or abs(gap-round(gap*2)/2) > 1e-8:
+                    if self.finish and self.finish.regular:
+                        raise TraceError("last-stand-damage-rate")
+                    self.regular_intervals = 0
+                # Integer multiples can include suppressed pulses during a
+                # shield. They preserve phase but add no timing evidence.
             while self.losses and now >= self.losses[0][0]+.5-1e-9:
                 self.losses.popleft()
             self.losses.append((now,previous-hp))
@@ -119,7 +134,7 @@ class WaveRoute(SavedRoute):
     """Each active roster has its own policy. All share a single cooldown."""
 
     def __init__(self, *args, prolonged=False, recovery=False, emergency=False,
-                 last_stand=False, reinforce=False, **kwargs):
+                 last_stand=False, reinforce=False, repeated=False, **kwargs):
         if type(prolonged) is not bool:
             raise TraceError("invalid-prolonged-mode")
         if type(recovery) is not bool:
@@ -130,9 +145,12 @@ class WaveRoute(SavedRoute):
             raise TraceError("last-stand-requires-emergency")
         if type(reinforce) is not bool or reinforce and not last_stand:
             raise TraceError("reinforcement-requires-last-stand")
+        if type(repeated) is not bool or repeated and not reinforce:
+            raise TraceError("repeated-requires-reinforcement")
         super().__init__(*args, **kwargs)
         self._last_stand = last_stand
         self._reinforce = reinforce
+        self._repeated = repeated
         self.reinforcement_admitted = None
         self.last_stand_request = None
         self._recovery = _Recovery(emergency) if recovery else None
@@ -238,15 +256,24 @@ class WaveRoute(SavedRoute):
                 or now > policy.reduced_at+1.+1e-9 or len(members) > 4
                 or not (planned or self.defend)):
             raise TraceError("last-stand-no-progress")
+        loss = max(policy.peak_loss, (sample.maximum+24)//25)
         if opening:
-            policy.finish = _Finish(min(now+2.5, self.guard.hold_deadline), frozenset(members))
+            # Reserve a fixed window once. Arrivals and further strikes never
+            # shift its end, and the overarching hold can still expire first.
+            window = 5.5 if self._repeated else 2.5
+            policy.finish = _Finish(min(now+window, self.guard.hold_deadline), frozenset(members),
+                                    loss, self._repeated and policy.regular_intervals >= 3)
+        finish = policy.finish
+        if self._repeated and loss > finish.loss_limit:
+            raise TraceError("last-stand-damage-rate")
         # A late pair must be one intact, never-targeted wave. Recheck the
         # entire combined roster before recording the admission. No waiting
         # for a better HP estimate and no new clock, shield or strike slot.
-        new = members.keys() - policy.finish.roster
+        new = members.keys() - finish.roster
         if new:
-            if (not self._reinforce or policy.finish.reinforced or len(new) != 2
-                    or len(policy.finish.roster)+len(new) > 4):
+            if (not self._reinforce or len(new) != 2 or finish.waves >= (4 if self._repeated else 1)
+                    or not self._repeated and len(finish.roster)+len(new) > 4
+                    or finish.last_arrival is not None and policy.reduced_at <= finish.last_arrival):
                 raise TraceError("last-stand-reinforced")
             token = next((key for key,wave in self._waves.items()
                           if wave.members.keys() == new and wave.policy.strikes == 0), None)
@@ -272,21 +299,29 @@ class WaveRoute(SavedRoute):
         last = self.last_cast
         if casts:
             last = max(now+(.05 if opening or new else 0.),last+1.) + casts-1
-        if (casts > 2 or now >= policy.finish.deadline or last+.8 > policy.finish.deadline
+        if (casts > 2 or finish.casts+casts > (5 if self._repeated else 2)
+                or now >= finish.deadline or last+.8 > finish.deadline
                 or now > last+.8+1e-9):
             raise TraceError("last-stand-expired")
         # Project the worst observed half-second of damage, at least 4%
         # of maximum HP, with one extra pulse and a strict 25% reserve.
-        loss = max(policy.peak_loss, (sample.maximum+24)//25)
-        reserve = sample.current-loss*(1+math.ceil(max(0.,last+.8-now)*2))
+        pulses = math.ceil(max(0.,last+.8-now)*2)
+        if finish.regular and now-policy.losses[-1][0] < .5:
+            # Count future pulses from the last actual loss. Missing recent
+            # evidence falls back to the full unphased interval above.
+            pulses = max(0,math.floor((last+.8-policy.losses[-1][0])*2+1e-8))
+        reserve = sample.current-loss*(1+pulses)
         if 4*reserve <= sample.maximum:
             raise TraceError("last-stand-health")
         if new:
-            policy.finish.roster = policy.finish.roster.union(new)
-            policy.finish.reinforced = True
+            finish.roster = finish.roster.union(new)
+            finish.waves += 1
+            finish.last_arrival = now
             self.reinforcement_admitted = dict(time=now, encounter=token, count=len(new),
                 remaining=len(members), before=sample.current, maximum=sample.maximum,
-                deadline=policy.finish.deadline, reserve=reserve)
+                deadline=finish.deadline, reserve=reserve)
+            if self._repeated:
+                self.reinforcement_admitted["ordinal"] = finish.waves
         return reserve
 
     def _strike(self, sample, combat, planned):
@@ -337,6 +372,8 @@ class WaveRoute(SavedRoute):
         if wave.recovered:
             if self._recovery:
                 self._recovery.reduced_at = sample.tick
+                if self.last_stand_active:
+                    self._recovery.finish.casts += 1
             for key in selected:
                 del wave.members[key]
             if not wave.members:
