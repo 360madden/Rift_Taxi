@@ -6,6 +6,7 @@ build-1182 source inventory under artifacts/route-planner/adventure/objects/sour
 and the matching terrain/terrain.json. Writes only new X_Z.json tile files.
 Use --regions for the separate regions/ inventory and terrain plus four
 gaps on the original geometry-extended.json grids around Sanctum.
+Use --links for the connecting tiles with all previous terrain installed.
 
 RiftWorld produced the typed placement associations, posed inspection meshes
 and analytic bounds. This build-time adapter does no CDR/HKX decoding, runs
@@ -34,6 +35,9 @@ SOURCE = OBJECTS / "source-v2"
 REGION_ROOT = ROOT.with_name("regions")
 REGION_OBJECTS = REGION_ROOT / "objects"
 REGION_SOURCE = REGION_OBJECTS / "source-v2"
+LINK_ROOT = ROOT.with_name("links")
+LINK_OBJECTS = LINK_ROOT / "objects"
+LINK_SOURCE = LINK_OBJECTS / "source-v2"
 # Local source and output bytes stay outside Git. The source index includes
 # RiftWorld reader hashes, the isolated producer digest, and one entry per
 # archive. The output digest covers ordered [xMin, zMin, tileSha256] rows.
@@ -45,6 +49,10 @@ REGION_INDEX_SHA256 = "d16c5cd97126f7d967204e141d3d7849800a739b5c0f4b93560384a67
 REGION_TERRAIN_SHA256 = "af2e95e9c66d3d9dc7bb787be9497607ed76897b3460d65eb4c7c32931de4eea"
 REGION_GRIDS_SHA256 = "611be658adbbcdd5eea5a5acc269fac5e29133d8df3a6cfaf3bf8729fa5338eb"
 REGION_TILES_SHA256 = "74e412d3c009d846923301960c5e0e0d29286653824dc03fd7ac3a336a1e5a7e"
+LINK_INDEX_SHA256 = "6a98e07494fd8aa42916b32e65225fba842528a10dc8a7ec492ed8f1db3aae0b"
+LINK_TERRAIN_SHA256 = "98032d518a18adc44f68ef90a8c6dad86124d77e15b70591b6542d4b034bab6b"
+LINK_GRIDS_SHA256 = "d7fee99885f750323be424c1ebb6c71f243debdb02471e49d2f03b7b75798535"
+LINK_TILES_SHA256 = "4d6bcd51a327852d008551913785ff8b93d321f47544a8e048ee60249da6e067"
 # The other four existing tiles already have Watch or seam objects. Use
 # the reviewed northern and eastern parents only for these extra origins.
 CITY_TILES = ((7424, 2816), (7424, 3072), (7168, 2560), (7424, 2560))
@@ -113,7 +121,7 @@ def _kind(name):
     # Pine alone is also a zone token on frozen lakes and snow bluffs.
     if label.startswith("n_") and ("tree" in label or "stump" in label
             or "fallenlog" in label or "bare_pine" in label or "pine_clump" in label
-            or words & {"palm", "log", "fallen", "root", "rootcrawl", "rootground",
+            or words & {"palm", "log", "fallen", "branch", "root", "rootcrawl", "rootground",
                         "sapling", "canopy", "stunted", "chopped", "poderosa", "willow", "alder"}):
         return "tree"
     if any(v in label for v in ("boulder", "rock", "granite", "outcrop")):
@@ -348,33 +356,56 @@ def project(source, tile, band, *, source_sha, terrain_sha, source_index_sha=IND
                 bodies=meshes, footprints=outlines, provenance=evidence)
 
 
-def packed_tiles(*, regions=False):
+def _terrain(root, file_pin, array_pin):
+    """Require both the specific source file and ordered grids for clipping."""
+    grids = json.loads(read(root / "terrain/terrain.json", 8*MIB, file_pin))["terrain"]
+    if sha(encode(grids)) != array_pin:
+        raise ValueError("changed terrain array")
+    return grids
+
+
+def _watch_grids():
+    """Read the original, unsplit Watch grid parents and their cell masks."""
+    name = "geometry-extended.json"
+    city = json.loads(read(ROOT.parent / name, 4*MIB, LAYER_SHA256[name]))["terrain"]
+    if sha(encode(city)) != CITY_GRIDS_SHA256:
+        raise ValueError("changed Watch terrain array")
+    return city
+
+
+def packed_tiles(*, regions=False, links=False):
     """Yield ((x, z), serialized bytes) in the same hub-first order as terrain.
 
     The inventory index pins both the archived and decoded bytes for every
     tile. The full grid set is pinned as well because trees span tile edges.
     """
-    if regions:
+    if links and regions:
+        raise ValueError("select one object inventory per pass")
+    if links:
+        root, folder, index_sha = LINK_ROOT, LINK_SOURCE, LINK_INDEX_SHA256
+        terrain_sha, array_sha = LINK_TERRAIN_SHA256, LINK_GRIDS_SHA256
+    elif regions:
         root, folder, index_sha = REGION_ROOT, REGION_SOURCE, REGION_INDEX_SHA256
         terrain_sha, array_sha = REGION_TERRAIN_SHA256, REGION_GRIDS_SHA256
     else:
         root, folder, index_sha = ROOT, SOURCE, INDEX_SHA256
         terrain_sha, array_sha = TERRAIN_SHA256, GRIDS_SHA256
     index = json.loads(read(folder / "index.json", MIB, index_sha))
-    terrain = json.loads(read(root / "terrain/terrain.json", 8*MIB, terrain_sha))
-    grids = terrain["terrain"]
+    grids = _terrain(root, terrain_sha, array_sha)
     pins = index["files"]
     entries = [((g["xMin"], g["zMin"]), g, array_sha) for g in grids]
-    if sha(encode(grids)) != array_sha:
-        raise ValueError("changed terrain array")
-    if regions:
+    if links:
+        # Link trees can extend into any earlier survey. Clip their visible
+        # low branches against those grids too, without reissuing the old
+        # bodies, changing a prior terrain pin or filling missing cells.
+        grids = (grids + _terrain(ROOT, TERRAIN_SHA256, GRIDS_SHA256)
+                 + _terrain(REGION_ROOT, REGION_TERRAIN_SHA256, REGION_GRIDS_SHA256)
+                 + _watch_grids())
+    elif regions:
         # Reuse all eight Watch tile bands for cross-border crowns, but
         # emit objects for the four missing tiles only. Each still refers
         # to the full original parent for both masking and provenance.
-        name = "geometry-extended.json"
-        city = json.loads(read(ROOT.parent / name, 4*MIB, LAYER_SHA256[name]))["terrain"]
-        if sha(encode(city)) != CITY_GRIDS_SHA256:
-            raise ValueError("changed Watch terrain array")
+        city = _watch_grids()
         owners = _owners(city)
         entries.extend((tile, owners[tile][0], CITY_GRIDS_SHA256) for tile in CITY_TILES)
         grids = grids + city
@@ -391,6 +422,9 @@ def packed_tiles(*, regions=False):
         data = project(source, tile, band, source_sha=record["rawSha256"],
                        terrain_sha=sha(encode(grid)), source_index_sha=index_sha,
                        terrain_array_sha=digest)
+        if links:
+            data["provenance"]["neighborTerrainArraySha256"] = [
+                GRIDS_SHA256, REGION_GRIDS_SHA256, CITY_GRIDS_SHA256]
         raw = encode(data)
         if len(raw) > 16*MIB:
             raise ValueError("object layer exceeds tile budget")
@@ -432,11 +466,17 @@ def publish(folder, products, expected, *, verify):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true", help="compare an installed object set")
-    parser.add_argument("--regions", action="store_true", help="select regional and Sanctum objects")
+    survey = parser.add_mutually_exclusive_group()
+    survey.add_argument("--regions", action="store_true", help="select regional and Sanctum objects")
+    survey.add_argument("--links", action="store_true", help="select connecting tiles only")
     args = parser.parse_args()
-    folder, digest = (REGION_OBJECTS, REGION_TILES_SHA256) if args.regions else (OBJECTS, TILES_SHA256)
+    folder, digest = OBJECTS, TILES_SHA256
+    if args.regions:
+        folder, digest = REGION_OBJECTS, REGION_TILES_SHA256
+    elif args.links:
+        folder, digest = LINK_OBJECTS, LINK_TILES_SHA256
     try:
-        products = packed_tiles(regions=args.regions)
+        products = packed_tiles(regions=args.regions, links=args.links)
         count, total = publish(folder, products, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Adventure objects refused. {exc}\n")

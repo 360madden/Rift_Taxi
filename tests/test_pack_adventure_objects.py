@@ -100,6 +100,7 @@ class ObjectProjectionTests(unittest.TestCase):
                 ("N_X_Palm_01", "tree"), ("N_X_RootGround_01", "tree"),
                 ("N_X_Sapling_02", "tree"), ("N_X_GranitewoodTreeLg", "tree"),
                 ("N_X_Poderosa_Pine_01", "tree"), ("N_X_Willow_02", "tree"),
+                ("N_P_Mock_Branch_01", "tree"), ("P_X_Branch_01", "bound"),
                 ("N_X_Alder_01", "tree"), ("N_X_FallenLog02", "tree"),
                 ("N_X_Bare_Pine_02", "tree"), ("N_X_Pine_Clump_01", "tree"),
                 ("N_X_Pine_Snow_Bluffs_01", "bound"), ("A_X_Willow_Fence", "building"),
@@ -225,6 +226,45 @@ class ObjectProjectionTests(unittest.TestCase):
 
 
 class ObjectPackagingTests(unittest.TestCase):
+    def test_link_branches_clip_against_earlier_grids_without_reissuing_them(self):
+        doc = source()
+        doc["tileXZ"] = [256, 0]
+        row, = doc["placements"]
+        row["name"] = "N_P_Mock_Branch_01"
+        row["matrix"][3] = row["xyz"][0] = 256
+        body, = row["bodies"]
+        for point in body["vertices"] + body["bounds"]:
+            point[0] += 254
+        index = dict(schema="taxi.adventure-source-index/1", databaseSha256=objects.DATABASE,
+                     manifestSha256=objects.MANIFEST, placesSha256=objects.PLACES,
+                     files={"256_0": {"rawSha256": "b"*64}})
+        parent = grid()
+        grids = {objects.LINK_ROOT: [grid(256)], objects.ROOT: [parent],
+                 objects.REGION_ROOT: [grid(512)]}
+        with patch.multiple(objects, read=lambda *args: objects.encode(index),
+                            inventory=lambda *args: doc, _watch_grids=lambda: [grid(768)],
+                            _terrain=lambda root, *args: grids[root]):
+            with self.assertRaisesRegex(ValueError, "select one"):
+                list(objects.packed_tiles(links=True, regions=True))
+            ((tile, raw),) = list(objects.packed_tiles(links=True))
+            self.assertEqual(tile, (256, 0))
+            layer = json.loads(raw)
+            info = layer["provenance"]
+            self.assertEqual(info["terrainArraySha256"], objects.LINK_GRIDS_SHA256)
+            self.assertEqual(info["sourceIndexSha256"], objects.LINK_INDEX_SHA256)
+            self.assertEqual(info["neighborTerrainArraySha256"],
+                             [objects.GRIDS_SHA256, objects.REGION_GRIDS_SHA256,
+                              objects.CITY_GRIDS_SHA256])
+            reach = 256 - objects.HALF_WIDTH
+            self.assertTrue(any(x < reach for f in layer["footprints"] for x, z in f["polygon"]))
+            # When the west cell is missing a walking center on the east
+            # side can still reach across the seam by one actor half-width.
+            # The complete triangle remains available to the actual sweep.
+            parent["invalidCells"] = [127, 255]
+            changed = json.loads(next(objects.packed_tiles(links=True))[1])
+            self.assertEqual(layer["bodies"], changed["bodies"])
+            self.assertEqual(min(x for f in changed["footprints"] for x, z in f["polygon"]), reach)
+
     def test_regions_bind_new_tiles_and_only_missing_city_tiles_to_their_parents(self):
         # One synthetic city parent covers two tiles. Only its eastern
         # half lacks objects. Preserve the digest of the entire parent.
