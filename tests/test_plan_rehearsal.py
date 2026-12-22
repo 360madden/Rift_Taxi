@@ -309,6 +309,20 @@ class PlanRehearsalTests(unittest.TestCase):
                          [(1, 1), (1, 0), (2, 1), (1, 1), (1, 0)])
         self.assertEqual(report["extraDamage"], 3)
 
+    def test_reserve_at_refusal_is_separate_from_the_last_accepted_pair(self):
+        # Accepted groups alone overstate the remaining margin when a
+        # fourth pair would force the projected reserve below the floor.
+        settings = dict(hostiles=2, waves_per_fight=7, damage_per_second=5, prolonged=True,
+                        repeated=True, late_delays=(.25, 1.25, 2.25, 3.25))
+        self.assertIsNone(self.reinforced(**settings)["reserveRefusal"])
+        report = self.reinforced(late_dps=1, **settings)
+        self.assertEqual(report["reason"], "last-stand-health")
+        self.assertEqual(report["reinforcements"][-1]["reserve"], 29)
+        self.assertEqual(report["reserveRefusal"], dict(time=report["elapsedSeconds"],
+                         current=35, maximum=100, loss=4, pulses=3, reserve=23, minimum=26))
+        self.assertEqual(report["reserveRefusal"]["time"],report["waves"][-1]["time"])
+        self.assertFalse(report["samples"][-1]["ability"] or report["samples"][-1]["movement"])
+
     def test_cli_repeats_late_offsets_and_sizes(self):
         args = [str(self.path), "--scenario", "recovered", "--hostiles", "2", "--waves-per-fight", "7",
                 "--damage-per-second", "5", "--prolonged", "--emergency", "--no-heal-response",

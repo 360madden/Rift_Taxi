@@ -156,6 +156,7 @@ class WaveRoute(SavedRoute):
         self._repeated = repeated
         self._inactive_solo = False
         self.reinforcement_admitted = None
+        self.reserve_refusal = None
         self.last_stand_request = None
         self._recovery = _Recovery(emergency, repeated) if recovery else None
         self.emergency_request = None
@@ -338,6 +339,11 @@ class WaveRoute(SavedRoute):
             pulses = max(0,math.floor((last+.8-policy.losses[-1][0])*2+1e-8))
         reserve = sample.current-loss*(1+pulses)
         if 4*reserve <= sample.maximum:
+            # Keep the actual failing estimate separate from admissions.
+            # A previous successful estimate must not explain this STOP.
+            self.reserve_refusal = dict(time=now, current=sample.current, maximum=sample.maximum,
+                                        loss=loss, pulses=pulses+1, reserve=reserve,
+                                        minimum=sample.maximum//4+1)
             raise TraceError("last-stand-health")
         if new:
             finish.roster = finish.roster.union(new)

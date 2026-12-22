@@ -583,6 +583,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 lateDamagePerSecond=late_dps, extraDamage=sum(s.get("lateDamage", 0) for s in samples),
                 ambushOnDetour=ambush_on_detour, detourAmbushes=len(ambushed),
                 reinforcements=reinforcements,
+                reserveRefusal=route.reserve_refusal if hostiles > 1 else None,
                 pendingLateArrivals=[f/20 for f in sorted(late_due) for _ in late_due[f]],
                 lastStand=last_stand, lastStands=stands,
                 emergency=emergency, emergencyResponse=emergency_response, emergencies=emergencies,

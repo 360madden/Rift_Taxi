@@ -37,7 +37,13 @@ dialog:has(#trial-preview){max-height:94vh;overflow:auto}
 #compare-defense:not([hidden]){display:flex;gap:6px;flex-wrap:wrap}
 #compare-defense button{flex:1;padding:8px;min-width:144px;font-size:13px;height:auto}
 #compare-defense button[aria-pressed=true]{background:#254c46;border-color:#5aaf9b;color:var(--mint)}
-dialog:has(#compare-defense:not([hidden])){width:min(570px,94vw)}
+dialog:has(#model-summary){width:min(570px,94vw)}
+#trial-result{font-weight:650;color:var(--text)}
+#trial-result::first-letter{text-transform:uppercase}
+#trial-reason{color:var(--gold)}
+#trial-stats:not(:empty),#trial-reason:not([hidden]),#model-summary details{margin-top:6px}
+#model-summary summary{color:var(--muted);font-size:13px;cursor:pointer}
+#trial-details{margin-top:6px;font-size:13px}
 #event-filters button{height:28px;padding:0 9px;font-size:12px}
 #event-filters button[aria-pressed=true]{color:var(--mint);border-color:#5aaf9b;background:#254c46}
 #events button{height:auto;min-height:36px;padding:8px 10px;text-align:left;justify-content:start;font-size:13px;white-space:normal;overflow-wrap:anywhere}

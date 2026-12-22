@@ -132,6 +132,28 @@
   let model=data.model, deckReview=false;
   const comparable=()=>data.singlePairModel&&(model===data.model||model===data.singlePairModel);
   const defenseName=trace=>trace.repeated?"Repeated pairs":"One pair";
+  // Arrival and exhausting an encounter schedule are separate results.
+  const incomplete=trace=>trace.status==="arrived" && !!trace.pendingLateArrivals?.length;
+  const outcome=trace=>incomplete(trace)?"arrived · incomplete trial":trace.status;
+  function stopExplanation(trace) {
+    const decision=trace.reserveRefusal;
+    if(decision){
+      // Use the actual rejected estimate, never the previous admission.
+      return decision.current+" HP − "+decision.pulses+" × "+decision.loss+" damage = "+
+        decision.reserve+" HP projected · "+decision.minimum+" HP required";
+    }
+    const reason={
+      "last-stand-reinforced":"Further arrivals exceeded the defense limit",
+      "last-stand-damage-rate":"Damage increased beyond the original estimate",
+      "last-stand-no-progress":"Insufficient recent progress against the remaining attackers",
+      "last-stand-expired":"Too little time to finish the fight and confirm a clear",
+      "last-stand-reengaged":"Another attacker interrupted recovery",
+      "last-stand-target":"The remaining targets could not be verified in reach",
+      "last-stand-health":"Health fell outside the safe reserve",
+      "mapped obstacle rehearsal barrier":"No safe detour around the blocked section"
+    };
+    return reason[trace.reason]||trace.reason;
+  }
   let useModel=!!data.initial;
   const duration=()=>useModel?model.elapsedSeconds*pace:length;
   function updateModel(){
@@ -141,9 +163,9 @@
     $("model").setAttribute("aria-pressed",String(useModel));
     const status=$("model-status");status.hidden=!useModel;
     if(useModel){
-      status.textContent=(comparable()?defenseName(model):"Simulation")+" · "+model.status+" · "+model.settledStops.length+" / "+
+      status.textContent=(comparable()?defenseName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
         model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
-      status.classList.toggle("warn",model.status!=="arrived");
+      status.classList.toggle("warn",model.status!=="arrived"||incomplete(model));
     }
     $("duration").textContent=clock(duration());
     $("duration-label").textContent=useModel?"Model time":"Travel time";
@@ -154,7 +176,10 @@
   };
   $("model-status").onclick=()=>{
     const method=model.surfaceModel?"Sampled terrain and static obstacles"+(deckReview?" including the bridge deck":""):"Interpolated waypoint heights";
-    dialog("Taxi rehearsal",'<div id="compare-defense" hidden></div><p id="model-summary"></p><div id="event-filters"></div><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
+    dialog("Taxi rehearsal",'<div id="compare-defense" hidden></div><div id="model-summary">'+
+      '<p id="trial-result"></p><p id="trial-reason" hidden></p><p id="trial-stats"></p>'+
+      '<details><summary>Run details</summary><p id="trial-details"></p></details></div>'+
+      '<div id="event-filters"></div><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
     // Compare traces recorded from the same route and encounter schedule.
     // Editing the plan still detaches both traces through the plan-key lookup.
     if(comparable()){
@@ -163,7 +188,7 @@
       for(const trace of [data.model,data.singlePairModel]){
         const button=document.createElement("button");button.type="button";
         button.setAttribute("aria-pressed",String(trace===model));
-        button.textContent=defenseName(trace)+" · "+trace.status;
+        button.textContent=defenseName(trace)+" · "+outcome(trace);
         button.onclick=()=>{
           if(model===trace)return;
           modal.close();models.set(TaxiPlan.stringify(data.initial||data.example),trace);
@@ -172,20 +197,35 @@
         box.append(button);
       }
     }
-    $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
+    const turns=model.rejoins.reduce((n,r)=>n+(r.passedTurns?.length||0),0);
+    const expected=model.rejoins.reduce((n,r)=>n+(r.turnExits?.length||0),0);
+    $("trial-result").textContent=outcome(model)+" · "+fmt(model.elapsedSeconds)+" s · "+
+      model.settledStops.length+"/"+model.requiredStops.length+" stops"+
+      (expected?" · "+turns+"/"+expected+" switchbacks":"")+" · "+plural(model.resumes,"resume");
+    const explanation=[];
+    if(model.status!=="arrived")explanation.push(stopExplanation(model));
+    if(model.pendingLateArrivals?.length)explanation.push(plural(model.pendingLateArrivals.length,"scheduled group still pending","scheduled groups still pending"));
+    $("trial-reason").hidden=!explanation.length;
+    $("trial-reason").textContent=explanation.join(" · ");
+    $("trial-reason").title=model.reason;
+    $("trial-stats").textContent=[
+      model.lastStands?.length?model.lastStands.filter(s=>s.clearedAt!==undefined).length+
+        "/"+model.lastStands.length+" fights cleared after shield loss":"",
+      model.reinforcements?.length?plural(model.reinforcements.length,"late group engaged","late groups engaged"):"",
+      model.damagePerSecond?"Lowest HP "+model.minimumHealth+"%":"",
+      model.repeated&&model.reinforcements.length?"Lowest accepted reserve "+
+        Math.min(...model.reinforcements.map(g=>g.reserve))+"%":"",
+      model.lateDamagePerSecond?model.extraDamage+" extra damage from reinforcements":""
+    ].filter(Boolean).join(" · ");
+    $("trial-details").textContent=model.reason+" · Scenario "+model.scenario+
       " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
       (model.hostiles>1?" · "+plural(model.waves.length,"wave")+
         (model.waves.some(w=>w.count!==model.hostiles)?" · "+model.waves.reduce((n,w)=>n+w.count,0)+" attackers total":" of "+model.hostiles):"")+
-      (model.reinforcements?.length?" · "+plural(model.reinforcements.length,"late group engaged","late groups engaged"):"")+
-      (model.lateDamagePerSecond?" · "+model.extraDamage+" extra damage at "+model.lateDamagePerSecond+" HP/s per surviving reinforcement":"")+
-      (model.repeated&&model.reinforcements.length?" · Lowest projected reserve "+
-        Math.min(...model.reinforcements.map(g=>g.reserve))+"%":"")+
-      (model.damagePerSecond?" · Lowest HP "+model.minimumHealth+"% · "+
+      (model.lateDamagePerSecond?" · "+model.lateDamagePerSecond+" HP/s per surviving reinforcement":"")+
+      (model.damagePerSecond?" · "+
         model.defenses.filter(d=>d.confirmedAt!==undefined).length+"/"+model.defenses.length+" simulated heals confirmed":"")+
       (model.prolonged?" · Longest hold "+fmt(Math.max(0,...model.holds.map(h=>h.seconds)))+" s":"")+
       (model.emergencies?.length?" · "+plural(model.emergencies.length,"backup shield request"):"")+
-      (model.lastStands?.length?" · "+model.lastStands.filter(s=>s.clearedAt!==undefined).length+
-        "/"+model.lastStands.length+" fights cleared after shield loss":"")+
       (model.rejoins.some(r=>r.reroute)?" · "+plural(model.rejoins.filter(r=>r.reroute).length,"reroute"):"")+
       (model.rejoins.some(r=>r.advanceXZ>0&&!r.reroute)?" · "+plural(model.rejoins.filter(r=>r.advanceXZ>0&&!r.reroute).length,"forward rejoin"):"")+
       (model.unusedWaves.length?" · "+plural(model.unusedWaves.length,"unreached wave"):"")+
@@ -207,7 +247,8 @@
         event.state==="recovery-confirmed"?"HP rose to "+event.hp+"%":
         event.state==="emergency"?"Backup shield · "+({"recovery-unconfirmed":"heal failed",
           "recovery-depleted":"heals exhausted","recovery-cooldown":"heal on cooldown"}[event.reason]||event.reason)+" · "+event.hp+"% HP":
-        event.state==="stopped"?"Stopped · "+event.reason:
+        event.state==="stopped"?"Stopped · "+stopExplanation(model):
+        event.state==="ambush"?"Ambushed on the detour after "+plural(event.turnsPassed,"turn"):
         event.state==="last-stand"?(event.reason==="emergency-expired"?"Shield expired":"Shield failed")+
           " · "+event.remaining+" left · "+event.hp+"% HP · "+event.reserve+"% projected reserve":
         event.state==="stand-clear"?"Clear after shield loss · "+event.hp+"% HP":
@@ -700,7 +741,8 @@
     if($("play").textContent!==caption)$("play").innerHTML=icon(playing?"pause":"play")+caption;
     $("rewind").disabled=!progress&&!playing;
     const p=plan.points[hold];
-    $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
+    $("play-info").textContent=useModel?(!position||atEnd?outcome(model)+" · "+
+      (model.status==="arrived"?plan.points.at(-1).name:stopExplanation(model)):
       (position.defense==="requested"?"Simulated heal requested":position.defense==="confirmed"?"Health restored":
         position.reinforced?"Shield down · "+(model.repeated?(model.lateHostiles===2?"pair ":"group ")+position.lateGroup:
           "+"+plural(position.reinforced,"attacker")):position.restOnly?"Resting after combat":
