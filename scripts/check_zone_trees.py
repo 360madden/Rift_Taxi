@@ -2,7 +2,9 @@
 
 Run python -B -m scripts.check_zone_trees from Taxi with the private map
 layers and Node.js installed. Add --hubs to restrict sampling to additional
-hub tiles. The JSON on stdout includes source positions
+hub tiles. Use --tiles instead to try each mapped trunk tile once and
+require dry ground beneath all simulated motion, including automatic
+bypasses. The JSON on stdout includes source positions
 and body IDs. Keep it private. Exit 1 means at least one requested survey
 did not yield a checked example. No writes, network, game process, browser,
 input injection or artificial blockers are used by this check.
@@ -13,7 +15,7 @@ Tile membership does not establish a zone boundary or current live state.
 """
 import argparse
 from collections import Counter
-from itertools import pairwise, product
+from itertools import islice, pairwise, product
 import json
 import math
 from pathlib import Path
@@ -79,9 +81,13 @@ def _contacts(surface, endpoints, body):
     return hits
 
 
-def _cases(zone, pins, trunks, surface, stats, *, extra=None):
+def _cases(zone, pins, trunks, surface, stats, *, extra=None, owner=None):
     """Prefer compact walk-height projections near the selected quest hubs."""
-    if extra is None:
+    if owner is not None:
+        # A body belongs to its placement tile even if some of its low
+        # geometry reaches another tile, or its origin is outside the grid.
+        origins = [owner]
+    elif extra is None:
         origins = adventure_targets.tiles_for_hubs({zone: pins})
     else:
         # These are individual neighborhoods. Do not survey arbitrary
@@ -173,7 +179,11 @@ def _run(zone, xyz, data, surface):
     return result["model"]
 
 
-def _travel(model, surface):
+class _FootprintRefusal(Exception):
+    """A tile example failed the extra width check, separate from a bad model."""
+
+
+def _travel(model, surface, *, dry=False):
     """Recheck every step, including a controller's automatic side path.
 
     These cases have no displacement events. A skipped or teleported
@@ -188,10 +198,17 @@ def _travel(model, surface):
         if p != q:
             surface.validate_sweep(p, q)
             travel += step
+        if dry:
+            try:
+                surface.validate_footprint(p, q)
+            except TraceError as exc:
+                if str(exc) not in ("possible-water", "unsupported terrain edge", "bridge-near-ground-trail"):
+                    raise
+                raise _FootprintRefusal(str(exc)) from exc
     return round(travel, 4)
 
 
-def _rehearse(case, guides, data, surface):
+def _rehearse(case, guides, data, surface, *, dry=False):
     """Accept only the same repaired path in both directions without extra rejoining."""
     zone, (a, b) = case["zone"], case["endpoints"]
     record = dict(case, direct={}, guides=guides)
@@ -204,7 +221,7 @@ def _rehearse(case, guides, data, surface):
             return None, f"{direction} needed extra recovery"
         require(model["settledStops"] == model["requiredStops"] == [len(points)-1],
                 "repaired route did not settle at the original destination")
-        travel = _travel(model, surface)
+        travel = _travel(model, surface, dry=dry)
         miss = math.dist(points[-1][::2], model["samples"][-1]["xyz"][::2])
         record[direction] = dict(seconds=model["elapsedSeconds"], missXZ=round(miss, 5),
                                  movementXZ=travel, tightBends=bool(model.get("tightBends")))
@@ -212,7 +229,7 @@ def _rehearse(case, guides, data, surface):
     # distinct from genuine blocks. A reverse run must be observed separately.
     for direction, endpoints in (("forward", [a, b]), ("reverse", [b, a])):
         direct = _run(zone, endpoints, data, surface)
-        _travel(direct, surface)
+        _travel(direct, surface, dry=dry)
         if direct["status"] == "blocked" and direct["reason"] == "mapped obstacle tree " + case["bodyId"]:
             outcome = "blocked"
         elif direct["status"] == "arrived" and any(r["reroute"] for r in direct["rejoins"]):
@@ -225,13 +242,76 @@ def _rehearse(case, guides, data, surface):
     return record, None
 
 
-def check(*, hubs=False):
+def _tree_tiles(data):
+    """Partition projected parts by source CDR. Never fill an empty tile
+    with an easier tree from next door, even when the canopy overlaps.
+    """
+    origins = {f"world_{x}_{z}.cdr": (x, z) for x, z in data["provenance"]["bodyTilesXZ"]}
+    groups = {tile: [] for tile in sorted(origins.values())}
+    for f in data["features"]:
+        if f["kind"] == "trunk":
+            key = f["bodyId"].split("|", 1)[0]
+            require(key in origins, "unattributed trunk projection")
+            groups[origins[key]].append(f)
+    return groups
+
+
+def _tile_examples(data, surface):
+    """Find a two-way detour per occupied tile with bounded retries.
+
+    Send several candidates for unsolved tiles together. Drawing layers
+    are large, so each round shares a single Node process. Keep unsuccessful
+    tiles in the denominator. No comparison across different tiles relies
+    on an assumed zone boundary.
+    """
+    groups = _tree_tiles(data)
+    pins = [p for p in data["places"] if p["kind"] == "questhub" and not p.get("approximate")]
+    stats, rejected, examples, sources = {}, {}, {}, {}
+    empty = []
+    for tile, trunks in groups.items():
+        if not trunks:
+            empty.append(tile)
+            continue
+        name = f"Tile {tile[0]} {tile[1]}"
+        stats[name], rejected[name], examples[name] = Counter(), Counter(), []
+        sources[name] = _cases(name, pins, trunks, surface, stats[name], owner=tile)
+    require(pins and sources, "no quest hubs or mapped trunk tiles")
+    for batch in (1, 3, 6, 10):
+        cases = [c for name, stream in sources.items() if not examples[name]
+                 for c in islice(stream, batch)]
+        if not cases:
+            break
+        for case, proposal in zip(cases, _proposals(data, cases), strict=True):
+            name = case["zone"]
+            if examples[name]:
+                continue
+            if not proposal.get("points"):
+                rejected[name][proposal["reason"]] += 1
+                continue
+            try:
+                record, refusal = _rehearse(case, proposal["points"], data, surface, dry=True)
+            except _FootprintRefusal as exc:
+                # Extra ground-width screening can remove an otherwise
+                # successful centerline. Never suppress a failed sweep.
+                record, refusal = None, str(exc)
+            if record:
+                examples[name].append(record)
+            else:
+                rejected[name][refusal] += 1
+    report = _summary(data, "all trunk tiles", stats, examples, rejected)
+    return dict(report, checkedTiles=len(sources), totalTiles=len(groups), withoutTrunks=empty,
+                passedTiles=len(sources)-len(report["missing"]), dryFootprint=True)
+
+
+def check(*, hubs=False, tiles=False):
     """Return up to four distinct tree placements per survey with refusal counts."""
     # An all-world region keeps the original map identity without parsing
     # imagery. The normal loader still verifies the private terrain and mesh pins.
     data = _map(LAYERS, region=(0, 0, 16384, 16384))
     require(data.get("adventureSha256") and data.get("regionSha256"), "need both pinned surveys")
     surface = RouteSurface(data)
+    if tiles:
+        return _tile_examples(data, surface)
     extra = None
     if hubs:
         require(data.get("hubSha256"), "need the additional hub survey")
@@ -257,11 +337,17 @@ def check(*, hubs=False):
             examples[zone].append(record)
         else:
             rejected[zone][refusal] += 1
+    return _summary(data, "additional hubs" if hubs else "main surveys", stats, examples, rejected)
+
+
+def _summary(data, sample, stats, examples, rejected):
+    """Count complete placement pairs separately from direct controller outcomes."""
     missing = [zone for zone, rows in examples.items() if not rows]
     directions = Counter(result for rows in examples.values() for case in rows
                          for result in case["direct"].values())
-    return dict(sample="additional hubs" if hubs else "main surveys",
-                checkedZones=len(sites), passedZones=len(sites)-len(missing), missing=missing,
+    counts = {} if sample == "all trunk tiles" else dict(
+        checkedZones=len(examples), passedZones=len(examples)-len(missing))
+    return dict(sample=sample, **counts, missing=missing,
                 distinctPlacements=len({c["bodyId"].split("@", 1)[0]
                                         for rows in examples.values() for c in rows}),
                 repairedDirections=sum(directions.values()), directDirections=directions,
@@ -269,14 +355,16 @@ def check(*, hubs=False):
                                                "adventureSha256", "regionSha256", "linkSha256",
                                                "hubSha256", "passageSha256", "outlineSha256",
                                                "linkOutlineSha256", "hubOutlineSha256",
-                                               "passageOutlineSha256")},
+                                               "passageOutlineSha256", "seamTrunksSha256")},
                 screening=stats, rejected=rejected, examples=examples, gameInputSent=False,
                 executionEligible=False, worldCollisionVerified=False)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hubs", action="store_true")
-    report = check(hubs=parser.parse_args().hubs)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--hubs", action="store_true")
+    mode.add_argument("--tiles", action="store_true")
+    report = check(**vars(parser.parse_args()))
     print(json.dumps(report, indent=2, allow_nan=False))
     raise SystemExit(int(bool(report["missing"])))
