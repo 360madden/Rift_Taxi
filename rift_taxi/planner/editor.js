@@ -788,6 +788,8 @@
       throw Error("The obstacle map changed. Reopen the planner before running.");
     if((trace.adventureSha256??null)!==(data.adventureSha256??null)||
        (trace.regionSha256??null)!==(data.regionSha256??null)||
+       (trace.linkSha256??null)!==(data.linkSha256??null)||
+       (trace.linkOutlineSha256??null)!==(data.linkOutlineSha256??null)||
        (trace.outlineSha256??null)!==(data.outlineSha256??null))
       throw Error("The zone survey changed. Reopen the planner before running.");
     if((trace.waterReviewY??null)!==(data.waterReviewY??null))

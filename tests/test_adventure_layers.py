@@ -168,6 +168,45 @@ class ZoneLayerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"invalid survey tree"):
             author._inspect(obj,(256,0),digest)
 
+    def test_link_can_overhang_an_older_grid_but_cannot_change_its_height(self):
+        # The regional worker lives on the west side of X=512. Its
+        # terrain is from the first survey. A tree from the third one
+        # reaches it and must block the same steps as on the full map.
+        def extra(folder, schema, x, **parents):
+            root = self.layers / folder
+            (root / "objects").mkdir(parents=True)
+            (root / "terrain").mkdir()
+            layer = dict(schema=schema, terrain=[_grid(x)])
+            (root / "terrain/terrain.json").write_bytes(_raw(layer))
+            item = _tree(x)
+            (root / f"objects/{x}_0.json").write_bytes(_raw(item))
+            row = dict(tileXZ=[x,0], objectsSha256=_sha(item), gridSha256=_sha(_grid(x)),
+                       extent=[x-.3,0,x+256,256])
+            index = dict(self.index, tiles=[row], terrainSha256=_sha(layer),
+                         adventureSha256=_sha(self.index), summary=dict(tiles=1), **parents)
+            (root / "atlas.json").write_bytes(_raw(index))
+            return _sha(index)
+
+        second = extra("regions", "taxi.region-terrain/1", 1536)
+        third = extra("links", "taxi.link-terrain/1", 512, regionSha256=second)
+        with patch.multiple(atlas, REGION_SHA256=second, LINK_SHA256=third):
+            full, part = self.load(), self.load((300,1,302,1))
+            for data in (full,part):
+                self.assertEqual(data["linkSha256"],third)
+                self.assertEqual(data["linkSurvey"],dict(tiles=1))
+                surface = RouteSurface(data)
+                with self.assertRaisesRegex(TraceError,"tree world_512_0"):
+                    surface.validate_sweep((511.8,850,1),(511.8,850,1))
+                data["linkSha256"] = "different"
+                self.assertFalse(surface.matches(data))
+            self.assertIsNone(RouteSurface(part).height_at(516,1))
+            self.assertEqual(RouteSurface(full).height_at(516,1),850.)
+            (self.layers / "regions/atlas.json").unlink()
+            with self.assertRaisesRegex(TraceError,"matching regional"):
+                self.load()
+        with self.assertRaisesRegex(ValueError,"one survey"):
+            author.assemble(self.layers, regions=True, links=True)
+
     def test_pinned_recess_preserves_walls_and_cannot_swap_floor_or_name(self):
         key = "world_0_0.cdr|10@5"
         box = dict(id=key, name="Courtyard", kind="building", ymin=849., ymax=855.,
@@ -190,6 +229,22 @@ class ZoneLayerTests(unittest.TestCase):
 
         s = install()
         s.validate_sweep((2,850,3),(2.5,850,3))
+        # Refinements for new tiles have their own receipt. Even with
+        # identical map and object IDs, never install them on older maps.
+        extra = dict(doc, provenance=dict(doc["provenance"],linkSha256="third"))
+        new_path = self.layers / "link-outlines.json"
+        new_path.write_bytes(_raw(extra))
+        data = dict(_base(), adventureSha256="first", regionSha256="second", features=[box.copy()])
+        data["provenance"]["partialTilesXZ"] = [[0,0]]
+        with patch.object(atlas, "LINK_OUTLINE_SHA256", _sha(extra)):
+            with self.assertRaisesRegex(TraceError,"installed surveys"):
+                atlas._outlines(new_path, data, links=True)
+            data["linkSha256"] = "third"
+            surface = RouteSurface(data)
+            atlas._outlines(new_path, data, links=True)
+            self.assertFalse(surface.matches(data))
+            self.assertEqual(data["features"], [shape])
+            self.assertEqual(data["linkOutlineSha256"], _sha(extra))
         with self.assertRaisesRegex(TraceError,"mapped obstacle Courtyard"):
             s.validate_sweep((1.1,850,3),(1.7,850,3))
         for change in (dict(ymin=1010.),dict(name="Decorative"),dict(kind="other")):

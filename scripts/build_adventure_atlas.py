@@ -2,7 +2,8 @@
 
 Run python -B -m scripts.build_adventure_atlas to inspect the deterministic
 index. --regions selects the supplementary survey and four Watch object
-tiles. --install creates a new, pinned index in the ignored layers folder.
+tiles. --links selects additional ground between existing areas.
+--install creates a new, pinned index in the ignored layers folder.
 --verify checks the installed bytes without writing. Only the complete set
 of reviewed geometry, objects and named pins can become a survey.
 No game or sibling repository access, no imported routes or player input.
@@ -18,6 +19,7 @@ from rift_taxi import adventure_layers as atlas, route_editor
 from rift_taxi.contracts import _read_bounded, _strict_json
 from scripts import adventure_targets, pack_adventure_terrain as source
 from scripts import pack_adventure_objects as inventory, pack_region_terrain, region_targets
+from scripts import link_targets, pack_link_terrain
 
 
 LAYERS = Path(__file__).resolve().parents[1] / "artifacts" / "route-planner"
@@ -114,12 +116,20 @@ def _inspect(objects, tile, grid_sha, grid_set=source.GRIDS):
                 waterReviewY=880. if lake else None)
 
 
-def assemble(layers=LAYERS, *, regions=False):
+def assemble(layers=LAYERS, *, regions=False, links=False):
     """Produce only a compact digest inventory. Never duplicate the meshes."""
-    folder = layers / ("regions" if regions else "adventure")
-    selection = region_targets if regions else adventure_targets
-    terrain_source = pack_region_terrain if regions else source
-    object_pin = inventory.REGION_TILES_SHA256 if regions else inventory.TILES_SHA256
+    if links and regions:
+        raise ValueError("select one survey")
+    if links:
+        name, selection, terrain_source = "links", link_targets, pack_link_terrain
+        schema, object_pin = terrain_source.SCHEMA, inventory.LINK_TILES_SHA256
+    elif regions:
+        name, selection, terrain_source = "regions", region_targets, pack_region_terrain
+        schema, object_pin = terrain_source.SCHEMA, inventory.REGION_TILES_SHA256
+    else:
+        name, selection, terrain_source = "adventure", adventure_targets, source
+        schema, object_pin = "taxi.adventure-terrain/1", inventory.TILES_SHA256
+    folder = layers / name
     places = _strict_json(_read(layers / "places.json", 2 << 20, source.PLACES), "places")
     targets = selection.hubs(places)
     for name, pin in (("geometry-extended.json",GEOMETRY), ("tree-mesh.json",route_editor._TREE_MESH),
@@ -127,7 +137,7 @@ def assemble(layers=LAYERS, *, regions=False):
         _read(layers / name, 16 << 20, pin)
     terrain = _read(folder / "terrain/terrain.json", 48 << 20)
     doc = _strict_json(terrain, "zone terrain")
-    p = _check(doc, pack_region_terrain.SCHEMA if regions else "taxi.adventure-terrain/1")
+    p = _check(doc, schema)
     if (p["gridsSha256"] != terrain_source.GRIDS or _digest(_encode(doc["terrain"])) != terrain_source.GRIDS
             or p["payloadsSha256"] != terrain_source.PAYLOADS
             or p["zones"] != {zone: rows[0]["zoneId"] for zone,rows in targets.items()}):
@@ -140,6 +150,9 @@ def assemble(layers=LAYERS, *, regions=False):
         entry = _inspect(objects, tile, digest, grid_set)
         entries.append(dict(entry, objectsSha256=_digest(raw)))
         refs = objects["provenance"]
+        if links and refs.get("neighborTerrainArraySha256") != [
+                source.GRIDS, pack_region_terrain.GRIDS, inventory.CITY_GRIDS_SHA256]:
+            raise ValueError("changed neighboring grids for tree outlines")
         counts.update(dict(tiles=1, triangles=triangles, masked=masked,
                            treePlacements=len({b["id"].split("@", 1)[0] for b in objects["bodies"]}),
                            features=len(objects["features"]), trees=len(objects["bodies"]),
@@ -154,6 +167,10 @@ def assemble(layers=LAYERS, *, regions=False):
             raise ValueError("mismatched terrain receipt")
         collect(tile, digest, terrain_source.GRIDS, receipt["triangles"], len(g.get("invalidCells", [])))
     binding = {}
+    if links:
+        _read(layers / "adventure/atlas.json", 1 << 20, atlas.INDEX_SHA256)
+        _read(layers / "regions/atlas.json", 1 << 20, atlas.REGION_SHA256)
+        binding = dict(adventureSha256=atlas.INDEX_SHA256, regionSha256=atlas.REGION_SHA256)
     if regions:
         _read(layers / "adventure/atlas.json", 1 << 20, atlas.INDEX_SHA256)
         binding = dict(baseTiles=len(inventory.CITY_TILES), adventureSha256=atlas.INDEX_SHA256)
@@ -178,20 +195,22 @@ def assemble(layers=LAYERS, *, regions=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--regions", action="store_true")
+    survey = parser.add_mutually_exclusive_group()
+    survey.add_argument("--regions", action="store_true")
+    survey.add_argument("--links", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--install", action="store_true")
     mode.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     try:
-        raw = assemble(regions=args.regions)
+        raw = assemble(regions=args.regions, links=args.links)
         print(_digest(raw), json.loads(raw)["summary"])
         if not (args.install or args.verify):
             return
-        expected = atlas.REGION_SHA256 if args.regions else atlas.INDEX_SHA256
+        expected = atlas.LINK_SHA256 if args.links else atlas.REGION_SHA256 if args.regions else atlas.INDEX_SHA256
         if _digest(raw) != expected:
             raise ValueError("unreviewed survey digest")
-        path = LAYERS / ("regions" if args.regions else "adventure") / "atlas.json"
+        path = LAYERS / ("links" if args.links else "regions" if args.regions else "adventure") / "atlas.json"
         if args.verify:
             _read(path, 1 << 20, expected)
         else:

@@ -14,7 +14,9 @@ from .contracts import TraceError, _read_bounded
 
 INDEX_SHA256 = "868d144d41a524dfb0482267c9ba865daf718d0209a6b135254340d06dc17d29"
 REGION_SHA256 = "a048e2f3a556523d7d98c4ebb720b53e6140314fab0cfc8de84e125d3ceef904"
+LINK_SHA256 = "be6ad2ecdcd4fa2beba10423f23d90a2b1526fca4fffb0f1fffa85d1f946b56d"
 OUTLINE_SHA256 = "91992362da7a72b34373c941d5e290daa43535fceb8a81275ff051b51ba193d3"
+LINK_OUTLINE_SHA256 = "08b4333494d8c0befd2ab268ae70bfe936c300ced5efc01afe0629e4847b9843"
 SCHEMA = "taxi.adventure-atlas/1"
 BUILD = "STABLE-1-1182-a-1256710"
 FRAME = "rift-source-xyz"
@@ -67,27 +69,34 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     # Load *all* requested ground first. A tree over the boundary of
     # two different surveys is still a candidate for the same sweep.
     pending = []
-    for name, sha, key, schema in (
-        ("adventure", INDEX_SHA256, "adventureSha256", "taxi.adventure-terrain/1"),
-        ("regions", REGION_SHA256, "regionSha256", "taxi.region-terrain/1"),
+    for name, sha, key, summary, schema in (
+        ("adventure", INDEX_SHA256, "adventureSha256", "survey", "taxi.adventure-terrain/1"),
+        ("regions", REGION_SHA256, "regionSha256", "regionalSurvey", "taxi.region-terrain/1"),
+        ("links", LINK_SHA256, "linkSha256", "linkSurvey", "taxi.link-terrain/1"),
     ):
         root = folder / name
         index = _grids(root, sha, schema, data, geometry_sha, places_sha, region)
         if index is None:
             continue
-        if name == "regions" and index.get("adventureSha256") != data.get("adventureSha256"):
+        if name != "adventure" and (not data.get("adventureSha256")
+                                    or index.get("adventureSha256") != data["adventureSha256"]):
             raise TraceError("regional survey requires its matching adventure survey")
+        if name == "links" and (not data.get("regionSha256")
+                                or index.get("regionSha256") != data["regionSha256"]):
+            raise TraceError("link survey requires its matching regional survey")
         data[key] = sha
-        data["survey" if name == "adventure" else "regionalSurvey"] = index["summary"]
+        data[summary] = index["summary"]
         pending.extend((root,row) for row in index["tiles"])
     if not pending:
-        if (folder / "zone-outlines.json").exists():
+        if any((folder / name).exists() or (folder / name).is_symlink()
+               for name in ("zone-outlines.json", "link-outlines.json")):
             raise TraceError("zone outlines require the installed surveys")
         return
     if len({_tile(row) for _,row in pending}) != len(pending):
         raise TraceError("overlapping object surveys")
     _objects(data, pending, region)
     _outlines(folder / "zone-outlines.json", data)
+    _outlines(folder / "link-outlines.json", data, links=True)
 
 
 def _grids(root, sha, schema, data, geometry_sha, places_sha, region):
@@ -154,7 +163,7 @@ def _objects(data, pending, region):
     data["provenance"]["partialTilesXZ"] = tiles
 
 
-def _outlines(path, data):
+def _outlines(path, data, *, links=False):
     """Replace only the pinned building/rock polygon of an existing body.
 
     The projection includes every triangle, including overhangs. A recess
@@ -163,11 +172,15 @@ def _outlines(path, data):
     """
     if not path.exists() and not path.is_symlink():
         return
-    layer = _read(path, 4 << 20, OUTLINE_SHA256, "taxi.zone-outlines/1")
+    digest = LINK_OUTLINE_SHA256 if links else OUTLINE_SHA256
+    layer = _read(path, 4 << 20, digest, "taxi.zone-outlines/1")
     p = layer["provenance"]
+    parents = ["adventureSha256", "regionSha256"]
+    if links:
+        parents.append("linkSha256")
     if (p.get("source") != "RiftWorld" or p.get("build") != BUILD or p.get("frame") != FRAME
             or any(p.get(k) is not flag for k, flag in OFFLINE.items())
-            or any(not data.get(k) or data[k] != p.get(k) for k in ("adventureSha256","regionSha256"))
+            or any(not data.get(k) or data[k] != p.get(k) for k in parents)
             or p.get("coverage") != "partial" or len(p["records"]) != len(layer["features"])):
         raise TraceError("zone outlines do not match the installed surveys")
     lookup = {f["id"]: f for f in data["features"] if f["kind"] in ("building","rock")}
@@ -181,4 +194,4 @@ def _outlines(path, data):
                 or dict(original, polygon=replacement["polygon"]) != replacement):
             raise TraceError("zone outline does not match its original object")
         original["polygon"] = replacement["polygon"]
-    data["outlineSha256"] = OUTLINE_SHA256
+    data["linkOutlineSha256" if links else "outlineSha256"] = digest
