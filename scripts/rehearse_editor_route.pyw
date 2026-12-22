@@ -1,0 +1,86 @@
+"""Double-click to rehearse a saved route, or pass one local .route.json file.
+
+From the Taxi root use pythonw scripts/rehearse_editor_route.pyw [PLAN].
+Requires standard Python with Tk. Each launch creates a private HTML file
+under artifacts/route-planner/replays and opens only its local file URL.
+No server, network service or game input. Keep generated maps outside Git.
+"""
+from pathlib import Path, PureWindowsPath
+import sys
+import tempfile
+import webbrowser
+
+# Explorer can start us with any working directory. Keep both code and
+# generated files anchored to this copy of Taxi, independent of the plan.
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+
+from rift_taxi.route_editor import build
+from rift_taxi.route_plan import load_plan
+
+
+def _save(plan, scenario):
+    layers = ROOT / "artifacts" / "route-planner"
+    guide = layers.parent / "watch-guide-1182-v1.json"
+    folder = layers / "replays"
+    if folder.resolve() != folder:
+        raise ValueError("The private replay folder is redirected.")
+    page = build(layers=layers, guide=guide if guide.is_file() else None, plan=plan, scenario=scenario)
+
+    # Exclusive random names prevent collisions and keep plan names out of
+    # filenames. Close the file before handing it to the Windows browser.
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=folder, prefix="RiftTaxi-", suffix=".html",
+            delete=False) as stream:
+        stream.write(page)
+    return Path(stream.name)
+
+
+def main(argv=None):
+    """Show native dialogs only for an explicit launch. Cancellation is inert."""
+    from tkinter import Tk, filedialog, messagebox
+
+    parent = Tk()
+    parent.withdraw()
+    title = "RiftTaxi · Offline rehearsal"
+    try:
+        args = sys.argv[1:] if argv is None else argv
+        if len(args) > 1:
+            raise ValueError("Choose one exported route at a time.")
+        selected = args[0] if args else filedialog.askopenfilename(
+            parent=parent, title="Choose a saved RiftTaxi route",
+            initialdir=str(Path.home() / "Downloads"),
+            filetypes=(("RiftTaxi routes", "*.route.json"), ("JSON files", "*.json")))
+        if not selected:
+            return 0
+        if PureWindowsPath(selected).drive.startswith("\\\\"):
+            raise ValueError("Choose a local route file.")
+        plan = Path(selected)
+        # Planned fights are explicit stop actions. A general preference to
+        # defend while traveling does not imply a fight or a reason to prompt.
+        scenario = "pause"
+        if any(point["action"] == "fight" for point in load_plan(plan)["points"]):
+            choice = messagebox.askyesnocancel(
+                title, "Simulate recovery after planned fights?", parent=parent, default="no",
+                detail="Yes continues after simulated recovery.\nNo pauses at the first fight.\n"
+                       "Cancel leaves the route unopened. No game input is sent.")
+            if choice is None:
+                return 0
+            if choice:
+                scenario = "recovered"
+        replay = _save(plan, scenario)
+        if not webbrowser.open_new_tab(replay.as_uri()):
+            raise OSError(f"The browser could not open the saved replay.\n\n{replay}")
+        return 0
+    except Exception as error:
+        # A double-clicked .pyw has no console to display a traceback.
+        messagebox.showerror(title, str(error), parent=parent)
+        return 1
+    finally:
+        parent.destroy()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
