@@ -262,6 +262,9 @@ class CorridorFollower:
         if self._settled is not None:
             return self._end("blocked", "left-destination")
 
+        return self._steer(xyz, yaw, remaining, on_final)
+
+    def _steer(self, xyz, yaw, remaining, on_final):
         # Look roughly one minimum turn radius ahead. On a nearly centered
         # straight use its tangent to avoid alternating left/right corrections.
         look = min(remaining, 1.08*self.speed/math.radians(self.rate))
@@ -293,6 +296,9 @@ class CorridorFollower:
             step = min(step, self.path.end_room(xyz)-.02)
             if step <= 0.:
                 return self._end("blocked", "no-terminal-room")
+        return self._advance(xyz, yaw, step, turn)
+
+    def _advance(self, xyz, yaw, step, turn):
         mid = math.radians(yaw+turn/2.)
         predicted = (xyz[0]-step*math.sin(mid), xyz[1], xyz[2]+step*math.cos(mid))
         _, error = self.path.project(predicted, self.progress, step)
