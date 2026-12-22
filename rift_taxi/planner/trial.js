@@ -71,6 +71,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
     '<canvas id="trial-preview" width="880" height="310" aria-label="Selected guides in orange, planned route in blue"></canvas>'+
     '<p id="trial-caption" role="status"></p>'+
     '<label>During the detour<select id="trial-mode"></select></label>'+
+    '<label class="trial-pressure"><input type="checkbox" id="trial-pressure"> Add 1 HP/s of damage per surviving reinforcement</label>'+
     '<p id="trial-about"></p>'+
     '<p>Open the downloaded <b>.trial.json</b> in <b>Rehearse a route</b> on LEGION to run the offline test.</p>',
     () => {
@@ -79,6 +80,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
         throw Error("Keep the selection between required stops.");
       }
       const trial={schema:"taxi.blocked-trial/1",plan,firstGuide,lastGuide,mode:$("trial-mode").value};
+      if (trial.mode!=="travel" && $("trial-pressure").checked) trial.extraDamage=true;
       download(JSON.stringify(trial), ".trial.json");
       notice("Trial downloaded · Choose it in Rehearse a route.");
     }, "Download trial");
@@ -90,6 +92,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
     ["travel","No ambush","Keep planned stops. Check the detour without surprise attacks."],
     ["failed","Failed shield · two late pairs","Five damage per second. Two pairs arrive after shield loss."],
     ["expired","Expired shield · two late pairs","Seven damage per second. Two pairs arrive after protection expires."],
+    ["three","Failed shield · three late pairs","Five damage per second. Three pairs arrive one second apart."],
     ["four","Failed shield · four late pairs","Five damage per second. Compare four late pairs with the one-pair limit."],
     ["mixed","Failed shield · solo and paired attackers","Four late groups alternate between one attacker and two."]
   ];
@@ -98,6 +101,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice) {
   }
   mode.value=defending?"four":"travel";
   mode.onchange=()=>{
+    $("trial-pressure").parentElement.hidden=mode.value==="travel";
     $("trial-about").textContent=defending?choices.find(c=>c[0]===mode.value)[2]:
       "For ambushes, choose Travel and defend in the route details.";
   };

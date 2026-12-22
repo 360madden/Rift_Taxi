@@ -144,11 +144,14 @@ async function check(page,file){
     assert.equal(await el("trial-last").locator("option").count(),2);
     assert.equal(await el("trial-last").inputValue(),"3");
     assert.match(await text("trial-caption"),/20.0 units blocked/);
-    await el("trial-mode").selectOption("four");
+    await el("trial-mode").selectOption("travel");
+    assert.equal(await el("trial-pressure").isVisible(),false);
+    await el("trial-mode").selectOption("three");
+    await el("trial-pressure").check();
     const [d]=await Promise.all([page.waitForEvent("download"),click("apply")]);
     assert.ok(d.suggestedFilename().endsWith(".trial.json"));
     assert.deepEqual(JSON.parse(await fs.readFile(await d.path(),"utf8")),
-      {schema:"taxi.blocked-trial/1",plan:original,firstGuide:3,lastGuide:4,mode:"four"});
+      {schema:"taxi.blocked-trial/1",plan:original,firstGuide:3,lastGuide:4,mode:"three",extraDamage:true});
     assert.deepEqual(await download(),original);
   }
   assert.deepEqual(errors,[]);

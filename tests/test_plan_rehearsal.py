@@ -270,6 +270,8 @@ class PlanRehearsalTests(unittest.TestCase):
 
     def test_invalid_repeated_schedules(self):
         for change in (dict(repeated=1), dict(repeated=True,reinforce=False),
+                       dict(late_dps=True), dict(late_dps=1.0), dict(late_dps=-1),
+                       dict(late_dps=101), dict(late_hostiles=0, late_dps=1),
                        dict(late_delays=(.4,.4)),dict(late_delays=(1,.9)),
                        dict(late_delays=(.051,)),dict(late_delays=(5.55,)),
                        dict(late_delays=(.25,),late_delay=.25), dict(late_delays=[1,2,3,4,5,5.5]),
@@ -278,16 +280,48 @@ class PlanRehearsalTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(TraceError):
                 self.reinforced(**change)
 
+    def test_damage_depends_on_surviving_late_attackers_at_each_pulse(self):
+        settings = dict(waves_per_fight=4, damage_per_second=5, prolonged=True,
+                        repeated=True, late_delays=(.4, 1.4))
+        for attackers in (3, 4):
+            report = self.reinforced(hostiles=attackers, late_dps=1, **settings)
+            self.assertEqual((report["status"], report["minimumHealth"]), ("arrived", 36))
+            pulses = [(s["activeLate"], s["lateDamage"]) for s in report["samples"] if "lateDamage" in s]
+            self.assertEqual(pulses, [(2, 1), (2, 1)])
+            self.assertEqual(report["extraDamage"], 2)
+            self.assertEqual([g["reserve"] for g in report["reinforcements"]], [33, 27])
+            before = self.reinforced(hostiles=attackers, **settings)
+            self.assertEqual(before["minimumHealth"]-report["minimumHealth"], 2)
+            self.assertEqual([a["time"] for a in before["simulatedActions"]],
+                             [a["time"] for a in report["simulatedActions"]])
+            high = self.reinforced(hostiles=attackers, late_dps=2, **settings)
+            self.assertEqual(high["reason"], "last-stand-damage-rate")
+            self.assertEqual(high["extraDamage"], 2)
+            self.assertTrue(high["releasedAtEnd"])
+            self.assertFalse(high["resumes"])
+
+    def test_half_points_carry_across_additions_and_strikes(self):
+        report = self.reinforced(waves_per_fight=4, damage_per_second=5, prolonged=True,
+                                 repeated=True, late_delays=(.4, 1.4), late_hostiles=0,
+                                 late_counts=(1, 1), late_dps=1)
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual([(s["activeLate"], s["lateDamage"]) for s in report["samples"] if "lateDamage" in s],
+                         [(1, 1), (1, 0), (2, 1), (1, 1), (1, 0)])
+        self.assertEqual(report["extraDamage"], 3)
+
     def test_cli_repeats_late_offsets_and_sizes(self):
         args = [str(self.path), "--scenario", "recovered", "--hostiles", "2", "--waves-per-fight", "7",
                 "--damage-per-second", "5", "--prolonged", "--emergency", "--no-heal-response",
                 "--no-emergency-response", "--last-stand", "--reinforce", "--repeated",
-                "--late-delay", ".25", "--late-delay", "1.25", "--late-count", "1", "--late-count", "2"]
+                "--late-delay", ".25", "--late-delay", "1.25", "--late-count", "1", "--late-count", "2",
+                "--late-dps", "1"]
         with redirect_stdout(StringIO()) as stdout:
             self.assertEqual(model.main(args), 0)
         report = json.loads(stdout.getvalue())
         self.assertEqual(report["status"], "arrived")
         self.assertEqual([g["count"] for g in report["reinforcements"]], [1, 2])
+        self.assertEqual(report["lateDamagePerSecond"], 1)
+        self.assertEqual(report["extraDamage"], 2)
 
     def test_long_barriers_are_bounded_and_final_disk_is_checked(self):
         disks = [(500,500,.3)]*511+[(0,0,.6)]

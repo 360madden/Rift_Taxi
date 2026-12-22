@@ -29,6 +29,7 @@
 .trial-range select,#trial-mode{width:100%;margin-top:5px}
 #trial-preview{width:100%;height:auto;background:#101a20;border:1px solid #394650;border-radius:8px}
 #trial-caption{color:var(--gold)}
+.trial-pressure:not([hidden]){display:flex;align-items:center;gap:8px}
 #compare-defense:not([hidden]){display:flex;gap:6px;flex-wrap:wrap}
 #compare-defense button{flex:1;padding:8px;min-width:144px;font-size:13px;height:auto}
 #compare-defense button[aria-pressed=true]{background:#254c46;border-color:#5aaf9b;color:var(--mint)}

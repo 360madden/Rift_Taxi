@@ -72,9 +72,17 @@ class BlockedTrialTests(unittest.TestCase):
         self.assertEqual(document, doc)
         self.assertEqual(set(options), {"scenario", "blockers"})
         self.assertEqual(options["scenario"], "recovered")
-        for mode in ("failed", "expired", "four", "mixed"):
+        for mode in ("failed", "expired", "three", "four", "mixed"):
             with self.subTest(mode=mode), self.assertRaisesRegex(TraceError, "travel_and_defend"):
                 trial.loads_trial(raw(plan=doc, mode=mode))
+
+    def test_extra_damage_only_accepts_a_boolean_on_defensive_trials(self):
+        for flag in (None, 1, 0, "yes", -1):
+            with self.subTest(flag=flag), self.assertRaises(TraceError):
+                trial.loads_trial(raw(mode="failed", extraDamage=flag))
+        with self.assertRaises(TraceError):
+            trial.loads_trial(raw(mode="travel", extraDamage=True))
+        self.assertEqual(trial.loads_trial(raw(mode="expired", extraDamage=True))[1]["late_dps"], 1)
 
     def test_short_approach_and_departure_keep_stop_setback(self):
         doc = road((0, 0), (5, 0), (5, 4.5))
@@ -136,6 +144,27 @@ class ChainHandoffTests(unittest.TestCase):
         self.assertEqual([g["count"] for g in report["reinforcements"]], [1, 2, 1, 2]*5)
         self.assertTrue(report["releasedAtEnd"])
         self.assertFalse(report["gameInputSent"] or report["executionEligible"])
+
+    def test_live_members_raise_pressure_and_stop_an_unaffordable_fourth_pair(self):
+        for mode, hp, damage, groups in (("failed", 36, 10, 10), ("three", 35, 15, 15), ("four", 35, 3, 3)):
+            with self.subTest(mode=mode):
+                plan, opts = trial.loads_trial(raw(plan=self.plan, lastGuide=17, mode=mode, extraDamage=True))
+                report = plan_rehearsal.rehearse_bytes(
+                    route_plan.dumps_plan(plan).encode(), **opts, surface_profile=self.surface.profile,
+                    height_at=self.surface.height_at, validate_sweep=self.surface.validate_sweep,
+                    bridge_bounds=self.surface.bridge_bounds)
+                self.assertEqual((report["minimumHealth"], report["extraDamage"]), (hp, damage))
+                self.assertEqual(len(report["reinforcements"]), groups)
+                self.assertTrue(report["releasedAtEnd"])
+                self.assertTrue(all(s["health"] == 100 for s in report["samples"] if s["movement"]))
+                if mode == "four":
+                    self.assertEqual(report["reason"], "last-stand-health")
+                    self.assertEqual(report["detourAmbushes"], 1)
+                    self.assertFalse(report["resumes"] or report["settledStops"])
+                else:
+                    self.assertEqual(report["status"], "arrived")
+                    self.assertEqual(report["settledStops"], [17, 18])
+                    self.assertEqual(report["resumes"], 5)
 
 
 if __name__ == "__main__":

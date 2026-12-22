@@ -100,7 +100,7 @@ def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0, attack_
                   prolonged=False, surface_profile=None, height_at=None, validate_sweep=None,
                   bridge_bounds=(), damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
                   last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-                  repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False) -> dict:
+                  repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0) -> dict:
     """Read one bounded snapshot for both the rehearsal and the plan digest."""
     raw = _read_bounded(Path(path), MAX_BYTES, "route plan")
     return rehearse_bytes(raw, scenario=scenario, half_width=half_width, attack_at=attack_at,
@@ -111,7 +111,7 @@ def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0, attack_
                           heal_response=heal_response, emergency=emergency, emergency_response=emergency_response,
                           last_stand=last_stand, reinforce=reinforce, late_hostiles=late_hostiles,
                           late_delay=late_delay, repeated=repeated, late_delays=late_delays,
-                          late_counts=late_counts, ambush_on_detour=ambush_on_detour)
+                          late_counts=late_counts, ambush_on_detour=ambush_on_detour, late_dps=late_dps)
 
 
 def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=(),
@@ -119,7 +119,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                    prolonged=False, surface_profile=None, height_at=None, validate_sweep=None,
                    bridge_bounds=(), damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
                    last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-                   repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False) -> dict:
+                   repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0) -> dict:
     """Return a bounded model trace with seconds and zero-based target point indices."""
     if type(raw) is not bytes:
         raise TraceError("expected the original route plan bytes")
@@ -166,6 +166,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     if late_counts and len(late_counts) != len(offsets):
         raise TraceError("each late group needs one arrival delay")
     counts = tuple(late_counts) or (late_hostiles,)*len(offsets)
+    if type(late_dps) is not int or not 0 <= late_dps <= 100 or late_dps and not counts:
+        raise TraceError("late damage requires scheduled attackers and 0–100 HP/s each")
     if type(prolonged) is not bool or (prolonged and hostiles < 2):
         raise TraceError("prolonged combat requires groups of 2 to 6")
     limit = 9 if prolonged else 3
@@ -228,6 +230,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     defenses, emergencies, stands = [], [], []
     reinforcements = []
     late_due = {}
+    late_ids = set()
+    late_half = 1
     ambushed = set()
     shield_until = -1.
     hp, fighting_frames, resting_frames = 100, 0, 0
@@ -306,6 +310,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
             # Retain all scheduled arrivals even after a clear. A new
             # attacker during rest must be observed, never silently dropped.
             late_tokens = late_due.pop(i, {})
+            late_ids.update(late_tokens)
             incoming.extend(late_tokens)
             if hostiles > 1 and incoming:
                 if start is None:
@@ -328,6 +333,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 if outcome == "recovered":
                     age = (i-strike_tick)*dt
             health = _health(tick, age, outcome, not backend.keys)
+            extra = active_late = 0
             # Keep the HP model independent from the controller. Incoming
             # groups never reset damage. An unacknowledged request earns no
             # health, and combat ending takes time to restore full health.
@@ -339,9 +345,17 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                     if fighting_frames and fighting_frames % 10 == 0 and tick > shield_until:
                         # Alternate floor/ceil at half-second ticks for odd rates.
                         hp -= (damage_per_second+(fighting_frames//10)%2)//2
+                        # Pulse before any strike at this timestamp. Carry
+                        # half HP across groups on the original attack clock.
+                        if late_dps and late_ids:
+                            active_late = route.live_count(late_ids)
+                            extra, late_half = divmod(late_half + active_late*late_dps, 2)
+                            hp -= extra
                     fighting_frames += 1
                 else:
                     fighting_frames = 0
+                    late_ids.clear()
+                    late_half = 1
                     resting_frames += 1
                     if resting_frames % 5 == 0 and response_due is None:
                         hp = min(100,hp+10)
@@ -403,6 +417,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 if hostiles > 1:
                     actions[-1].update(route.hit)
             row = dict(time=tick, pointIndex=target, xyz=list(xyz), state=state)
+            if active_late:
+                row.update(lateDamage=extra, activeLate=active_late)
             if emergency and route.emergency_request is not None:
                 request = route.emergency_request
                 if state != "holding" or keys or not health.released or d.ability or route.recovery_request:
@@ -564,6 +580,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 simulatedActions=actions, resumes=resumes, recoveries=route.guard.resumes,
                 reinforce=reinforce, lateHostiles=late_hostiles, lateDelay=offsets[0]/20 if offsets else delay,
                 repeated=repeated, lateDelays=[f/20 for f in offsets], lateCounts=list(counts),
+                lateDamagePerSecond=late_dps, extraDamage=sum(s.get("lateDamage", 0) for s in samples),
                 ambushOnDetour=ambush_on_detour, detourAmbushes=len(ambushed),
                 reinforcements=reinforcements,
                 pendingLateArrivals=[f/20 for f in sorted(late_due) for _ in late_due[f]],
@@ -589,6 +606,7 @@ def main(argv=None):
     parser.add_argument("--waves-per-fight", type=int, default=1, help="1–3 groups, up to 9 with --prolonged")
     parser.add_argument("--prolonged", action="store_true", help="model progress-based combat extensions")
     parser.add_argument("--damage-per-second", type=int, default=0, help="synthetic incoming HP loss in combat")
+    parser.add_argument("--late-dps", type=int, default=0, help="extra HP/s per surviving reinforcement")
     parser.add_argument("--emergency", action="store_true", help="test one temporary shield if healing fails or runs out")
     parser.add_argument("--reinforce", action="store_true", help="reassess one small group after shield loss")
     parser.add_argument("--late-hostiles", type=int, default=0, help="add 2–6 attackers during the last stand")
@@ -613,7 +631,7 @@ def main(argv=None):
                                emergency=args.emergency, emergency_response=not args.no_emergency_response,
                                last_stand=args.last_stand, reinforce=args.reinforce,
                                late_hostiles=args.late_hostiles, repeated=args.repeated,
-                               late_delays=args.late_delay, late_counts=args.late_count)
+                               late_delays=args.late_delay, late_counts=args.late_count, late_dps=args.late_dps)
         text = json.dumps(report, separators=(",", ":"), allow_nan=False) + "\n"
         if len(text) > MAX_RESULT_BYTES:  # ASCII JSON, including the final newline
             raise TraceError("rehearsal exceeds 4 MiB")

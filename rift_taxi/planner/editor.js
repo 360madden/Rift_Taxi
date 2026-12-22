@@ -177,6 +177,7 @@
       (model.hostiles>1?" · "+plural(model.waves.length,"wave")+
         (model.waves.some(w=>w.count!==model.hostiles)?" · "+model.waves.reduce((n,w)=>n+w.count,0)+" attackers total":" of "+model.hostiles):"")+
       (model.reinforcements?.length?" · "+plural(model.reinforcements.length,"late group engaged","late groups engaged"):"")+
+      (model.lateDamagePerSecond?" · "+model.extraDamage+" extra damage at "+model.lateDamagePerSecond+" HP/s per surviving reinforcement":"")+
       (model.repeated&&model.reinforcements.length?" · Lowest projected reserve "+
         Math.min(...model.reinforcements.map(g=>g.reserve))+"%":"")+
       (model.damagePerSecond?" · Lowest HP "+model.minimumHealth+"% · "+

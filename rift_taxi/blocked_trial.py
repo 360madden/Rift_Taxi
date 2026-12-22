@@ -1,7 +1,7 @@
 """Decode an inert obstacle rehearsal attached to a complete Taxi route.
 
-Only the selected guide range and named mode come from the envelope. No
-path, raw obstacle list, timing or controller options are accepted.
+Only the guide range, named mode and optional pressure flag come from the
+envelope. No path, raw obstacle list, timing or controller options are accepted.
 """
 
 from itertools import pairwise
@@ -75,7 +75,8 @@ def loads_trial(raw: bytes) -> tuple[dict, dict]:
         doc = _strict_json(raw.decode("utf-8"), "blocked trial")
     except UnicodeDecodeError as exc:
         raise TraceError("blocked trial must be UTF-8") from exc
-    if type(doc) is not dict or set(doc) != _FIELDS or doc["schema"] != SCHEMA:
+    if (type(doc) is not dict or set(doc) not in (_FIELDS, _FIELDS | {"extraDamage"})
+            or doc["schema"] != SCHEMA):
         raise TraceError("unsupported blocked trial schema or fields")
     plan = validate_plan(doc["plan"])
     points = plan["points"]
@@ -86,19 +87,25 @@ def loads_trial(raw: bytes) -> tuple[dict, dict]:
     if any(p["xyz"][1] is None for p in points):
         raise TraceError("blocked trial requires an elevation at every route point")
     mode = doc["mode"]
-    if mode not in ("travel", "failed", "expired", "four", "mixed"):
+    if mode not in ("travel", "failed", "expired", "three", "four", "mixed"):
         raise TraceError("unknown blocked trial mode")
+    pressure = doc.get("extraDamage", False)
+    if type(pressure) is not bool or pressure and mode == "travel":
+        raise TraceError("extra damage requires a defensive trial and a boolean flag")
     if mode != "travel" and plan["intent"] != "travel_and_defend":
         raise TraceError("ambush trials require travel_and_defend")
     options = dict(scenario="recovered", blockers=_barrier(points, first-1, last-1))
     if mode != "travel":
-        four, expired = mode in ("four", "mixed"), mode == "expired"
-        options.update(ambush_on_detour=True, hostiles=2 if four else 4,
-                       waves_per_fight=7 if four else 4, prolonged=True,
+        extended, expired = mode in ("three", "four", "mixed"), mode == "expired"
+        delays = (.25, 1.25, 2.25, 3.25) if extended else (.4, 1.4)
+        options.update(ambush_on_detour=True, hostiles=2 if extended else 4,
+                       waves_per_fight=7 if extended else 4, prolonged=True,
                        damage_per_second=7 if expired else 5, heal_response=False,
                        emergency=True, emergency_response=expired, last_stand=True,
                        reinforce=True, repeated=True, late_hostiles=2,
-                       late_delays=(.25, 1.25, 2.25, 3.25) if four else (.4, 1.4))
+                       late_delays=delays[:3] if mode == "three" else delays)
+        if pressure:
+            options["late_dps"] = 1
         if mode == "mixed":
             options.update(late_counts=(1, 2, 1, 2), late_hostiles=0)
     return plan, options

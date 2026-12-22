@@ -158,7 +158,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           hostiles=1, displacements=(), wave_at=(), waves_per_fight=1, blockers=(), prolonged=False,
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
           last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-          repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False):
+          repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -200,7 +200,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
                         heal_response=heal_response, emergency=emergency,
                         emergency_response=emergency_response, last_stand=last_stand,
                         reinforce=reinforce, late_hostiles=late_hostiles, late_delay=late_delay,
-                        late_delays=late_delays, ambush_on_detour=ambush_on_detour, **options)
+                        late_delays=late_delays, ambush_on_detour=ambush_on_detour, late_dps=late_dps, **options)
         data["model"] = rehearse_bytes(raw, repeated=repeated, late_counts=late_counts, **settings)
         data["model"]["surfaceModel"] = bool(options)
         if repeated and len(late_delays) > 1 and late_hostiles == 2:
@@ -232,6 +232,7 @@ def main(argv=None):
     parser.add_argument("--waves-per-fight", type=int, default=1, help="1–3 groups, up to 9 with --prolonged")
     parser.add_argument("--prolonged", action="store_true", help="extend combat while clearing hostiles")
     parser.add_argument("--damage-per-second", type=int, default=0, help="synthetic HP loss during group combat")
+    parser.add_argument("--late-dps", type=int, default=0, help="extra HP/s per surviving reinforcement")
     parser.add_argument("--emergency", action="store_true", help="test one temporary shield if healing fails or runs out")
     parser.add_argument("--reinforce", action="store_true", help="reassess one small group after shield loss")
     parser.add_argument("--late-hostiles", type=int, default=0, help="add 2–6 attackers during the last stand")
@@ -262,7 +263,7 @@ def main(argv=None):
                 or args.wave_at or args.waves_per_fight != 1 or args.blocker or args.prolonged
                 or args.damage_per_second or args.no_heal_response or args.emergency or args.no_emergency_response
                 or args.last_stand or args.reinforce or args.late_hostiles or args.late_count
-                or args.late_delay or args.repeated) and not args.plan:
+                or args.late_delay or args.repeated or args.late_dps) and not args.plan:
             raise TraceError("select a saved plan for an encounter scenario")
         if args.trial:
             page = build_trial(args.trial, layers=args.layers, guide=args.guide)
@@ -274,7 +275,8 @@ def main(argv=None):
                          heal_response=not args.no_heal_response, emergency=args.emergency,
                          emergency_response=not args.no_emergency_response,
                          last_stand=args.last_stand, reinforce=args.reinforce, late_hostiles=args.late_hostiles,
-                         repeated=args.repeated, late_delays=args.late_delay, late_counts=args.late_count)
+                         repeated=args.repeated, late_delays=args.late_delay, late_counts=args.late_count,
+                         late_dps=args.late_dps)
         temp = tempfile.NamedTemporaryFile(mode="w", delete=False, dir=args.out.parent,
                                            encoding="utf-8", suffix=".tmp")
         tmp = Path(temp.name)
