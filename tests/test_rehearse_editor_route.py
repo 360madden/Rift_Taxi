@@ -118,6 +118,14 @@ class LaunchTests(unittest.TestCase):
                 self.assertEqual(report["status"], "arrived")
                 self.assertEqual(report["lastStands"][0]["reason"], reason)
 
+    def test_late_group_in_picker(self):
+        self.ui.simpledialog.askstring.return_value = "4x3 @ 7!! +2"
+        self.assertEqual(launcher.main([str(self.plan(fight=True))]), 0)
+        report = self.replay()
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual(report["reinforcements"][0]["remaining"], 4)
+        self.assertEqual(report["minimumHealth"], 35)
+
     def test_six_waves_enable_prolonged_rehearsal(self):
         self.ui.simpledialog.askstring.return_value = "4x6"
         self.assertEqual(launcher.main([str(self.plan(fight=True))]),0)

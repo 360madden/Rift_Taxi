@@ -146,7 +146,7 @@ def bridge_plan(data, surface):
 def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           hostiles=1, displacements=(), wave_at=(), waves_per_fight=1, blockers=(), prolonged=False,
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
-          last_stand=False):
+          last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -183,7 +183,8 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
                                        waves_per_fight=waves_per_fight, blockers=blockers,
                                        prolonged=prolonged, damage_per_second=damage_per_second,
                                        heal_response=heal_response, emergency=emergency,
-                                       emergency_response=emergency_response, last_stand=last_stand, **options)
+                                       emergency_response=emergency_response, last_stand=last_stand,
+                                       reinforce=reinforce, late_hostiles=late_hostiles, late_delay=late_delay, **options)
         data["model"]["surfaceModel"] = bool(options)
     data.pop("bridgeMesh", None)
     base = Path(__file__).with_name("planner")
@@ -210,6 +211,9 @@ def main(argv=None):
     parser.add_argument("--prolonged", action="store_true", help="extend combat while clearing hostiles")
     parser.add_argument("--damage-per-second", type=int, default=0, help="synthetic HP loss during group combat")
     parser.add_argument("--emergency", action="store_true", help="test one temporary shield if healing fails or runs out")
+    parser.add_argument("--reinforce", action="store_true", help="reassess one small group after shield loss")
+    parser.add_argument("--late-hostiles", type=int, default=0, help="add 2–6 attackers during the last stand")
+    parser.add_argument("--late-delay", type=float, default=.4, help="seconds from shield loss to reinforcements")
     parser.add_argument("--last-stand", action="store_true", help="test finishing a small group after shield loss")
     parser.add_argument("--no-emergency-response", action="store_true", help="let incoming damage through the shield")
     parser.add_argument("--no-heal-response", action="store_true", help="simulate a missed recovery")
@@ -231,7 +235,7 @@ def main(argv=None):
         if (args.scenario != "pause" or args.attack_at or args.displace or args.hostiles != 1
                 or args.wave_at or args.waves_per_fight != 1 or args.blocker or args.prolonged
                 or args.damage_per_second or args.no_heal_response or args.emergency or args.no_emergency_response
-                or args.last_stand) and not args.plan:
+                or args.last_stand or args.reinforce or args.late_hostiles or args.late_delay != .4) and not args.plan:
             raise TraceError("select a saved plan for an encounter scenario")
         page = build(layers=args.layers, guide=args.guide, plan=args.plan, scenario=args.scenario,
                      attack_at=args.attack_at, hostiles=args.hostiles, displacements=args.displace,
@@ -239,7 +243,7 @@ def main(argv=None):
                      prolonged=args.prolonged, damage_per_second=args.damage_per_second,
                      heal_response=not args.no_heal_response, emergency=args.emergency,
                      emergency_response=not args.no_emergency_response,
-                     last_stand=args.last_stand)
+                     last_stand=args.last_stand, reinforce=args.reinforce, late_hostiles=args.late_hostiles, late_delay=args.late_delay)
         temp = tempfile.NamedTemporaryFile(mode="w", delete=False, dir=args.out.parent,
                                            encoding="utf-8", suffix=".tmp")
         tmp = Path(temp.name)

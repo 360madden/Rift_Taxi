@@ -185,6 +185,63 @@ class PlanRehearsalTests(unittest.TestCase):
                 self.assertTrue(any(s["state"] == "aligning" and math.dist(s["xyz"], corner["xyz"]) <= .05
                                     for s in report["samples"]))
 
+    def reinforced(self, expired=False, **overrides):
+        settings = dict(scenario="recovered", hostiles=4, waves_per_fight=4 if expired else 3,
+                        damage_per_second=7, prolonged=expired, heal_response=False,
+                        emergency=True, emergency_response=expired, last_stand=True,
+                        reinforce=True, late_hostiles=2)
+        return self.terrain_run(**(settings | overrides))
+
+    def test_late_pair_shares_original_deadline_and_strike_cooldown(self):
+        for expired, hp, budget in ((False, 35, 29), (True, 39, 33)):
+            with self.subTest(expired=expired):
+                report = self.reinforced(expired)
+                self.assertEqual(report["status"], "arrived")
+                stand, = report["lastStands"]
+                group, = report["reinforcements"]
+                self.assertAlmostEqual(group["time"]-stand["time"], .4)
+                self.assertEqual((group["count"], group["remaining"], group["reserve"]), (2, 4, budget))
+                self.assertEqual(group["deadline"], stand["deadline"])
+                self.assertLess(stand["clearedAt"], group["deadline"])
+                self.assertEqual(stand["healthAtClear"], hp)
+                self.assertEqual(len(report["emergencies"]), 1)
+                self.assertEqual(report["waves"][-1]["count"], 2)
+                self.assertEqual(report["waves"][-1]["encounter"], group["encounter"])
+                strikes = report["simulatedActions"]
+                self.assertEqual([a["remaining"] for a in strikes[-2:]], [2, 0])
+                self.assertEqual(strikes[-1]["encounter"], group["encounter"])
+                self.assertGreater(strikes[-2]["time"], group["time"])
+                self.assertTrue(all(b["time"]-a["time"] >= .99999 for a,b in zip(strikes,strikes[1:])))
+                self.assertTrue(all(s["health"] == 100 for s in report["samples"] if s["movement"]))
+
+    def test_late_group_cannot_overdraw_health_time_or_roster(self):
+        for options, reason in ((dict(late_delay=.25), "last-stand-health"),
+                                (dict(late_hostiles=3), "last-stand-no-progress"),
+                                (dict(reinforce=False), "last-stand-reinforced")):
+            with self.subTest(options=options):
+                report = self.reinforced(**options)
+                self.assertEqual((report["status"], report["reason"]), ("stopped", reason))
+                self.assertFalse(report["reinforcements"])
+                self.assertTrue(report["releasedAtEnd"])
+                self.assertNotIn("clearedAt", report["lastStands"][0])
+                self.assertEqual(report["samples"][-1]["time"], report["waves"][-1]["time"])
+
+    def test_group_arriving_during_rest_is_not_silently_skipped(self):
+        report = self.reinforced(late_delay=2.)
+        self.assertEqual(report["reason"], "last-stand-reengaged")
+        stand, = report["lastStands"]
+        self.assertLess(stand["clearedAt"], report["waves"][-1]["time"])
+        self.assertAlmostEqual(report["waves"][-1]["time"]-stand["time"], 2.)
+        self.assertTrue(report["releasedAtEnd"])
+        self.assertFalse(report["reinforcements"])
+
+    def test_late_group_options_are_bounded(self):
+        for options in (dict(late_hostiles=True), dict(late_hostiles=1), dict(late_hostiles=7),
+                        dict(late_delay=.11), dict(late_delay=0), dict(late_delay=3),
+                        dict(last_stand=False), dict(reinforce=1), dict(blockers=[(1,1,.6)]*97)):
+            with self.subTest(options=options), self.assertRaises(TraceError):
+                self.reinforced(**options)
+
     def test_invalid_backup_settings(self):
         for options in (dict(last_stand=True), dict(last_stand=1),
                         dict(emergency=True), dict(emergency_response=False),
