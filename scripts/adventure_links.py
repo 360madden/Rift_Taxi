@@ -17,8 +17,8 @@ from rift_taxi.contracts import TraceError
 from scripts import adventure_hubs, adventure_trails, prototype_run
 
 
-def _pair(data, surface, rows, choices, first):
-    """Recognize one generated trail and its exact independently checked reverse.
+def _matches(data, surface, rows, choices, first):
+    """Recognize generated trails and their exact independently checked reverses.
 
     Do not infer a link from zone text or two nearby landmarks. Rebuilding
     the expected pair verifies original hub order, offsets, labels, heights,
@@ -32,9 +32,28 @@ def _pair(data, surface, rows, choices, first):
                 data, surface, rows, first, first+1, path, wide=True)
         except TraceError:
             continue
-        if forward == doc and choices.count(reverse) == 1:
+        if forward == doc and choices.count(doc) == choices.count(reverse) == 1:
             matches.append((forward, reverse))
-    return matches[0] if len(matches) == 1 else None
+    return matches
+
+
+def _same_stop(ab, bc):
+    """Both position and source label must match even for coincident markers."""
+    middle, continuation = ab[0]["points"][-1], bc[0]["points"][0]
+    return middle["xyz"] == continuation["xyz"] and middle["name"] == continuation["name"]
+
+
+def _ordered(data, surface, rows, choices):
+    """Keep only a unique exact continuation across two selected hub pairs.
+
+    A closer option can remain available on its own when a different
+    approach is the only one shared by a continuous three-stop trip.
+    A second possible combination is ambiguous and selects neither.
+    """
+    first = _matches(data, surface, rows, choices, 0)
+    last = _matches(data, surface, rows, choices, 1)
+    chains = [(ab, bc) for ab in first for bc in last if _same_stop(ab, bc)]
+    return chains[0] if len(chains) == 1 else (None, None)
 
 
 def _variants(before, after, *, zone=None):
@@ -96,8 +115,7 @@ def _chain(data, surface, rows, ab, bc, footprints):
         return []
     # Two approaches to the same hub can be on opposite sides of a
     # river. Never insert an unexamined chord or imply a transfer.
-    middle, continuation = ab[0]["points"][-1], bc[0]["points"][0]
-    if middle["xyz"] != continuation["xyz"] or middle["name"] != continuation["name"]:
+    if not _same_stop(ab, bc):
         return []
     both = [_variants(ab[0], bc[0], zone=_zone(a, c)), _variants(bc[1], ab[1], zone=_zone(c, a))]
     if all(_passed(data, surface, doc, footprints=footprints) for pair in both for doc in pair):
@@ -137,9 +155,9 @@ def _network(data, surface, candidates, groups):
         seen.add(key)
         zones = {_zone(a, b), _zone(b, a)}
         choices = [doc for doc in candidates if doc["zone"] in zones]
-        edge = _pair(data, surface, [a, b], choices, 0)
-        if edge:
-            edges.append((a, b, edge, fresh))
+        matches = _matches(data, surface, [a, b], choices, 0)
+        if len(matches) == 1:
+            edges.append((a, b, matches[0], fresh))
 
     # Turn one edge around when needed to put the common source row in
     # the middle. The separately checked reverse is the only reverse used.
@@ -187,8 +205,7 @@ def links(data, surface, trails, *, footprints=False):
         try:
             adventure_trails._binding(data, rows, linked=linked)
             choices = [doc for doc in candidates if doc["zone"] == zone]
-            ab = _pair(data, surface, rows, choices, 0)
-            bc = _pair(data, surface, rows, choices, 1)
+            ab, bc = _ordered(data, surface, rows, choices)
             if _chain_key(rows) not in offered:
                 result.extend(_chain(data, surface, rows, ab, bc, footprints))
                 offered.add(_chain_key(rows))

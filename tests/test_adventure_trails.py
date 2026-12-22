@@ -308,6 +308,34 @@ class AdventureTrailTests(unittest.TestCase):
             file.write_text('{"bad":1,"bad":2}', encoding="utf-8")
             self.assertEqual(trails.plans(self.data, surface, folder=folder), [])
 
+    def test_only_explicit_distinct_bank_alternatives_survive_replay(self):
+        # Keep the original pair independent of a farther approach used
+        # for another connected journey. Repeating or relabelling the
+        # original geometry cannot create a second item.
+        surface = RouteSurface(self.data)
+        with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            folder = Path(tmp)
+            trails._write(self.data, surface, self.rows, folder)
+            file, = folder.glob("*.json")
+            report = json.loads(file.read_bytes())
+            extra = dict(alternate=True, result=dict(first=1, last=2, wide=True,
+                                                      path=[[148, 64], [216, 64]]))
+            report["checks"].append(extra)
+
+            def replay():
+                file.write_text(json.dumps(report), encoding="utf-8")
+                return trails.plans(self.data, surface, folder=folder, footprints=True)
+
+            checked = replay()
+            self.assertEqual(len(checked), 6)
+            self.assertEqual(checked[2]["points"][0]["name"], self.rows[1]["name"])
+            self.assertIn("nearby trail (27.0 away)", checked[4]["name"])
+            for flag in (False, 1):
+                extra["alternate"] = flag
+                self.assertEqual(replay(), [])
+            extra.update(alternate=True, result=report["checks"][1]["result"])
+            self.assertEqual(replay(), [])
+
     def test_ambiguous_identity_distant_approach_and_invalid_paths_are_refused(self):
         with patch.dict(self.rows[0], zoneId=self.data["places"][-1]["zoneId"]):
             with self.assertRaises(TraceError):

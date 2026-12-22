@@ -551,14 +551,20 @@ def _load(data, surface, folder, *, connections_only, footprints, selected_rows=
                                       for k in ("regionSha256", "outlineSha256"))
                     or type(report.get("checks")) is not list or len(report["checks"]) > 5):
                 continue
-            seen = set()
+            seen, endpoints, titles = set(), set(), set()
             zone_plans = []
             for check in report["checks"]:
                 result = check["result"]
                 if result is None:
                     continue
                 pair = result["first"], result["last"]
-                if pair in seen or connections_only and pair[0] == pair[1]:
+                # Two banks of the same named marker can support
+                # different trips. A separately authored alternative
+                # must follow the ordinary entry and pass both checks.
+                # Never shadow a nearby walk with a duplicate label.
+                alternate = check.get("alternate", False)
+                if (type(alternate) is not bool or alternate != (pair in seen)
+                        or (connections_only or alternate) and pair[0] == pair[1]):
                     raise TraceError("unexpected adventure trail")
                 seen.add(pair)
                 try:
@@ -568,7 +574,13 @@ def _load(data, surface, folder, *, connections_only, footprints, selected_rows=
                     # A terrain change may invalidate a single proposal.
                     # Keep checking independent legs against this surface.
                     continue
-                zone_plans.extend(docs)
+                if docs:
+                    ends = tuple(tuple(doc["points"][0]["xyz"]) for doc in docs)
+                    if (pair, ends) in endpoints or any(doc["name"] in titles for doc in docs):
+                        raise TraceError("duplicate adventure trail")
+                    endpoints.add((pair, ends))
+                    titles.update(doc["name"] for doc in docs)
+                    zone_plans.extend(docs)
             memo[identity] = digest, deepcopy(zone_plans)
             output.extend(zone_plans)
         except (TraceError, KeyError, TypeError, IndexError, OverflowError):

@@ -70,6 +70,21 @@ class AdventureLinkTests(unittest.TestCase):
         self.rows[1]["kind"] = "portal"
         self.assertEqual(adventure_links.links(self.data, self.surface, self.trails), [])
 
+    def test_distinct_alternative_may_continue_at_only_one_shared_approach(self):
+        # An exact middle pin is useful on the short trip but cannot
+        # displace the approach that actually joins these two legs.
+        closer = self._trails(60)[2:]
+        one = adventure_links.links(self.data, self.surface, self.trails)
+        self.assertEqual(adventure_links.links(self.data, self.surface, closer+self.trails), one)
+        unconnected = closer+self.trails[:2]
+        self.assertEqual(adventure_links.links(self.data, self.surface, unconnected), [])
+        # A second complete chain is ambiguous, regardless of ordering.
+        another = list(adventure_trails._documents(
+            self.data, self.surface, self.rows, 0, 1, [(10, 32), (60, 32)]))
+        both = another+closer+self.trails
+        self.assertEqual(adventure_links.links(self.data, self.surface, both), [])
+        self.assertEqual(adventure_links.links(self.data, self.surface, both[::-1]), [])
+
     def test_long_names_keep_endpoints_and_offsets_distinct_in_both_directions(self):
         west, east = "Western Promontory", "Eastern Promontory"
         a, b, c, d = deepcopy(self.trails)
