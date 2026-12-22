@@ -14,6 +14,7 @@ from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz, bearing
 from .journey_entry import entry_station
 from .simulation import _bounded_number
 from .steering import _angle_delta, _xz_distance
+from .tree_bypass import TreeSearch
 
 
 _MAX_SWITCHBACKS = 8
@@ -553,7 +554,7 @@ class RejoinPolicy:
                     retry_after = advance+1.5
             cursor = limit
 
-    def _bypass(self, path, progress, anchor, xyz, base):
+    def _bypass(self, path, progress, anchor, xyz, base, *, tree=False):
         """Validate the earliest feasible return on this mandatory span."""
         base = _bounded_number(base, "held arc", 0., path.length)
         measured = entry_station(path, anchor, 0., max_lateral=path.width, max_elevation=.10)
@@ -569,6 +570,38 @@ class RejoinPolicy:
             result = self._along(path, progress, anchor, xyz, base, origin, start, arms)
             if result is not None:
                 return result
+        # On a hillside every perpendicular step can be steeper than
+        # the allowed grade, even though a diagonal clears the trunk.
+        # Only try this after an observed tree veto on ordinary travel.
+        # A knock, denied support, or settled stop cannot enable it.
+        if tree and _xz_distance(anchor,xyz) <= .02 and _xz_distance(start,origin) <= .30:
+            return self._around_tree(path, progress, anchor, xyz, base, origin, start)
+        return None
+
+    def _around_tree(self, path, progress, anchor, xyz, base, origin, start):
+        """Find an angled approach on the same arm with all existing vetoes."""
+        arms = _Arms(path)
+        index = bisect_right(arms.stations, base)-1
+        windows = self._windows(path, arms, base, index)
+        search = TreeSearch(self.profile, self._height, self.sweep)
+        for advance, end, linked in self._openings(path, base, origin, windows):
+            # Never widen the corridor, switch arms or choose a new exit
+            # beyond the ordinary cleared opening and its stop reserve.
+            if (linked or advance > 12. or base+advance > arms.stations[index+1]-.40
+                    or search.remaining <= 0):
+                break
+            original = self._source(path, base, advance, origin, end)
+            self._profile(path, original, source=True)
+            available = base-arms.stations[index]
+            for guides in search.candidates(start, origin, end, advance, available):
+                try:
+                    _separate(guides, .25)
+                    span = _ForwardSpan(path, arms, index, base, advance, anchor, guides,
+                                        self.bridges, bypass=True)
+                    span.check(start)
+                    return self._checked(path, progress, anchor, xyz, guides, span), span
+                except TraceError:
+                    continue
         return None
 
     def _along(self, path, progress, anchor, xyz, base, origin, start, arms):
@@ -632,7 +665,8 @@ class RejoinPolicy:
         else:
             if not str(obstacle).startswith("mapped obstacle ") or forward_from is None:
                 raise TraceError("invalid-obstacle-bypass")
-            choice = self._bypass(path, progress, _xyz(anchor), _xyz(xyz), forward_from)
+            choice = self._bypass(path, progress, _xyz(anchor), _xyz(xyz), forward_from,
+                                  tree=str(obstacle).startswith("mapped obstacle tree "))
             if choice is None:
                 raise TraceError(obstacle)
             leg, forward = choice

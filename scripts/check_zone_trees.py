@@ -164,6 +164,24 @@ def _run(zone, xyz, data, surface):
     return result["model"]
 
 
+def _travel(model, surface):
+    """Recheck every step, including a controller's automatic side path.
+
+    These cases have no displacement events. A skipped or teleported
+    step must fail even if its end happens to be clear and on schedule.
+    """
+    travel = 0.
+    require(not model["displacements"], "unexpected tree check displacement")
+    for first, second in pairwise(model["samples"]):
+        p, q = first["xyz"], second["xyz"]
+        step = math.dist(p[::2], q[::2])
+        require(abs(step - first["forwardSeconds"]*6) < 1e-5, "unexplained tree check motion")
+        if p != q:
+            surface.validate_sweep(p, q)
+            travel += step
+    return round(travel, 4)
+
+
 def _rehearse(case, guides, data, surface):
     """Accept only the same repaired path in both directions without extra rejoining."""
     zone, (a, b) = case["zone"], case["endpoints"]
@@ -177,24 +195,20 @@ def _rehearse(case, guides, data, surface):
             return None, f"{direction} needed extra recovery"
         require(model["settledStops"] == model["requiredStops"] == [len(points)-1],
                 "repaired route did not settle at the original destination")
-        # Replay each observed moving step independently of the controller's
-        # arrival decision. Measure the same XZ span used by the follower.
-        travel = 0.
-        for first, second in pairwise(model["samples"]):
-            p, q = first["xyz"], second["xyz"]
-            if p != q:
-                surface.validate_sweep(p, q)
-                travel += math.dist(p[::2], q[::2])
+        travel = _travel(model, surface)
         miss = math.dist(points[-1][::2], model["samples"][-1]["xyz"][::2])
         record[direction] = dict(seconds=model["elapsedSeconds"], missXZ=round(miss, 5),
-                                 movementXZ=round(travel, 4), tightBends=bool(model.get("tightBends")))
+                                 movementXZ=travel, tightBends=bool(model.get("tightBends")))
     # Keep successful automatic recoveries on the direct travel plan
     # distinct from genuine blocks. A reverse run must be observed separately.
     for direction, endpoints in (("forward", [a, b]), ("reverse", [b, a])):
         direct = _run(zone, endpoints, data, surface)
+        _travel(direct, surface)
         if direct["status"] == "blocked" and direct["reason"] == "mapped obstacle tree " + case["bodyId"]:
             outcome = "blocked"
         elif direct["status"] == "arrived" and any(r["reroute"] for r in direct["rejoins"]):
+            require(direct["settledStops"] == direct["requiredStops"] == [1],
+                    "automatic bypass missed the destination")
             outcome = "automatic bypass"
         else:
             return None, f"{direction} direct leg did not reproduce the obstacle"
@@ -234,8 +248,9 @@ def check():
                 distinctPlacements=len({c["bodyId"].split("@", 1)[0]
                                         for rows in examples.values() for c in rows}),
                 repairedDirections=sum(directions.values()), directDirections=directions,
-                maps={k: data[k] for k in ("mapSha256", "treeSha256", "boundsSha256",
-                                          "adventureSha256", "regionSha256")},
+                maps={k: data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
+                                               "adventureSha256", "regionSha256", "linkSha256",
+                                               "outlineSha256", "linkOutlineSha256")},
                 screening=stats, rejected=rejected, examples=examples, gameInputSent=False,
                 executionEligible=False, worldCollisionVerified=False)
 
