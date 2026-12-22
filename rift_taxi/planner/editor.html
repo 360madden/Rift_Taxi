@@ -23,10 +23,13 @@
   <span id="save-state" role="status"></span>
   <button id="help" class="quiet icon" data-icon="help" title="Planner help (?)"></button>
   <i class="divider"></i>
-  <button id="new" data-icon="plus" class="quiet" title="New route">New</button>
+  <button id="new" data-icon="plus" class="quiet" title="New route">New route</button>
+  <button id="examples" class="quiet" hidden>Examples</button>
   <button id="recent" data-icon="recent" class="quiet icon" title="Recent routes"></button>
   <button id="open" data-icon="folder" title="Open a saved route">Open</button>
   <button id="save" data-icon="download" class="primary">Save route</button>
+  <button id="test-block" hidden title="Choose a blocked section and an ambush scenario">Test blockage</button>
+  <button id="run-offline" hidden data-icon="play" class="primary" title="Run the route offline on mapped terrain">Run route</button>
   <input type="file" accept=".json,application/json" id="file" hidden>
 </header>
 <main>
@@ -35,7 +38,7 @@
       <div class="subtitle"><span data-icon="pin"></span><button id="zone" class="text" title="Edit route details">Sanctum Watch</button></div>
       <div class="route-heading"><h1 id="title"></h1><button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button><div class="spacer"></div><button id="actions" data-icon="more" title="Route tools" class="icon quiet small"></button></div>
       <div class="stats">
-        <div><b id="distance"></b><span>XZ units</span></div>
+        <div><b id="distance"></b><span>Distance</span></div>
         <div><b id="duration"></b><span id="duration-label">Travel time</span></div>
         <div><b id="fights"></b><span>Fight areas</span></div>
       </div>
@@ -45,7 +48,7 @@
       <div class="spacer"></div>
       <button id="undo" class="icon quiet small" data-icon="undo" title="Undo (Ctrl+Z)"></button>
       <button id="redo" class="icon quiet small" data-icon="redo" title="Redo (Ctrl+Y)"></button>
-      <button id="add-coord" data-icon="plus" class="icon small" title="Add a point by coordinates"></button>
+      <button id="add-coord" data-icon="plus" title="Add a point by coordinates">XYZ</button>
     </div>
     <div id="points"></div>
     <div id="detail"></div>
@@ -53,7 +56,7 @@
   </aside>
   <article>
     <div id="mapwrap">
-      <canvas id="map" tabindex="0" aria-label="Map of Telara. Select Draw and click to place points. Drag existing markers to move them."></canvas>
+      <canvas id="map" tabindex="0" aria-label="Map of Telara. Choose Add points and click to place waypoints. Drag any marker to move it."></canvas>
       <div class="lefttools floating">
         <button id="layers" data-icon="layers" title="Map layers">Layers</button>
         <button id="find" data-icon="search" title="Search places or coordinates">Find</button>
@@ -76,7 +79,7 @@
       </div>
       <nav id="tools" class="floating" aria-label="Editing tools">
         <button data-mode="select" data-icon="cursor" title="Select or move points (V)">Edit</button>
-        <button data-mode="draw" data-icon="route" title="Draw travel points (D)">Draw</button>
+        <button data-mode="draw" data-icon="plus" title="Add waypoints on the map (D)">Add points</button>
         <button data-mode="trace" data-icon="trace" title="Drag to trace a path freehand (T)">Trace</button>
         <button data-mode="stop" data-icon="stop" title="Add a required stop (S)">Stop</button>
         <button data-mode="fight" data-icon="fight" title="Add a fight area (F)">Fight</button>
@@ -92,13 +95,18 @@
       <div id="cursor-data"><span data-icon="crosshair"></span><span id="coords"></span></div>
       <div id="scale"></div>
       <div id="hint"></div><div id="tooltip" hidden></div><div id="notice" role="status" hidden></div>
+      <div id="draw-help" class="panel" hidden><span id="draw-prompt"></span><button id="finish-drawing">Done</button></div>
+      <div id="running" class="panel" role="status" hidden>Checking terrain and encounters…</div>
       <section id="deck-info" class="panel" hidden>
         <div class="editorhead"><h3>Guardian Bridge</h3><div class="spacer"></div><button class="icon quiet small" id="deck-close" title="Close bridge inspection" data-icon="x"></button></div>
         <div id="deck-measure"></div>
         <div id="deck-profile"></div>
         <p class="hint-text">Hover to compare the deck and ground. New points on the bridge need an explicit height.</p>
       </section>
-      <button id="model-status" class="panel" hidden title="Inspect the offline Taxi rehearsal"></button>
+      <div id="result-bar">
+        <button id="model-status" class="panel" hidden title="Inspect the offline Taxi rehearsal"></button>
+        <button id="clear-test" hidden title="Keep this route and remove the test obstacles">Clear test</button>
+      </div>
       <div id="proposal" class="panel" hidden><span id="detour-summary"></span>
         <button id="decline-detour" class="quiet">Cancel</button><button id="accept-detour" class="primary">Use detour</button>
       </div>

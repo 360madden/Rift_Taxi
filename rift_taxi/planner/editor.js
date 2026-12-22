@@ -9,6 +9,8 @@
   const each=(selector,fn)=>document.querySelectorAll(selector).forEach(fn);
   const data=JSON.parse($("local-data").textContent);
   $("local-data").remove();
+  const desktop=typeof window.taxiRunOffline==="function";
+  document.body.classList.toggle("desktop",desktop);
   const map=$("map"), modal=$("modal"), list=$("points");
   const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
   const plane=p=>[p.xyz[0],p.xyz[2]];
@@ -100,7 +102,7 @@
   }
   function exported(p){
     // autoY is solely an editor control. A saved height is a fixed value.
-    const points=p.points.map(({autoY,...row})=>row);
+    const points=p.points.map(({autoY,autoName,...row})=>row);
     if(points.length>1)points[points.length-1]={...points.at(-1),kind:"destination"};
     return {...p,points};
   }
@@ -115,7 +117,8 @@
     }
     TaxiPlan.validate(test);
     if(p.mapId!==data.mapId)throw Error("Route belongs to another map.");
-    if(p.points.some(q=>("autoY" in q&&typeof q.autoY!=="boolean")||!["guide","hard_stop"].includes(q.kind)||
+    if(p.points.some(q=>("autoY" in q&&typeof q.autoY!=="boolean")||
+        ("autoName" in q&&typeof q.autoName!=="boolean")||!["guide","hard_stop"].includes(q.kind)||
         (q.action==="fight"&&q.kind!=="hard_stop")))throw Error("Invalid waypoint type.");
     if(p.points[0]?.kind==="hard_stop")throw Error("Start with a travel point before a stop or fight.");
   }
@@ -362,10 +365,20 @@
     }catch{return false}
   }
   let failedEdit=false;
+  // Only renumber names the editor assigned. An imported or typed name
+  // stays exactly as authored, even if it resembles a default label.
+  function labelNewPoints(){
+    plan.points.forEach((p,i)=>{
+      if(!p.autoName)return;
+      p.name=i===0?"Start":p.action==="fight"?"Fight "+(i+1):p.kind==="hard_stop"?"Stop "+(i+1):
+        i===plan.points.length-1?"Destination":"Waypoint "+(i+1);
+    });
+  }
   function change(fn,previous=snapshot(),raise=false){
     failedEdit=false;
     try{
       fn();
+      labelNewPoints();
       verify(plan);
       if(JSON.stringify(previous.plan)===JSON.stringify(plan)){requestDraw();return}
       past.push(previous);if(past.length>60)past.shift();future=[];
@@ -415,7 +428,7 @@
   }
   function add([x,z],type,at=plan.points.length,y, name="",raise=false){
     if(plan.points.length>=500)throw Error("This route already has 500 points.");
-    const p={name:name.trim()||(!at?"Start":({fight:"Fight",stop:"Stop",draw:"Guide"})[type]+" "+(at+1)),
+    const p={name:name.trim(),autoName:!name.trim(),
       xyz:[x,y===undefined?atlas.ground(x,z):y,z],autoY:y===undefined};
     typePoint(p,type);
     change(()=>{plan.points.splice(at,0,p);selected=at},snapshot(),raise);
@@ -446,7 +459,7 @@
     const pts=plan.points;
     list.replaceChildren();
     if(!pts.length){
-      list.innerHTML='<div class="empty"><b>Place your start</b>Click Draw and choose a spot on the map. Use + to enter exact coordinates.</div>';
+      list.innerHTML='<div class="empty"><b>Click the map to start</b>Each click extends your route. Drag a marker to move it, or click the line to insert a waypoint.</div>';
       return;
     }
     let from=-1;
@@ -458,7 +471,8 @@
         (symbol?icon(symbol==="end"?"flag":symbol):String(i+1))+
         '</span><span class="point-name"></span><span class="dist"></span>';
       row.querySelector(".point-name").textContent=p.name;
-      row.querySelector(".dist").textContent=i?display(distances[i])+" u":"Start";
+      row.querySelector(".dist").textContent=i?display(distances[i])+" u":"0 u";
+      row.setAttribute("aria-label",p.name+", "+(!i?"start":p.action==="fight"?"fight":i===pts.length-1?"destination":p.kind==="hard_stop"?"stop":"waypoint"));
       row.title=p.name+" · X "+fmt(p.xyz[0])+" · Y "+fmt(p.xyz[1])+" · Z "+fmt(p.xyz[2])+
         (i?"\n"+fmt(distances[i]-distances[i-1])+" units from previous point":"")+"\nDouble-click to zoom here.";
       row.onclick=()=>choose(i);row.ondblclick=()=>choose(i,true);
@@ -482,23 +496,27 @@
   const textField=(id,label)=>'<label>'+label+'<input id="'+id+'" type="text" maxlength="100" autocomplete="off"></label>';
   const coords=prefix=>'<div class="field-row">'+numField(prefix+"x","X")+numField(prefix+"y","Y · height",false)+numField(prefix+"z","Z")+'</div>';
   const types=id=>'<label>Action<select id="'+id+'"><option value="draw">Travel</option><option value="stop">Stop</option><option value="fight">Fight</option></select></label>';
+  const actions='<div id="action" role="group" aria-label="Waypoint action">'+
+    [["draw","route","Travel"],["stop","stop","Stop"],["fight","fight","Fight"]].map(([key,glyph,name])=>
+      '<button type="button" data-action="'+key+'">'+icon(glyph)+name+'</button>').join("")+'</div>';
   function detail(){
     const box=$("detail"),p=plan.points[selected];if(!p){box.replaceChildren();return}
-    const role=!selected?"Start":selected===plan.points.length-1?"Destination":"Point "+(selected+1);
+    const role=!selected?"Start":selected===plan.points.length-1?"Destination":"Waypoint "+(selected+1);
     const fight=p.action==="fight";
     // Keep the controls alive while tabbing or clicking between coordinates.
     // Replacing the DOM on blur otherwise drops the pending focus or click.
     const layout=role+"-"+fight;
     if(!box.childElementCount||box.dataset.layout!==layout)box.innerHTML='<div class="editorhead"><h3>'+role+'</h3><div class="spacer"></div>'+
       button("crosshair","Center on point","center")+button("up","Move earlier","earlier")+
-      button("down","Move later","later")+button("trash","Delete point","remove")+'</div>'+
-      '<div class="field-row"><div style="flex:1.55">'+textField("point-name","Name")+'</div>'+types("action")+'</div>'+
+      button("down","Move later","later")+'<button id="remove" title="Delete waypoint" class="quiet">'+icon("trash")+'Delete</button></div>'+
+      '<input type="text" id="point-name" aria-label="Waypoint name" title="Waypoint name" autocomplete="off" maxlength="100">'+
+      (selected?actions:"")+
+      (fight?'<div class="radius-row"><label for="radius">Fight radius</label><input type="number" id="radius" step="any" min="1" max="50"><span>units</span></div>':'')+
       coords("p")+'<div class="auto-row"><label class="auto-height"><input type="checkbox" id="auto-y"><span></span></label>'+
-      '<button id="suggest" title="Suggest guides around mapped obstacles on the leg ending here">Find detour</button></div>'+
-      (fight?'<div class="field-row"><label>Radius (units)<input type="number" step="any" min="1" max="50" id="radius"></label><span class="hint-text">Preview pauses for combat.</span></div>':'');
+      '<button id="suggest" title="Suggest guides around mapped obstacles on the leg ending here">Find detour</button></div>';
     box.dataset.layout=layout;
     $("auto-y").checked=p.autoY??p.xyz[1]===null;
-    $("auto-y").nextElementSibling.textContent=$("auto-y").checked?"Use terrain height":"Use terrain height · off";
+    $("auto-y").nextElementSibling.textContent="Terrain height";
     $("auto-y").title="When enabled, moving the point updates Y where ground is known. Uncheck to keep the height fixed.";
     $("suggest").hidden=!selected||!data.terrain.length;
     $("suggest").onclick=propose;
@@ -507,17 +525,19 @@
       if(p.autoY)p.xyz[1]=atlas.ground(...plane(p));
     });
     $("point-name").value=p.name;
-    $("action").value=selectType(p);$("action").disabled=!selected;
+    each("#action button",el=>{
+      el.setAttribute("aria-pressed",String(el.dataset.action===selectType(p)));
+      el.onclick=()=>change(()=>typePoint(p,el.dataset.action));
+    });
     $("earlier").disabled=!selected;$("later").disabled=selected===plan.points.length-1;
     $("center").onclick=()=>bringIntoView(true);
     $("remove").onclick=remove;
     $("earlier").onclick=()=>move(selected,selected-1);$("later").onclick=()=>move(selected,selected+1);
-    $("action").onchange=e=>change(()=>typePoint(p,e.target.value));
     if(fight){
       $("radius").value=p.radius;
       $("radius").onchange=e=>change(()=>p.radius=e.target.valueAsNumber);
     }
-    $("point-name").onchange=e=>change(()=>p.name=e.target.value.trim());
+    $("point-name").onchange=e=>change(()=>{p.name=e.target.value.trim();p.autoName=!p.name});
     ["px","py","pz"].forEach((id,j)=>{
       const el=$(id);
       el.value=p.xyz[j]===null?"":round(p.xyz[j]);
@@ -655,7 +675,7 @@
     const s=model.samples[Math.max(0,lo-1)];
     if(!s)return null;
     const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
-    return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
+    return {sampleIndex:Math.max(0,lo-1),xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
       health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,held:s.heldSeconds,
       defense:s.defense,emergency:s.emergency,lastStand:s.lastStand,reinforced:s.reinforced,restOnly:s.restOnly,showHealth:model.damagePerSecond>0,
       turnsPassed:s.turnsPassed,lateGroup:s.lateGroup,
@@ -794,7 +814,9 @@
     frame=requestAnimationFrame(t=>{
       frame=null;
       if(playing)tick(t);
-      atlas.draw({points:plan.points,selected,hover,drag,mode:space?"pan":mode,mouse,player,warnings,
+      const insertion=mouse&&!drag&&!space&&!playing&&hover<0&&mode!=="pan"&&mode!=="trace"?
+        segment(mouse)?.projected:null;
+      atlas.draw({points:plan.points,selected,hover,drag,mode:space?"pan":mode,mouse,player,warnings,insertion,
         trace:useModel?model.samples:null,blockers:useModel?model.blockers:[],suggestion:proposal?.line});
       pointerText();
     });
@@ -810,13 +832,22 @@
   }
   function fit(){atlas.fit(plan.points.map(plane))}
   function hint(){
-    $("hint").textContent=space?"Drag to pan":mode==="trace"?"Drag to trace a path · Hold Space to pan":
-      !plan.points.length&&mode!=="pan"?"Click to place your start":
-      ({select:"",draw:"Click to add a point · Esc to finish",fight:"Click to add a fight area · Edit its radius below the list",
-        stop:"Click to add a required stop",pan:"Drag the map · Scroll to zoom"})[mode];
+    const count=plan.points.length;
+    const drawing=!space&&!playing&&["draw","fight","stop","trace"].includes(mode);
+    $("draw-help").hidden=!drawing;
+    $("finish-drawing").hidden=!count;
+    $("draw-prompt").textContent=mode==="trace"?"Drag to trace a path":!count?"Click the map to set your start":
+      mode==="fight"?"Click the map or a marker to add a fight":
+      mode==="stop"?"Click the map or a marker to add a stop":
+      count===1?"Click again to set a destination":"Click to extend · Drag points to move";
+    $("hint").textContent=space||mode==="pan"?"Drag the map · Scroll to zoom":"";
   }
+  $("finish-drawing").onclick=()=>{setMode("select");map.focus({preventScroll:true})};
   function setMode(next){
     clearProposal();stopPlaying();mode=next;
+    if(next!=="select"&&next!=="pan"&&useModel){
+      reset();useModel=false;updateModel();profile();updatePlayer();
+    }
     each("[data-mode]",el=>el.setAttribute("aria-pressed",String(el.dataset.mode===mode)));
     hint();cursor();requestDraw();
   }
@@ -869,7 +900,7 @@
     for(const [x,z] of coords){
       if(previous&&span(previous,[x,z])<.0001)continue;
       const i=plan.points.length+extra.length;
-      extra.push({name:i?"Guide "+(i+1):"Start",kind:"guide",xyz:[x,atlas.ground(x,z),z],
+      extra.push({name:i?"Guide "+(i+1):"Start",autoName:true,kind:"guide",xyz:[x,atlas.ground(x,z),z],
         action:"travel",radius:null,autoY:true});
       previous=[x,z];
     }
@@ -1154,7 +1185,7 @@
   };
   $("help").onclick=()=>dialog("Plan a journey",
     '<ul><li><b>Find</b> a place or type an X, Z pair with Ctrl+F. Layers shows the whole map and any local terrain.</li>'+
-    '<li><b>Draw</b> a start and more waypoints. Click a line to insert a point. <b>Trace</b> a road freehand by dragging. <b>Edit</b> moves markers. Hold Space to pan and scroll to zoom.</li>'+
+    '<li><b>Add points</b> places waypoints on click. Click a line to insert a point. Drag markers to move them. <b>Trace</b> follows a freehand stroke. Drag empty space to pan and scroll to zoom.</li>'+
     '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight to set its radius. Set defensive intent under route details.</li>'+
     '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
     '<li><b>Preview</b> follows straight legs and pauses at stops. Amber dashes mark possible crossings or steep slopes. A blank Y means height is unknown.</li>'+
@@ -1191,4 +1222,5 @@
     fit();
     if(!data.initial&&!draft&&data.example)atlas.zoom(.36);
   }else atlas.extent();
+  window.taxiReady=true;
 })();

@@ -129,7 +129,7 @@ async function check(page,file){
     await add(7155,"",3066);await add(7165,"",3066,"fight");
     await click("suggest");await click("accept-detour");
     assert.equal(await text("count"),"4");
-    assert.equal(await el("action").inputValue(),"fight");
+    assert.equal(await el("action").locator("[data-action=fight]").getAttribute("aria-pressed"),"true");
     assert.doesNotMatch(await text("check-label"),/to review/);
     // Verify the downloaded trial stays separate from the original route.
     // Guides either side of a mandatory stop must not share a selector.
