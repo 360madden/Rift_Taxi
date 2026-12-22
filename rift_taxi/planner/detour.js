@@ -1,7 +1,9 @@
 /*
- * Offline suggestion for one short XZ leg. The search checks sampled render
- * terrain and closed map outlines. Neither establishes physical clearance.
- * Keep the user's endpoints and actions. Only return interior guide positions.
+ * Offline suggestion for one short XZ leg. suggestDetour takes source XYZ
+ * endpoints, map features and a local ground function, with optional
+ * ground.precise(x, z) for the pinned grid. No browser or game access.
+ * Preserve the user's endpoints and actions. Only return interior guides.
+ * Terrain and footprint checks cannot establish clearance during steering.
  */
 (() => {
   "use strict";
@@ -92,6 +94,45 @@
         Math.abs(mid[1] - q[1]) <= 0.5 * distance(mid, q);
     }
 
+    // Match RouteSurface.profile on the pinned two-unit Silverwood grid.
+    // An interval can cross a tiny steep triangle and leave it again
+    // between regular grade probes. Split at grid lines and both possible
+    // diagonals. The surface within each resulting triangle is planar.
+    // The saved route follower profiles at terrain Y after checking the
+    // authored heights. Rounding Y before very short cuts can invent a cliff.
+    const height = typeof ground.precise === "function" ? ground.precise : ground;
+    const terrain = new WeakMap();
+    function support(p) {
+      if (!terrain.has(p)) {
+        const y = --samples < 0 ? null : height(p[0], p[2]);
+        terrain.set(p, finite(y) ? [p[0], y, p[2]] : null);
+      }
+      return terrain.get(p);
+    }
+    function profileClear(p, q) {
+      const x = p[0], z = p[2], dx = q[0]-x, dz = q[2]-z;
+      const cuts = new Set();
+      for (const [base, delta] of [[x,dx], [z,dz], [x+z,dx+dz], [x-z,dx-dz]]) {
+        if (Math.abs(delta) < 1e-9) continue;
+        const first = Math.floor(Math.min(base, base+delta)/2)+1;
+        const last = Math.ceil(Math.max(base, base+delta)/2);
+        for (let k = first; k < last; k++) cuts.add((2*k-base)/delta);
+      }
+      let prev = support(p);
+      const end = support(q);
+      if (!prev || !end) return false;
+      for (const t of [...cuts].sort((a,b) => a-b)) {
+        const u = x+t*dx, v = z+t*dz, step = Math.hypot(u-prev[0], v-prev[2]);
+        // Match the runtime's duplicate-cut suppression near vertices.
+        if (step <= 1e-5 || Math.hypot(u-q[0], v-q[2]) <= 1e-5) continue;
+        if (--samples < 0) return false;
+        const y = height(u, v);
+        if (!finite(y) || Math.abs(y-prev[1]) > 0.5*step) return false;
+        prev = [u,y,v];
+      }
+      return Math.abs(end[1]-prev[1]) <= 0.5*distance(prev, end);
+    }
+
     // Same intervals as terrainReview. Every position on a checked leg is
     // within 0.25 of a probe, so even a very thin fence meets the 0.6 pad.
     function visible(p, q) {
@@ -110,57 +151,72 @@
       }
       return true;
     }
-    if (visible(a, b)) return none("The direct leg is already clear in this map review.");
+    const checked = (p, q) => visible(p, q) && profileClear(p, q);
+    if (checked(a, b)) return none("The direct leg is already clear in this map review.");
 
-    // A* on a one-unit lattice aligned to the selected leg. At most 65 by
-    // 25 nodes. Limit total length, footprint work and terrain probes too.
+    // A* on a one-unit lattice aligned to the selected leg. Both passes
+    // share the same 65 by 25 nodes, length, footprint and probe budgets.
     const steps = Math.ceil(span), ux = (b[0] - a[0]) / span, uz = (b[2] - a[2]) / span;
-    const nodes = [], limit = Math.min(2*span + 8, span + 32);
-    function node(i, j) {
-      const key = i * (2*WIDTH + 1) + j + WIDTH;
-      if (nodes[key] === undefined) {
-        const p = j === 0 && i === 0 ? a : j === 0 && i === steps ? b :
-          probe(+(a[0] + ux * span * i / steps - uz * j).toFixed(4),
-                +(a[2] + uz * span * i / steps + ux * j).toFixed(4));
-        nodes[key] = p && {i, j, p, cost: Infinity};
+    const positions = [], limit = Math.min(2*span + 8, span + 32);
+    function search(wide) {
+      // The first pass finds a rough chain quickly. The second adds 2:1
+      // headings so a hillside can be traversed at a shallower angle than
+      // the eight standard grid headings, checking each edge in full.
+      const nodes = [], radius = wide ? 2 : 1;
+      function at(i,j) {
+        const key = i * (2*WIDTH + 1) + j + WIDTH;
+        if (nodes[key] === undefined) {
+          if (positions[key] === undefined) {
+            positions[key] = j === 0 && i === 0 ? a : j === 0 && i === steps ? b :
+              probe(+(a[0] + ux * span * i / steps - uz * j).toFixed(4),
+                    +(a[2] + uz * span * i / steps + ux * j).toFixed(4));
+          }
+          const p = positions[key];
+          nodes[key] = p && {i, j, p, cost: Infinity};
+        }
+        return nodes[key];
       }
-      return nodes[key];
-    }
-    const start = node(0, 0), end = node(steps, 0), open = [start];
-    start.cost = 0;
-    start.score = span;
-    while (open.length && samples > 0 && work > 0) {
-      let best = 0;
-      for (let k = 1; k < open.length; k++) if (open[k].score < open[best].score) best = k;
-      const cur = open.splice(best, 1)[0];
-      if (cur === end) break;
-      cur.closed = true;
-      for (let i = Math.max(0, cur.i - 1); i <= Math.min(steps, cur.i + 1); i++) {
-        for (let j = Math.max(-WIDTH, cur.j - 1); j <= Math.min(WIDTH, cur.j + 1); j++) {
-          const to = node(i, j);
-          if (!to || to.closed) continue;
-          const cost = cur.cost + distance(cur.p, to.p), score = cost + distance(to.p, b);
-          if (score > limit || cost >= to.cost || !visible(cur.p, to.p)) continue;
-          if (!to.from) open.push(to);
-          Object.assign(to, {cost, score, from: cur});
+      const start = at(0, 0), end = at(steps, 0), open = [start];
+      start.cost = 0;
+      start.score = span;
+      while (open.length && samples > 0 && work > 0) {
+        let best = 0;
+        for (let k = 1; k < open.length; k++) if (open[k].score < open[best].score) best = k;
+        const cur = open.splice(best, 1)[0];
+        if (cur === end) break;
+        cur.closed = true;
+        for (let i = Math.max(0, cur.i-radius); i <= Math.min(steps, cur.i+radius); i++) {
+          for (let j = Math.max(-WIDTH, cur.j-radius); j <= Math.min(WIDTH, cur.j+radius); j++) {
+            const di = Math.abs(cur.i-i), dj = Math.abs(cur.j-j);
+            if ((di === 2 || dj === 2) && di+dj !== 3) continue;
+            const to = at(i, j);
+            if (!to || to.closed) continue;
+            const cost = cur.cost + distance(cur.p, to.p), score = cost + distance(to.p, b);
+            if (score > limit || cost >= to.cost || !visible(cur.p, to.p)) continue;
+            if (wide && !profileClear(cur.p, to.p)) continue;
+            if (!to.from) open.push(to);
+            Object.assign(to, {cost, score, from: cur});
+          }
         }
       }
-    }
-    if (!end.from || samples <= 0 || work <= 0)
-      return none("No short detour found on covered terrain within the 50% grade limit.");
+      if (!end.from || samples <= 0 || work <= 0)
+        return none("No short detour found on covered terrain within the 50% grade limit.");
 
-    const path = [], points = [];
-    for (let n = end; n; n = n.from) path.push(n.p);
-    // Retest every shortcut. A straight line between valid nodes may still
-    // cut through terrain gaps, a steep ridge, a bridge or another footprint.
-    for (let k = path.length - 1; k > 0;) {
-      let next = 0;
-      while (next < k && !visible(path[k], path[next])) next++;
-      if (next === k || (next > 0 && points.length >= 8))
-        return none("Try a shorter leg or move the endpoints for a simpler detour.");
-      if (next > 0) points.push(path[next]);
-      k = next;
+      const path = [], points = [];
+      for (let n = end; n; n = n.from) path.push(n.p);
+      // Every output leg, even an adjacent edge, must pass both the
+      // sampled review and the triangle-level check on either pass.
+      for (let k = path.length - 1; k > 0;) {
+        let next = 0;
+        while (next < k && !checked(path[k], path[next])) next++;
+        if (next === k || (next > 0 && points.length >= 8))
+          return none("Try a shorter leg or move the endpoints for a simpler detour.");
+        if (next > 0) points.push(path[next]);
+        k = next;
+      }
+      return {points, reason: "Review the suggested guides against the map before using them."};
     }
-    return {points, reason: "Review the suggested guides against the map before using them."};
+    const simple = search(false);
+    return simple.points.length || samples <= 0 || work <= 0 ? simple : search(true);
   };
 })();

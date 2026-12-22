@@ -96,12 +96,53 @@ test("a tiny clipped corner of an unknown terrain cell defeats a shortcut", () =
   }
 });
 
+test("a short steep triangle cannot hide between samples or behind a detour shortcut", () => {
+  // The direct leg clips the triangle between x+z=4 and x=4. A half-unit
+  // interval averages its 80% slope down to 32%. Check the projected path
+  // independently, including a case with an earlier boulder.
+  const ridge = (x,z) => 10 + .8*Math.max(0, Math.min(z, x+z-4));
+  const start = [0,10,.2], end = [8,10.16,.2];
+  assert.ok(terrainReview([start,end].map(xyz=>({xyz})),ridge).maxGrade < .33);
+  for (const [p,q] of [[start,end],[end,start]]) {
+    for (const features of [[],[box("rock","Boulder",1.75,2.25,-.45,.45)]]) {
+      const path = [p,...check(p,q,features,ridge),q];
+      for (let n=1; n<path.length; n++) {
+        const [x,,z]=path[n-1], dx=path[n][0]-x, dz=path[n][2]-z;
+        const step=Math.hypot(dx,dz)/2000;
+        let prior=ridge(x,z);
+        for (let i=1; i<=2000; i++) {
+          const next=ridge(x+dx*i/2000,z+dz*i/2000);
+          assert.ok(Math.abs(next-prior) <= .5*step+1e-10);
+          prior=next;
+        }
+      }
+    }
+  }
+});
+
 test("slight fixed-Y differences cannot hide a steep endpoint in either direction", () => {
   const floor = (x,z) => x === 0 && z === 0 ? 10.009 : 10 - 0.49 * Math.hypot(x,z);
   const end = [12, floor(12, 0), 0];
   for (const [p,q] of [[a,end],[end,a]]) {
     assert.deepEqual(suggestDetour(p, q, [rock], floor).points, []);
   }
+});
+
+test("cut heights use exact ground without changing rounded waypoint heights", () => {
+  // A 0.0001-wide first interval looks vertical at the display precision.
+  // The actual slope is a constant 45% in both directions.
+  const precise = x => 10.00004 + .45*(x-3.9999);
+  const ground = x => +precise(x).toFixed(4);
+  ground.precise = precise;
+  const left = [3.9999,10,0], right = [8,ground(8),0];
+  for (const [start,end] of [[left,right],[right,left]]) {
+    assert.match(suggestDetour(start,end,[],ground).reason, /already clear/);
+  }
+  // No rounded sample can repair missing support on the actual mesh.
+  ground.precise = x => Math.abs(x-4) < 1e-9 ? null : precise(x);
+  const refused = suggestDetour(left,right,[],ground);
+  assert.deepEqual(refused.points, []);
+  assert.doesNotMatch(refused.reason, /already clear/);
 });
 
 test("reject missing ground, fixed floor mismatches, buried endpoints and invalid input", () => {
