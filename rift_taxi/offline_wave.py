@@ -20,13 +20,61 @@ class _Wave:
     recovered: bool
 
 
+class _Recovery:
+    """Offline request budget for one hold. No ability names or bindings."""
+
+    def __init__(self):
+        self.available = 0.
+        self.reset_hold()
+
+    def reset_hold(self):
+        self.previous = self.last_drop = self.pending = None
+        self.charges = 0
+
+    def observe(self, sample, eligible):
+        """Use only frames already admitted by the route and release guards."""
+        now, hp, maximum = sample.tick, sample.current, sample.maximum
+        if 5*hp <= maximum:
+            raise TraceError("danger-health")
+        previous, self.previous = self.previous, hp
+        if self.pending is not None:
+            issued, before = self.pending
+            if issued < now <= issued+1. and 10*(hp-before) >= maximum:
+                self.pending = self.last_drop = None
+                return None, True
+            if now >= issued+1.:
+                raise TraceError("recovery-unconfirmed")
+            return None, False
+        if previous is None or hp > previous:
+            self.last_drop = None
+        elif hp < previous:
+            # Two distinct losses within one second distinguish falling HP
+            # from a single low observation repeated at the sample cadence.
+            prior, self.last_drop = self.last_drop, now
+            if eligible and prior is not None and now <= prior+1. and 5*hp <= 3*maximum:
+                if self.charges >= 2:
+                    raise TraceError("recovery-depleted")
+                if now < self.available:
+                    raise TraceError("recovery-cooldown")
+                self.pending = (now,hp)
+                self.available = now+3.
+                self.charges += 1
+                return dict(time=now,before=hp,maximum=maximum,charge=self.charges), False
+        return None, False
+
+
 class WaveRoute(SavedRoute):
     """Each active roster has its own policy. All share a single cooldown."""
 
-    def __init__(self, *args, prolonged=False, **kwargs):
+    def __init__(self, *args, prolonged=False, recovery=False, **kwargs):
         if type(prolonged) is not bool:
             raise TraceError("invalid-prolonged-mode")
+        if type(recovery) is not bool:
+            raise TraceError("invalid-recovery-mode")
         super().__init__(*args, **kwargs)
+        self._recovery = _Recovery() if recovery else None
+        self.recovery_request = None
+        self.recovery_confirmed = False
         self.prolonged = prolonged
         self.extensions = 0
         self._waves = {}
@@ -77,6 +125,8 @@ class WaveRoute(SavedRoute):
         """Refresh actor position independently of arrivals, including knockbacks."""
         self.actor = xyz
         self.hit = None
+        self.recovery_request = None
+        self.recovery_confirmed = False
         try:
             result = super().update(xyz, yaw, sample, combat)
         except TraceError as exc:
@@ -84,15 +134,22 @@ class WaveRoute(SavedRoute):
         if (result.motion.state not in ("stopped","blocked") and self._waves
                 and not sample.combat):
             return self._end("stopped", "unresolved-hostiles")
+        if self._recovery and self.guard.hold_deadline is None:
+            self._recovery.reset_hold()
         return result
 
     def _strike(self, sample, combat, planned):
         """Admit at most one cast while feeding every active group each frame."""
-        if (self.was_moving or not sample.released or not sample.combat
-                or not self._waves or not (planned or self.defend)):
+        eligible = (not self.was_moving and sample.released and sample.combat
+                    and bool(self._waves) and (planned or self.defend))
+        request, confirmed = None, False
+        if self._recovery:
+            request, confirmed = self._recovery.observe(sample, eligible)
+        if not eligible:
             return None
         stop = self.points[self.target] if planned else None
         ready = (not self._unconfirmed and combat.ready and combat.in_reach
+                 and (self._recovery is None or self._recovery.pending is None)
                  and (self.last_cast is None or sample.tick >= self.last_cast+1.))
         choice = None
         for token, wave in self._waves.items():
@@ -106,6 +163,7 @@ class WaveRoute(SavedRoute):
                                           radius=stop["radius"] if stop else None)
             if selected:
                 choice = token, wave, selected
+        self.recovery_request, self.recovery_confirmed = request, confirmed
         if choice is None:
             return None
         token, wave, selected = choice

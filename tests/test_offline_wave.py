@@ -28,6 +28,85 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
+    def test_falling_health_preempts_a_due_strike_until_a_verified_response(self):
+        route = make_wave(recovery=True)
+        route.observe_wave("a",ORIGIN,6,True)
+        for n in range(26):
+            result = step(route,n,current=95 if n==25 else 66-3*(n//10))
+            self.assertEqual(result.motion.state,"holding")
+            self.assertEqual(bool(route.recovery_request),n==20)
+            self.assertEqual(route.recovery_confirmed,n==25)
+            self.assertEqual(bool(result.ability),n in (0,25))
+            if n==20:
+                self.assertEqual(route.recovery_request,dict(time=1.,before=60,maximum=100,charge=1))
+                self.assertEqual(route.survivors,4)
+            self.assertFalse(result.motion.forward or result.motion.turn_degrees)
+        self.assertEqual(route.survivors,2)
+
+    def test_weak_or_missing_response_stops_without_a_second_action(self):
+        for response in (0,9):
+            route = make_wave(recovery=True)
+            route.observe_wave("a",ORIGIN,6,True)
+            for n in range(23):
+                result = step(route,n,current=62-n if n<=2 else 60+response)
+                if n:
+                    self.assertIsNone(result.ability)
+            self.assertEqual(result.motion.reason,"recovery-unconfirmed")
+            self.assertIs(step(route,23,current=100),result)
+            self.assertFalse(route.recovery_confirmed)
+
+    def test_repeated_damage_must_be_observed_before_request(self):
+        route = make_wave(recovery=True)
+        route.observe_wave("a",ORIGIN,6,True)
+        for n in range(24):
+            step(route,n,current=65 if n==0 else 59 if n<23 else 58)
+            self.assertIsNone(route.recovery_request)
+        self.assertIsNone(step(route,24,current=57).ability)
+        self.assertTrue(route.recovery_request)
+
+    def test_health_limits_and_terminal_gates_precede_requests(self):
+        for fault,reason in ((dict(current=20),"danger-health"),(dict(stop=True),"stop-requested"),
+                             (dict(fresh=False),"stale-feed"),(dict(dead=True),"dead"),
+                             (dict(released=False),"release-failed")):
+            route = make_wave(recovery=True)
+            route.observe_wave("a",ORIGIN,6,True)
+            step(route,0,current=66)
+            step(route,1,current=63)
+            result = step(route,2,**dict({"current":60},**fault))
+            self.assertEqual(result.motion.reason,reason)
+            self.assertIsNone(route.recovery_request)
+            self.assertIsNone(result.ability)
+
+    def test_recovery_is_opt_in_and_cannot_be_triggered_by_pressure_alone(self):
+        route = make_wave()
+        route.observe_wave("a",ORIGIN,6,True)
+        for n in range(4):
+            self.assertEqual(step(route,n,current=45-n*10).motion.state,"holding")
+            self.assertIsNone(route.recovery_request)
+        with self.assertRaises(TraceError):
+            make_wave(recovery=1)
+        route = make_wave(recovery=True)
+        route.observe_wave("a",ORIGIN,6,True)
+        for n in range(41):
+            step(route,n,current=40)
+            self.assertIsNone(route.recovery_request)
+
+    def test_new_foes_cannot_restore_charges_or_bypass_cooldown(self):
+        for last,reason in ((5,"recovery-cooldown"),(122,"recovery-depleted")):
+            route = make_wave(recovery=True)
+            charges = []
+            for n in range(last+1):
+                if n in (0,4,61,121):
+                    route.observe_wave(str(n),ORIGIN,6,True)
+                hp = 60 if n in (2,62,last) else 63 if n in (1,61,121,last-1) else 95
+                result = step(route,n,current=hp)
+                if route.recovery_request:
+                    self.assertIsNone(result.ability)
+                    charges.append(route.recovery_request["charge"])
+            self.assertEqual(result.motion.reason,reason)
+            self.assertIsNone(result.ability)
+            self.assertEqual(charges,[1] if last==5 else [1,2])
+
     def test_long_fight_while_returning_keeps_all_active_followers_in_sync(self):
         for at_stop in (False,True):
             route = make_wave(prolonged=True, surface_profile=lambda g:g,
