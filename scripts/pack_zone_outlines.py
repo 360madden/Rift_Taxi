@@ -1,8 +1,8 @@
 """Build a small optional set of terrain-independent XZ obstacle outlines.
 
 Run python -B -m scripts.pack_zone_outlines from the Taxi checkout. Use
---verify for a read-only replay. Use --links, --hubs, --passages or --landmarks for a
-later survey on its own. Requires the selected private atlases and
+--verify for a read-only replay. Use --links, --hubs, --passages, --landmarks
+or --islands for a later survey. Requires the selected private atlases and
 retained build-1182 source inventories. Does not open a client or sibling
 repository. The originals stay intact, including their full height ranges.
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 from bisect import bisect_left, bisect_right
+from fractions import Fraction
 import json
 import math
 
@@ -34,6 +35,12 @@ PASSAGE_OUT = OUT.with_name("passage-outlines.json")
 PASSAGE_ATLAS_SHA256 = "894716c54420d586cff965537f5f447533af87f24934525a6385a1046f234ba9"
 PASSAGE_LAYER_SHA256 = "7b0b110585d5c157b7348afb2f4e66321c38b358a7a9b575a130db43e6288fa9"
 LANDMARK_OUT = OUT.with_name("landmark-outlines.json")
+ISLAND_OUT = OUT.with_name("island-outlines.json")
+# The earlier survey owns this outer wall at Atia. Keep the original tile
+# and collision body pinned without embedding any of their coordinates.
+_PILLAR_TILE = "6b094af744d44d481f20e243ead7eb66ea4a569f271bbee4b42764f2ec2173e3"
+_PILLAR_HULL = "6357d57102a491ae559f635c104fdef834bb96848e317acafbd12f9c13c50164"
+_PILLAR_MESH = "dfcc3a2042c92f72c2262b1e94dd231bc2c5a24a3b7dfdb0cf96ee9b47091d1c"
 LIMIT = 4*MIB
 
 
@@ -233,13 +240,85 @@ def replacements(layer, source):
         yield feature, record
 
 
-def pack(*, links=False, hubs=False, passages=False, landmarks=False):
+def pillar_gap(hull, vertices, faces):
+    """Inset the outer side only between disjoint Z spans of full faces.
+
+    Each span includes its entire projected triangle. No closed volume
+    can intersect the empty slab without a boundary in that same slab.
+    Keep a single connected polygon and verify every edge independently.
+    """
+    spans = []
+    for a, b in sorted((min(vertices[i][2] for i in tri), max(vertices[i][2] for i in tri))
+                       for tri in faces):
+        if not spans or a > spans[-1][1]:
+            spans.append([a, b])
+        else:
+            spans[-1][1] = max(b, spans[-1][1])
+    gaps = [(p[1], q[0]) for p, q in zip(spans, spans[1:]) if q[0]-p[1] > 2]
+    if not gaps:
+        raise ValueError("no separated pillars")
+    middle = (spans[0][0]+spans[-1][1])/2
+    a, b = min(gaps, key=lambda pair: abs(sum(pair)/2-middle))
+    border = [(z, x) for x, z in reversed(hull)]
+    i = border.index(min(border))
+    border = border[i:]+border[:i]
+    j = border.index(max(border))
+    low, high = border[:j+1], [border[0], *reversed(border[j:])]
+
+    def right_edge(chain, z):
+        for (u, x), (v, y) in zip(chain, chain[1:]):
+            if u <= z <= v and u < v:
+                fraction = (Fraction(z)-Fraction(u))/(Fraction(v)-Fraction(u))
+                exact = Fraction(x)+fraction*(Fraction(y)-Fraction(x))
+                value = float(exact)
+                return math.nextafter(value, math.inf) if value < exact else value
+        raise ValueError("outside pillar hull")
+
+    # Keep the full original width at both ends. Retain a quarter-unit
+    # strip on the far side to avoid a hole or a disconnected UI polygon.
+    outer = [p for p in high if p[0] < a]
+    outer.append((a, right_edge(high, a)))
+    outer.extend((z, right_edge(low, z)+.25) for z in (a+.125, b-.125))
+    outer.append((b, right_edge(high, b)))
+    outer.extend(p for p in high if p[0] > b)
+    polygon = [(x, z) for z, x in reversed(low+list(reversed(outer[1:-1])))]
+    verify_edges(vertices, faces, polygon, 2)
+    return polygon
+
+
+def _atia():
+    """Only the original, reviewed pillar body can receive this inset."""
+    index = json.loads(read(objects.ROOT / "atlas.json", MIB, atlas.INDEX_SHA256))
+    row, = (r for r in index["tiles"] if r["objectsSha256"] == _PILLAR_TILE)
+    x, z = row["tileXZ"]
+    key = f"{x}_{z}"
+    layer = json.loads(read(objects.OBJECTS / (key+".json"), 16*MIB, _PILLAR_TILE))
+    pins = json.loads(read(objects.SOURCE / "index.json", MIB, objects.INDEX_SHA256))["files"]
+    doc = inventory(objects.SOURCE / (key+".json.gz"), pins[key])
+    feature, = (f for f in layer["features"] if sha(encode(f)) == _PILLAR_HULL)
+    ident = feature["id"]
+    body, = (b for p in doc["placements"] for b in p.get("bodies", ())
+             if f"world_{key}.cdr|{p['ordinal']}@{b['offset']}" == ident)
+    vertices, faces = body["vertices"], body["faces"]
+    if (doc["tileXZ"] != [x, z] or layer["tileXZ"] != [x, z]
+            or layer["provenance"]["sourceSha256"] != pins[key]["rawSha256"]
+            or feature["kind"] != "building" or body["kind"] not in objects.MESHES
+            or body["shape"] != "hkpMoppBvTreeShape" or sha(encode([vertices, faces])) != _PILLAR_MESH
+            or encode(objects._geometry(body, ident, feature["name"], "building")[0]) != encode(feature)):
+        raise ValueError("changed island pillar source")
+    polygon = pillar_gap(feature["polygon"], vertices, faces)
+    return dict(feature, polygon=polygon), dict(
+        id=ident, tileXZ=[x, z], axis="z", originalSha256=_PILLAR_HULL,
+        meshSha256=_PILLAR_MESH, triangles=len(faces))
+
+
+def pack(*, links=False, hubs=False, passages=False, landmarks=False, islands=False):
     """Verify the selected atlas snapshots and source indexes before use."""
     features, records = [], []
     extra = {}
-    if sum((links, hubs, passages, landmarks)) > 1:
+    if sum((links, hubs, passages, landmarks, islands)) > 1:
         raise ValueError("select one outline inventory per pass")
-    if links or hubs or passages or landmarks:
+    if links or hubs or passages or landmarks or islands:
         # Each later survey has a separate output and object set. A later
         # survey also binds the prior atlas digests without reissuing them.
         for name, enabled, root, atlas_pin, index_pin, object_pin in (
@@ -250,7 +329,9 @@ def pack(*, links=False, hubs=False, passages=False, landmarks=False):
                 ("passage", passages, objects.PASSAGE_ROOT, PASSAGE_ATLAS_SHA256,
                  objects.PASSAGE_INDEX_SHA256, objects.PASSAGE_TILES_SHA256),
                 ("landmark", landmarks, objects.LANDMARK_ROOT, atlas.LANDMARK_SHA256,
-                 objects.LANDMARK_INDEX_SHA256, objects.LANDMARK_TILES_SHA256)):
+                 objects.LANDMARK_INDEX_SHA256, objects.LANDMARK_TILES_SHA256),
+                ("island", islands, objects.ISLAND_ROOT, atlas.ISLAND_SHA256,
+                 objects.ISLAND_INDEX_SHA256, objects.ISLAND_TILES_SHA256)):
             extra[name+"Sha256"] = atlas_pin
             extra[name+"ObjectsSha256"] = object_pin
             if enabled:
@@ -280,6 +361,11 @@ def pack(*, links=False, hubs=False, passages=False, landmarks=False):
             for feature, record in replacements(layer, doc):
                 features.append(feature)
                 records.append(record)
+    if islands:
+        feature, record = _atia()
+        features.append(feature)
+        records.append(record)
+        maximum += 1
     if not 1 <= len(set(f["id"] for f in features)) == len(features) <= maximum <= 450:
         raise ValueError("invalid outline selection")
     proof = dict(source="RiftWorld", frame=atlas.FRAME, build=atlas.BUILD,
@@ -311,6 +397,7 @@ def main():
     survey.add_argument("--hubs", action="store_true", help="select remaining quest hub tiles only")
     survey.add_argument("--passages", action="store_true", help="select hub connectors only")
     survey.add_argument("--landmarks", action="store_true", help="select exterior landmark tiles only")
+    survey.add_argument("--islands", action="store_true", help="select Ember Isle and Atia pillars")
     args = parser.parse_args()
     path, digest = OUT, LAYER_SHA256
     if args.links:
@@ -321,8 +408,11 @@ def main():
         path, digest = PASSAGE_OUT, PASSAGE_LAYER_SHA256
     elif args.landmarks:
         path, digest = LANDMARK_OUT, atlas.LANDMARK_OUTLINE_SHA256
+    elif args.islands:
+        path, digest = ISLAND_OUT, atlas.ISLAND_OUTLINE_SHA256
     try:
-        raw = pack(links=args.links, hubs=args.hubs, passages=args.passages, landmarks=args.landmarks)
+        raw = pack(links=args.links, hubs=args.hubs, passages=args.passages,
+                   landmarks=args.landmarks, islands=args.islands)
         publish(path, raw, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Zone outlines refused. {exc}\n")

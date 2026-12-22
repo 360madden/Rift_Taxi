@@ -38,6 +38,29 @@ def layers(kind="building", *, transpose=False):
 
 
 class ProjectionTests(unittest.TestCase):
+    def test_separated_pillars_retain_faces_and_the_exterior_opens_only_in_the_gap(self):
+        hull = [[0,0], [7,-3], [10,0], [10,10], [7,13], [0,10]]
+        points = [[x, y, z] for y, (x, z) in enumerate(hull)]
+        faces = [[0,1,2], [3,4,5]]
+        polygon = outlines.pillar_gap(hull, points, faces)
+        self.assertLess(outlines.area(polygon), outlines.area(hull))
+        self.assertFalse(_near_polygon(5, 5, polygon, .5))
+        self.assertTrue(_near_polygon(.1, 5, polygon, .01))
+        for x, z in hull:
+            self.assertTrue(_near_polygon(x, z, polygon, .001))
+        outlines.verify_edges(points, faces, polygon, 2)
+        # A sloping barrier can pass through the gap without a single
+        # vertex in it. Testing vertex elevations or names would miss it.
+        joined = faces+[[0,2,3]]
+        with self.assertRaisesRegex(ValueError, "no separated"):
+            outlines.pillar_gap(hull, points, joined)
+        with self.assertRaisesRegex(ValueError, "excludes a source edge"):
+            outlines.verify_edges(points, joined, polygon, 2)
+
+    def test_reject_mixing_island_and_landmark_packs(self):
+        with self.assertRaisesRegex(ValueError, "select one"):
+            outlines.pack(islands=True, landmarks=True)
+
     def test_choose_smaller_axis_keep_raw_height_and_exact_identity(self):
         for swap, axis in ((False, "x"), (True, "z")):
             with self.subTest(axis=axis):

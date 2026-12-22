@@ -110,9 +110,12 @@ class SeamTrunkTests(unittest.TestCase):
             self.assertEqual(local["seamTrunksSha256"], seam_trunks.SHA256)
             self.assertEqual(len(local["features"]), 1)
             self.assertEqual(self._load((0,1,1,2))["features"], [])
+        # Cache identity tracks every selected survey, even when the
+        # physical mesh was already present in the previous snapshot.
+        self.assertNotEqual(RouteSurface._identity(full), RouteSurface._identity(before))
+        self.assertEqual(RouteSurface._identity(full), RouteSurface._identity(local))
         for data in (before, full, local):
             self.assertEqual(data["treeMesh"], before["treeMesh"])
-            self.assertEqual(RouteSurface._identity(data), RouteSurface._identity(before))
             surface = RouteSurface(data)
             with self.assertRaisesRegex(TraceError, "tree older-body"):
                 surface.validate_sweep((256.2,850,2.3), (256.2,850,2.3))
@@ -145,8 +148,14 @@ class SeamTrunkTests(unittest.TestCase):
         extra["features"] = [low]
         extra["provenance"]["records"] = [record]
         old["provenance"].pop("secondSha256")
-        first, second = seam_trunks.layers()
-        self.assertEqual((first[3], second[3]), (5, 6))
+        first, second, third = seam_trunks.layers()
+        self.assertEqual((first[3], second[3], third[3]), (5, 6, 7))
+        island, island_record = next(project(source(), targets([grid()]), islands=True))
+        self.assertEqual(island["id"], "older-body#trunk-seam-island-1")
+        self.assertEqual(island["bodyId"], low["bodyId"])
+        self.assertEqual(island_record, dict(record, id=island["id"]))
+        with self.assertRaisesRegex(ValueError, "one seam survey"):
+            next(project(source(), targets([grid()]), landmarks=True, islands=True))
         newer = self.folder / second[0]
         raw = encode(extra)
         with self._install(old):

@@ -10,6 +10,7 @@ Use --links for the connecting tiles with all previous terrain installed.
 Use --hubs for the remaining quest hubs, including link terrain at seams.
 Use --passages for the final connectors between these surveys.
 Use --landmarks for the additional named landmarks and their neighbours.
+Use --islands for the Ember Isle approaches and bridge neighbours.
 
 RiftWorld produced the typed placement associations, posed inspection meshes
 and analytic bounds. This build-time adapter does no CDR/HKX decoding, runs
@@ -51,6 +52,9 @@ PASSAGE_SOURCE = PASSAGE_OBJECTS / "source-v2"
 LANDMARK_ROOT = ROOT.with_name("landmarks")
 LANDMARK_OBJECTS = LANDMARK_ROOT / "objects"
 LANDMARK_SOURCE = LANDMARK_OBJECTS / "source-v2"
+ISLAND_ROOT = ROOT.with_name("islands")
+ISLAND_OBJECTS = ISLAND_ROOT / "objects"
+ISLAND_SOURCE = ISLAND_OBJECTS / "source-v2"
 # Local source and output bytes stay outside Git. The source index includes
 # RiftWorld reader hashes, the isolated producer digest, and one entry per
 # archive. The output digest covers ordered [xMin, zMin, tileSha256] rows.
@@ -80,6 +84,10 @@ LANDMARK_INDEX_SHA256 = "538923d8965becfb00784c83bf5c47cb2ff44daa662d3abb0a335e3
 LANDMARK_TERRAIN_SHA256 = "347ab768a9f279d99d0c55cd39293ab2e4fd2d61b229ab0a5433e90b2b7b7369"
 LANDMARK_GRIDS_SHA256 = "f5d09522eea3eb3f6f4864c6ceab365a2574f105f943cda2fa978b6946266418"
 LANDMARK_TILES_SHA256 = "5131f189b55bef68fb81653a1b55d91379408a1ba92abdac5912e1b7db74ec2d"
+ISLAND_INDEX_SHA256 = "5b8574acc958aa5e4695d37910ed285909083b3da877b15655518f0243899c8f"
+ISLAND_TERRAIN_SHA256 = "79c1ab1a85035d079a9a572da502aa6dcec821300b00363aefa44cefc5d347ca"
+ISLAND_GRIDS_SHA256 = "45b4a10a860e01e0314418bd63e88792b9c12d78730665e692289f985264ee5f"
+ISLAND_TILES_SHA256 = "cb3255f5af59d2e4f771c656d4126f4bd16361cf48fa26f55edebdfa3aca22cc"
 # The other four existing tiles already have Watch or seam objects. Use
 # the reviewed northern and eastern parents only for these extra origins.
 CITY_TILES = ((7424, 2816), (7424, 3072), (7168, 2560), (7424, 2560))
@@ -415,15 +423,18 @@ def _watch_grids():
     return city
 
 
-def packed_tiles(*, regions=False, links=False, hubs=False, passages=False, landmarks=False):
+def packed_tiles(*, regions=False, links=False, hubs=False, passages=False, landmarks=False, islands=False):
     """Yield ((x, z), serialized bytes) in the selected terrain inventory's order.
 
     The inventory index pins both the archived and decoded bytes for every
     tile. The full grid set is pinned as well because trees span tile edges.
     """
-    if sum((links, regions, hubs, passages, landmarks)) > 1:
+    if sum((links, regions, hubs, passages, landmarks, islands)) > 1:
         raise ValueError("select one object inventory per pass")
-    if landmarks:
+    if islands:
+        root, folder, index_sha = ISLAND_ROOT, ISLAND_SOURCE, ISLAND_INDEX_SHA256
+        terrain_sha, array_sha = ISLAND_TERRAIN_SHA256, ISLAND_GRIDS_SHA256
+    elif landmarks:
         root, folder, index_sha = LANDMARK_ROOT, LANDMARK_SOURCE, LANDMARK_INDEX_SHA256
         terrain_sha, array_sha = LANDMARK_TERRAIN_SHA256, LANDMARK_GRIDS_SHA256
     elif passages:
@@ -446,7 +457,7 @@ def packed_tiles(*, regions=False, links=False, hubs=False, passages=False, land
     pins = index["files"]
     entries = [((g["xMin"], g["zMin"]), g, array_sha) for g in grids]
     neighbors = []
-    if links or hubs or passages or landmarks:
+    if links or hubs or passages or landmarks or islands:
         # New trees can extend into any earlier survey. Clip their visible
         # low branches against those grids too, without reissuing the old
         # bodies, changing a prior terrain pin or filling missing cells.
@@ -454,15 +465,18 @@ def packed_tiles(*, regions=False, links=False, hubs=False, passages=False, land
                  + _terrain(REGION_ROOT, REGION_TERRAIN_SHA256, REGION_GRIDS_SHA256)
                  + _watch_grids())
         neighbors = [GRIDS_SHA256, REGION_GRIDS_SHA256, CITY_GRIDS_SHA256]
-        if hubs or passages or landmarks:
+        if hubs or passages or landmarks or islands:
             grids += _terrain(LINK_ROOT, LINK_TERRAIN_SHA256, LINK_GRIDS_SHA256)
             neighbors.append(LINK_GRIDS_SHA256)
-        if passages or landmarks:
+        if passages or landmarks or islands:
             grids += _terrain(HUB_ROOT, HUB_TERRAIN_SHA256, HUB_GRIDS_SHA256)
             neighbors.append(HUB_GRIDS_SHA256)
-        if landmarks:
+        if landmarks or islands:
             grids += _terrain(PASSAGE_ROOT, PASSAGE_TERRAIN_SHA256, PASSAGE_GRIDS_SHA256)
             neighbors.append(PASSAGE_GRIDS_SHA256)
+        if islands:
+            grids += _terrain(LANDMARK_ROOT, LANDMARK_TERRAIN_SHA256, LANDMARK_GRIDS_SHA256)
+            neighbors.append(LANDMARK_GRIDS_SHA256)
     elif regions:
         # Reuse all eight Watch tile bands for cross-border crowns, but
         # emit objects for the four missing tiles only. Each still refers
@@ -533,6 +547,7 @@ def main():
     survey.add_argument("--hubs", action="store_true", help="select remaining quest hub tiles only")
     survey.add_argument("--passages", action="store_true", help="select final connector tiles only")
     survey.add_argument("--landmarks", action="store_true", help="select landmark tiles only")
+    survey.add_argument("--islands", action="store_true", help="select Ember Isle additions only")
     args = parser.parse_args()
     folder, digest = OBJECTS, TILES_SHA256
     if args.regions:
@@ -545,9 +560,11 @@ def main():
         folder, digest = PASSAGE_OBJECTS, PASSAGE_TILES_SHA256
     elif args.landmarks:
         folder, digest = LANDMARK_OBJECTS, LANDMARK_TILES_SHA256
+    elif args.islands:
+        folder, digest = ISLAND_OBJECTS, ISLAND_TILES_SHA256
     try:
         products = packed_tiles(regions=args.regions, links=args.links, hubs=args.hubs,
-                                passages=args.passages, landmarks=args.landmarks)
+                                passages=args.passages, landmarks=args.landmarks, islands=args.islands)
         count, total = publish(folder, products, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Adventure objects refused. {exc}\n")
