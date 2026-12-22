@@ -1,0 +1,246 @@
+"""Check up to four short offline tree detours in each installed hub survey.
+
+Run python -B -m scripts.check_zone_trees from Taxi with the private map
+layers and Node.js installed. The JSON on stdout includes source positions
+and body IDs. Keep it private. Exit 1 means at least one requested survey
+did not yield a checked example. No writes, network, game process, browser,
+input injection or artificial blockers are used by this check.
+
+Each example is selected near a named pin within its static source tiles.
+It establishes contact and two simulated arrivals only for that example.
+Tile membership does not establish a zone boundary or current live state.
+"""
+from collections import Counter
+from itertools import pairwise, product
+import json
+import math
+from pathlib import Path
+import subprocess
+
+from rift_taxi.contracts import TraceError
+from rift_taxi.route_editor import _map
+from rift_taxi.route_plan import dumps_plan
+from rift_taxi.route_surface import RouteSurface
+from scripts import adventure_targets, prototype_run, region_targets
+from scripts.check_patrol_waves import _safe, require
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LAYERS = ROOT / "artifacts/route-planner"
+
+# One local Node process handles the entire batch. Load the editor's actual
+# short-leg search, ordered footprint index and precise terrain callback.
+# The canvas stub only supplies an initial size. No drawing or DOM is used.
+SEARCH = r"""
+const fs=require("node:fs"),vm=require("node:vm");
+const code=["review","terrain","atlas","detour"].map(name=>fs.readFileSync(name+".js","utf8")).join("\n");
+const api={window:{devicePixelRatio:1}};
+const create=vm.runInNewContext(code+"\ncreateAtlas",api);
+const {map,cases}=JSON.parse(fs.readFileSync(0,"utf8"));
+const canvas={getContext:()=>({}),getBoundingClientRect:()=>({width:800,height:500})};
+const atlas=create(canvas,map,()=>{});
+const results=cases.map(([start,end])=>{
+  const {points,reason}=api.suggestDetour(start,end,map.features,atlas.ground);
+  if(!points.length)return {reason};
+  const path=[start,...points,end].map(xyz=>({xyz}));
+  if(api.routeReview(path,map.features).legs.length||
+     api.terrainReview(path,atlas.ground,atlas.possibleWater).legs.length)
+    return {reason:"suggestion still flagged in editor"};
+  return {points};
+});
+process.stdout.write(JSON.stringify(results));
+"""
+
+
+def _contacts(surface, endpoints, body):
+    """Check the entire direct chord and count substeps refused for this mesh.
+
+    Endpoints must be clear. Follow exact planar terrain cuts and subdivide
+    to at most 0.5 XZ units per sweep. Reject any other reported refusal.
+    A first contact cannot rule out overlapping bodies in the same substep.
+    """
+    for p in endpoints:
+        surface.validate_sweep(p, p)
+    hits = 0
+    for a, b in pairwise(surface.profile(endpoints)):
+        n = max(1, math.ceil(math.dist(a[::2], b[::2]) / .5))
+        previous = a
+        for i in range(1, n + 1):
+            current = tuple(x + (y - x) * i / n for x, y in zip(a, b))
+            try:
+                surface.validate_sweep(previous, current)
+            except TraceError as error:
+                if str(error) != "mapped obstacle tree " + body:
+                    raise
+                hits += 1
+            previous = current
+    return hits
+
+
+def _cases(zone, pins, trunks, surface, stats):
+    """Prefer compact walk-height projections near the selected quest hubs."""
+    owners = {f"world_{x}_{z}.cdr" for x, z in adventure_targets.tiles_for_hubs({zone: pins})}
+    ranked = []
+    for f in trunks:
+        if f["bodyId"].split("|", 1)[0] not in owners:
+            continue
+        stats["trunkParts"] += 1
+        xs, zs = zip(*f["polygon"])
+        if max(max(xs)-min(xs), max(zs)-min(zs)) > 5:
+            continue
+        x, z = (min(xs)+max(xs))/2, (min(zs)+max(zs))/2
+        distance = min(math.hypot(x-p["x"], z-p["z"]) for p in pins)
+        ranked.append((distance, x, z, f["bodyId"]))
+
+    # Bound work in dense forests. One source placement can contain multiple
+    # mesh bodies and many projected parts. Count that placement only once.
+    # Test axes and diagonals first. Sparse surveys can run out of clear
+    # approaches, so allow a second pass at intermediate 15-degree bearings.
+    axes = ((6, 0), (0, 6), (4, 4), (4, -4), (4, 0), (0, 4))
+    oblique = [(6*math.cos(math.radians(i)), 6*math.sin(math.radians(i)))
+               for i in range(15, 180, 15) if i % 45]
+    selected = set()
+    for offsets, (distance, x, z, body) in product((axes, oblique), sorted(ranked)[:500]):
+        placement = body.split("@", 1)[0]
+        if placement in selected:
+            continue
+        for dx, dz in offsets:
+            stats["chords"] += 1
+            endpoints = []
+            for sign in (-1, 1):
+                u, v = round(x+sign*dx, 3), round(z+sign*dz, 3)
+                y = surface.height_at(u, v)
+                if y is not None:
+                    endpoints.append([u, round(y, 4), v])
+            if len(endpoints) < 2:
+                stats["missingOrWater"] += 1
+                continue
+            try:
+                hits = _contacts(surface, endpoints, body)
+            except TraceError:
+                stats["obstructedOrUnsupported"] += 1
+                continue
+            # Prefer several positive substeps to a single grazing contact.
+            if hits < 3:
+                stats["insufficientContact"] += 1
+                continue
+            selected.add(placement)
+            stats["contacts"] += 1
+            yield dict(zone=zone, bodyId=body, endpoints=endpoints,
+                       contactSteps=hits, nearestPinXZ=round(distance, 3))
+            # Dense woods can have many otherwise clear endpoints inside
+            # the editor's wider outline margin. Limit JS work to 20 cases.
+            if len(selected) >= 20:
+                return
+            break
+
+
+def _proposals(data, cases):
+    """Send only display geometry and coordinates to the fixed planner scripts."""
+    if not cases:
+        return []
+    layers = {k: data[k] for k in ("features", "terrain", "alternatingTriangles", "waterReviewY")}
+    request = dict(map=layers, cases=[c["endpoints"] for c in cases])
+    result = subprocess.run(["node", "-e", SEARCH], cwd=ROOT / "rift_taxi/planner",
+                            input=json.dumps(request, allow_nan=False, separators=(",", ":")).encode(),
+                            stdout=subprocess.PIPE, check=True, timeout=90)
+    return json.loads(result.stdout)
+
+
+def _run(zone, xyz, data, surface):
+    """Use the same inert travel plan and map snapshot as a desktop rehearsal."""
+    points = [dict(name=f"Tree check {i+1}", xyz=p, action="travel", radius=None,
+                   kind="destination" if i == len(xyz)-1 else "guide") for i, p in enumerate(xyz)]
+    raw = dumps_plan(dict(schema="taxi.route-plan/1", name="Tree check", zone=zone,
+                          mapId=data["mapId"], mapSha256=data["mapSha256"], intent="travel",
+                          axisOrder=["x", "y", "z"], upAxis="y", points=points,
+                          requiresFreshQualification=True, executionEligible=False)).encode()
+    result = prototype_run.run(raw, data, surface=surface)
+    # The desktop can return a blocked standard turn and a tighter retry.
+    # Inspect the release and offline gates of both independent traces.
+    for model in result.values():
+        _safe(model)
+        require(model["surfaceModel"], "missing mapped movement checks")
+    return result["model"]
+
+
+def _rehearse(case, guides, data, surface):
+    """Accept only the same repaired path in both directions without extra rejoining."""
+    zone, (a, b) = case["zone"], case["endpoints"]
+    record = dict(case, direct={}, guides=guides)
+    path = [a, *guides, b]
+    for direction, points in (("forward", path), ("reverse", path[::-1])):
+        model = _run(zone, points, data, surface)
+        if model["status"] != "arrived":
+            return None, f"{direction} {model['reason']}"
+        if model["rejoins"]:
+            return None, f"{direction} needed extra recovery"
+        require(model["settledStops"] == model["requiredStops"] == [len(points)-1],
+                "repaired route did not settle at the original destination")
+        # Replay each observed moving step independently of the controller's
+        # arrival decision. Measure the same XZ span used by the follower.
+        travel = 0.
+        for first, second in pairwise(model["samples"]):
+            p, q = first["xyz"], second["xyz"]
+            if p != q:
+                surface.validate_sweep(p, q)
+                travel += math.dist(p[::2], q[::2])
+        miss = math.dist(points[-1][::2], model["samples"][-1]["xyz"][::2])
+        record[direction] = dict(seconds=model["elapsedSeconds"], missXZ=round(miss, 5),
+                                 movementXZ=round(travel, 4), tightBends=bool(model.get("tightBends")))
+    # Keep successful automatic recoveries on the direct travel plan
+    # distinct from genuine blocks. A reverse run must be observed separately.
+    for direction, endpoints in (("forward", [a, b]), ("reverse", [b, a])):
+        direct = _run(zone, endpoints, data, surface)
+        if direct["status"] == "blocked" and direct["reason"] == "mapped obstacle tree " + case["bodyId"]:
+            outcome = "blocked"
+        elif direct["status"] == "arrived" and any(r["reroute"] for r in direct["rejoins"]):
+            outcome = "automatic bypass"
+        else:
+            return None, f"{direction} direct leg did not reproduce the obstacle"
+        record["direct"][direction] = outcome
+    return record, None
+
+
+def check():
+    """Return up to four distinct tree placements per survey with refusal counts."""
+    # An all-world region keeps the original map identity without parsing
+    # imagery. The normal loader still verifies the private terrain and mesh pins.
+    data = _map(LAYERS, region=(0, 0, 16384, 16384))
+    require(data.get("adventureSha256") and data.get("regionSha256"), "need both pinned surveys")
+    surface = RouteSurface(data)
+    sites = {**adventure_targets.hubs(data["places"]), **region_targets.hubs(data["places"])}
+    trunks = [f for f in data["features"] if f["kind"] == "trunk"]
+    stats = {zone: Counter() for zone in sites}
+    cases = [case for zone, pins in sites.items() for case in _cases(zone, pins, trunks, surface, stats[zone])]
+    examples = {zone: [] for zone in sites}
+    rejected = {zone: Counter() for zone in sites}
+    for case, proposal in zip(cases, _proposals(data, cases), strict=True):
+        zone = case["zone"]
+        if len(examples[zone]) >= 4:
+            continue
+        if not proposal.get("points"):
+            rejected[zone][proposal["reason"]] += 1
+            continue
+        record, refusal = _rehearse(case, proposal["points"], data, surface)
+        if record:
+            examples[zone].append(record)
+        else:
+            rejected[zone][refusal] += 1
+    missing = [zone for zone, rows in examples.items() if not rows]
+    directions = Counter(result for rows in examples.values() for case in rows
+                         for result in case["direct"].values())
+    return dict(checkedZones=len(sites), passedZones=len(sites)-len(missing), missing=missing,
+                distinctPlacements=len({c["bodyId"].split("@", 1)[0]
+                                        for rows in examples.values() for c in rows}),
+                repairedDirections=sum(directions.values()), directDirections=directions,
+                maps={k: data[k] for k in ("mapSha256", "treeSha256", "boundsSha256",
+                                          "adventureSha256", "regionSha256")},
+                screening=stats, rejected=rejected, examples=examples, gameInputSent=False,
+                executionEligible=False, worldCollisionVerified=False)
+
+
+if __name__ == "__main__":
+    report = check()
+    print(json.dumps(report, indent=2, allow_nan=False))
+    raise SystemExit(int(bool(report["missing"])))
