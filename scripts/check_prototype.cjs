@@ -69,6 +69,25 @@ async function check(python){
     await row(3).click();await el("radius-drag").press("End");
     assert.equal(await el("radius").inputValue(),"50");
     await click("undo");assert.equal(await el("radius").inputValue(),"12");
+    // The starter's guard post has a clear lower-right grip. Derive the
+    // drag from the displayed map scale, without exposing editor internals.
+    await click("center");
+    const bounds=await el("map").boundingBox();
+    const unit=await el("scale").evaluate(b=>parseFloat(b.style.width)/parseFloat(b.textContent));
+    const ring=r=>[bounds.x+bounds.width/2+unit*r/Math.SQRT2,bounds.y+bounds.height/2+unit*r/Math.SQRT2];
+    const pull=async (from,to)=>{
+      await page.mouse.move(...ring(from));
+      assert.match(await text("tooltip"),/resize fight area/);
+      await page.mouse.down();await page.mouse.move(...ring(to),{steps:8});
+      assert.equal(await el("radius-drag").inputValue(),String(to));
+    };
+    await pull(12,8);await page.mouse.up();assert.equal(await el("radius").inputValue(),"8");
+    await pull(8,14);await page.keyboard.press("Escape");await page.mouse.up();
+    assert.equal(await el("radius").inputValue(),"8");
+    await pull(8,10);await page.mouse.move(bounds.x-8,bounds.y+160);await page.mouse.up();
+    assert.equal(await el("radius").inputValue(),"8");
+    await click("undo");assert.equal(await el("radius").inputValue(),"12");
+    assert.equal(await text("count"),"7");
     await run();
     assert.match(await text("model-status"),/arrived.*1 strike/);
 

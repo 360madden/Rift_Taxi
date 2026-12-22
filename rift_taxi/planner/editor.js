@@ -942,11 +942,11 @@
     frame=requestAnimationFrame(t=>{
       frame=null;
       if(playing)tick(t);
-      const insertion=mouse&&!drag&&!space&&!playing&&hover<0&&mode!=="pan"&&mode!=="trace"?
+      const insertion=mouse&&!drag&&!space&&!playing&&hover<0&&mode!=="pan"&&mode!=="trace"&&!radiusAt(mouse)?
         segment(mouse)?.projected:null;
       const points=plan.points;
       const radius=$("radius-drag");
-      let preview=radius&&radius.matches(":active")?points.map((p,i)=>
+      let preview=radius&&(radius.matches(":active")||drag?.radius&&drag.moved)?points.map((p,i)=>
         i===selected?{...p,radius:radius.valueAsNumber}:p):points;
       // A line drag previews the extra waypoint without publishing it to
       // history, drafts, the sidebar or the running simulation until drop.
@@ -993,8 +993,16 @@
     hint();cursor();requestDraw();
   }
   function cursor(near=false){
+    if(drag?.radius){map.style.cursor=drag.radius.cursor;return}
     map.style.cursor=space||mode==="pan"?(drag?"grabbing":"grab"):mode==="trace"?"crosshair":hover>=0?"move":
       mode==="select"&&plan.points.length>=2?(near?"copy":"grab"):"crosshair";
+  }
+  // Keep the same visibility rules as the canvas. A drag captures the
+  // original grip, even if another side of the circle becomes more visible.
+  function radiusAt(pos){
+    if(space||mode==="pan"||mode==="trace"||player||useModel)return null;
+    const handle=atlas.radiusHandle(plan.points,selected);
+    return handle?.hit(pos)?handle:null;
   }
   function pixel(e){
     const box=map.getBoundingClientRect();return [e.clientX-box.left,e.clientY-box.top];
@@ -1013,16 +1021,17 @@
   function tooltip(){
     const el=$("tooltip");el.hidden=true;
     if(!mouse||drag||space||mode==="pan"||mode==="trace")return;
-    const p=plan.points[hover],near=!p&&segment(mouse);
+    const p=plan.points[hover],grip=!p&&radiusAt(mouse),near=!p&&!grip&&segment(mouse);
     let text="";
     if(p)text=p.name+(p.action==="fight"?" · Fight within "+p.radius+" u":"")+"\nX "+fmt(p.xyz[0])+"   Y "+fmt(p.xyz[1])+"   Z "+fmt(p.xyz[2]);
+    else if(grip)text="Drag to resize fight area · "+plan.points[selected].radius+" u";
     else if(near)text="Click to insert "+(mode==="fight"?"a fight":mode==="stop"?"a stop":"a point")+" · Drag to bend the route";
     else{
       const [x,z]=atlas.world(mouse);
       const f=atlas.scale()>.7&&atlas.feature(x,z);
       if(f)text=f.name+(f.kind==="bridge"?" · Walking height unknown":"");
     }
-    cursor(near);
+    if(grip)map.style.cursor=grip.cursor;else cursor(near);
     if(!text)return;
     el.textContent=text;el.hidden=false;
     el.style.left=clamp(mouse[0]+18,5,map.clientWidth-el.offsetWidth-6)+"px";
@@ -1057,9 +1066,10 @@
     const trace=!pan&&mode==="trace";
     const i=pan||trace?-1:atlas.hit(pos,plan.points,selected);
     drag={id:e.pointerId,origin:pos,last:pos,i,pan,previous:snapshot(),moved:false};
+    if(i<0&&!pan&&!trace)drag.radius=radiusAt(pos);
     // Hit-test the original press. The pointer will normally be clear
     // of the line by the time the drag passes the movement threshold.
-    if(i<0&&!pan&&!trace&&plan.points.length<500){
+    if(i<0&&!pan&&!trace&&!drag.radius&&plan.points.length<500){
       const near=segment(pos);
       if(near)drag.bend={i:near.i,type:mode==="select"?"draw":mode};
     }
@@ -1078,6 +1088,11 @@
         if(drag.stroke.length>=4095)drag.overflow=true;
         else if(span(mouse,drag.stroke.at(-1))>=1.5)
           drag.stroke.push([clamp(mouse[0],0,map.clientWidth),clamp(mouse[1],0,map.clientHeight)]);
+      }else if(drag.radius){
+        // Preview using the same slider and text readout. Keep the plan
+        // untouched until release so one gesture makes a single undo step.
+        if(proposal)clearProposal();
+        $("radius-drag").value=$("radius").value=drag.radius.radius(mouse,drag.origin);
       }else if(drag.bend){
         if(proposal)clearProposal();
         map.style.cursor="grabbing";
@@ -1104,7 +1119,7 @@
   map.onpointercancel=map.onlostpointercapture=cancelDrag;
   map.onpointerup=e=>{
     if(!drag||e.pointerId!==drag.id)return;
-    if((drag.i>=0||drag.bend)&&drag.moved){
+    if((drag.i>=0||drag.bend||drag.radius)&&drag.moved){
       const [u,v]=pixel(e);
       if(u<0||v<0||u>=map.clientWidth||v>=map.clientHeight){
         mouse=null;cancelDrag();notice("Move cancelled. Drop the marker inside the map.");return;
@@ -1113,7 +1128,13 @@
     const d=drag;drag=null;
     map.releasePointerCapture(e.pointerId);
     mouse=pixel(e);cursor();
-    if(d.stroke){
+    if(d.radius){
+      if(d.moved){
+        const value=d.radius.radius(mouse,d.origin);
+        $("radius-drag").value=$("radius").value=value;
+        change(()=>plan.points[selected].radius=value,d.previous);
+      }
+    }else if(d.stroke){
       d.stroke.push([clamp(mouse[0],0,map.clientWidth),clamp(mouse[1],0,map.clientHeight)]);
       addStroke(d);
     }else if(d.moved){
@@ -1542,7 +1563,7 @@
   $("help").onclick=()=>dialog("Plan a journey",
     '<ul><li><b>Find</b> a place or type an X, Z pair with Ctrl+F. Layers shows the whole map and any local terrain.</li>'+
     '<li><b>Add points</b> places waypoints on click. Click a line to insert a point or drag it to create a bend. Drag markers to move them. <b>Trace</b> follows a freehand stroke. Drag empty space to pan and scroll to zoom.</li>'+
-    '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight to set its radius. Set defensive intent under route details.</li>'+
+    '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight, then drag the arrow on its circle or the radius slider. <b>Auto-defend</b> covers ambushes during travel.</li>'+
     '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
     '<li><b>Preview</b> follows straight legs and pauses at stops. Amber dashes mark possible crossings or steep slopes. A blank Y means height is unknown.</li>'+
     '<li>For a short leg, select its end and use <b>Find detour</b>. Check warnings in Route notes. Use the three dots by the title to reverse or retrace.</li>'+
