@@ -198,7 +198,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
           last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
           repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0, examples=(),
-          journey=None):
+          journey=None, trails=()):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -206,10 +206,16 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
     or trace can specify scripts, authorize inputs or set controller flags.
     """
     data = _map(Path(layers) if layers is not None else None)
-    if journey is not None:
-        data["journey"] = validate_plan(journey)
-        if any(data["journey"][field] != data[field] for field in ("mapId", "mapSha256")):
+    def checked_plan(doc):
+        result = validate_plan(doc)
+        if any(result[field] != data[field] for field in ("mapId", "mapSha256")):
             raise ValueError("Journey must use the installed planner map.")
+        return result
+
+    if journey is not None:
+        data["journey"] = checked_plan(journey)
+    if trails:
+        data["trails"] = [checked_plan(doc) for doc in trails]
     if examples:
         # The desktop build embeds optional inert sample trials. Rehearsal
         # still parses every selected document independently in Python.

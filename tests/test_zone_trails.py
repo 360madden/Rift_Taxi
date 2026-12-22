@@ -11,7 +11,10 @@ from rift_taxi.contracts import TraceError
 from rift_taxi.route_plan import validate_plan
 from rift_taxi.route_surface import RouteSurface
 from scripts import build_prototype, zone_crossing, zone_trails
-from test_zone_crossing import scene
+if __package__:
+    from .test_zone_crossing import scene
+else:
+    from test_zone_crossing import scene
 
 
 def endpoints(plan):

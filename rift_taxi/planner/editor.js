@@ -154,7 +154,8 @@
   }
   // Arrival and exhausting an encounter schedule are separate results.
   const incomplete=trace=>trace.status==="arrived" && trace.lateTrialIncomplete;
-  const outcome=trace=>incomplete(trace)?"arrived · incomplete trial":trace.status;
+  const outcome=trace=>incomplete(trace)?"arrived · incomplete trial":
+    trace.status==="arrived"&&!trace.surfaceModel?"Simulated arrival · terrain unchecked":trace.status;
   // A blocked model's target is the next mandatory stop. The worker can
   // independently identify a bad guide much earlier in the same span.
   function issueText(issue,brief=false){
@@ -271,7 +272,7 @@
       status.textContent=issue?"Blocked · "+issueText(issue,true)+" · View events":
         (comparable()?runName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
         model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
-      status.classList.toggle("warn",model.status!=="arrived"||incomplete(model));
+      status.classList.toggle("warn",model.status!=="arrived"||incomplete(model)||!model.surfaceModel);
     }
     $("duration").textContent=clock(duration());
     $("duration-label").textContent=useModel?"Model time":"Travel time";
@@ -1142,17 +1143,20 @@
       (position.turnsPassed!==undefined?" · "+position.turnsPassed+"/"+position.correction.switchbacks+" turns":
         position.correction?.advanceXZ>0?" · "+fmt(position.correction.advanceXZ)+" units ahead":"")+
       " · "+position.health+"% HP · "+plan.points[position.i].name):
-      p?(p.action==="fight"?"Fight area · "+p.radius+" u · ":"Required stop · ")+p.name+(atEnd?" · Arrived":""):
-      atEnd?"Arrived · "+plan.points.at(-1).name:
+      p?(p.action==="fight"?"Fight area · "+p.radius+" u · ":"Required stop · ")+p.name+(atEnd?" · End of preview":""):
+      atEnd?"End of preview · "+plan.points.at(-1).name:
       position?(playing?"Moving to ":"Paused before ")+plan.points[position.i].name+" · "+fmt(progress)+" u":
       "Offline preview · 6 units/s · Stops excluded from time";
-    if(mapOnly&&!useModel){
+    if(!useModel&&length&&terrain.legs.some(w=>w.kind==="unknown"||w.kind==="partial")){
+      $("play-info").textContent="Map preview only · "+(position?
+        atEnd?"End of outline":$("play-info").textContent:"Terrain incomplete");
+    }else if(mapOnly&&!useModel){
       $("play-info").textContent="Map preview only · "+(position?
         atEnd?"End of outline":$("play-info").textContent:"Missing terrain heights");
-      if(desktop){
-        const label=playing?"Pause trip":"Preview trip";
-        if($("run-offline").textContent!==label)$("run-offline").innerHTML=icon(playing?"pause":"play")+label;
-      }
+    }
+    if(desktop&&mapOnly&&!useModel){
+      const label=playing?"Pause trip":"Preview trip";
+      if($("run-offline").textContent!==label)$("run-offline").innerHTML=icon(playing?"pause":"play")+label;
     }
     if(position){
       const [u,v]=atlas.screen(position.xy);

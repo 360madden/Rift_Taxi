@@ -52,7 +52,11 @@ button.trip-pin:hover,.trip-pin.actor{color:var(--mint);border-color:var(--mint)
 #trip-caption>div{min-width:0}
 #trip-title{font-size:16px;letter-spacing:-.1px;font-weight:600;text-transform:none;color:var(--text);line-height:1.4}
 #trip-details{font-size:12.5px;margin-top:3px;color:#a1b5be}
-#trip-clear{height:28px;padding:0 5px;font-size:13px}
+#trip-clear,#trip-reverse{height:28px;padding:0 5px;font-size:13px}
+#trip-caption>div{flex:1}
+#trip-context button[aria-pressed=true]{background:#2a3e42;color:#e8fffb}
+#trip-context:has([data-trip-scope]){gap:2px}
+#trip-context:has([data-trip-scope]) button{font-size:12px}
 #trip-stops,#objective-progress{margin:0 15px;min-height:30px;font-size:13px;color:#bac9cf}
 .trip-chip{flex:none;height:26px;max-width:100%;padding:0 6px;font-size:12px;font-weight:500;background:#223039;border-color:#334752}
 .trip-chip .glyph{width:13px;height:13px;color:#99abb4}
@@ -61,7 +65,8 @@ button.trip-pin:hover,.trip-pin.actor{color:var(--mint);border-color:var(--mint)
 #trip-bottom{min-height:24px}
 #trip-bottom:has(label[hidden]):has(button[hidden]){display:none}
 #trip-bottom label{display:flex;align-items:center;gap:7px;cursor:pointer;color:#b6c6ce;font-size:13px}
-#trip-guides{height:30px;font-size:12.5px;color:var(--mint)}
+#trip-guides,#trip-fight{height:30px;font-size:12.5px;color:var(--mint)}
+#trip-fight{color:var(--gold)}
 #trip-playback{min-width:0}
 #objective-progress span{font-size:12px;white-space:nowrap;padding:4px 7px;border:1px solid #42505b;border-radius:5px}
 #objective-progress .active{color:var(--gold);border-color:#a58a5c}

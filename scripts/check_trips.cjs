@@ -18,11 +18,21 @@ async function checkTrips(page,desktop){
   await select("Freemarch");await select("Eliam Fields");
   assert.equal(await text("apply"),"Start here");
   await click("cancel");assert.equal(await text("title"),startTitle);
-  await click("zones");await click("trip-routes");await select("Sanctum to Stillmoor");
+  await click("zones");await click("trip-routes");
+  if(desktop){
+    const world=page.locator('[data-trip-scope="outline"]');
+    await world.press("Enter");
+    assert.ok(await world.evaluate(b=>b===document.activeElement));
+    assert.match(await text("trip-safety"),/Map preview only/);
+  }
+  await select("Sanctum to Stillmoor");
   assert.match(await text("trip-details"),/6 zones · 18 points/);
   assert.match(await text("trip-safety"),/Map preview only/);
   await click("apply");
   assert.equal(await text("count"),"18");
+  await el("scrub").press("End");
+  assert.match(await text("play-info"),/Map preview only · End of outline/);
+  await click("rewind");
   assert.equal(await page.locator("#route-zones button").count(),6);
   await page.locator("#route-zones button").filter({hasText:"Gloamwood"}).first().click();
   assert.equal(await el("point-name").inputValue(),"Silkweb Outpost");
@@ -45,9 +55,17 @@ async function checkTrips(page,desktop){
   await click("zones");await find("Silver Landing");await find("Sanctum quest hub");
   assert.equal(await page.locator(".trip-chip").count(),2);
   if(desktop){
-    await click("trip-guides");assert.equal(await page.locator(".trip-chip").count(),15);
+    await click("trip-fight");assert.equal(await page.locator(".trip-chip").count(),15);
     await click("apply");assert.ok(await el("defend").isChecked());
     assert.equal(await text("fights"),"1");
+    await click("undo");
+    await click("zones");await find("Silver Landing");await find("Sanctum quest hub");
+    await click("trip-guides");assert.match(await text("trip-safety"),/Travel only/);
+    await click("trip-reverse");assert.match(await text("trip-title"),/^Sanctum to Silver Landing/);
+    await click("apply");assert.ok(!await el("defend").isChecked());
+    assert.equal(await text("fights"),"0");
+    await click("run-offline");await el("running").waitFor({state:"hidden"});
+    assert.match(await text("model-status"),/arrived.*1 \/ 1 stops.*0 strikes/);
     await click("undo");
   }else await click("cancel");
   await click("layers");await click("survey-extent");
