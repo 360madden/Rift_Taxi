@@ -9,6 +9,7 @@ from itertools import pairwise
 import math
 
 from .contracts import TraceError
+from .deck_strip import DeckStrip
 from .ground_margin import GroundMargin
 
 
@@ -83,12 +84,13 @@ class RouteSurface:
                        if g.get("waterReviewY") is not None]
         self.bridges = []
         self._bridge_index = defaultdict(list)
+        self.strip = DeckStrip(data["obsidian"]) if data.get("obsidian") else None
         self.objects = defaultdict(list)
         for f in data.get("features", []):
             poly = f["polygon"]
             box = _bounds(poly)
             if f["kind"] == "bridge":
-                entry = box, poly, f.get("outlineOnly", False)
+                entry = box, poly, f.get("outlineOnly", False), f.get("id")
                 self.bridges.append(entry)
                 # A whole world of unrelated bridges shouldn't be tested
                 # per steering sample. Include a one-unit full sweep halo.
@@ -139,7 +141,7 @@ class RouteSurface:
                                            "waterReviewY", "adventureSha256", "regionSha256",
                                            "linkSha256", "hubSha256", "passageSha256", "outlineSha256",
                                            "linkOutlineSha256", "hubOutlineSha256", "passageOutlineSha256",
-                                           "landmarkSha256", "landmarkOutlineSha256"))
+                                           "landmarkSha256", "landmarkOutlineSha256", "obsidianSha256"))
 
     def matches(self, data):
         """Only reuse a prepared index for its original, unmodified map snapshot."""
@@ -192,7 +194,7 @@ class RouteSurface:
     @property
     def bridge_bounds(self):
         """Projected bridge footprints excluded from forward shortcuts."""
-        return tuple(bounds for bounds,_,_ in self.bridges)
+        return tuple(entry[0] for entry in self.bridges)
 
     def terrain(self, x, z):
         """Exact source triangle height, retaining missing cells."""
@@ -251,12 +253,20 @@ class RouteSurface:
 
     def _floor(self, x, z):
         ground = self.terrain(x,z)
+        on_strip = self.strip and self.strip.covers(x, z)
         crossing = False
-        for box, poly, outline_only in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
+        for box, poly, outline_only, key in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
             if _inside(x,z,box) and _near_polygon(x,z,poly,1e-8):
+                if on_strip and key in self.strip.proxies:
+                    continue
                 if outline_only:
                     return None
                 crossing = True
+        if on_strip:
+            if crossing or ground is None:
+                return None
+            y = self.strip.height(x,z)
+            return ground if y is None else max(y,ground)
         if not crossing:
             return ground
         if not self.deck or ground is None:
@@ -289,9 +299,11 @@ class RouteSurface:
                 for k in range(math.floor(lo/h)+1, math.ceil(hi/h)):
                     cuts.add((k*h-start)/delta)
         mx, mz, reach = x+dx/2, z+dz/2, math.hypot(dx,dz)/2
+        if self.strip:
+            self.strip.cuts(a,b,cuts,self.terrain)
         sources = (self._bridge_index.get((math.floor(mx/32),math.floor(mz/32)), ())
                    if reach <= 1 else self.bridges)
-        near = [(poly, only) for box, poly, only in sources if _inside(mx,mz,box,reach)]
+        near = [(poly, only) for box, poly, only, _ in sources if _inside(mx,mz,box,reach)]
         if not near:
             return sorted(t for t in cuts if 0<=t<=1)
         deck_near = any(not only for _, only in near)
@@ -382,12 +394,17 @@ class RouteSurface:
         # corner is < 1, within the bridge index's one-unit halo.
         pad = math.hypot(.35+abs(b[0]-a[0])/2, .35+abs(b[2]-a[2])/2)
         deck_contact = False
-        for box, polygon, outline in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
+        on_strip = self.strip and self.strip.sweep(a,b)
+        if on_strip and not walking_deck:
+            raise TraceError("bridge-near-ground-trail")
+        for box, polygon, outline, key in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
             if _inside(x,z,box,pad) and _near_polygon(x,z,polygon,pad):
+                if on_strip and key in self.strip.proxies:
+                    continue
                 if outline or not walking_deck or not self.faces:
                     raise TraceError("bridge-near-ground-trail")
                 deck_contact = True
-        if not deck_contact:
+        if not deck_contact and not on_strip:
             if self._margin is None:
                 self._margin = GroundMargin(self.grids, self._near, self._lattices, self.water_review_y)
             self._margin.check(a,b)
@@ -429,7 +446,17 @@ class RouteSurface:
         x,z = (a[0]+b[0])/2,(a[2]+b[2])/2
         pad = .35+math.dist(a[::2],b[::2])/2
         low, high = min(heights)+.05,max(heights)+2.
+        on_strip = self.strip and self.strip.sweep(a,b)
+        if on_strip:
+            # Only these exact three placements have detailed structural
+            # checks inside the strip. Every unrelated obstacle still applies.
+            expanded = [(min(a[k],b[k])-.401, max(a[k],b[k])+.401) for k in (0,2)]
+            expanded.insert(1,(low-.051,high+.051))
+            if any(_intersects(f, expanded) for f in self.strip.sides.get(math.floor(z), ())):
+                raise TraceError("obsidian bridge obstruction")
         for bounds,f in self.objects.get((math.floor(x/8),math.floor(z/8)), ()):
+            if on_strip and f.get("id") in self.strip.proxies:
+                continue
             if (f["ymax"]>=low and f["ymin"]<=high and _inside(x,z,bounds,pad)
                     and _near_polygon(x,z,f["polygon"],pad)):
                 raise TraceError("mapped obstacle "+f["name"])

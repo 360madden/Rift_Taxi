@@ -14,7 +14,7 @@ from rift_taxi import blocked_trial, route_editor, route_plan
 from rift_taxi.route_surface import RouteSurface
 from scripts import check_chain_patrol as chain
 from scripts import adventure_hubs, adventure_landmarks, adventure_links, adventure_trails
-from scripts import tree_examples, zone_crossing, zone_trails
+from scripts import obsidian_trail, tree_examples, zone_crossing, zone_trails
 from scripts.check_switchback_patrol import plan as short_patrol
 
 
@@ -66,6 +66,7 @@ def build():
     # Exterior points never become intervention targets or implicit
     # instance entrances. They have their own checked travel pairs.
     trails.extend(adventure_landmarks.plans(data, surface, footprints=True))
+    trails.extend(obsidian_trail.plans(data, surface))
     trees = tree_examples.examples(data, surface)
     guide = FOLDER.parent / "watch-guide-1182-v1.json"
     page = route_editor.build(layers=FOLDER, guide=guide if guide.exists() else None,

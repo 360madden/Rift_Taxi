@@ -26,6 +26,9 @@ HUB_OUTLINE_SHA256 = "d76a83fb71b943e9eb94cae88377d9f744cd8bf2f4de0ae8438fe256bf
 PASSAGE_OUTLINE_SHA256 = "7b0b110585d5c157b7348afb2f4e66321c38b358a7a9b575a130db43e6288fa9"
 LANDMARK_OUTLINE_SHA256 = "6a8f2d9192dac0b0adc1e232009bd5874b6dc47db377263a551f31f488c4103d"
 SCHEMA = "taxi.adventure-atlas/1"
+DECK_SCHEMA = "taxi.obsidian-deck/1"
+DECK_NAME = "obsidian-deck.json"
+DECK_SHA256 = "dfe9b12fbfa068d6ec01f9cb0d2d2841011de98811f7787431a642515a8f7797"
 BUILD = "STABLE-1-1182-a-1256710"
 FRAME = "rift-source-xyz"
 OFFLINE = dict(offlineOnly=True, navigationQualified=False,
@@ -123,8 +126,9 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
         pending.extend((root,row) for row in index["tiles"])
     overlays = {k: folder / (k+"-outlines.json") for k in outlines()}
     seams = {folder / name: (digest, key, count) for name,digest,key,count in seam_trunks.layers()}
+    deck = folder / DECK_NAME
     if not pending:
-        if any(path.exists() or path.is_symlink() for path in (*overlays.values(), *seams)):
+        if any(path.exists() or path.is_symlink() for path in (*overlays.values(), *seams, deck)):
             raise TraceError("zone outlines require the installed surveys")
         return
     if len({_tile(row) for _,row in pending}) != len(pending):
@@ -133,6 +137,20 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     if any(_tile(row) in omitted for _,row in pending):
         raise TraceError("omitted ground requires a new source survey")
     _objects(data, pending, region)
+    if deck.exists() or deck.is_symlink():
+        layer = _read(deck, 128 << 10, DECK_SHA256, DECK_SCHEMA)
+        required = dict(frame=FRAME, build=BUILD, adventureSha256=INDEX_SHA256, coverage="partial", **OFFLINE)
+        if (data.get("adventureSha256") != INDEX_SHA256 or
+                any(layer["provenance"].get(k) != v for k,v in required.items())):
+            raise TraceError("obsidian deck requires the matching adventure survey")
+        data["obsidianSha256"] = DECK_SHA256
+        # Keep the same identity on distant workers without supplying a
+        # deck where the owning ground and solids were not loaded together.
+        x,z = layer["guide"][0]
+        if any(_near(_extent(g),(x,z,x,z),0) for g in data["terrain"]):
+            if not set(layer["proxies"]) <= {f["id"] for f in data["features"]}:
+                raise TraceError("obsidian deck structure missing")
+            data["obsidian"] = layer
     for name,path in overlays.items():
         _outlines(path, data, name=name)
     # A previous tree can cast low branches onto more than one newer

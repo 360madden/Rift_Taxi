@@ -238,7 +238,7 @@ def _survey_matches(data, model):
     """Require the whole current survey even when reusing older XZ proposals."""
     keys = ("adventureSha256", "regionSha256", "linkSha256", "linkOutlineSha256", "outlineSha256",
             "hubSha256", "hubOutlineSha256", "passageSha256", "passageOutlineSha256",
-            "landmarkSha256", "landmarkOutlineSha256")
+            "landmarkSha256", "landmarkOutlineSha256", "obsidianSha256")
     return bool(data.get("adventureSha256")) and all(model.get(k) == data.get(k) for k in keys)
 
 

@@ -324,6 +324,11 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
             data["singlePairModel"]["surfaceModel"] = bool(options)
     data.pop("bridgeMesh", None)
     data.pop("treeMesh", None)  # Only walk-height projections are needed for drawing.
+    if data.get("obsidian"):
+        # The browser draws the measured strip. Collision faces remain
+        # with the independent simulator, including on a clipped reload.
+        data["obsidian"] = {k:data["obsidian"][k] for k in
+                            ("step","z","rows","triangles","proxies","guide")}
     base = Path(__file__).with_name("planner")
     # Nothing from an imported map is interpreted as markup, CSS or script.
     # Escaping '<' also prevents a feature name from ending the JSON element.
