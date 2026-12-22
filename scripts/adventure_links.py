@@ -72,6 +72,8 @@ def _passed(data, surface, doc):
             and model.get("linkSha256") == data.get("linkSha256")
             and model.get("linkOutlineSha256") == data.get("linkOutlineSha256")
             and model.get("outlineSha256") == data.get("outlineSha256")
+            and model.get("hubSha256") == data.get("hubSha256")
+            and model.get("hubOutlineSha256") == data.get("hubOutlineSha256")
             and model["requiredStops"] == model["settledStops"] == [*stops, destination]
             and model["resumes"] == len(stops)
             and [a["pointIndex"] for a in model["simulatedActions"]] == stops

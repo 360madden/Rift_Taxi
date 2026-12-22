@@ -192,6 +192,8 @@ def _check(data, surface, rows, first, last, path, *, wide=False):
                  and model.get("linkSha256") == data.get("linkSha256")
                  and model.get("linkOutlineSha256") == data.get("linkOutlineSha256")
                  and model.get("outlineSha256") == data.get("outlineSha256")
+                 and model.get("hubSha256") == data.get("hubSha256")
+                 and model.get("hubOutlineSha256") == data.get("hubOutlineSha256")
                  and model["requiredStops"] == model["settledStops"] == [last_point]
                  and model["releasedAtEnd"] and model["lastObservedRelease"]
                  and not model["rejoins"] and not model["simulatedActions"]
@@ -219,14 +221,18 @@ def _local(search, center):
     # Some pins lie over unsupported water or a missing structure. Use a
     # separately named nearby trail in that case. Never imply a connection
     # between the named hub and the offset start or extrapolate a height.
-    remaining = 48
+    sectors = set()
     for start in nearby(center, LOCAL_RADIUS):
-        if not search.point(start):
+        # A blocked entrance can otherwise consume all 48 attempts on
+        # adjacent vertices in the same courtyard. Sample the nearest
+        # valid vertex in distinct six-unit squares around the marker.
+        sector = start[0]//6, start[1]//6
+        if sector in sectors or not search.point(start):
             continue
-        if not remaining:
+        if len(sectors) >= 48:
             return
-        remaining -= 1
-        for distance in (72, 52, 36, 28):
+        sectors.add(sector)
+        for distance in (72, 52, 36, 28, 24, 18, 14):
             for i in range(16):
                 angle = i*math.pi/8
                 end = (start[0]+round(distance*math.cos(angle)),
@@ -395,6 +401,12 @@ def _write(data, surface, rows, folder, *, connections_only=False):
                   regionSha256=data.get("regionSha256"), zone=rows[0]["zone"],
                   linkSha256=data.get("linkSha256"), outlineSha256=data.get("outlineSha256"),
                   classification="OFFLINE_MODEL_ONLY", checks=checks)
+    _save(folder, key, report)
+    return sum(row["result"] is not None for row in checks)
+
+
+def _save(folder, key, report):
+    """Replace a single private search cache only after a complete write."""
     folder.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=folder, delete=False) as handle:
         tmp = Path(handle.name)
@@ -403,7 +415,6 @@ def _write(data, surface, rows, folder, *, connections_only=False):
         tmp.replace(folder / (key+".json"))
     finally:
         tmp.unlink(missing_ok=True)
-    return sum(row["result"] is not None for row in checks)
 
 
 def plans(data, surface, *, folder=CACHE):

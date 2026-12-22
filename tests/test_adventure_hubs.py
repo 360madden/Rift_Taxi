@@ -1,0 +1,94 @@
+"""Offline extension checks using synthetic places and a level terrain fixture.
+
+Run under unittest discovery. No private source data or game access. Real
+surface and follower checks remain active for both directions of every trip.
+"""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from rift_taxi.route_surface import RouteSurface
+from scripts import adventure_hubs as hubs
+
+
+class AdventureHubTests(unittest.TestCase):
+    def setUp(self):
+        # Only the first marker belongs to the earlier example list.
+        # The far marker's neighborhood has no surveyed connection.
+        self.rows = [dict(zone="Meadow", zoneId="A", name=name, x=x, z=64, kind="questhub")
+                     for name, x in (("Prior", 20), ("West", 120), ("East", 185), ("Hill", 550))]
+        self.data = dict(mapId="telara-world", mapSha256="a"*64, adventureSha256="b"*64,
+                         hubSha256="c"*64, alternatingTriangles=True, waterReviewY=820,
+                         places=self.rows, features=[],
+                         terrain=[dict(xMin=x, zMin=0, step=2, cols=129, rows=65,
+                                       heights=[830.]*(129*65)) for x in (0, 512)])
+        previous = patch.object(hubs.trails, "_targets", return_value={"Meadow": self.rows[:1]})
+        previous.start()
+        self.addCleanup(previous.stop)
+        temp = TemporaryDirectory()
+        self.folder = Path(temp.name)
+        self.addCleanup(temp.cleanup)
+
+    def generate(self):
+        surface = RouteSurface(self.data)
+        rows, pending = hubs._groups(self.data)["Meadow"]
+        self.assertEqual(pending, [1, 2, 3])
+        with redirect_stdout(StringIO()):
+            count = hubs._write(self.data, surface, rows, pending, self.folder)
+        return count, surface
+
+    def test_short_connection_plus_local_trail_are_replayed_before_use(self):
+        count, surface = self.generate()
+        self.assertEqual(count, 3)
+        docs = hubs.plans(self.data, surface, folder=self.folder)
+        self.assertEqual(len(docs), 4)
+        self.assertEqual(docs[0]["name"], "West to East")
+        self.assertEqual(docs[1]["name"], "East to West")
+        self.assertEqual(docs[2]["name"], "Hill to Hill trailhead")
+        for a, b in zip(docs[::2], docs[1::2]):
+            self.assertFalse(a["executionEligible"])
+            self.assertEqual([p["xyz"] for p in a["points"]], [p["xyz"] for p in reversed(b["points"])])
+        docs[0]["points"][0]["name"] = "Changed after loading"
+        with patch.object(hubs.trails.prototype_run, "run", side_effect=AssertionError):
+            again = hubs.plans(self.data, surface, folder=self.folder)
+            self.assertEqual(again[0]["points"][0]["name"], "West")
+
+    def test_sites_outside_supported_ground_do_not_receive_fictitious_trails(self):
+        self.data["terrain"].pop()
+        count, surface = self.generate()
+        self.assertEqual(count, 2)
+        docs = hubs.plans(self.data, surface, folder=self.folder)
+        self.assertEqual([d["name"] for d in docs], ["West to East", "East to West"])
+
+    def test_source_changes_and_forged_pairs_cannot_reuse_old_checks(self):
+        _, surface = self.generate()
+        for key, value in (("hubSha256", None), ("hubSha256", "d"*64), ("mapSha256", "e"*64)):
+            with patch.dict(self.data, {key: value}):
+                self.assertEqual(hubs.plans(self.data, RouteSurface(self.data), folder=self.folder), [])
+        with patch.dict(self.rows[1], x=121):
+            self.assertEqual(hubs.plans(self.data, surface, folder=self.folder), [])
+        with patch.dict(self.rows[1], kind="portal"):
+            self.assertEqual(hubs.plans(self.data, surface, folder=self.folder), [])
+        file, = self.folder.glob("*.json")
+        for origin, goal in ((0, 0), (1, 3), (1, -1), (True, 2)):
+            report = json.loads(file.read_bytes())
+            report["proposals"][0].update(origin=origin, goal=goal)
+            file.write_text(json.dumps(report), encoding="utf-8")
+            self.assertEqual(hubs.plans(self.data, surface, folder=self.folder), [])
+
+    def test_survey_receipt_cannot_lose_an_outline_or_use_a_different_layer(self):
+        self.data["hubOutlineSha256"] = "d"*64
+        _, surface = self.generate()
+        original = hubs.trails.prototype_run.run
+
+        def unbound(*args, **kwargs):
+            receipt = original(*args, **kwargs)
+            receipt["model"].pop("hubOutlineSha256", None)
+            return receipt
+
+        with patch.object(hubs.trails.prototype_run, "run", side_effect=unbound):
+            self.assertEqual(hubs.plans(self.data, surface, folder=self.folder), [])
