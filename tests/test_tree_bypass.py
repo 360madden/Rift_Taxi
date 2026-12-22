@@ -16,9 +16,9 @@ from rift_taxi.tree_bypass import TreeSearch
 from scripts.check_zone_trees import _travel
 
 
-def scene(*, extent=.85, holes=False):
+def scene(*, extent=.85, holes=False, tilt=.6):
     grid = dict(xMin=-6, zMin=-2, cols=13, rows=18, step=1,
-                heights=[((j % 13)-6)*.6 for j in range(13*18)])
+                heights=[((j % 13)-6)*tilt for j in range(13*18)])
     if holes:
         # Leave the centerline supported and both apparent exits intact.
         # Either detour reaching the trunk's outer edge must cross a hole.
@@ -43,6 +43,44 @@ def run(surface, markers, *, attack=(), bridges=()):
 
 
 class HillsideTests(unittest.TestCase):
+    def test_intermediate_headings_use_only_the_unused_tree_budget(self):
+        # At a 90% cross slope a 45-degree step still climbs too quickly.
+        # A two-to-one angle can thread the same narrow corridor instead.
+        original = TreeSearch.candidates
+        for markers in ([0,12], [12,0]):
+            calls = []
+
+            def record(search, start, origin, end, advance, back, *, oblique=False):
+                calls.append((search, advance, oblique, search.remaining))
+                yield from original(search, start, origin, end, advance, back, oblique=oblique)
+
+            surface = scene(tilt=.9)
+            with patch.object(TreeSearch, "candidates", record):
+                trace = run(surface, markers)
+            self.assertEqual(trace["status"], "arrived")
+            self.assertEqual(trace["settledStops"], [1])
+            self.assertEqual(len(trace["rejoins"]), 1)
+            self.assertFalse(trace["gameInputSent"])
+            self.assertTrue(trace["releasedAtEnd"])
+            self.assertTrue(any(c[2] for c in calls))
+            self.assertEqual([c[2] for c in calls], sorted(c[2] for c in calls))
+            self.assertEqual(len({c[0] for c in calls}), 1)
+            self.assertTrue(all(n < 4800 for _, _, retry, n in calls if retry))
+            self.assertLessEqual({d for _, d, retry, _ in calls if retry},
+                                 {d for _, d, retry, _ in calls if not retry})
+            for a, b in pairwise(trace["samples"]):
+                p, q = a["xyz"], b["xyz"]
+                self.assertLessEqual(abs(q[0]), 3.)
+                self.assertLessEqual(abs(q[1]-p[1]), .5*math.dist(p[::2], q[::2])+1e-8)
+                surface.validate_sweep(p, q)
+
+    def test_longer_edges_cannot_step_across_a_hole_or_bypass_grade_limits(self):
+        for surface in (scene(tilt=.9, holes=True), scene(tilt=1.3)):
+            trace = run(surface, [0,12])
+            self.assertEqual(trace["status"], "blocked")
+            self.assertFalse(trace["rejoins"])
+            self.assertTrue(trace["releasedAtEnd"])
+
     def test_diagonal_alternatives_preserve_stops_and_hold_for_a_fight(self):
         for markers in ([0,12,14],[12,0]):
             surface = scene()

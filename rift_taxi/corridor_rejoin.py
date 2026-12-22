@@ -584,16 +584,29 @@ class RejoinPolicy:
         index = bisect_right(arms.stations, base)-1
         windows = self._windows(path, arms, base, index)
         search = TreeSearch(self.profile, self._height, self.sweep)
-        for advance, end, linked in self._openings(path, base, origin, windows):
-            # Never widen the corridor, switch arms or choose a new exit
-            # beyond the ordinary cleared opening and its stop reserve.
-            if (linked or advance > 12. or base+advance > arms.stations[index+1]-.40
-                    or search.remaining <= 0):
-                break
-            original = self._source(path, base, advance, origin, end)
-            self._profile(path, original, source=True)
-            available = base-arms.stations[index]
-            for guides in search.candidates(start, origin, end, advance, available):
+        available = base-arms.stations[index]
+
+        def exits():
+            cleared = []
+            for advance, end, linked in self._openings(path, base, origin, windows):
+                # Never widen the corridor, switch arms or choose a new exit
+                # beyond the ordinary cleared opening and its stop reserve.
+                if (linked or advance > 12. or base+advance > arms.stations[index+1]-.40
+                        or search.remaining <= 0):
+                    break
+                original = self._source(path, base, advance, origin, end)
+                self._profile(path, original, source=True)
+                cleared.append((advance, end))
+                yield advance, end, False
+            # Preserve all ordinary choices first. Only retry those same
+            # exits, using the unused part of the same tree search budget.
+            for advance, end in cleared:
+                if search.remaining <= 0:
+                    break
+                yield advance, end, True
+
+        for advance, end, oblique in exits():
+            for guides in search.candidates(start, origin, end, advance, available, oblique=oblique):
                 try:
                     _separate(guides, .25)
                     span = _ForwardSpan(path, arms, index, base, advance, anchor, guides,

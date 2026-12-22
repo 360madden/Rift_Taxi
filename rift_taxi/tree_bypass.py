@@ -14,6 +14,13 @@ from .contracts import TraceError
 from .steering import _xz_distance
 
 
+_STEPS = ((1,0),(1,1),(1,-1),(0,1),(0,-1),(-1,1),(-1,-1),(-1,0))
+# Intermediate headings can follow a hillside or the side of a branch
+# where a perpendicular move and a diagonal would both hit. These longer
+# edges still undergo every terrain cut and both sets of short sweeps.
+_OBLIQUE = _STEPS + ((1,2),(1,-2),(-1,2),(-1,-2),(2,1),(2,-1),(-2,1),(-2,-1))
+
+
 class TreeSearch:
     """One small search budget shared by all clear exits of this obstruction."""
 
@@ -56,7 +63,7 @@ class TreeSearch:
             return False
         return True
 
-    def candidates(self, start, origin, end, advance, available_back):
+    def candidates(self, start, origin, end, advance, available_back, *, oblique=False):
         """Return a smoothed candidate, then the original chain if different.
 
         The lattice stays inside three units of the centerline and only
@@ -72,6 +79,7 @@ class TreeSearch:
         dx, dz = (end[0]-origin[0])/distance, (end[2]-origin[2])/distance
         columns = math.ceil(advance/.75)
         low = -int(min(available_back, 2.5)/.75)
+        steps = _OBLIQUE if oblique else _STEPS
 
         def position(i, j):
             # Four side steps leave .02 of tolerance for turn settlement.
@@ -100,7 +108,7 @@ class TreeSearch:
             if (i,j) == goal:
                 break
             a = points[i,j]
-            for u,v in ((1,0),(1,1),(1,-1),(0,1),(0,-1),(-1,1),(-1,-1),(-1,0)):
+            for u,v in steps:
                 r, s = i+u, j+v
                 if not low <= r <= columns or abs(s) > 4:
                     continue
