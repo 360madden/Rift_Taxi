@@ -71,6 +71,17 @@ class RejoinPolicy:
         if result is not None and result is not True:
             raise TraceError("unsafe-rejoin-sweep")
 
+    def preflight(self, path, progress, anchor, xyz):
+        """A safe landing allows stationary defense even with a sealed return.
+
+        Only a path obstacle is deferrable. Support, stop plane and displacement
+        checks still apply immediately. After quiet, follower() must plan anew.
+        """
+        try:
+            self.plan(path, progress, anchor, xyz)
+        except _Obstacle:
+            self.sweep(xyz, xyz)
+
     def plan(self, path, progress, anchor, xyz):
         """Try the direct return first. Never route around unknown support."""
         anchor, xyz = _xyz(anchor), _xyz(xyz)

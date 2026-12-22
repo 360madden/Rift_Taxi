@@ -139,7 +139,7 @@ class CorridorFollower:
                         return self._end("blocked", "rejoin-too-far")
                     if self._held is None:
                         self._held, self._held_arc = self._previous[1], self.progress
-                    self._policy.plan(self.path, self.progress, self._held, xyz)
+                    self._policy.preflight(self.path, self.progress, self._held, xyz)
                     self._displaced = xyz
                 else:
                     self._policy.check(self.path, self.progress, self._held, xyz)

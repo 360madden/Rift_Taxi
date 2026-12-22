@@ -182,7 +182,7 @@ class SavedRoute:
                     return self._end("blocked", "rejoin-too-far")
                 # Check the measured knock immediately. Build the follower
                 # again after quiet so stale clearance cannot authorize W.
-                self.rejoin.plan(path, self.follower.progress, self.station, xyz)
+                self.rejoin.preflight(path, self.follower.progress, self.station, xyz)
                 self.landing = xyz
             if gate == "hold":
                 ability = self._strike(sample, combat, self.waiting)

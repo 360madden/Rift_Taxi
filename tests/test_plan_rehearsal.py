@@ -113,6 +113,70 @@ class PlanRehearsalTests(unittest.TestCase):
             with self.assertRaises(TraceError):
                 self.terrain_run(hostiles=bad)
 
+    def test_three_overlapping_groups_share_cooldown_and_detour_after_quiet(self):
+        result = self.terrain_run(scenario="recovered", hostiles=4, attack_at=(.35,),
+                                  wave_at=(.75,1.1), displacements=[(.6,2,0)],
+                                  blockers=[(1,2.1,.35)])
+        self.assertEqual(result["status"], "arrived", result["reason"])
+        self.assertEqual(len(result["waves"]),4)  # Includes the later planned fight.
+        hits = result["simulatedActions"]
+        self.assertEqual(len(hits),8)
+        self.assertEqual(len({t for h in hits for t in h["targets"]}),16)
+        self.assertEqual(hits[1]["attackers"],10)
+        self.assertEqual(hits[5]["remaining"],0)
+        for a,b in zip(hits,hits[1:]):
+            self.assertGreaterEqual(b["time"]-a["time"],.999999)
+        detour, = result["rejoins"]
+        self.assertTrue(detour["detour"])
+        self.assertGreater(len(detour["guides"]),2)
+        self.assertLessEqual(detour["missXZ"],.05)
+        self.assertGreaterEqual(detour["time"],hits[5]["time"]+3.19)
+        self.assertEqual(result["settledStops"],[2,3,4])
+        self.assertEqual(result["resumes"],2)
+
+    def test_sealed_return_still_defends_supported_landing_until_quiet(self):
+        wall = [(1,2.1+offset,.4) for offset in (-1.5,-1.,-.5,0.,.5,1.,1.5)]
+        result = self.terrain_run(scenario="recovered",hostiles=4,attack_at=(.35,),
+                                  wave_at=(.75,1.1),displacements=[(.6,2,0)],blockers=wall)
+        self.assertEqual(result["status"],"blocked")
+        self.assertIn("mapped obstacle",result["reason"])
+        self.assertEqual(len(result["simulatedActions"]),6)
+        self.assertEqual(result["simulatedActions"][-1]["remaining"],0)
+        self.assertEqual(result["resumes"],0)
+        self.assertFalse(result["rejoins"])
+        self.assertFalse(any(s["movement"] for s in result["samples"] if s["time"] >= .35))
+        # If the actor itself is inside the obstacle, the position is unsafe.
+        blocked = self.terrain_run(scenario="recovered",hostiles=4,attack_at=(.35,),
+                                   displacements=[(.6,2,0)],blockers=[(2,2.1,.4)])
+        self.assertEqual(blocked["status"],"blocked")
+        self.assertEqual(blocked["elapsedSeconds"],.6)
+
+    def test_never_extend_deadline_for_fresh_groups(self):
+        result = self.terrain_run(scenario="recovered", hostiles=6, attack_at=(.35,),
+                                  wave_at=(.5,1.,1.5,2.))
+        self.assertEqual(result["reason"],"recovery-timeout")
+        self.assertEqual(result["elapsedSeconds"],12.35)
+        self.assertTrue(result["releasedAtEnd"])
+        self.assertEqual(result["resumes"],0)
+
+    def test_explicit_arrival_during_healing_restarts_quiet(self):
+        result = self.terrain_run(scenario="recovered", hostiles=2, attack_at=(.35,),
+                                  wave_at=(2.,399.))
+        self.assertEqual(result["unusedWaves"],[399.])
+        self.assertEqual(result["status"],"arrived")
+        self.assertEqual(len(result["simulatedActions"]),3)
+        self.assertFalse(any(s["movement"] for s in result["samples"] if .35 <= s["time"] < 5.2))
+
+    def test_invalid_groups_and_barriers_fail_closed(self):
+        for opts in (dict(hostiles=1,wave_at=[1]),dict(hostiles=4,wave_at=[2,1]),
+                     dict(hostiles=2,waves_per_fight=4),dict(blockers=[(0,0,-1)]),
+                     dict(blockers=[(0,math.nan,1)])):
+            with self.assertRaises(TraceError):
+                self.terrain_run(**opts)
+        check = model._blocked_sweep(lambda a,b: None, [(0,0,.01)])
+        with self.assertRaisesRegex(TraceError,"mapped obstacle"):
+            check((-.15,1,0),(.15,1,0))
+
     def test_default_pauses_at_the_fight_and_hashes_exact_bytes(self):
         # Whitespace must also change the pin used by an importing editor.
         raw = self.path.read_bytes() + b" \r\n"
