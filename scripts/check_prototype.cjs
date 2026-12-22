@@ -32,6 +32,35 @@ async function check(python){
     assert.equal(await text("save-state"),"Example");
     await click("fit");
     assert.equal(await text("count"),"7");
+    // A search result and keyboard focus must select the same waypoint as
+    // the Delete action. Tab exits the entire list in one keystroke.
+    const selected=()=>page.locator(".way[aria-selected=true] .point-name").textContent();
+    await row(1).click();await page.keyboard.press("Control+f");
+    await el("query").fill("Guard post");await page.keyboard.press("Enter");
+    assert.equal(await selected(),"Guard post");
+    assert.equal(await page.locator(".way[tabindex='0']").count(),1);
+    await page.keyboard.press("Delete");
+    assert.equal(await text("fights"),"0");
+    assert.equal(await row(1).locator(".point-name").textContent(),"Approach");
+    await click("undo");await click("fit");
+    await row(0).click();await page.keyboard.press("End");assert.equal(await selected(),"Lookout");
+    await page.keyboard.press("Home");await page.keyboard.press("ArrowDown");
+    assert.equal(await selected(),"Approach");await page.keyboard.press("Tab");
+    assert.ok(!await page.locator(".way:focus").count());
+
+    // Type while the real worker is still calculating. A native edit
+    // fires the field's change event on Tab, unlike assigning .value.
+    await page.evaluate(()=>{
+      document.getElementById("run-offline").click();
+      const input=document.getElementById("point-name");
+      input.focus();input.select();
+    });
+    await page.keyboard.insertText("Keep this edit");
+    await idle();
+    assert.equal(await el("point-name").inputValue(),"Keep this edit");
+    assert.match(await text("notice"),/Run again/);
+    await page.keyboard.press("Tab");assert.equal(await selected(),"Keep this edit");
+    await click("undo");
     // Blurring one field must not remove the next row from under the mouse.
     await row(1).click();await el("point-name").fill("Approach A");await row(3).click();
     assert.equal(await el("point-name").inputValue(),"Guard post");

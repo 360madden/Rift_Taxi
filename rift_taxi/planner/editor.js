@@ -166,6 +166,12 @@
   }
   let useModel=!!data.initial&&!desktop;
   let currentKey, lastResultKey, lastTrial, running=false, editVersion=0, saving=null;
+  // Typing does not commit a waypoint until blur (or leaving the entire
+  // coordinate group). A worker reply must not repaint an in-progress edit.
+  let inputVersion=0;
+  const markTyping=()=>inputVersion++;
+  $("detail").addEventListener("input",markTyping);
+  $("draft-name").addEventListener("input",markTyping);
   function clearRun(){
     restoreExamples();lastResultKey=lastTrial=null;
     comparison=data.singlePairModel?[data.model,data.singlePairModel]:[];
@@ -510,12 +516,17 @@
     change(()=>{const p=plan.points.splice(i,1)[0];plan.points.splice(to,0,p);selected=to});
   }
   function highlight(){
+    const focusInList=list.contains(document.activeElement);
     [...list.children].forEach((row,i)=>{
       row.classList.toggle("chosen",i===selected);
       row.setAttribute("aria-selected",i===selected);
+      // The list has one Tab stop. Arrow keys move focus and selection
+      // together, so Delete never acts on a different highlighted row.
+      row.tabIndex=i===selected?0:-1;
     });
     const row=list.children[selected];
     if(row){
+      if(focusInList&&document.activeElement!==row)row.focus({preventScroll:true});
       // Scroll only the list. Scrolling the whole page can hide the header
       // when the selected fight opens its additional radius field.
       const box=list.getBoundingClientRect(),r=row.getBoundingClientRect();
@@ -537,7 +548,7 @@
     pts.forEach((p,i)=>{
       const row=list.children[i]||document.createElement("div");
       const symbol=!i?"start":p.action==="fight"?"fight":i===pts.length-1?"end":p.kind==="hard_stop"?"stop":"";
-      row.className="way";row.tabIndex=0;row.role="option";
+      row.className="way";row.tabIndex=i===selected?0:-1;row.role="option";
       if(row.dataset.symbol!==symbol){
         row.dataset.symbol=symbol;
         row.innerHTML='<span class="grip" title="Drag to reorder">⋮⋮</span><span class="symbol '+symbol+'">'+
@@ -552,9 +563,10 @@
       row.onclick=()=>choose(i);row.ondblclick=()=>choose(i,true);
       row.onkeydown=e=>{
         if(e.key==="Enter"){choose(i,true);e.preventDefault()}
-        if(e.key==="ArrowUp"||e.key==="ArrowDown"){
-          e.preventDefault();const next=clamp(i+(e.key==="ArrowUp"?-1:1),0,pts.length-1);
-          list.children[next].focus();choose(next);
+        const page=Math.max(1,Math.floor(list.clientHeight/row.offsetHeight)-1);
+        const next={Home:0,End:pts.length-1,PageUp:i-page,PageDown:i+page,ArrowUp:i-1,ArrowDown:i+1}[e.key];
+        if(Number.isInteger(next)){
+          e.preventDefault();choose(clamp(next,0,pts.length-1));
         }
       };
       row.draggable=true;
@@ -1288,7 +1300,7 @@
     if(!desktop)return;
     if(running){notice("Wait for this run to finish.");return}
     if(failedEdit&&!open){failedEdit=false;notice("Edit rejected. Check the restored waypoint before running.");return}
-    const version=editVersion;
+    const version=editVersion, inputAtStart=inputVersion;
     try{
       const route=open?TaxiPlan.validate(trial.plan):TaxiPlan.parse(TaxiPlan.stringify(exported(plan)));
       if(route.mapSha256!==data.mapSha256||route.mapId!==data.mapId)
@@ -1302,7 +1314,7 @@
       }
       running=true;stopPlaying();updateModel();$("notice").hidden=true;$("running").hidden=false;
       const result=await window.taxiRunOffline(raw??(trial?JSON.stringify(trial):currentKey));
-      if(version!==editVersion||drag||modal.open){
+      if(version!==editVersion||inputAtStart!==inputVersion||drag||modal.open){
         notice("The route changed. Run again to use your latest edits.");return;
       }
       const trace=result.model;
@@ -1472,12 +1484,18 @@
   $("find").title="Search places or coordinates (Ctrl+F)";
   $("find").setAttribute("aria-label",$("find").title);
   $("find").onclick=()=>{
-    const pins=plan.points.map((p,i)=>({name:p.name,x:p.xyz[0],z:p.xyz[2],zone:"Point "+(i+1),kind:"point"}));
+    const pins=plan.points.map((p,i)=>({name:p.name,x:p.xyz[0],z:p.xyz[2],zone:"Point "+(i+1),kind:"point",pointIndex:i}));
     const zones=data.places.filter(p=>p.kind==="zone");
     const places=data.places.filter(p=>p.kind!=="zone");
     const all=[...zones,...places,...pins];
-    function locate(p){
-      atlas.center(p.x,p.z,p.kind==="zone"?.48:p.kind==="point"?6:2.3);
+    function locate(p,index=p.pointIndex){
+      if(index!==undefined){
+        choose(index);
+        // Enter closes the modal after submit. Restore focus to the chosen
+        // row once the dialog has released its focus trap.
+        queueMicrotask(()=>list.children[index]?.focus({preventScroll:true}));
+      }
+      atlas.center(p.x,p.z,p.kind==="zone"?.48:p.kind==="point"?Math.max(6,atlas.scale()):2.3);
       notice(p.name+(p.approximate?" · Approximate area":" · X "+fmt(p.x)+"   Z "+fmt(p.z)));
     }
     let match;
@@ -1511,7 +1529,7 @@
             try{
               const type=plan.points.length&&["fight","stop"].includes(mode)?mode:"draw";
               add([p.x,p.z],type,plan.points.length,undefined,p.name,true);
-              modal.close();locate(p);
+              modal.close();locate(p,selected);
             }catch(e){$("problem").textContent=e.message}
           };
           row.append(append);
