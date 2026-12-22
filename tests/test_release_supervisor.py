@@ -13,7 +13,8 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from rift_taxi.control import LivePose, SessionBinding
 from rift_taxi.release_supervisor import (
@@ -414,7 +415,9 @@ def _fake_qualified_pose() -> LivePose:
         executable_sha256="a" * 64, window_handle=456_789,
         actor_id="FAKE-TEST-ONLY", zone_id="FAKE-ZONE",
     )
-    return LivePose(binding, 1, time.monotonic(), (1., 2., 3.), 0., True, True)
+    observed = time.monotonic()
+    return LivePose(binding, 1, observed, (1., 2., 3.), 0., True, True,
+                    position_verified_monotonic_s=observed)
 
 
 class ChildProcessTests(unittest.TestCase):
@@ -505,7 +508,9 @@ class ChildProcessTests(unittest.TestCase):
             "from rift_taxi.release_supervisor import ExternalReleaseSupervisor\n"
             "s=SessionBinding('LEGION',123456789,639310000000000000,'a'*64,"
             "456789,'FAKE-TEST-ONLY','FAKE-ZONE')\n"
-            "p=LivePose(s,1,time.monotonic(),(1.,2.,3.),0.,True,True)\n"
+            "observed=time.monotonic()\n"
+            "p=LivePose(s,1,observed,(1.,2.,3.),0.,True,True,"
+            "position_verified_monotonic_s=observed)\n"
             f"log={quoted_path}\n"
             "w=ExternalReleaseSupervisor.start(p,r'C:\\Fake\\rift_x64.exe',"
             "dry_run=True,ttl_s=.5,ack_timeout_s=4.0,audit_path=log)\n"
@@ -538,13 +543,81 @@ class ChildProcessTests(unittest.TestCase):
 
     def test_unqualified_pose_cannot_start_supervisor(self):
         for bogus in (
+            None,
             replace(self.pose, actor_yaw_verified=False),
             replace(self.pose, foreground_verified=False),
+            replace(self.pose, position_verified_monotonic_s=None),
         ):
             with self.assertRaisesRegex(SupervisorUnavailable, "qualified"):
                 ExternalReleaseSupervisor.start(bogus, self.path, dry_run=True)
         with self.assertRaisesRegex(SupervisorUnavailable, "absolute"):
             ExternalReleaseSupervisor.start(self.pose, "rift_x64.exe", dry_run=True)
+
+    def test_fresh_read_of_expired_xyz_cannot_request_native_admission(self):
+        # A fresh observation of an old verified position must fail before
+        # inspecting a desktop or launching a child.
+        pose = replace(self.pose, observed_monotonic_s=10., position_verified_monotonic_s=9.)
+        with patch("rift_taxi.release_supervisor.time.monotonic", return_value=10.), \
+             patch("rift_taxi.release_supervisor.inspect_desktop") as inspect, \
+             patch("rift_taxi.release_supervisor.mp.get_context") as spawn:
+            with self.assertRaisesRegex(SupervisorUnavailable, "current"):
+                ExternalReleaseSupervisor.start(pose, self.path, dry_run=False)
+            inspect.assert_not_called()
+            spawn.assert_not_called()
+
+    def test_native_admission_rechecks_xyz_evidence_after_target_inspection(self):
+        # Fake every native and process-launch boundary. The later OS result
+        # still has the right foreground, but the XYZ source expired meanwhile.
+        pose = replace(self.pose, observed_monotonic_s=10., position_verified_monotonic_s=9.7)
+        clock = FakeClock()
+        clock.now = 10.
+        with patch("rift_taxi.release_supervisor.time.monotonic", clock), \
+             patch("rift_taxi.release_supervisor.inspect_desktop") as inspect, \
+             patch("rift_taxi.release_supervisor.mp.get_context") as spawn:
+            def slow_inspection(*args, **kwargs):
+                clock.now = 10.1
+                return SimpleNamespace(foreground=True)
+
+            inspect.side_effect = slow_inspection
+            with self.assertRaisesRegex(SupervisorUnavailable, "current"):
+                ExternalReleaseSupervisor.start(pose, self.path, dry_run=False)
+            inspect.assert_called_once()
+            spawn.assert_not_called()
+
+    def test_native_admission_rejects_rollback_or_invalid_clock_before_spawn(self):
+        pose = replace(self.pose, observed_monotonic_s=9.9, position_verified_monotonic_s=9.85)
+        for later in (9.99, None, float("inf"), OSError("clock unavailable")):
+            with self.subTest(later=later), \
+                 patch("rift_taxi.release_supervisor.time.monotonic", side_effect=[10., later]), \
+                 patch("rift_taxi.release_supervisor.inspect_desktop") as inspect, \
+                 patch("rift_taxi.release_supervisor.mp.get_context") as spawn:
+                inspect.return_value.foreground = True
+                with self.assertRaises(SupervisorUnavailable):
+                    ExternalReleaseSupervisor.start(pose, self.path, dry_run=False)
+                inspect.assert_called_once()
+                spawn.assert_not_called()
+
+    def test_native_admission_rechecks_xyz_evidence_after_ready_ack(self):
+        # Startup may consume the remaining 50 ms even after OS admission.
+        # Simulate the child reply so this never creates a native worker.
+        pose = replace(self.pose, observed_monotonic_s=10., position_verified_monotonic_s=9.7)
+        clock = FakeClock()
+        clock.now = 10.
+        with patch("rift_taxi.release_supervisor.time.monotonic", clock), \
+             patch("rift_taxi.release_supervisor.inspect_desktop") as inspect, \
+             patch("rift_taxi.release_supervisor.mp.get_context") as spawn:
+            inspect.return_value.foreground = True
+            parent, child = Mock(), Mock()
+            spawn.return_value.Pipe.return_value = parent, child
+
+            def delayed_ack():
+                clock.now = 10.1
+                return {"ok": True, "ready": True, "dryRun": False}
+
+            parent.recv.side_effect = delayed_ack
+            with self.assertRaisesRegex(SupervisorUnavailable, "current"):
+                ExternalReleaseSupervisor.start(pose, self.path, dry_run=False)
+            parent.close.assert_called_once()
 
     def test_existing_audit_file_refused_before_spawning_worker(self):
         output = self.root / "old.jsonl"

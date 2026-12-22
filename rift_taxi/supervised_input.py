@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import ntpath
 import time
-from typing import Protocol
+from typing import Callable, Protocol
 
-from .control import ControlRefused, SessionBinding
+from .control import ControlRefused, LivePose, SessionBinding
 from .release_supervisor import (
     ExternalReleaseSupervisor, SupervisorUnavailable, active_release_reservation,
 )
@@ -64,7 +64,29 @@ class SupervisedKeyBackend:
         self.backend = backend
         self.supervisor = supervisor
         self.failed = False
-        self._release_deadline: float | None = None
+        self._lease: dict | None = None
+        self._last_lease_clock: float | None = None
+
+    def _current(self, status: dict | None) -> bool:
+        # Empty ledgers do not have a deadline. Never let a clock rollback
+        # make an earlier reservation appear current during sender admission.
+        if status is None or not status["possibleHeld"]:
+            return True
+        try:
+            now = time.monotonic()
+        except Exception:
+            return False
+        if (not active_release_reservation(status, status["possibleHeld"][0], now)
+                or self._last_lease_clock is not None and now < self._last_lease_clock):
+            return False
+        # The caller may be suspended after the transport validated the
+        # heartbeat. Confirm continuous coverage at the point of local use.
+        previous = self._lease
+        if (previous is not None and previous is not status and previous["possibleHeld"]
+                and now >= previous["deadlineMonotonicSeconds"]):
+            return False
+        self._last_lease_clock = now
+        return True
 
     def _accept_lease(self, status: dict | None, required_keys: tuple[str, ...]) -> bool:
         """Remember a current validated ACK only if it covers every required key."""
@@ -74,17 +96,14 @@ class SupervisedKeyBackend:
         # ExternalReleaseSupervisor validated the wire structure. All keys
         # share the same deadline. An empty ledger has no deadline.
         held = status["possibleHeld"]
-        if any(key not in held for key in required_keys):
+        if any(key not in held for key in required_keys) or not self._current(status):
             return False
-        if held and not active_release_reservation(status, held[0], time.monotonic()):
-            return False
-        self._release_deadline = status["deadlineMonotonicSeconds"]
+        self._lease = status
         return True
 
     def guard_available(self) -> bool:
         """Check process liveness and the last ACK locally, even if the child stalls."""
-        return (not self.failed and self.supervisor.alive
-                and (self._release_deadline is None or time.monotonic() < self._release_deadline))
+        return not self.failed and self.supervisor.alive and self._current(self._lease)
 
     def renew_guard(self) -> bool:
         """Called on every fresh pose by HeldInputController, even W held."""
@@ -103,40 +122,53 @@ class SupervisedKeyBackend:
             return False
         return True
 
+    def press_if(self, key: str, allowed: Callable[[], bool], *, pose: LivePose | None = None) -> bool:
+        """Pass one current pose to the sender. Direct callers retain the original arm deadline."""
+        if type(key) is not str or key not in _KEYS or not callable(allowed):
+            return False
+        if not self.backend.armed or not self.guard_available():
+            self.failed = True
+            return False
+        try:
+            reserved = self.supervisor.reserve(key)
+        except SupervisorUnavailable:
+            self.failed = True
+            return False
+        if not self._accept_lease(reserved, (*self.backend.possibly_held, key)):
+            self.failed = True
+            return False
+
+        # The synchronous veto can take time or invalidate the reservation.
+        # Check the same ACK on both sides of the callback, without IPC.
+        def permitted(ack: dict) -> bool:
+            try:
+                return (self._lease is ack and self.guard_available() and allowed() is True
+                        and self._lease is ack and self.guard_available())
+            except Exception:
+                return False
+
+        if not self.backend.press_if(key, lambda: permitted(reserved), pose=pose):
+            self.failed = True
+            return False  # parent gate STOP still attempts the paired UP
+
+        # A late DOWN can finish after the child's emergency UP. Recheck the
+        # request before waiting on IPC, then again when the reply arrives.
+        try:
+            if permitted(reserved):
+                after = self.supervisor.renew()
+                if self._accept_lease(after, self.backend.possibly_held) and permitted(after):
+                    return True
+        except SupervisorUnavailable:
+            pass
+        self.failed = True
+        self.backend.write_key(key, False)  # best-effort late-DOWN release
+        return False
+
     def write_key(self, key: str, is_down: bool) -> bool:
         if type(key) is not str or key not in _KEYS or type(is_down) is not bool:
             return False
         if is_down:
-            if not self.backend.armed or not self.guard_available():
-                self.failed = True
-                return False
-            try:
-                reserved = self.supervisor.reserve(key)
-            except SupervisorUnavailable:
-                self.failed = True
-                return False
-            if not self._accept_lease(reserved, (*self.backend.possibly_held, key)):
-                self.failed = True
-                return False
-            # Checking immediately after reserve would still leave a window
-            # for the child to exit during Windows process/focus inspection.
-            inserted = self.backend.write_key(key, True, down_guard=self.guard_available) is True
-            if not inserted:
-                return False  # parent gate STOP still attempts the paired UP
-            # Check the old deadline before any further IPC. A late sender
-            # can return after the child's emergency UP. A stalled but still
-            # running child must not delay our compensating UP by an IPC wait.
-            after = None
-            try:
-                if self.guard_available():
-                    after = self.supervisor.renew()
-            except SupervisorUnavailable:
-                pass
-            if not self._accept_lease(after, self.backend.possibly_held):
-                self.failed = True
-                self.backend.write_key(key, False)  # best-effort late-DOWN release
-                return False
-            return True
+            return self.press_if(key, lambda: True)
 
         # Key-up must remain available even after lease failure/focus loss.
         # The child forgets uncertainty ONLY after accepted OS key-up.
