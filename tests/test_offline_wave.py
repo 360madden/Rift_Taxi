@@ -146,6 +146,61 @@ class WaveRouteTests(unittest.TestCase):
         self.assertIsNone(result.ability)
         self.assertIsNone(route.reinforcement_admitted)
 
+    def test_nonuniform_arrival_cannot_reopen_an_expired_empty_roster(self):
+        for arrival in (57,58):
+            for clear in (False,True):
+                route = self._repeated()
+                # Last strike at 2.05, so 2.85 is the last residual frame.
+                for n in range(51,arrival):
+                    step(route,n,current=57)
+                if not clear:
+                    route.observe_wave("solo",ORIGIN,1,True)
+                result = step(route,arrival,current=57,fighting=not clear)
+                if arrival == 57:
+                    self.assertEqual(result.motion.state,"holding")
+                    self.assertEqual(bool(route.reinforcement_admitted),not clear)
+                else:
+                    self.assertEqual(result.motion.reason,"last-stand-expired")
+                    self.assertIsNone(route.reinforcement_admitted)
+                    self.assertIs(step(route,59,fighting=False),result)
+                self.assertIsNone(result.ability)
+
+    def test_clear_requires_a_positive_observation_before_rest_or_resume(self):
+        route = self._repeated()
+        quiet = HealthSample(51/20,"actor",100,100,False,False,False,True,False,False,True)
+        result = route.update(ORIGIN,0,quiet,CombatFrame())
+        self.assertEqual(result.motion.reason,"area-unconfirmed")
+        self.assertIs(step(route,52,fighting=False),result)
+        self.assertFalse(result.motion.forward)
+
+    def test_no_strike_on_missing_or_contradictory_position_at_cooldown(self):
+        for late in (False,True):
+            for position in (None,(0.,50.,0.)):
+                route = self._repeated() if late else make_wave()
+                route.observe_wave("foes",ORIGIN,2 if late else 4,True)
+                due = 61 if late else 20
+                for n in range(51 if late else 0,due):
+                    step(route,n,current=57)
+                sample = HealthSample(due/20,"actor",57,100,True,False,True,True,True,False,True)
+                result = route.update(ORIGIN,0,sample,CombatFrame(position,True,True))
+                self.assertEqual(result.motion.reason,"last-stand-target" if late else "invalid-target")
+                self.assertIsNone(result.ability)
+                self.assertIsNone(route.hit)
+                self.assertEqual(route.survivors,2)
+                self.assertIs(step(route,due+1,current=57),result)
+
+    def test_off_phase_damage_on_the_opening_frame_cannot_erase_prior_cadence(self):
+        route = make_wave(recovery=True,emergency=True,last_stand=True,
+                          reinforce=True,repeated=True)
+        route.observe_wave("first",ORIGIN,6,True)
+        for n in range(49):
+            step(route,n,current=62-n//10)
+        self.assertTrue(route.emergency_active)
+        result = step(route,49,current=56)
+        self.assertEqual(result.motion.reason,"last-stand-damage-rate")
+        self.assertIsNone(route.last_stand_request)
+        self.assertIsNone(result.ability)
+
     def test_unearned_disabled_or_fifth_reinforcement_stops_before_an_action(self):
         with self.assertRaises(TraceError):
             make_wave(repeated=True)

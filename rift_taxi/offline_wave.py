@@ -36,8 +36,9 @@ class _Finish:
 class _Recovery:
     """Offline request budget for one hold. No ability names or bindings."""
 
-    def __init__(self, emergency):
+    def __init__(self, emergency, repeated):
         self.emergency = emergency
+        self.repeated = repeated
         self.available = 0.
         self.reset_hold()
 
@@ -63,7 +64,9 @@ class _Recovery:
                 if abs(gap-.5) < 1e-8:
                     self.regular_intervals += 1
                 elif gap < .5 or abs(gap-round(gap*2)/2) > 1e-8:
-                    if self.finish and self.finish.regular:
+                    # The loss opening a stand must also respect the known
+                    # cadence. Don't erase it before the first projection.
+                    if self.repeated and self.deadline is not None and self.regular_intervals >= 3:
                         raise TraceError("last-stand-damage-rate")
                     self.regular_intervals = 0
                 # Integer multiples can include suppressed pulses during a
@@ -154,7 +157,7 @@ class WaveRoute(SavedRoute):
         self._inactive_solo = False
         self.reinforcement_admitted = None
         self.last_stand_request = None
-        self._recovery = _Recovery(emergency) if recovery else None
+        self._recovery = _Recovery(emergency, repeated) if recovery else None
         self.emergency_request = None
         self.recovery_request = None
         self.recovery_confirmed = False
@@ -163,6 +166,7 @@ class WaveRoute(SavedRoute):
         self._waves = {}
         self._observed = {}
         self._unconfirmed = False
+        self._awaiting_clear = False
         self.last_cast = self.hit = None
 
     @property
@@ -291,8 +295,7 @@ class WaveRoute(SavedRoute):
                           if wave.members.keys() == new and wave.policy.strikes == 0), None)
             if token is None or now+.05 > policy.reduced_at+1.+1e-9:
                 raise TraceError("last-stand-reinforced")
-        if members and (not sample.target or not combat.in_reach
-                        or self._repeated and combat.hostile_xyz is None):
+        if members and (not sample.target or not combat.in_reach):
             raise TraceError("last-stand-target")
         for xyz in members.values():
             if math.dist(self.actor,xyz) > 4.:
@@ -341,8 +344,22 @@ class WaveRoute(SavedRoute):
         """Admit at most one cast while feeding every active group each frame."""
         if self._inactive_solo:
             raise TraceError("last-stand-reengaged" if self._recovery.finish else "last-stand-reinforced")
+        if self._awaiting_clear and self.last_stand_active and sample.tick > self.last_cast+.8+1e-9:
+            # Check the old empty roster before a new arrival can replace
+            # its expired residual interval with a future cast projection.
+            raise TraceError("last-stand-expired")
+        if self._awaiting_clear and not (self._waves or sample.combat or sample.attacked or sample.target):
+            if not combat.area_clear:
+                raise TraceError("area-unconfirmed")
+            self._awaiting_clear = False
         eligible = (not self.was_moving and sample.released and sample.combat
                     and bool(self._waves) and (planned or self.defend))
+        stop = self.points[self.target] if planned else None
+        if eligible and sample.target and combat.in_reach:
+            hostile = combat.hostile_xyz
+            if (hostile is None or math.dist(self.actor,hostile) > 4.
+                    or planned and math.dist(hostile[::2],stop["xyz"][::2]) > stop["radius"]):
+                raise TraceError("last-stand-target" if self.last_stand_active else "invalid-target")
         request, confirmed, emergency = None, False, None
         if self._recovery:
             try:
@@ -359,7 +376,7 @@ class WaveRoute(SavedRoute):
                     self._finish_budget(sample,combat,planned,False)
         if not eligible:
             return None
-        stop = self.points[self.target] if planned else None
+        self._awaiting_clear = False
         ready = (emergency is None and self.last_stand_request is None and self.reinforcement_admitted is None
                  and not self._unconfirmed and combat.ready and combat.in_reach
                  and (self._recovery is None or self._recovery.pending is None)
@@ -393,6 +410,7 @@ class WaveRoute(SavedRoute):
                 del wave.members[key]
             if not wave.members:
                 del self._waves[token]
+            self._awaiting_clear = not self._waves
             if self.prolonged and not self.last_stand_active and self.guard._credit_reduction(
                     sample, before, self.survivors, self._active_guards()):
                 self.extensions += 1
