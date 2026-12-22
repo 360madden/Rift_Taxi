@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## LEGION late reinforcements and consecutive switchbacks
+
+The [planner guide](OFFLINE_PLANNER.md#rehearse-with-taxi) covers the three private LinkedFailed.html, LinkedExpired.html and LinkedDouble.html replays in `artifacts/route-planner`. Each traverses four U-turns on mapped terrain. The first two runs include four fights each with two late arrivals per fight. The third uses two continuous barriers. Damage, hostiles, defensive effects and obstacle disks are simulated. No live character control or new ability binding was used.
+
 ## LEGION shield loss and switchbacks
 
 The [offline planner](OFFLINE_PLANNER.md#rehearse-with-taxi) includes private ShieldFailed.html and ShieldExpired.html replays under `artifacts/route-planner`. Both completed the 22.8-unit U-turn detour and the 12.6-unit tight corner after ambushes. Each also completed the mandatory Guard post fight. The simulated HP floors were 42% and 46% respectively. The model kept taking damage after shield loss and used existing strikes. Heals, shielding, incoming attacks and blockers were synthetic. No live input was sent.
