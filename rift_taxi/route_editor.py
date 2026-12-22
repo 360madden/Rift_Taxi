@@ -242,7 +242,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
           last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
           repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0, examples=(),
-          journey=None, trails=(), links=(), _snapshot=None):
+          journey=None, trails=(), links=(), tree_trails=(), _snapshot=None):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -273,6 +273,10 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
         data["trails"] = [checked_plan(doc) for doc in trails]
     if links:
         data["links"] = [[checked_plan(travel), checked_plan(fight)] for travel, fight in links]
+    if tree_trails:
+        # These are map-specific examples. No mesh, raw placement row or
+        # test report needs to travel with the two checked travel plans.
+        data["treeTrails"] = [[checked_plan(a), checked_plan(b)] for a,b in tree_trails]
     if examples:
         # The desktop build embeds optional inert sample trials. Rehearsal
         # still parses every selected document independently in Python.

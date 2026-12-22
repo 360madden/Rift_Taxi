@@ -109,6 +109,29 @@ async function checkTrips(page,desktop){
     await click("trip-trails");assert.match(await text("trip-safety"),/end .* u from pin/);
     assert.match(await text("trip-title"),/to Kelari Refuge/);
     await click("cancel");assert.equal(await text("title"),before);
+    await click("zones");await el("trip-search").fill("Hillcrest");
+    assert.match(await text("trip-results"),/Hillcrest \(1694, 3203\)/);
+    assert.match(await text("trip-results"),/Hillcrest \(2130, 2905\)/);
+    await click("trip-routes");
+    const trees=page.locator('[data-trip-scope="trees"]');
+    if(await trees.count()){
+      await trees.click();assert.equal(await rows.count(),15);
+      await select("Seersage Camp");
+      assert.match(await text("trip-safety"),/clips a tree/);
+      assert.ok(await el("trip-fight").isHidden());
+      await click("trip-reverse");assert.match(await text("trip-title"),/reverse/);
+      await click("apply");await click("run-offline");
+      await el("running").waitFor({state:"hidden"});
+      assert.match(await text("model-status"),/arrived.*1 \/ 1 stops.*0 strikes/);
+      await click("undo");assert.equal(await text("title"),before);
+      await click("zones");await click("trip-routes");
+    }
+    await page.locator('[data-trip-scope="fight"]').click();
+    await select("via Granite Falls");
+    assert.match(await text("trip-safety"),/Travel only/);
+    await click("trip-fight");await click("trip-reverse");
+    assert.match(await text("trip-safety"),/Fight at Granite Falls/);
+    await click("cancel");assert.equal(await text("title"),before);
   }
   await click("zones");await click("trip-adventure");
   assert.equal(await rows.count(),desktop?9:8);

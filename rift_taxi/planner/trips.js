@@ -58,7 +58,6 @@
 
   function open({data,directory,dialog,icon,current,newPoint,imported,commit,section="places",capture=null,
                  views=new Map(),viewSurvey,locationWarning}){
-    const travel=pin=>newPoint([pin.x,pin.z],"draw",TaxiZones.placementHeight(pin),abbrev(pin.name));
     const journey=data.journey?imported(data.journey):null;
     const trails=(data.trails||[]).map(p=>imported(p));
     // Both directions of both variants passed independently. A travel
@@ -68,7 +67,13 @@
       const plain=imported(path),fight=imported(encounter);
       trails.push(plain);fights.set(plain,fight);travelOnly.set(fight,plain);
     }
+    const trees=new Set();
+    for(const pair of data.treeTrails||[])for(const doc of pair){
+      const trail=imported(doc);
+      trees.add(trail);trails.push(trail);
+    }
     const access=TaxiZones.trailAccess(directory,trails);
+    const travel=pin=>newPoint([pin.x,pin.z],"draw",TaxiZones.placementHeight(pin),abbrev(access.label(pin)));
     // A named objective at the same XZ may be on another floor. Offer
     // only a checked travel route with BOTH endpoints on this terrain,
     // allowing for the map's rounded heights. Never snap to a nearby pin.
@@ -77,16 +82,23 @@
     const outline=directory.presets.map(p=>({name:p.name,points:p.places.map(travel)}));
     // Show each verified trail once. The opposite direction is available
     // only if it passed an independent check in the private build.
-    const listed=[];
+    const listed=[],reverseOf=new Map();
     for(const p of trails){
-      if(!listed.includes(routeBetween(p.points.at(-1),p.points[0])))listed.push(p);
+      if(reverseOf.has(p))continue;
+      // Two trails can share both hubs while using different intermediate
+      // stops. Reversal must keep the complete geometry of this choice.
+      const back=trails.find(q=>q!==p&&!reverseOf.has(q)&&q.points.length===p.points.length&&
+        trees.has(q)===trees.has(p)&&fights.has(q)===fights.has(p)&&
+        p.points.every((point,i)=>onFloor(point,q.points.at(-i-1))));
+      if(back){reverseOf.set(p,back);reverseOf.set(back,p)}
+      listed.push(p);
     }
     const presets=[...(journey?[journey]:[]),...listed,...outline];
     const checked=p=>p&&(trails.includes(p)||p===journey||travelOnly.has(p));
     // A checked bank approach can end a few units from a real pin. Its
     // verified zone belongs in search even if neither endpoint is a pin.
     const localTo=(p,name)=>p.zone?.split(/ → | \/ /).includes(name)||directory.summary(p.points).zones.includes(name);
-    const trailsFor=name=>listed.filter(p=>localTo(p,name));
+    const trailsFor=name=>listed.filter(p=>!trees.has(p)&&localTo(p,name));
     const concise=title=>title.replace(/ (?:approach|nearby trail) \(([\d.]+) away\)/gi," ($1 u away)");
     let scope="all",localZone=null;
     const samples=TaxiAdventureSamples.build(data);
@@ -158,6 +170,9 @@
       }
     }
     function preview(route,pins=[],bounds=route.map(plane),warn=false){
+      // A short tree example benefits from a close view of the trunk
+      // under the avoided straight line. Keep regular overviews uncluttered.
+      map.layers.treeSample=tab==="routes"&&trees.has(preset)&&!extend();
       warnings=new Set();
       for(let i=1;i<route.length;i++)
         if(warn||route[i-1].xyz[1]===null||route[i].xyz[1]===null)warnings.add(i-1);
@@ -250,7 +265,11 @@
       const matches=str=>tokens.every(t=>normalize(str).includes(t));
       if(tab==="routes"){
         if(listed.length){
-          for(const [key,label] of [["all","All"],["survey","Terrain"],["outline","World map"]]){
+          const scopes=[["all","All"],["survey","Terrain"]];
+          if(fights.size)scopes.push(["fight","Fights"]);
+          if(trees.size)scopes.push(["trees","Trees"]);
+          scopes.push(["outline","World map"]);
+          for(const [key,label] of scopes){
             const filter=button(label,()=>{
               scope=key;browse();
               // Keep a custom list intact. A selected built-in route
@@ -267,14 +286,16 @@
           }
         }else context.textContent="Choose a route to preview";
         for(const p of presets){
-          if(scope==="survey"&&!checked(p)||scope==="outline"&&checked(p))continue;
+          if(scope==="survey"&&(!checked(p)||trees.has(p))||scope==="outline"&&checked(p)||
+             scope==="trees"&&!trees.has(p)||scope==="fight"&&!(p===journey||fights.has(p)))continue;
           if(scope==="survey"&&localZone&&!localTo(p,localZone))continue;
           const s=directory.summary(p.points);
           if(!matches([p.name,p.zone,...s.zones,...p.points.map(q=>q.name)].join(" ")))continue;
           const plain=travelOnly.get(preset)??preset;
-          const reverse=trails.includes(p)&&checked(preset)&&routeBetween(p.points.at(-1),p.points[0])===plain;
+          const reverse=reverseOf.has(p)&&reverseOf.get(p)===plain;
           const visible=plain===p||reverse?preset:p;
-          const proof=p===journey?"Checked · 1 fight":checked(p)?"Checked · "+(p.zone||"Travel")+
+          const proof=p===journey?"Checked · 1 fight":trees.has(p)?"Checked · "+count(p.points.length-2,"guide"):
+            checked(p)?"Checked · "+(visible.zone||"Travel")+
             (fights.has(p)?" · Fight option":""):"Map only · "+count(s.zones.length,"zone");
           row(concise(visible.name),proof+" · "+distance(s.distance),"route",()=>loadRoute(visible),
             {selected:visible===preset,title:visible.name});
@@ -306,7 +327,7 @@
         const ordered=token?choices.slice().sort((a,b)=>rank(b)-rank(a)):choices;
         if(zone||token)for(const pin of ordered){
           const kind=kinds[pin.kind]||pin.kind;
-          if(!matches([pin.name,pin.zone,kind].join(" ")))continue;
+          if(!matches([access.label(pin),pin.zone,kind].join(" ")))continue;
           const p=travel(pin);
           const disabled=same(p,stops.at(-1)||(extend()?current.points.at(-1):null));
           const warning=locationWarning?.(pin.x,pin.z,p.xyz[1]);
@@ -314,7 +335,7 @@
           const pick=access.nearest(pin);
           const info=pick?(pick.end.offset?"Trail "+pick.end.offset.toFixed(1)+" u away":"Trail to pin"):detail;
           const label=[zone?null:pin.zone,pick&&warning?detail:kind,info].filter(Boolean).join(" · ");
-          const choice=row(pin.name,label,
+          const choice=row(access.label(pin),label,
             disabled?"pin":"plus",()=>add(pin),
             {disabled,title:"Add "+pin.name+" · X "+pin.x+" · Z "+pin.z+(warning?" · "+warning:"")+
               (pick?"\n"+pick.trail.name:"")});
@@ -359,7 +380,7 @@
       else if(full.length>500)$("problem").textContent="Maximum 500 waypoints.";
       $("apply").textContent=extend()?"Add to route":stops.length===1?"Start here":"Create route";
       $("trip-clear").hidden=!stops.length;
-      const backRoute=stops.length>1&&routeBetween(stops.at(-1),stops[0]);
+      const backRoute=stops.length>1&&reverseOf.get(travelOnly.get(preset)??preset);
       const back=travelOnly.has(preset)?fights.get(backRoute):backRoute;
       $("trip-reverse").hidden=stops.length<2||stops.some(p=>p.action==="fight")&&!travelOnly.has(preset)||checked(preset)&&!back;
       $("trip-reverse").onclick=()=>{
@@ -421,11 +442,13 @@
       $("trip-guides").onclick=()=>{zone=null;query.value="";loadRoute(trail)};
       if((fight||trail)&&!checked(preset)&&!s.missing)note.textContent="A checked path connects these places."+(fight?" Choose travel only or include a fight.":"");
       if(checked(preset)&&!extend()){
+        if(trees.has(preset)&&tab==="routes")
+          note.textContent="The orange strip clips a tree. The green path clears it both ways.";
         const offsets=[stops[0],stops.at(-1)].map((p,i)=>{
           const d=p.name.match(/ \(([\d.]+) away\)$/);
           return d?(i?"end":"start")+" "+d[1]+" u from pin":"";
         }).filter(Boolean);
-        if(offsets.length)note.textContent="Terrain checked · "+offsets.join(" · ");
+        if(offsets.length)note.textContent+=" · "+offsets.join(" · ");
         if(travelOnly.has(preset)){
           const middle=stops.find(p=>p.action==="fight");
           note.textContent="Fight at "+middle.name+" · Auto-defend on"+(offsets.length?" · "+offsets.join(" · "):"");
@@ -439,7 +462,7 @@
       }
       if(tab==="places"&&zone){
         const pins=zone.places.slice().sort((a,b)=>Number(b.kind==="questhub")-Number(a.kind==="questhub"))
-          .map(p=>({xy:[p.x,p.z],label:p.name,click:()=>add(p),type:"place",
+          .map(p=>({xy:[p.x,p.z],label:access.label(p),click:()=>add(p),type:"place",
             title:"Add "+p.name+" · "+(kinds[p.kind]||p.kind)}));
         preview(full,pins,pins.map(p=>p.xy));
       }else if(!stops.length){

@@ -41,6 +41,8 @@ dialog:has(#trip-picker) #problem:empty{display:none}
 #trip-context,#trip-caption,#trip-bottom,#adventure-controls{display:flex;align-items:center;gap:8px}
 #trip-context{min-height:36px;justify-content:space-between;color:#adbbc2;font-size:12.5px;padding:0 3px}
 #trip-context button{font-size:13px;padding:0 5px;color:var(--mint);height:28px}
+#trip-picker[data-tab=routes] #trip-context{flex-wrap:wrap;gap:2px;padding:2px 0}
+#trip-context:has([data-trip-scope=trees]) button{font-size:12px;padding:0 4px}
 .trip-row{width:100%;display:flex;text-align:left;height:auto;min-height:49px;padding:7px 10px;justify-content:space-between;border-color:transparent;background:transparent}
 .trip-row+.trip-row{margin-top:2px}
 .trip-row:hover{background:#27353f}

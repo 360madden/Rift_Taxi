@@ -140,12 +140,23 @@
   // two-place request must match both named pins in the requested order.
   // A local trailhead has no source pin and cannot join two settlements.
   function trailAccess(directory,trails){
-    const hubs=directory.places.filter(p=>p.kind==="questhub");
+    const hubs=directory.places.filter(p=>p.kind==="questhub"||p.kind==="other");
+    // The source has two outdoor markers called Hillcrest in Stillmoor.
+    // Show both coordinates before selection, and require the exporter's
+    // full disambiguated name to match the right arrival. Never associate
+    // a dungeon entrance with a nearby outdoor marker of the same name.
+    const labels=new Map();
+    for(const pin of hubs){
+      if(pin.kind==="other"&&hubs.some(p=>p!==pin&&p.kind===pin.kind&&p.zone===pin.zone&&p.name===pin.name))
+        labels.set(pin,pin.name+" ("+pin.x+", "+pin.z+")");
+    }
+    const label=p=>labels.get(p)||p.name;
+    const endpoint=p=>label(p)+(p.kind==="other"?" exterior":"");
     function origin(p,zones){
       const [x,y,z]=p.xyz;
       if(!Number.isFinite(y))return null;
       const parts=p.name.match(/^(.+) (approach|nearby trail) \((\d+\.\d) away\)$/);
-      const pins=hubs.filter(q=>zones.includes(q.zone)&&q.name===(parts?parts[1]:p.name));
+      const pins=hubs.filter(q=>zones.includes(q.zone)&&endpoint(q)===(parts?parts[1]:p.name));
       if(pins.length!==1)return null;
       const pin=pins[0],offset=Math.hypot(x-pin.x,z-pin.z);
       // Verify the author's rounded XZ label and the same 24/96-unit
@@ -172,7 +183,7 @@
       // Built-in replay labels can be "Current position" or an
       // objective. Only their original in-zone XZ resolves the pin.
       const matches=hubs.filter(p=>p.x===point.xyz[0]&&p.z===point.xyz[2]&&
-        (zone?p.zone===zone:p.name===point.name));
+        (zone?p.kind==="questhub"&&p.zone===zone:label(p)===point.name));
       return matches.length===1?matches[0]:null;
     }
     const nearest=pin=>arrivals.get(pin)?.[0];
@@ -180,7 +191,7 @@
       if(!from||!to)return;
       return arrivals.get(to)?.find(item=>item.start?.pin===from);
     }
-    return {nearest,between,resolve};
+    return {nearest,between,resolve,label};
   }
   globalThis.TaxiZones={index,placementHeight,surveyViews,trailAccess};
 })();

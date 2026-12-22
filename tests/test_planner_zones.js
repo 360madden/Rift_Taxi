@@ -50,6 +50,22 @@ test("only unambiguous named endpoints with measured, bounded XZ offsets count",
   assert.equal(TaxiZones.trailAccess(ambiguous,[rounded]).nearest(target),undefined);
 });
 
+test("exterior arrivals require the specific outdoor marker, not a dungeon or its namesake",()=>{
+  const town=pin("North","Camp",0,0);
+  const west=pin("North","Castle",20,1,"other"),east=pin("North","Castle",30,1,"other");
+  const dungeon=pin("North","Castle",30,2,"dungeon");
+  const directory=TaxiZones.index([west,east,dungeon,town]);
+  const plan=label=>({zone:"North",points:[{...point(0,0,2),name:"Camp"},{...point(31,1,2),name:label}]});
+  const trail=plan("Castle (30, 1) exterior approach (1.0 away)");
+  const access=TaxiZones.trailAccess(directory,[plan("Castle exterior approach (1.0 away)"),trail]);
+  assert.equal(access.label(east),"Castle (30, 1)");
+  assert.equal(access.nearest(west),undefined);
+  assert.equal(access.nearest(dungeon),undefined);
+  assert.equal(access.between(town,east).trail,trail);
+  assert.equal(access.resolve({...point(30,1),name:"Castle (30, 1)"}),east);
+  assert.equal(access.resolve(point(30,1),"North"),null); // never an adventure hub
+});
+
 test("survey shortcuts frame covered pins and do not manufacture a city landing",()=>{
   const rows=[pin("West","Village",102,101),pin("West","Distant",1000,800),
     pin("East","Edge",104,104,"portal"),pin("South","Out",104.01,104),

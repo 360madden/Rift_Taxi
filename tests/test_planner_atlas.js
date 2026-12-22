@@ -241,6 +241,27 @@ test("small trunk footprints draw and pick above the crown in either source orde
   }
 });
 
+test("tree preview distinguishes the obstructed chord from the checked path around a trunk",()=>{
+  const features=["tree","trunk"].map((kind,i)=>{
+    const r=i ? .15 : 2;
+    return {kind,polygon:[[-r,-r],[r,-r],[r,r],[-r,r]]};
+  });
+  const {a,strokes}=recording({},{features},{mini:true});
+  const route=[[-2,0],[0,1],[2,0]],points=route.map(([x,z])=>({xyz:[x,0,z]}));
+  a.layers.treeSample=true;a.fit(route);a.draw({points});
+  const scale=a.screen([1,0])[0]-a.screen([0,0])[0];
+  assert.ok(scale>15);
+  assert.ok(strokes.some(s=>s.color==="#ffc27bf2"));
+  assert.ok(!strokes.some(s=>s.color==="#91d3a063"));
+  assert.equal(strokes.find(s=>s.color==="#ffaf76").path.length,2);
+  assert.equal(strokes.find(s=>s.color==="#ff995466").width,.7*scale);
+  assert.equal(strokes.find(s=>s.color==="#8cffdb").path.length,3);
+  strokes.length=0;a.draw({points:[points[0],{xyz:[0,0,2]}]});
+  assert.ok(Math.abs(strokes.find(s=>s.color==="#ff995466").width-.7*scale*Math.SQRT2)<1e-8);
+  strokes.length=0;a.layers.treeSample=false;a.fit(route);a.draw({points});
+  assert.ok(!strokes.some(s=>s.color==="#ffaf76"||s.color==="#ffc27bf2"));
+});
+
 test("mini trip canvas leaves the editor HUD alone and releases pending image callbacks",()=>{
   const tiles=Array.from({length:800},(_,i)=>({xMin:i-400,xMax:i-399,zMin:0,zMax:1,src:"tile"+i}));
   const overview={xMin:-400,xMax:400,zMin:0,zMax:1,src:"overview"};

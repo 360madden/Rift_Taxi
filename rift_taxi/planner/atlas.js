@@ -87,7 +87,7 @@ function createAtlas(canvas, data, requestDraw, options) {
   const mini=options?.mini===true;
   const c = canvas.getContext("2d", {alpha:false});
   const layers = {imagery:true, terrain:!mini, features:!mini, contours:false, coverage:false,
-    grid:!mini, labels:!mini, reference:false, markers:false};
+    grid:!mini, labels:!mini, reference:false, markers:false, treeSample:false};
   let x=7200,z=3050,scale=3, width=1,height=1,ratio=1;
   const clamp=(a,l,h)=>Math.max(l,Math.min(h,a));
   const screen=([a,b])=>[(a-x)*scale+width/2,(b-z)*scale+height/2];
@@ -211,6 +211,10 @@ function createAtlas(canvas, data, requestDraw, options) {
     if(!points.length)return;
     const u=points.map(p=>p[0]), v=points.map(p=>p[1]);
     const a=Math.min(...u),b=Math.max(...u),d=Math.min(...v),e=Math.max(...v);
+    if(mini&&layers.treeSample){
+      center((a+b)/2,(d+e)/2,Math.min(64,width*.70/Math.max(b-a,4),height*.57/Math.max(e-d,4)));
+      return;
+    }
     center((a+b)/2,(d+e)/2,Math.min(15,width*.73/Math.max(b-a,8),height*.63/Math.max(e-d,8)));
   }
   function extent(){
@@ -380,6 +384,7 @@ function createAtlas(canvas, data, requestDraw, options) {
     // smaller walk-height trunk outlines visible above those projections.
     const ordinary=[],trunks=[];
     for(const f of nearby(world([0,0]),world([width,height]))){
+      if(mini&&layers.treeSample&&f.kind!=="trunk")continue;
       if(!colors[f.kind])continue;
       const box=bounds(f);
       if(!visible(box))continue;
@@ -544,7 +549,7 @@ function createAtlas(canvas, data, requestDraw, options) {
     // Keep the coverage overlay visible without decoding all relief maps.
     if((layers.terrain||layers.contours)&&(!layers.imagery||!data.overview||scale>=.2))terrain();
     if(layers.coverage)coverage();
-    if(layers.features)outlines();
+    if(layers.features||mini&&layers.treeSample)outlines();
     deck();
     if(layers.grid&&!mini)grid();
     if(layers.labels&&!mini)names();
@@ -740,6 +745,19 @@ function createAtlas(canvas, data, requestDraw, options) {
       // A trip preview has its own canvas and caption. Do not query or
       // update the editor HUD, draw edit handles, or number dense guides.
       if(pts.length>1){
+        if(layers.treeSample){
+          // RouteSurface sweeps a box extending .35 on both X and Z.
+          // Project that width perpendicular to the chord. The center
+          // can miss the trunk even when the character clips its edge.
+          const start=pts[0],end=pts.at(-1);
+          const dx=Math.abs(start[0]-end[0]),dz=Math.abs(start[1]-end[1]);
+          c.save();path([start,end]);
+          if(dx+dz>0){
+            c.lineCap="butt";stroke("#ff995466",.7*scale*(dx+dz)/Math.hypot(dx,dz));
+          }
+          c.lineCap="round";c.setLineDash([6,5]);
+          stroke("#301e16ee",4);stroke("#ffaf76",2);c.restore();
+        }
         path(pts);stroke("#0c2329dd",6);stroke("#8cffdb",3);
         dot(...pts.at(-1),6);fill("#ffca7e");stroke("#0e2529",2);
       }

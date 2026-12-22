@@ -13,7 +13,8 @@ import tempfile
 from rift_taxi import blocked_trial, route_editor, route_plan
 from rift_taxi.route_surface import RouteSurface
 from scripts import check_chain_patrol as chain
-from scripts import adventure_hubs, adventure_links, adventure_trails, zone_crossing, zone_trails
+from scripts import adventure_hubs, adventure_landmarks, adventure_links, adventure_trails
+from scripts import tree_examples, zone_crossing, zone_trails
 from scripts.check_switchback_patrol import plan as short_patrol
 
 
@@ -56,14 +57,21 @@ def build():
     # Guardian deck routes above deliberately use the bridge surface.
     regional = adventure_trails.plans(data, surface, footprints=True)
     regional.extend(adventure_trails.connections(data, surface, footprints=True))
+    # Newly joined passages can share a real endpoint with an earlier
+    # trail. Let the link verifier see the full validated ground network.
+    regional.extend(adventure_hubs.plans(data, surface, footprints=True))
+    regional.extend(adventure_hubs.passages(data, surface, footprints=True))
     links = adventure_links.links(data, surface, regional, footprints=True)
     trails.extend(regional)
-    trails.extend(adventure_hubs.plans(data, surface, footprints=True))
-    trails.extend(adventure_hubs.passages(data, surface, footprints=True))
+    # Exterior points never become intervention targets or implicit
+    # instance entrances. They have their own checked travel pairs.
+    trails.extend(adventure_landmarks.plans(data, surface, footprints=True))
+    trees = tree_examples.examples(data, surface)
     guide = FOLDER.parent / "watch-guide-1182-v1.json"
     page = route_editor.build(layers=FOLDER, guide=guide if guide.exists() else None,
                               plan=route_plan.dumps_plan(starter).encode(), scenario="recovered",
                               examples=trials, journey=journey, trails=trails, links=links,
+                              tree_trails=trees,
                               _snapshot=(data,surface))
     # The browser host accepts one fixed page. Commit it atomically so an
     # interrupted rebuild leaves the last working private copy usable.
