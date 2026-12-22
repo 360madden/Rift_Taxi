@@ -53,6 +53,7 @@ def build():
     journey = zone_crossing.plan(data, surface)
     trails = zone_trails.plans(data, surface, journey, starter=starter)
     regional = adventure_trails.plans(data, surface)
+    regional.extend(adventure_trails.connections(data, surface))
     links = adventure_links.links(data, surface, regional)
     trails.extend(regional)
     guide = FOLDER.parent / "watch-guide-1182-v1.json"
