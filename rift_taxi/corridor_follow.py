@@ -141,6 +141,10 @@ class CorridorFollower:
     def rejoin_bends(self):
         return self._returning.rejoin_bends if self._returning is not None else 0
 
+    @property
+    def rejoin_tight(self):
+        return self._returning is not None and self._returning.rejoin_tight
+
     def bypass(self, reason):
         """Replace a rejected ordinary forward intent with a release, never a step."""
         if (not isinstance(reason, str) or not reason.startswith("mapped obstacle ")

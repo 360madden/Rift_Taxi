@@ -21,7 +21,7 @@ def route(bends):
     return Corridor([*corners, (x+18*(bends%2),0,z+18)], .5)
 
 
-def arm(path, *, bridges=(), missing=False, until=None):
+def arm(path, *, bridges=(), missing=False, until=None, support=None):
     barriers = []
     arc = 4.4
     while arc < (until or path.stations[-2]+2.5):
@@ -31,7 +31,7 @@ def arm(path, *, bridges=(), missing=False, until=None):
     sweep = _blocked_sweep(lambda a,b: None, barriers)
     def height(x,z):
         return None if missing and 8. < z < 9. else 0.
-    policy = RejoinPolicy(list, height, sweep, bridge_bounds=bridges)
+    policy = RejoinPolicy(list, support or height, sweep, bridge_bounds=bridges)
     f = CorridorFollower(path, "actor", rejoin=policy)
     f.progress = START[2]
     f.update(START, 0., CLEAR)
@@ -40,21 +40,30 @@ def arm(path, *, bridges=(), missing=False, until=None):
 
 class BendTests(unittest.TestCase):
     def test_each_bend_is_walked_before_the_same_measured_route_resumes(self):
-        for bends in (1, 2, 3):
-            with self.subTest(bends=bends):
-                path = route(bends)
-                follower = arm(path)
+        right = Corridor([(0,0,0),(0,0,7),(12,0,7)], .5)
+        diagonal = Corridor([(0,0,0),(0,0,10),(15,0,-5)], .5)
+        switchback = Corridor([(0,0,0),(0,0,10),(6,0,10),(6,0,-12)], .5)
+        cases = [(route(b), None, b) for b in (1,2,3)]
+        cases.extend([(right,10.,1), (diagonal,14.,1), (switchback,18.,2)])
+        for path, until, bends in cases:
+            with self.subTest(bends=bends, until=until):
+                follower = arm(path, until=until)
                 pause = follower.bypass(VETO)
                 self.assertFalse(pause.forward or pause.turn_degrees)
                 correction = follower.active
                 self.assertEqual(correction.rejoin_bends, bends)
+                self.assertIs(correction.rejoin_tight, until is not None)
+                self.assertIs(follower.rejoin_tight, until is not None)
+                if path is switchback:
+                    self.assertGreater(follower.rejoin_anchor[2], START[2])
+                    self.assertGreater(max(p[2] for p in correction.path.guides), 10.)
                 self.assertLessEqual(correction.path.length, 34.)
                 self.assertLessEqual(follower.rejoin_advance, 26.)
                 target = START[2]+follower.rejoin_advance
                 self.assertEqual(path.at(target), follower.rejoin_anchor)
                 xyz, yaw, released = START, 0., True
                 observed = []
-                for i in range(1, 200):
+                for i in range(1, 250):
                     observed.append(xyz)
                     h = replace(CLEAR, tick=i*.05, released=released, attacked=i==38)
                     intent = follower.update(xyz, yaw, h)
@@ -76,25 +85,50 @@ class BendTests(unittest.TestCase):
                     self.fail("bypass did not settle")
                 self.assertTrue(released)
                 self.assertEqual(follower.rejoin_bends, 0)
+                self.assertFalse(follower.rejoin_tight)
                 self.assertAlmostEqual(follower.progress, target, delta=.05)
                 for corner in correction.path.guides[1:-1]:
                     self.assertLessEqual(min(math.dist(p,corner) for p in observed), .01)
 
-    def test_four_bends_sharp_turn_or_other_branch_cannot_be_bypassed(self):
-        sharp = Corridor([(0,0,0),(0,0,7),(12,0,7)], .5)
+    def test_four_bends_unsafe_reversal_narrow_arms_or_other_branch_cannot_be_bypassed(self):
+        sharp = Corridor([(0,0,0),(0,0,9),(2,0,-12)], .5)
+        narrow = Corridor([(0,0,0),(0,0,10),(.9,0,10),(.9,0,-12)], .5)
         crossing = Corridor([(0,0,0),(0,0,7),(3,0,10),(3,0,28),
                              (-3,0,8),(8,0,8)], .5)
-        for path, until in ((route(4),19.), (sharp,10.), (crossing,13.)):
+        for path, until in ((route(4),19.), (sharp,13.), (narrow,14.), (crossing,13.)):
             f = arm(path, until=until)
             with self.assertRaises(TraceError):
                 f.bypass(VETO)
             self.assertEqual(f.intent.state, "blocked")
             self.assertEqual(f.rejoin_bends, 0)
 
+    def test_switchback_cannot_jump_to_the_return_arm_or_leave_the_checked_leg(self):
+        path = Corridor([(0,0,0),(0,0,10),(6,0,10),(6,0,-12)], .5)
+        for xyz,reason in (((6.,0.,6.8),"pose-jump"), ((0.,0.,3.7),"left-switchback-leg")):
+            f = arm(path, until=18.)
+            f.bypass(VETO)
+            self.assertEqual(f.update(START, 0., replace(CLEAR,tick=.05)).state, "aligning")
+            failed = f.update(xyz, 0., replace(CLEAR, tick=.1))
+            self.assertEqual(failed.reason, reason)
+            self.assertFalse(failed.forward or failed.turn_degrees)
+            self.assertEqual(f.progress, START[2])
+
+    def test_missing_ground_outside_the_hairpin_cannot_be_filled_by_an_inside_cut(self):
+        path = Corridor([(0,0,0),(0,0,10),(6,0,10),(6,0,-12)], .5)
+        def support(x,z):
+            return None if z > 10. else 0.
+        f = arm(path, until=18., support=support)
+        with self.assertRaises(TraceError):
+            f.bypass(VETO)
+        self.assertFalse(f.rejoin_tight)
+        self.assertEqual(f.progress, START[2])
+
     def test_missing_ground_and_bridge_bound_inside_bend_remain_vetoes(self):
         for settings in (dict(missing=True), dict(bridges=(((1.,2.),(8.,9.)),))):
-            f = arm(route(2), **settings)
-            with self.assertRaises(TraceError):
-                f.bypass(VETO)
-            self.assertEqual(f.progress, START[2])
-            self.assertIsNone(f.rejoin_anchor)
+            switchback = Corridor([(0,0,0),(0,0,10),(6,0,10),(6,0,-12)], .5)
+            for path in (route(2), switchback):
+                f = arm(path, **settings)
+                with self.assertRaises(TraceError):
+                    f.bypass(VETO)
+                self.assertEqual(f.progress, START[2])
+                self.assertIsNone(f.rejoin_anchor)

@@ -61,23 +61,33 @@ def _direction(a,b):
 
 
 def _parallel(points, offset):
-    """Intersect adjacent parallel lines, retaining one target per ordinary bend."""
+    """Offset every source leg. Round sharp turns on their outside only."""
     directions = [_direction(a,b) for a,b in pairwise(points)]
     hx,hz = _direction(points[0],points[-1])
     result = []
+    tight = False
     for i,p in enumerate(points):
         dx,dz = directions[max(i-1,0)]
         ex,ez = directions[min(i,len(directions)-1)]
         dot = dx*ex+dz*ez
-        # Exclude sharp turns and routes that double back across this span.
-        if dot < .15 or dx*hx+dz*hz < .25:
-            raise TraceError("sharp-bypass-bend")
-        x = p[0]-(dz+ez)*offset/(1.+dot)
-        z = p[2]+(dx+ex)*offset/(1.+dot)
+        tight |= dx*hx+dz*hz < .25
+        if dot < .15:
+            cross = dx*ez-dz*ex
+            if cross*offset >= 0. or dot < -.95:
+                raise TraceError("unsafe-bypass-turn")
+            tight = True
+            angle = math.atan2(cross,dot)
+            count = math.ceil(abs(angle)/(math.pi/4))
+            first = math.atan2(dx,-dz)
+            arc = [first+angle*k/count for k in range(count+1)]
+            corner = [(p[0]+offset*math.cos(a), p[2]+offset*math.sin(a)) for a in arc]
+        else:
+            corner = [(p[0]-(dz+ez)*offset/(1.+dot), p[2]+(dx+ex)*offset/(1.+dot))]
+        x,z = corner[0]
         if result and (x-result[-1][0])*dx+(z-result[-1][1])*dz < .30:
             raise TraceError("collapsed-bypass-bend")
-        result.append((x,z))
-    return result
+        result.extend(corner)
+    return result, tight
 
 
 def _leg_distance(a,b,p):
@@ -86,10 +96,25 @@ def _leg_distance(a,b,p):
     return math.hypot(p[0]-a[0]-t*dx,p[2]-a[2]-t*dz)
 
 
+def _separate(points, margin):
+    """Reject crossing or touching nonadjacent arms, including their endpoints."""
+    def side(a,b,p):
+        return (b[0]-a[0])*(p[2]-a[2]) - (b[2]-a[2])*(p[0]-a[0])
+
+    segments = list(pairwise(points))
+    for i,(a,b) in enumerate(segments):
+        for c,d in segments[i+2:]:
+            crossing = side(a,b,c)*side(a,b,d) < 0 and side(c,d,a)*side(c,d,b) < 0
+            if crossing or min(_leg_distance(a,b,c), _leg_distance(a,b,d),
+                               _leg_distance(c,d,a), _leg_distance(c,d,b)) <= margin:
+                raise TraceError("unsafe-switchback-separation")
+
+
 class _ForwardSpan:
     """Bound each correction to a contiguous sequence of ordinary guides."""
-    def __init__(self, path, index, base, advance, anchor, guides, bridges, *, bypass=False):
-        self.bypass = bypass
+    def __init__(self, path, index, base, advance, anchor, guides, bridges, *,
+                 bypass=False, tight=False, offset=0.):
+        self.bypass, self.tight = bypass, tight
         self.max_travel = 34. if bypass else 8.
         self.goal, self.advance = base+advance, advance
         self.start, self.end = path.at(base), path.at(self.goal)
@@ -98,6 +123,10 @@ class _ForwardSpan:
         if self.bends > (3 if bypass else 0):
             raise TraceError("too-many-bypass-bends")
         self.center = [self.start, *path.guides[index+1:last+1], self.end]
+        if tight:
+            # The candidate side lane must not reach a different source arm.
+            _separate(path.guides[index:last+2], max(1.,2*path.width,abs(offset)+.40))
+            _separate(guides, .25)
         # Allow .05 observation error within the checked envelope and
         # reserve another .35 for the actor at every point, including turns.
         points = [anchor, *self.center, *guides]
@@ -112,10 +141,14 @@ class _ForwardSpan:
     def check(self, xyz):
         # The initial knock still has a three-unit radius. Once advancing,
         # keep the same lateral limit along this selected portion only.
-        distance = min(_leg_distance(a,b,xyz) for a,b in pairwise(self.center))
+        distance, nearest = min((_leg_distance(a,b,xyz), i)
+                                for i,(a,b) in enumerate(pairwise(self.center)))
         dx,dz = _direction(self.center[-2],self.end)
+        # A switchback can start beyond the return arm's infinite end plane.
+        # This is the temporary join plane. Mandatory stop checks stay in force.
+        on_approach = not self.tight or nearest == self.bends
         if (distance > 3.+1e-9 or not _overlap(self.bounds, _box([xyz]))
-                or (xyz[0]-self.end[0])*dx+(xyz[2]-self.end[2])*dz > 1e-7):
+                or on_approach and (xyz[0]-self.end[0])*dx+(xyz[2]-self.end[2])*dz > 1e-7):
             raise TraceError("outside-forward-rejoin")
 
 
@@ -334,12 +367,13 @@ class RejoinPolicy:
                 for offset in (1., -1., 1.5, -1.5, 2., -2., 2.5, -2.5, 3., -3.):
                     try:
                         guides = [start, corner] if back else [start]
-                        for x,z in _parallel([corner, *interior, end], offset):
+                        parallel, tight = _parallel([corner, *interior, end], offset)
+                        for x,z in parallel:
                             if math.hypot(guides[-1][0]-x, guides[-1][2]-z) >= .01:
                                 guides.append((x, self._height(x,z), z))
                         guides.append(end)
                         span = _ForwardSpan(path, index, base, advance, anchor, guides,
-                                            self.bridges, bypass=True)
+                                            self.bridges, bypass=True, tight=tight, offset=offset)
                         span.check(start)
                         return self._checked(path, progress, anchor, xyz, guides, span), span
                     except TraceError:
@@ -407,6 +441,10 @@ class _ReturnFollower(CorridorFollower):
     def rejoin_bends(self):
         return self.forward.bends if self.forward else 0
 
+    @property
+    def rejoin_tight(self):
+        return self.forward is not None and self.forward.tight
+
     def _steer(self, xyz, yaw, remaining, on_final):
         if len(self.path.guides) == 2 and not self.forward:
             return super()._steer(xyz, yaw, remaining, on_final)
@@ -440,6 +478,10 @@ class _ReturnFollower(CorridorFollower):
             self.policy.check(self.original, self.station, self.anchor, xyz, self.forward)
             if self.rejoin_bypass:
                 self.policy.sweep(xyz, xyz)
+            if self.rejoin_tight:
+                a,b = self.path.guides[self._next-1:self._next+1]
+                if _leg_distance(a,b,xyz) > .05:
+                    raise TraceError("left-switchback-leg")
             if len(self.path.guides) > 2 or self.forward:
                 if self.progress > self.path.stations[self._next]+.01:
                     raise TraceError("missed-rejoin-bend")
