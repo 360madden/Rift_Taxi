@@ -20,7 +20,9 @@ _MAX_SWITCHBACKS = 8
 
 
 def _linked_limits(turns):
-    """Bound both surveyed progress and actual travel per pair of bends."""
+    """Bound both surveyed progress and actual travel per switchback."""
+    if turns == 1:
+        return 26., 34.
     return (48., 60.) if turns == 2 else (28.*turns, 33.*turns)
 
 
@@ -68,30 +70,54 @@ def _direction(a,b):
     return (b[0]-a[0])/distance, (b[2]-a[2])/distance
 
 
-def _switchbacks(points):
-    """Count non-overlapping pairs of turns that reverse travel on separated arms."""
-    directions = [_direction(a,b) for a,b in pairwise(points)]
-    turns = []
-    i = 0
-    while i+2 < len(directions):
-        (x,z), (u,v), (a,b) = directions[i:i+3]
-        first, second = x*v-z*u, u*b-v*a
-        if x*a+z*b < -.86 and first*second > .25:
-            turns.append(first)
-            i += 2
+def _turn_ends(points):
+    """Indices of complete convex reversals, alternating left and right.
+
+    A clipped end may turn through three or four authored corners. Require
+    material deflection at each, without a hidden inflection or extra loop.
+    """
+    directions = []
+    for a,b in pairwise(points):
+        if _xz_distance(a,b) < .01:
+            break  # Never extend through a short leg beyond a valid exit.
+        directions.append(_direction(a,b))
+    angles = [math.atan2(x*v-z*u, x*u+z*v)
+              for (x,z),(u,v) in pairwise(directions)]
+    exits = []
+    start = 0
+    while start+2 < len(directions) and len(exits) < _MAX_SWITCHBACKS:
+        if start and angles[start]*angles[start-1] >= 0.:
+            break
+        x,z = directions[start]
+        for count in (4,3,2):
+            end = start+count
+            if end >= len(directions):
+                continue
+            u,v = directions[end]
+            if x*u+z*v >= -.86:
+                continue
+            bends = angles[start:end]
+            if count == 2:
+                if math.sin(bends[0])*math.sin(bends[1]) <= .25:
+                    continue
+            elif (any(a*b <= 0. for a,b in pairwise(bends))
+                  or any(not 20. <= abs(math.degrees(a)) <= 100. for a in bends)):
+                continue
+            exits.append(end)
+            start = end
+            break
         else:
-            i += 1
-    if any(a*b >= 0. for a,b in pairwise(turns)):
-        return 0
-    return len(turns)
+            break
+    return tuple(exits)
 
 
-def _parallel(points, offset, linked=0):
+def _parallel(points, offset, turns=()):
     """Keep the same side on linked reversals. Round the outside corners."""
     directions = [_direction(a,b) for a,b in pairwise(points)]
     hx,hz = _direction(points[0],points[-1])
     result, exits = [], []
-    tight = False
+    linked = len(turns) if len(turns) >= 2 else 0
+    tight = bool(turns)
     for i,p in enumerate(points):
         dx,dz = directions[max(i-1,0)]
         ex,ez = directions[min(i,len(directions)-1)]
@@ -118,7 +144,7 @@ def _parallel(points, offset, linked=0):
         if result and (x-result[-1][0])*dx+(z-result[-1][1])*dz < .30:
             raise TraceError("collapsed-bypass-bend")
         result.extend(corner)
-        if linked and 0 < i < len(points)-1 and i%2 == 0:
+        if linked and i in turns:
             exits.append(len(result)-1)
     return result, tight, exits
 
@@ -140,11 +166,20 @@ def _near(a,b,c,d,margin):
                _leg_distance(c,d,a), _leg_distance(c,d,b)) <= margin
 
 
-def _separate(points, margin):
+def _separate(points, margin, *, turns=(), corner_margin=None):
     segments = list(pairwise(points))
     for i,(a,b) in enumerate(segments):
-        if any(_near(a,b,c,d,margin) for c,d in segments[i+2:]):
-            raise TraceError("unsafe-switchback-separation")
+        for j in range(i+2,len(segments)):
+            c,d = segments[j]
+            gap = margin
+            # Two consecutive clips on one convex shoulder can share a
+            # side lane through <=90 degrees. Across a reversal, between
+            # turns or on opposing arms, always reserve both lanes.
+            if (j == i+2 and any(lo <= i and j <= hi for lo,hi in pairwise((0,*turns)))
+                    and (b[0]-a[0])*(d[0]-c[0])+(b[2]-a[2])*(d[2]-c[2]) >= 0.):
+                gap = corner_margin
+            if _near(a,b,c,d,gap):
+                raise TraceError("unsafe-switchback-separation")
 
 
 class _Arms:
@@ -190,20 +225,22 @@ class _ForwardSpan:
         last = bisect_right(arms.stations, self.goal)-1
         self.bends = last-index
         self.center = [self.start, *arms.guides[index+1:last+1], self.end]
-        self.switchbacks = _switchbacks(self.center) if self.bends >= 2 else 0
-        if (bypass and tight and 2 <= self.switchbacks <= _MAX_SWITCHBACKS
-                and self.bends == 2*self.switchbacks):
+        turns = _turn_ends(self.center) if self.bends >= 2 else ()
+        self.switchbacks = len(turns)
+        if self.bends > (3 if bypass else 0):
+            if (not bypass or not tight or not turns or turns[-1] != self.bends
+                    or self.switchbacks >= 2 and len(self.turn_exits) != self.switchbacks):
+                raise TraceError("too-many-bypass-bends")
             maximum, self.max_travel = _linked_limits(self.switchbacks)
             if advance > maximum:
                 raise TraceError("switchback-range")
-        elif self.bends > (3 if bypass else 0):
-            raise TraceError("too-many-bypass-bends")
         if tight:
             # The candidate side lane must not reach a different source arm.
             clearance = abs(offset)+.40
             if self.switchbacks >= 2:
                 clearance *= 2  # Reserve room for both inside lanes.
-            _separate(arms.guides[index:last+2], max(1.,2*path.width,clearance))
+            _separate(arms.guides[index:last+2], max(1.,2*path.width,clearance),
+                      turns=turns, corner_margin=max(1.,2*path.width,abs(offset)+.40))
             _separate(guides, .25)
         # Allow .05 observation error within the checked envelope and
         # reserve another .35 for the actor at every point, including turns.
@@ -411,20 +448,16 @@ class RejoinPolicy:
             left = stations[index+first]-base+1. if first else 0.
             right = min(26.,tip,stations[min(index+last,len(stations)-1)]-base-.40)
             if right >= max(left,1.5):
-                yield left, right, 0
-        for turns in range(2,_MAX_SWITCHBACKS+1):
-            last = index+2*turns
-            if last+1 >= len(stations):
-                break
-            try:
-                if _switchbacks(arms.guides[index:last+2]) != turns:
-                    break
-            except TraceError:
-                break
+                yield left, right, ()
+        exits = _turn_ends(arms.guides[index:index+4*_MAX_SWITCHBACKS+2])
+        for turns,bend in enumerate(exits,1):
+            if bend <= 3:
+                continue  # Already covered by the ordinary window.
+            last = index+bend
             left = stations[last]-base+1.
             right = min(_linked_limits(turns)[0],tip,stations[last+1]-base-.40)
             if right >= left:
-                yield left, right, turns
+                yield left, right, exits[:turns]
 
     def _openings(self, path, base, origin, windows):
         """Survey each centerline sweep once, trying the earliest clear return."""

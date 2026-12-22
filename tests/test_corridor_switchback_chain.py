@@ -29,8 +29,29 @@ def road(n, skew=1.3):
     return Corridor(points, 1.)
 
 
+def clipped(shapes, *, narrow=False, inflected=False):
+    points = [point(0.,0.)]
+    for i,bends in enumerate(shapes):
+        z,sign = (12.,1.) if i%2 else (28.,-1.)
+        x = 7.*i
+        trim = {2:0., 3:3.5, 4:1.5}[bends]
+        points.append(point(x,z+sign*trim))
+        if bends >= 3:
+            points.append(point(x+trim, z))
+        if bends == 4:
+            if inflected and i == 2:
+                points.append(point(x+3.5,z-sign))
+            points.append(point(x+7.-trim,z))
+        points.append(point(x+7.,z+sign*trim))
+    points.append(point(x+7., z+sign*20.))
+    if narrow:  # A half-unit transverse face between two 45-degree clips.
+        points[3],points[4] = point(2.,28.),point(3.5,26.5)
+        points[5],points[6] = point(3.5,13.5),point(5.,12.)
+    return Corridor(points,1.)
+
+
 def obstacles(path, split=None):
-    gap = path.stations[2*split]+8. if split else -100.
+    gap = path.stations[split]+8. if split else -100.
     return [(*path.at(i)[::2], .70) for i in range(22, math.ceil(path.stations[-2]+6.)+1)
             if abs(gap-i) > 1.7]
 
@@ -45,8 +66,11 @@ def densify(points, spacing, terrain=height):
     return [*out,points[-1]]
 
 
-def run_chain(n, *, split=None, bridges=(), support=height, skew=1.3, stop=None, spacing=None):
-    path = road(n, skew)
+def run_chain(n, *, split=None, skew=1.3, **settings):
+    return rehearse(road(n, skew), split=2*split if split else None, **settings)
+
+
+def rehearse(path, *, split=None, bridges=(), support=height, stop=None, spacing=None):
     points = []
     source = densify(path.guides, spacing) if spacing else path.guides
     for i,p in enumerate(source):
@@ -141,6 +165,49 @@ class ChainTests(unittest.TestCase):
             with self.assertRaises(TraceError):
                 policy.follower(path, 21.2, path.at(21.2), path.at(21.2), "actor",
                                 forward_from=21.2, obstacle="mapped obstacle rehearsal barrier")
+
+    def test_clipped_exits_follow_every_authored_corner_in_order_through_combat(self):
+        for shapes in ((4,)*8, (3,)*8, (3,4,2,3,4,2,3,4)):
+            with self.subTest(shapes=shapes):
+                path = clipped(shapes)
+                report = rehearse(path, spacing=2.)
+                self.assertEqual(report["status"], "arrived", report["reason"])
+                j, = report["rejoins"]
+                self.assertEqual((j["switchbacks"],j["bends"]), (8,sum(shapes)))
+                self.assertEqual(len(j["turnExits"]), 8)
+                self.assertEqual(len(j["passedTurns"]), 8)
+                rows = {s["time"]:s for s in report["samples"]}
+                for turn,(idx,tick) in enumerate(zip(j["turnExits"],j["passedTurns"]),1):
+                    p = j["guides"][idx]
+                    self.assertLessEqual(math.dist(rows[tick]["xyz"], p), .01)
+                    q = path.guides[sum(shapes[:turn])]
+                    self.assertLess(math.dist(p[::2],q[::2]), 1.5)
+                    self.assertAlmostEqual(p[0], j["guides"][idx+1][0])
+                trace = iter(rows.values())
+                for p in j["guides"][1:-1]:
+                    self.assertTrue(any(math.dist(p,row["xyz"]) <= .01 for row in trace))
+                self.assertGreaterEqual(len(report["holds"]), 2)
+                self.assertLessEqual(j["missXZ"], .05)
+
+    def test_clipped_gap_still_requires_two_separate_settlements(self):
+        r = rehearse(clipped((4,)*8), split=16)
+        self.assertEqual(r["status"], "arrived", r["reason"])
+        self.assertEqual([j["switchbacks"] for j in r["rejoins"]], [4,4])
+        first,second = r["rejoins"]
+        self.assertLess(first["settledAt"],second["time"])
+
+    def test_clipped_shoulder_cannot_bypass_unsafe_chain_or_mandatory_stop(self):
+        shapes = (4,)*8
+        original = clipped(shapes)
+        cross = Corridor([*original.guides, point(30.,13.)],1.)
+        for path,options in ((original,dict(stop=12)), (original,dict(bridges=[((22,23),(20,21))])),
+                             (original,dict(support=lambda x,z: None if 33. < x < 34. else height(x,z))),
+                             (cross,{}), (clipped(shapes,narrow=True),{}),
+                             (clipped(shapes,inflected=True),{}), (clipped((4,)*9),{})):
+            r = rehearse(path, **options)
+            self.assertEqual(r["status"], "blocked", r["reason"])
+            self.assertFalse(r["rejoins"])
+            self.assertTrue(r["releasedAtEnd"])
 
     def test_real_gaps_settle_first_even_inside_the_chain_bounding_box(self):
         for split in (3,4,6):
