@@ -1,0 +1,134 @@
+"""Exercise real offline corridor feedback with invented, temporary route files.
+
+Run python -B -m unittest discover -s tests -p test_plan_rehearsal.py.
+No client, map assets, input backend or combat commands are involved.
+"""
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+from io import StringIO
+import json
+import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from rift_taxi import plan_rehearsal as model
+from rift_taxi.route_plan import save_plan
+
+
+class PlanRehearsalTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "bends.json"
+        self.plan = dict(schema="taxi.route-plan/1", name="Bends", zone="Synthetic",
+                         mapId="test", mapSha256=None, axisOrder=["x", "y", "z"], upAxis="y",
+                         intent="travel_and_defend", requiresFreshQualification=True,
+                         executionEligible=False, points=[
+            dict(name="Start", kind="guide", xyz=[0, 10, 0], action="travel", radius=None),
+            dict(name="Pass", kind="guide", xyz=[0, 10, 2], action="travel", radius=None),
+            dict(name="Rest", kind="hard_stop", xyz=[0, 10, 5], action="travel", radius=None),
+            dict(name="Fight", kind="hard_stop", xyz=[5, 10, 5], action="fight", radius=8),
+            dict(name="Finish", kind="destination", xyz=[5, 10, 10], action="travel", radius=None),
+        ])
+        save_plan(self.path, self.plan)
+
+    def test_default_pauses_at_the_fight_and_hashes_exact_bytes(self):
+        # Whitespace must also change the pin used by an importing editor.
+        raw = self.path.read_bytes() + b" \r\n"
+        self.path.write_bytes(raw)
+        report = model.rehearse_plan(self.path)
+        self.assertEqual(report["planSha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.assertEqual(report["status"], "paused")
+        self.assertEqual(report["requiredStops"], [2, 3, 4])
+        self.assertEqual(report["settledStops"], [2, 3])
+        self.assertEqual(report["events"][-1]["state"], "paused")
+        self.assertTrue(report["requiresFreshQualification"])
+        for key in ("executionEligible", "worldCollisionVerified", "physicalQualification",
+                    "combatOutcomeVerified", "gameInputSent"):
+            self.assertIs(report[key], False)
+
+    def test_byte_snapshot_is_independent_of_later_file_edits(self):
+        raw = self.path.read_bytes()
+        expected = model.rehearse_plan(self.path, scenario="recovered", half_width=.75)
+        self.path.write_bytes(raw + b" ")
+        self.assertEqual(model.rehearse_bytes(raw, scenario="recovered", half_width=.75), expected)
+        self.assertNotEqual(model.rehearse_plan(self.path)["planSha256"], expected["planSha256"])
+        for bad in (raw.decode(), b"{}", json.dumps(dict(self.plan, executionEligible=True)).encode()):
+            with self.assertRaises(model.TraceError):
+                model.rehearse_bytes(bad)
+
+    def test_recovery_preserves_pose_and_yaw_across_both_obligations(self):
+        report = model.rehearse_plan(self.path, scenario="recovered")
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual(report["settledStops"], [2, 3, 4])
+        rows = report["samples"]
+        self.assertEqual(report["elapsedSeconds"], rows[-1]["time"])
+        settled = [r for r in rows if r["state"] == "settled"]
+        self.assertEqual([r["pointIndex"] for r in settled], [2, 3, 4])
+        self.assertTrue(all(r["released"] for r in settled))
+        # The first 5-unit leg settles a fraction short of its nominal end.
+        # Snapping to the authored coordinates would falsify the next start.
+        self.assertNotEqual(settled[0]["xyz"], self.plan["points"][2]["xyz"])
+        for a, b in zip(rows, rows[1:]):
+            self.assertAlmostEqual(b["time"] - a["time"], .05)
+            if a["pointIndex"] != b["pointIndex"] or a["state"] in ("holding", "settled"):
+                self.assertEqual((a["xyz"], a["yaw"]), (b["xyz"], b["yaw"]))
+        held = [r for r in rows if r["state"] == "holding"]
+        self.assertGreaterEqual(held[-1]["time"] - held[0]["time"], 3.)
+        self.assertLessEqual(math.dist(rows[-1]["xyz"], self.plan["points"][-1]["xyz"]), .30)
+
+    def test_terminal_or_persistent_encounter_never_starts_the_next_span(self):
+        for scenario, reason in (("persistent", "recovery-timeout"), ("death", "dead"),
+                                 ("stop", "stop-requested"), ("stale", "stale-feed"),
+                                 ("release-failed", "release-failed")):
+            with self.subTest(scenario=scenario):
+                report = model.rehearse_plan(self.path, scenario=scenario)
+                self.assertEqual((report["status"], report["reason"]), ("stopped", reason))
+                self.assertEqual(report["settledStops"], [2, 3])
+                self.assertTrue(all(r["pointIndex"] <= 3 for r in report["samples"]))
+
+    def test_fight_at_destination_is_not_silently_completed(self):
+        self.plan["points"].pop()
+        self.plan["points"][-1]["kind"] = "destination"
+        save_plan(self.path, self.plan, overwrite=True)
+        self.assertEqual(model.rehearse_plan(self.path)["status"], "paused")
+        self.assertEqual(model.rehearse_plan(self.path, scenario="recovered")["status"], "arrived")
+
+    def test_unknown_height_blocks_the_affected_span_without_inventing_y(self):
+        for index, expected_stops in ((0, []), (1, []), (4, [2, 3])):
+            with self.subTest(index=index):
+                self.plan["points"][index]["xyz"][1] = None
+                save_plan(self.path, self.plan, overwrite=True)
+                report = model.rehearse_plan(self.path, scenario="recovered")
+                self.assertEqual(report["missingHeightIndices"], [index])
+                self.assertEqual((report["status"], report["reason"]), ("blocked", "unknown-height"))
+                self.assertEqual(report["settledStops"], expected_stops)
+                if index == 0:
+                    self.assertEqual(report["samples"], [])
+                    self.assertIsNone(report["events"][0]["xyz"][1])
+                self.plan["points"][index]["xyz"][1] = 10
+
+    def test_steep_span_and_budget_exhaustion_cannot_skip_a_stop(self):
+        with patch.object(model, "MAX_SAMPLES", 5):
+            report = model.rehearse_plan(self.path)
+            self.assertEqual((report["status"], report["reason"]), ("blocked", "sample-budget"))
+            self.assertEqual(len(report["samples"]), 5)
+        self.plan["points"][1]["xyz"][1] = 99
+        save_plan(self.path, self.plan, overwrite=True)
+        report = model.rehearse_plan(self.path)
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(report["settledStops"], [])
+
+    def test_cli_writes_one_bounded_trace_and_refuses_to_overwrite(self):
+        out = self.path.with_name("result.json")
+        args = [str(self.path), "--scenario", "recovered", "--out", str(out)]
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(model.main(args), 0)
+        raw = out.read_bytes()
+        self.assertLessEqual(len(raw), model.MAX_RESULT_BYTES)
+        self.assertEqual(json.loads(raw), model.rehearse_plan(self.path, scenario="recovered"))
+        self.assertNotIn("samples", json.loads(stdout.getvalue()))
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            model.main(args)
+        self.assertEqual(out.read_bytes(), raw)
