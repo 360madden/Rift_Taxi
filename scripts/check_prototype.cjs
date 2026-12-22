@@ -187,6 +187,11 @@ async function check(python){
     await example("Guardian Bridge");assert.ok(await el("model").isVisible());
     await click("model");assert.equal(await text("model"),"Show run");
     await click("model");assert.ok(await el("model-status").isVisible());
+    await example("Silver Landing to Sanctum");
+    assert.equal(await text("count"),"15");
+    await run();assert.match(await text("model-status"),/arrived.*2 \/ 2 stops/);
+    await example("Tree detour");
+    assert.match(await text("model-status"),/Leg 1 → 2 · Tree/);
     await example("Continuous");
     assert.match(await text("model-status"),/arrived.*55 strikes/);
     await click("model-status");await page.locator("#compare-defense button").last().click();

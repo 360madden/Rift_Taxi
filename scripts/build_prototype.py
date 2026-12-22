@@ -13,6 +13,7 @@ import tempfile
 from rift_taxi import blocked_trial, route_editor, route_plan
 from rift_taxi.route_surface import RouteSurface
 from scripts import check_chain_patrol as chain
+from scripts import zone_crossing
 from scripts.check_switchback_patrol import plan as short_patrol
 
 
@@ -47,11 +48,13 @@ def build():
     data = route_editor._map(FOLDER)
     if not data["alternatingTriangles"]:
         raise ValueError("Install the verified private planner terrain first.")
-    starter, trials = examples(data, RouteSurface(data))
+    surface = RouteSurface(data)
+    starter, trials = examples(data, surface)
+    journey = zone_crossing.plan(data, surface)
     guide = FOLDER.parent / "watch-guide-1182-v1.json"
     page = route_editor.build(layers=FOLDER, guide=guide if guide.exists() else None,
                               plan=route_plan.dumps_plan(starter).encode(), scenario="recovered",
-                              examples=trials)
+                              examples=trials, journey=journey)
     # The browser host accepts one fixed page. Commit it atomically so an
     # interrupted rebuild leaves the last working private copy usable.
     target = FOLDER / "RiftTaxiPrototype.html"

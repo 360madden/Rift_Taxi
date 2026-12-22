@@ -1585,6 +1585,13 @@
         row.onclick=()=>{modal.close();load()};
       }
       if(data.initial)example(data.initial.name,"Seven waypoints and a fight stop",()=>swap(imported(data.initial,true),false,true));
+      if(data.journey)example(data.journey.name,"Two zones · Cross the river and resume after a fight",
+        ()=>swap(imported(data.journey,true),false,true));
+      if(data.treeSha256)example("Tree detour","Find a way around a trunk, then try the route again",()=>{
+        const demo=blank("Tree detour","Sanctum");
+        demo.points=[newPoint([7423,2978],"draw",undefined,"Approach"),newPoint([7423,3002],"draw",undefined,"Far side")];
+        if(swap(demo,false,true,1))runOffline();
+      });
       for(const trial of data.examples||[])example(trial.plan.name,trial.additionalSections?
         "Two blockages with a fight between them · Run test":"Eight switchbacks and four late pairs per fight · Run test",
         ()=>runOffline(trial,null,true));
