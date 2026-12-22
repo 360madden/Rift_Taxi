@@ -51,6 +51,60 @@ function worker(python, execute=execFile) {
   return {run, stop() { closed=true; child?.kill(); }};
 }
 
+const reserved = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i;
+const savedName = /^[\p{L}\p{N} ._()-]{1,120}\.(?:route|trial)\.json$/iu;
+
+async function localFolder(routes) {
+  if (!(await fs.lstat(routes)).isDirectory() || path.relative(routes, await fs.realpath(routes)))
+    throw Error("The routes folder must be local and unredirected.");
+}
+
+async function listRoutes(routes) {
+  try { await localFolder(routes); }
+  catch (error) { if (error.code === "ENOENT") return []; throw error; }
+  const rows = [];
+  for (const entry of await fs.readdir(routes, {withFileTypes:true})) {
+    const name = entry.name;
+    if (!entry.isFile() || !savedName.test(name) || reserved.test(name)) continue;
+    const s = await fs.lstat(path.join(routes, name)).catch(() => null);
+    if (s?.isFile() && s.nlink === 1 && s.size <= limit) rows.push({name, time:s.mtimeMs});
+  }
+  return rows.sort((a,b) => b.time-a.time || a.name.localeCompare(b.name)).slice(0,100);
+}
+
+async function readSaved(routes, name) {
+  if (typeof name !== "string" || !savedName.test(name) || reserved.test(name))
+    throw Error("Choose an exact saved route or trial name.");
+  await localFolder(routes);
+  // On Windows an alternate spelling or a short alias may open the same file.
+  if (!(await fs.readdir(routes)).includes(name)) throw Error("Saved file not found.");
+  const file = path.join(routes, name);
+  const before = await fs.lstat(file, {bigint:true});
+  if (!before.isFile() || before.nlink !== 1n || before.size > limit || path.relative(file, await fs.realpath(file)))
+    throw Error("Expected a regular local file of at most 2 MiB.");
+  const handle = await fs.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+  try {
+    const stat = await handle.stat({bigint:true});
+    if (!stat.isFile() || stat.nlink !== 1n || stat.dev !== before.dev || stat.ino !== before.ino || stat.size !== before.size)
+      throw Error("Saved file changed while opening.");
+    const bytes = Buffer.alloc(Number(stat.size)+1);
+    let n=0;
+    while (n < bytes.length) {
+      const {bytesRead} = await handle.read(bytes, n, bytes.length-n, n);
+      if (!bytesRead) break;
+      n += bytesRead;
+    }
+    if (n !== bytes.length-1) throw Error("Saved file changed while reading.");
+    const raw = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,n));
+    const doc = JSON.parse(raw), trial = /\.trial\.json$/i.test(name);
+    const plan = trial ? doc?.plan : doc;
+    if ((trial && doc?.schema !== "taxi.blocked-trial/1") || plan?.schema !== "taxi.route-plan/1"
+        || plan.executionEligible !== false || plan.requiresFreshQualification !== true)
+      throw Error("Expected an offline route or trial matching its file type.");
+    return raw;
+  } finally { await handle.close(); }
+}
+
 async function save(download, routes) {
   const name = download.suggestedFilename();
   const match = /^([\p{L}\p{N} ._-]{1,100})(\.(?:route|trial)\.json)$/u.exec(name);
@@ -58,9 +112,9 @@ async function save(download, routes) {
   const source = await download.path();
   if ((await fs.stat(source)).size > limit) throw Error("Download exceeds 2 MiB.");
   await fs.mkdir(routes, {recursive:true});
-  if (path.relative(routes, await fs.realpath(routes))) throw Error("The routes folder must be local.");
+  await localFolder(routes);
   let base = match[1].replace(/^[ .]+|[ .]+$/g, "") || "Route";
-  if (/^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i.test(base)) base = "Taxi " + base;
+  if (reserved.test(base)) base = "Taxi " + base;
   for (let i=1; i<=10000; i++) {
     const target = path.join(routes, base + (i===1 ? "" : " ("+i+")") + match[2]);
     try {
@@ -71,7 +125,8 @@ async function save(download, routes) {
   throw Error("Choose a new route name.");
 }
 
-async function launch(python, headless=true) {
+async function launch(python, headless=true, persistDownloads=true) {
+  const routes = path.join(folder, "routes");
   const engine = worker(python);
   if (!existsSync(python)) throw Error("Cannot find python.exe.");
   const executablePath = browsers.find(existsSync);
@@ -114,19 +169,27 @@ async function launch(python, headless=true) {
     page.on("framenavigated", frame => {
       if (frame === page.mainFrame() && frame.url() !== trusted) page.close().catch(() => {});
     });
-    await page.exposeBinding("__taxiInvoke", ({page:sender,frame}, text) => {
+    await page.exposeBinding("__taxiInvoke", ({page:sender,frame}, action, value) => {
       if (sender !== page || frame !== page.mainFrame() || frame.url() !== trusted)
-        throw Error("Only the offline planner can run a rehearsal.");
-      return engine.run(text);
+        throw Error("Only the offline planner can use this command.");
+      if (action === "run") return engine.run(value);
+      if (action === "list") return listRoutes(routes);
+      if (action === "read") return readSaved(routes, value);
+      throw Error("Unknown offline command.");
     });
     await page.addInitScript(url => {
-      if (window === top && location.href === url)
-        Object.defineProperty(window, "taxiRunOffline", {value:text => window.__taxiInvoke(text)});
+      if (window !== top || location.href !== url) return;
+      Object.defineProperties(window, {
+        taxiRunOffline:{value:text => window.__taxiInvoke("run", text)},
+        taxiListRoutes:{value:() => window.__taxiInvoke("list")},
+        taxiReadSaved:{value:name => window.__taxiInvoke("read", name)}
+      });
     }, trusted);
     page.on("download", download => {
-      if (page.url() !== trusted) return;
-      const job = save(download, path.join(folder, "routes"))
-        .then(path => ({path}), error => ({error:error.message}))
+      if (!persistDownloads || page.url() !== trusted) return;
+      const requested = download.suggestedFilename();
+      const job = save(download, routes)
+        .then(path => ({path,requested}), error => ({error:error.message,requested}))
         .then(detail => page.evaluate(d => dispatchEvent(new CustomEvent("taxi-download", {detail:d})), detail))
         .catch(() => {}).finally(() => saves.delete(job));
       saves.add(job);
@@ -144,23 +207,27 @@ async function launch(python, headless=true) {
 async function main([python, flag, ...rest]) {
   if (rest.length || (flag !== undefined && flag !== "--check"))
     throw Error("Usage: node scripts/prototype_host.cjs PYTHON_EXE [--check]");
-  const {page, close} = await launch(python, flag === "--check");
+  const check = flag === "--check";
+  const {page, close} = await launch(python, check, !check);
   try {
-    if (flag === "--check") {
-      const input = await fs.readFile(path.join(folder,"TrialSplit.trial.json"),"utf8");
+    if (check) {
+      const [download] = await Promise.all([
+        page.waitForEvent("download", {timeout:10000}), page.locator("#save").click({timeout:10000})
+      ]);
+      const input = await fs.readFile(await download.path(),"utf8");
       const status = await page.evaluate(async text => {
         const {model} = await window.taxiRunOffline(text);
         if (!model.releasedAtEnd || model.gameInputSent !== false || model.executionEligible !== false)
           throw Error("Expected an inert released rehearsal.");
         return model.status;
       }, input);
-      if (status !== "arrived") throw Error("TrialSplit did not arrive.");
+      if (status !== "arrived") throw Error("The startup route did not arrive.");
       console.log("Offline prototype checked successfully.");
     } else if (!page.isClosed()) await page.waitForEvent("close", {timeout:0});
   } finally { await close(); }
 }
 
-module.exports = {launch, worker, save};
+module.exports = {launch, worker, save, listRoutes, readSaved};
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error(error.message);
   process.exitCode = 1;

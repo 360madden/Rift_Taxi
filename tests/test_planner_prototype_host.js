@@ -5,7 +5,11 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const {PassThrough} = require("node:stream");
-const {worker,save} = require("../scripts/prototype_host.cjs");
+const {worker,save,listRoutes,readSaved} = require("../scripts/prototype_host.cjs");
+
+const plan = {schema:"taxi.route-plan/1", requiresFreshQualification:true, executionEligible:false};
+const text = JSON.stringify(plan);
+const trial = JSON.stringify({schema:"taxi.blocked-trial/1",plan});
 
 const python = "C:\\Test\\python.exe";
 function stub() {
@@ -72,15 +76,75 @@ test("downloads stay under the private folder and duplicate names never replace 
     for (const file of await fs.readdir(folder)) await fs.unlink(path.join(folder,file));
     await fs.rmdir(folder);
   });
-  await fs.writeFile(source, "first");
+  await fs.writeFile(source, text);
   const first = await save(download("My hill.route.json"), folder);
-  await fs.writeFile(source, "second");
+  const updated = JSON.stringify({...plan,name:"Edited"});
+  await fs.writeFile(source, updated);
   const second = await save(download("My hill.route.json"), folder);
   assert.equal(first, path.join(folder,"My hill.route.json"));
   assert.equal(second, path.join(folder,"My hill (2).route.json"));
-  assert.equal(await fs.readFile(first,"utf8"), "first");
-  assert.equal(await fs.readFile(second,"utf8"), "second");
+  assert.equal(await readSaved(folder,path.basename(first)), text);
+  assert.equal(await readSaved(folder,path.basename(second)), updated);
+  assert.equal((await listRoutes(folder)).length,2);
   assert.equal(await save(download("CON.trial.json"),folder),path.join(folder,"Taxi CON.trial.json"));
   for (const bad of ["../escape.route.json","..\\escape.route.json","C:bad.trial.json","app.js","bad.json"])
     await assert.rejects(save(download(bad),folder),/local route/);
+});
+
+async function temporary(t) {
+  const dir = await fs.mkdtempDisposable(path.join(__dirname,"library-test-"));
+  t.after(() => dir.remove());
+  return dir.path;
+}
+
+test("library handles a missing folder and lists the latest hundred local JSON saves",async t => {
+  const dir = await temporary(t);
+  assert.deepEqual(await listRoutes(path.join(dir,"missing")), []);
+  await fs.mkdir(path.join(dir,"Nested.route.json"));
+  await fs.writeFile(path.join(dir,"Other.json"),text);
+  for (let i=0; i<102; i++) {
+    const file=path.join(dir,i+".route.json");
+    await fs.writeFile(file,text);
+    await fs.utimes(file,100+i,100+i);
+  }
+  const file=path.join(dir,"Trial.TRIAL.JSON");
+  await fs.writeFile(file,trial);
+  await fs.utimes(file,300,300);
+  const entries=await listRoutes(dir);
+  assert.equal(entries.length,100);
+  assert.deepEqual(entries[0],{name:"Trial.TRIAL.JSON",time:300000});
+  assert.equal(entries.at(-1).name,"3.route.json");
+  assert.equal(await readSaved(dir,entries[0].name),trial);
+  await assert.rejects(readSaved(dir,"trial.trial.json"));
+});
+
+test("only exact direct regular saves can be reopened",async t => {
+  const dir = await temporary(t);
+  const routes=path.join(dir,"routes");
+  await fs.mkdir(routes);
+  const out=path.join(dir,"External.route.json");
+  await fs.writeFile(out,text);
+  const redirect=path.join(dir,"alias");
+  await fs.symlink(routes,redirect,"junction");
+  await fs.writeFile(path.join(routes,"Local.route.json"),text);
+  await assert.rejects(listRoutes(redirect),/unredirected/);
+  await assert.rejects(readSaved(redirect,"Local.route.json"),/unredirected/);
+  await fs.link(out,path.join(routes,"Hard.route.json"));
+  // File symlinks require extra privileges on some Windows installations.
+  try { await fs.symlink(out,path.join(routes,"Linked.route.json"),"file"); }
+  catch (e) { if (e.code !== "EPERM") throw e; }
+  for (const name of [null,[],"../External.route.json","..\\External.route.json",out,
+                      "Local.route.json:secret.trial.json","Hard.route.json","Linked.route.json"])
+    await assert.rejects(readSaved(routes,name));
+  assert.deepEqual((await listRoutes(routes)).map(e=>e.name),["Local.route.json"]);
+});
+
+test("read rechecks size, UTF-8, JSON, matching type and offline flags",async t => {
+  const dir = await temporary(t);
+  const name="Check.route.json";
+  for (const invalid of [Buffer.alloc((2<<20)+1),Buffer.from([255]),"no JSON",trial,
+                         JSON.stringify({...plan,executionEligible:true})]) {
+    await fs.writeFile(path.join(dir,name),invalid);
+    await assert.rejects(readSaved(dir,name));
+  }
 });
