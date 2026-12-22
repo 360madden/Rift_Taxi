@@ -106,6 +106,7 @@ function recording(){
     lineTo(...args){path.push(["line",...args])},
     fill(){fills.push({color:this.fillStyle,path})},
     stroke(){strokes.push({color:this.strokeStyle,path})},
+    measureText(text){return {width:text.length*7}},
     fillText(...args){labels.push(args)}
   },{get:(target,key)=>target[key]||(()=>{})});
   const canvas={getBoundingClientRect:()=>({width:960,height:540}),getContext:()=>context};
@@ -139,6 +140,77 @@ test("editing keeps numbered guides and centers the plus exactly on the proposed
   assert.deepEqual(strokes.slice(-4,-2).map(s=>s.path),[
     [["move",526,270],["line",534,270]],[["move",530,266],["line",530,274]]
   ]);
+});
+
+const fightRoute=()=>[-12,0,12].map(x=>x?{xyz:[x,0,0]}:
+  {xyz:[x,12,0],kind:"hard_stop",name:"Gate",action:"fight",radius:8});
+
+test("the selected fight has a dedicated target on its ring, clear of marker and leg hits",()=>{
+  const {a}=recording(),points=fightRoute();
+  const h=a.radiusHandle(points,1);
+  assert.equal(a.radiusHandle(points,0),null);
+  assert.equal(a.radiusHandle(points,-1),null);
+  assert.equal(h.cursor,"nwse-resize");
+  const [x,y]=h.xy;
+  assert.ok(x>480&&y>270);
+  assert.ok(Math.abs(Math.hypot(x-480,y-270)-80)<1e-8);
+  assert.equal(a.hit(h.xy,points,1),-1);
+  assert.equal(h.hit([x+8,y]),true);
+  assert.equal(h.hit([x+13,y]),false);
+  assert.equal(h.hit([480,270]),false);
+  const [wx,wz]=a.world(h.xy);
+  points.push({xyz:[wx,0,wz]});
+  assert.equal(a.radiusHandle(points,1).hit(h.xy),false);
+  points.pop();points[2].xyz=[20,0,20];
+  assert.equal(a.radiusHandle(points,1).hit(h.xy),false);
+});
+
+test("radius uses the original grab offset and scale, snaps to half units and never edits the plan",()=>{
+  const {a}=recording(),points=fightRoute(),h=a.radiusHandle(points,1);
+  const grip=[h.xy[0]+6,h.xy[1]-3];
+  const move=r=>[480+r*Math.SQRT1_2*10+6,270+r*Math.SQRT1_2*10-3];
+  assert.equal(h.radius(grip,grip),8);
+  assert.equal(h.radius(move(5.26),grip),5.5);
+  assert.equal(h.radius(move(0),grip),1);
+  assert.equal(h.radius(move(55),grip),50);
+  assert.equal(points[1].radius,8);
+  a.center(0,0,5);
+  assert.equal(h.radius(move(9.9),grip),10);
+  const zoomed=a.radiusHandle(points,1);
+  assert.ok(Math.abs(Math.hypot(zoomed.xy[0]-480,zoomed.xy[1]-270)-40)<1e-8);
+});
+
+test("radius handle hides on undersized, clipped or crowded rings",()=>{
+  const {a}=recording(),points=fightRoute();
+  a.center(0,0,.45);
+  assert.equal(a.radiusHandle(points,1),null);
+  a.center(0,0,96);
+  assert.equal(a.radiusHandle(points,1),null);
+  a.center(0,0,10);
+  for(let i=0;i<8;i++){
+    const angle=i*Math.PI/4;
+    points.push({xyz:[8*Math.cos(angle),0,8*Math.sin(angle)]});
+  }
+  assert.equal(a.radiusHandle(points,1),null);
+});
+
+test("paint and hit agree during editing, including live drag and replay suppression",()=>{
+  const {a,fills,labels}=recording(),points=fightRoute(),h=a.radiusHandle(points,1);
+  const frame={points,selected:1,mode:"select"};
+  const hasHandle=([x,y])=>fills.some(({path})=>path.some(([kind,u,v])=>
+    kind==="arc"&&Math.hypot(x-u,y-v)<1e-6));
+  for(const extra of [{mode:"pan"},{mode:"trace"},{trace:[{xyz:[0,0,0]}]},
+    {player:{xy:[0,0],angle:0}}]){
+    a.draw({...frame,...extra});
+    assert.equal(hasHandle(h.xy),false);
+  }
+  a.draw(frame);
+  assert.equal(hasHandle(h.xy),true);
+  const mouse=[480,365],preview=fightRoute();
+  preview[1].radius=h.radius(mouse,h.xy);
+  a.draw({...frame,points:preview,drag:{radius:h,origin:h.xy,moved:true},mouse});
+  assert.equal(hasHandle(mouse),true);
+  assert.ok(labels.some(([text])=>text==="9.5 u"));
 });
 
 test("combat and return labels stay inside the viewport when the actor is near an edge",()=>{

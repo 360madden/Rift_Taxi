@@ -306,7 +306,7 @@ function createAtlas(canvas, data, requestDraw) {
     c.textAlign="center";c.textBaseline="middle";c.fillStyle="#fff";c.font='600 12px "Segoe UI",sans-serif';
     c.fillText(name,left+w/2,top+11.5);
   }
-  function stopNames(points,pts,actor){
+  function stopNames(points,pts,actor,handle){
     // Keep a readable annotation for planned encounters even when the
     // pointer is elsewhere. Skip labels that would obscure another stop.
     if(!layers.labels||scale<.42)return;
@@ -324,6 +324,7 @@ function createAtlas(canvas, data, requestDraw) {
       const close=actor&&Math.abs(actor[0]-u)<w/2+20&&Math.abs(actor[1]-v+34)<37;
       const top=sharesEnd||close?v+21:v-45;
       if(top>height-34||(actor&&Math.abs(actor[0]-u)<w/2+20&&Math.abs(actor[1]-top-11)<35))continue;
+      if(handle&&Math.abs(handle[0]-u)<w/2+13&&Math.abs(handle[1]-top-11)<24)continue;
       if(u<w/2+5||u>width-w/2-5||used.some(q=>Math.abs(q[0]-u)<(w+q[2])/2+6&&Math.abs(q[1]-top)<28))continue;
       if(pts.some(([s,t],j)=>j!==i&&Math.abs(s-u)<w/2+13&&Math.abs(t-top-11)<24))continue;
       c.beginPath();c.roundRect(u-w/2,top,w,23,6);fill("#101c22ed");stroke(fight?"#ff907d":"#ffca7e");
@@ -375,12 +376,79 @@ function createAtlas(canvas, data, requestDraw) {
     }
     stroke("#182124de",blocked?6:4);stroke("#ffcc74",blocked?3.4:2.2);
   }
+  // Screen-space handle for the selected fight only. Try alternate compass
+  // directions around the ring before falling back to the sidebar slider.
+  // Reserve the existing 14 px waypoint and 9 px line insertion targets,
+  // plus the handle's own 11 px hit area. All coordinates are CSS pixels.
+  function radiusHandle(points,selected){
+    const point=points[selected];
+    if(point?.action!=="fight"||point.radius*scale<26)return null;
+    const pts=points.map(p=>screen(plane(p))),[a,b]=pts[selected];
+    const unit=scale,initial=point.radius,r=initial*unit;
+    if(a<0||b<0||a>width||b>height)return null;
+    function free(u,v){
+      if(u<16||v<82||u>width-72||v>height-94)return false;
+      for(let i=0;i<pts.length;i++){
+        const [x,z]=pts[i];
+        if(Math.hypot(x-u,z-v)<26)return false;
+        if((!i||i===pts.length-1)&&Math.abs(x-u)<43&&Math.abs(z-v)<57)return false;
+        if(!i)continue;
+        const dx=pts[i-1][0]-x,dz=pts[i-1][1]-z,len2=dx*dx+dz*dz;
+        if(!len2)continue;
+        const t=clamp(((u-x)*dx+(v-z)*dz)/len2,0,1);
+        if(Math.hypot(u-x-t*dx,v-z-t*dz)<21)return false;
+      }
+      return true;
+    }
+    for(const i of [1,3,0,4,2,7,5,6]){
+      const angle=i*Math.PI/4,dx=r*Math.cos(angle),dy=r*Math.sin(angle);
+      const xy=[a+dx,b+dy];
+      if(!free(...xy))continue;
+      // Capture the initial center, scale and grab offset. Never accumulate
+      // rounded changes or retarget another octant while dragging.
+      const vector=([u,v],origin=xy)=>[dx+(u-origin[0]),dy+(v-origin[1])];
+      const cursor=["ew","nwse","ns","nesw"][i%4]+"-resize";
+      return {xy,cursor,angle,
+        hit:([u,v])=>Math.hypot(u-xy[0],v-xy[1])<=11,
+        radius(pos,origin=xy){
+          if(pos[0]===origin[0]&&pos[1]===origin[1])return initial;
+          return clamp(Math.round(2*Math.hypot(...vector(pos,origin))/unit)/2,1,50);
+        },
+        preview(pos,origin,value){
+          const [x,y]=vector(pos,origin);
+          const bearing=x||y?Math.atan2(y,x):angle;
+          return {angle:bearing,xy:[a+value*unit*Math.cos(bearing),b+value*unit*Math.sin(bearing)]};
+        }
+      };
+    }
+    return null;
+  }
+  function paintRadius({xy:[u,v],angle},hot,value){
+    // A double-ended arrow distinguishes this grip from a numbered marker
+    // and from the plus shown when hovering a route segment.
+    dot(u,v,10);fill(hot?"#ffe7d7":"#ff997f");stroke("#321e20",2);
+    c.save();c.translate(u,v);c.rotate(angle);
+    path([[-6,0],[6,0]]);stroke("#492422",1.7);
+    for(const s of [-1,1]){
+      path([[s*3,-3],[s*6,0],[s*3,3]]);stroke("#492422",1.7);
+    }
+    c.restore();
+    if(value===undefined)return;
+    const x=clamp(u+(u>width-86?-45:45),31,width-31),y=clamp(v,16,height-16);
+    c.beginPath();c.roundRect(x-27,y-12,54,24,6);fill("#171f25f2");stroke("#ff997f");
+    c.font='600 12px "Segoe UI",sans-serif';c.textAlign="center";c.textBaseline="middle";
+    c.fillStyle="#ffcfbe";c.fillText(value+" u",x,y);
+  }
   function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion,insertion}){
     const blocked=!!(trace?.length&&blockers.length);
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
     background();
     const pts=points.map(p=>screen(plane(p)));
     const actor=player&&screen(player.xy),anchor=player?.anchor&&screen(player.anchor);
+    const sizing=drag?.radius;
+    const handle=sizing?sizing.preview(mouse||drag.origin,drag.origin,points[selected].radius):
+      !drag&&!player&&!trace&&!["pan","trace"].includes(mode)&&radiusHandle(points,selected);
+    const onHandle=!!(handle&&(sizing||mouse&&handle.hit(mouse)));
     const returnLine=anchor&&(player.correction?.guides?.map(([x,,z])=>screen([x,z]))||[actor,anchor]);
     for(let i=0;i<points.length;i++){
       if(points[i].action!=="fight")continue;
@@ -431,7 +499,7 @@ function createAtlas(canvas, data, requestDraw) {
       path(pts.length?[pts.at(-1),...drag.stroke]:drag.stroke);
       stroke("#12352bd9",7);stroke("#a7ffe5",3);
     }
-    if(mouse&&pts.length&&["draw","stop","fight"].includes(mode)&&!drag&&hover<0&&!insertion){
+    if(mouse&&pts.length&&["draw","stop","fight"].includes(mode)&&!drag&&hover<0&&!insertion&&!onHandle){
       const from=pts[pts.length-1];
       path([from,mouse]);c.setLineDash([5,6]);stroke("#ffe6aa",2);c.setLineDash([]);
     }
@@ -467,8 +535,9 @@ function createAtlas(canvas, data, requestDraw) {
       path([[u-4,v],[u+4,v]]);stroke("#13302d",2);
       path([[u,v-4],[u,v+4]]);stroke("#13302d",2);
     }
-    stopNames(points,pts,actor);
+    stopNames(points,pts,actor,handle?.xy);
     if(pts.length){flag(...pts[0],true);if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)flag(...pts.at(-1),false)}
+    if(handle)paintRadius(handle,onHandle,sizing&&drag.moved?points[selected].radius:undefined);
     if(anchor){
       if(!blocked){
         path(returnLine);c.setLineDash([5,4]);stroke("#8dffe4",3);c.setLineDash([]);
@@ -534,7 +603,7 @@ function createAtlas(canvas, data, requestDraw) {
     return distances[selected]===best?selected:distances.indexOf(best);
   }
   resize();
-  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,hit,ground,isBridge,deckHeight,terrainHeight,
+  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,hit,radiusHandle,ground,isBridge,deckHeight,terrainHeight,
           location:()=>[x,z],scale:()=>scale,
           feature:(a,b)=>features.find(f=>layers.features&&f.kind!=="other"&&contains(f,a,b))};
 }
