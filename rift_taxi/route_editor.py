@@ -60,12 +60,19 @@ _TRIANGLE_PACKS = frozenset({
     "0d0018d9c36b21a270b385390fff9bd0fb3f2c10367e28194305daa9092c5514",
     "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e",
 })
+_DECK_PACK = "2c5f404a127c5a85646f1085138021dbf3aef08003b61397d1a2bf53b98c4519"
 
 
 def _map(folder):
     """Select a single main-world coverage. Other worlds can share its XZ."""
     geometry = "geometry-extended.json" if folder and (folder / "geometry-extended.json").is_file() else "geometry.json"
     terrain, h1 = _layer(folder, geometry, "taxi.planner-geometry/1")
+    deck, deck_sha = _layer(folder, "deck.json", "taxi.planner-deck/1")
+    # A separate view-only overlay. It neither supplies Y nor changes the
+    # base map digest of existing documents. Only the inspected Watch mesh
+    # on a matched geometry pack is meaningful in this coordinate frame.
+    if deck_sha and (deck_sha != _DECK_PACK or h1 not in _TRIANGLE_PACKS):
+        raise TraceError("bridge overlay does not match the verified geometry")
     name = next((n for n in _IMAGERY if folder and (folder / n).is_file()), "tiles.json")
     imagery, h2 = _layer(folder, name, "taxi.planner-tiles/1")
     grids, features, tiles = terrain.get("terrain", []), terrain.get("features", []), imagery.get("tiles", [])
@@ -93,7 +100,7 @@ def _map(folder):
             raise TraceError("expected embedded PNG, JPEG or WebP")
     pin = hashlib.sha256(f"{h1}/{h2}".encode()).hexdigest() if h1 or h2 else None
     return dict(terrain=grids, features=features, tiles=tiles, overview=overview,
-                places=_places(folder), mapId="telara-world", mapSha256=pin,
+                places=_places(folder), deck=deck or None, mapId="telara-world", mapSha256=pin,
                 provenance=terrain.get("provenance"), alternatingTriangles=h1 in _TRIANGLE_PACKS)
 
 
@@ -142,7 +149,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause"):
     packed = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
     read = lambda name: (base / name).read_text(encoding="utf-8")
     js = "\n".join(read(name) for name in (
-        "plan.js", "review.js", "terrain.js", "detour.js", "atlas.js", "editor.js"))
+        "plan.js", "review.js", "terrain.js", "detour.js", "trace.js", "atlas.js", "editor.js"))
     return (read("editor.html").replace("/*__CSS__*/", read("editor.css"))
             .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
 

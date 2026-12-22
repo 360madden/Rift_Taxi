@@ -23,9 +23,9 @@
   <span id="save-state" role="status"></span>
   <button id="help" class="quiet icon" data-icon="help" title="Planner help (?)"></button>
   <i class="divider"></i>
-  <button id="new" data-icon="plus" class="quiet">New</button>
+  <button id="new" data-icon="plus" class="quiet" title="New route">New</button>
   <button id="recent" data-icon="recent" class="quiet icon" title="Recent routes"></button>
-  <button id="open" data-icon="folder">Open</button>
+  <button id="open" data-icon="folder" title="Open a saved route">Open</button>
   <button id="save" data-icon="download" class="primary">Save route</button>
   <input type="file" accept=".json,application/json" id="file" hidden>
 </header>
@@ -70,11 +70,13 @@
         <label><input type="checkbox" data-layer="labels" checked>Map labels</label>
         <hr>
         <button id="atlas-extent" data-icon="expand">View whole map</button>
+        <button id="inspect-bridge" data-icon="layers">Inspect bridge deck</button>
         <button id="example" data-icon="route">Load Watch example</button>
       </div>
       <nav id="tools" class="floating" aria-label="Editing tools">
         <button data-mode="select" data-icon="cursor" title="Select or move points (V)">Edit</button>
         <button data-mode="draw" data-icon="route" title="Draw travel points (D)">Draw</button>
+        <button data-mode="trace" data-icon="trace" title="Drag to trace a path freehand (T)">Trace</button>
         <button data-mode="stop" data-icon="stop" title="Add a required stop (S)">Stop</button>
         <button data-mode="fight" data-icon="fight" title="Add a fight area (F)">Fight</button>
         <i class="divider"></i>
@@ -89,6 +91,12 @@
       <div id="cursor-data"><span data-icon="crosshair"></span><span id="coords"></span></div>
       <div id="scale"></div>
       <div id="hint"></div><div id="tooltip" hidden></div><div id="notice" role="status" hidden></div>
+      <section id="deck-info" class="panel" hidden>
+        <div class="editorhead"><h3>Guardian Bridge</h3><div class="spacer"></div><button class="icon quiet small" id="deck-close" title="Close bridge inspection" data-icon="x"></button></div>
+        <div id="deck-measure"></div>
+        <div id="deck-profile"></div>
+        <p class="hint-text">Raw mesh only. Moving over the deck compares both surfaces. Route height stays unknown.</p>
+      </section>
       <button id="model-status" class="panel" hidden title="Inspect the offline Taxi rehearsal"></button>
       <div id="proposal" class="panel" hidden><span id="detour-summary"></span>
         <button id="decline-detour" class="quiet">Cancel</button><button id="accept-detour" class="primary">Use detour</button>

@@ -28,9 +28,23 @@ function createAtlas(canvas, data, requestDraw) {
   }
   const contains=(f,a,b)=>a>=f.xMin&&a<=f.xMax&&b>=f.zMin&&b<=f.zMax&&inside(f.polygon,a,b);
   const isBridge=(a,b)=>bridge.some(f=>contains(f,a,b));
-  function ground(a,b){
-    // The terrain under a multi-level bridge is not its walking surface.
-    if(isBridge(a,b)) return null;
+  // This raw mesh sample is display-only. Do not apply a historical actor
+  // offset, extrapolate through ramps, or feed the result to route authors.
+  function deckHeight(a,b){
+    if(!data.deck)return null;
+    for(const [p,q,r] of data.deck.triangles){
+      const ux=q[0]-p[0],uz=q[2]-p[2],vx=r[0]-p[0],vz=r[2]-p[2];
+      const d=ux*vz-uz*vx;
+      if(Math.abs(d)<1e-10)continue;
+      const s=((a-p[0])*vz-(b-p[2])*vx)/d,t=(ux*(b-p[2])-uz*(a-p[0]))/d;
+      if(s>=-1e-9&&t>=-1e-9&&s+t<=1+1e-9)return p[1]+s*(q[1]-p[1])+t*(r[1]-p[1]);
+    }
+    return null;
+  }
+  // All routing and automatic Y updates enter here. The terrain under a
+  // multi-level bridge is not its walking surface, with or without layers.
+  function ground(a,b){return isBridge(a,b)?null:terrainHeight(a,b)}
+  function terrainHeight(a,b){
     for(const g of data.terrain){
       const u=(a-g.xMin)/g.step,v=(b-g.zMin)/g.step;
       if(u<0||v<0||u>g.cols-1||v>g.rows-1)continue;
@@ -214,6 +228,16 @@ function createAtlas(canvas, data, requestDraw) {
     }
     if(bridge.length&&scale>1.25)label("Guardian Bridge",7280,3042,12);
   }
+  function deck(){
+    if(!data.deck||!layers.deck||scale<.5)return;
+    const project=([a,,b])=>screen([a,b]);
+    for(const triangle of data.deck.triangles){
+      path(triangle.map(project),true);fill("#447dcb84");stroke("#aadaff88",1);
+    }
+    const center=data.deck.center.map(project);
+    path(center);stroke("#123554cc",4);stroke("#c3ecff",2);
+    for(const q of center){dot(...q,2.4);fill("#d9f3ff")}
+  }
   function background(){
     c.fillStyle="#263838";c.fillRect(0,0,width,height);
     if(layers.imagery){
@@ -230,6 +254,7 @@ function createAtlas(canvas, data, requestDraw) {
     }
     if(layers.terrain||layers.contours)terrain();
     if(layers.features)outlines();
+    deck();
     if(layers.grid)grid();
     if(layers.labels)names();
     if(layers.reference && data.reference){
@@ -249,6 +274,25 @@ function createAtlas(canvas, data, requestDraw) {
     c.beginPath();c.roundRect(left,top,w,23,6);fill("#101c22ed");stroke(start?"#7beac5":"#f5c071",1);
     c.textAlign="center";c.textBaseline="middle";c.fillStyle="#fff";c.font='600 12px "Segoe UI",sans-serif';
     c.fillText(name,left+w/2,top+11.5);
+  }
+  function stopNames(points,pts){
+    // Keep a readable annotation for planned encounters even when the
+    // pointer is elsewhere. Skip labels that would obscure another stop.
+    if(!layers.labels||scale<.42)return;
+    const used=[];
+    c.textAlign="center";c.textBaseline="middle";c.font='600 12px "Segoe UI",sans-serif';
+    for(let i=1;i<points.length-1;i++){
+      const p=points[i];if(p.kind!=="hard_stop")continue;
+      const [u,v]=pts[i],fight=p.action==="fight";
+      if(u<0||u>width||v<116||v>height-43)continue;
+      const text=c.measureText(p.name).width>145?[...p.name].slice(0,17).join("")+"…":p.name;
+      const w=c.measureText(text).width+20,top=v-45;
+      if(u<w/2+5||u>width-w/2-5||used.some(q=>Math.abs(q[0]-u)<(w+q[2])/2+6&&Math.abs(q[1]-top)<28))continue;
+      if(pts.some(([s,t],j)=>j!==i&&Math.abs(s-u)<w/2+13&&Math.abs(t-top-11)<24))continue;
+      c.beginPath();c.roundRect(u-w/2,top,w,23,6);fill("#101c22ed");stroke(fight?"#ff907d":"#ffca7e");
+      c.fillStyle=fight?"#ffaf99":"#ffe0a6";c.fillText(text,u,top+11.5);
+      used.push([u,top,w]);
+    }
   }
   function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,suggestion}){
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
@@ -290,6 +334,10 @@ function createAtlas(canvas, data, requestDraw) {
       path(line);stroke("#17222cdd",8);c.setLineDash([8,5]);stroke("#9edfff",4);c.setLineDash([]);
       for(const p of line.slice(1,-1)){dot(...p,7);fill("#9edfff");stroke("#142534",2)}
     }
+    if(drag?.stroke?.length){
+      path(pts.length?[pts.at(-1),...drag.stroke]:drag.stroke);
+      stroke("#12352bd9",7);stroke("#a7ffe5",3);
+    }
     if(mouse&&pts.length&&["draw","stop","fight"].includes(mode)&&!drag&&hover<0){
       const from=pts[pts.length-1];
       path([from,mouse]);c.setLineDash([5,6]);stroke("#ffe6aa",2);c.setLineDash([]);
@@ -316,6 +364,7 @@ function createAtlas(canvas, data, requestDraw) {
         c.fillText(String(i+1),u,v+.5);
       }
     }
+    stopNames(points,pts);
     if(pts.length){flag(...pts[0],true);if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)flag(...pts.at(-1),false)}
     if(player){
       const [a,b]=screen(player.xy);dot(a,b,21);fill("#ffcd7666");arrow(a,b,player.angle,"#ffcc70",true);
@@ -330,7 +379,7 @@ function createAtlas(canvas, data, requestDraw) {
     return distances[selected]===best?selected:distances.indexOf(best);
   }
   resize();
-  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,hit,ground,isBridge,
+  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,hit,ground,isBridge,deckHeight,terrainHeight,
           location:()=>[x,z],scale:()=>scale,
           feature:(a,b)=>features.find(f=>layers.features&&f.kind!=="other"&&contains(f,a,b))};
 }

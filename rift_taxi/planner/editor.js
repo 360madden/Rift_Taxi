@@ -23,6 +23,7 @@
   };
   const plural=(n,one,many=one+"s")=>n+" "+(n===1?one:many);
   const paths={
+    trace:"M3 16q4 9 8 1t5-4q1 2 5 0M4 12l1-4 7-6 3 3-7 6Z",
     more:"M5 11a1 1 0 1 0 .01 0M12 11a1 1 0 1 0 .01 0M19 11a1 1 0 1 0 .01 0",
     recent:"M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l4 3",
     help:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2 M12 17h.01",
@@ -257,7 +258,7 @@
   function choose(index,close=false){
     if(index<0||!plan.points[index])return;
     clearProposal();
-    selected=index;stopPlaying();highlight();detail();bringIntoView(close);requestDraw();
+    selected=index;stopPlaying();detail();bringIntoView(close);requestDraw();
   }
   function selectType(p){return p.action==="fight"?"fight":p.kind==="hard_stop"?"stop":"draw"}
   function typePoint(p,type){
@@ -286,7 +287,13 @@
       row.setAttribute("aria-selected",i===selected);
     });
     const row=list.children[selected];
-    if(row)row.scrollIntoView({block:"nearest"});
+    if(row){
+      // Scroll only the list. Scrolling the whole page can hide the header
+      // when the selected fight opens its additional radius field.
+      const box=list.getBoundingClientRect(),r=row.getBoundingClientRect();
+      if(r.top<box.top)list.scrollTop-=box.top-r.top;
+      else if(r.bottom>box.bottom)list.scrollTop+=r.bottom-box.bottom;
+    }
   }
   function waypoints(){
     const pts=plan.points;
@@ -323,7 +330,6 @@
       row.ondragend=()=>{from=-1;each(".drop",r=>r.classList.remove("drop"))};
       list.append(row);
     });
-    highlight();
   }
   const numField=(id,label,required=true)=>'<label>'+label+'<input type="number" step="any" min="-1000000" max="1000000" id="'+id+'"'+(required?" required":"")+'></label>';
   const textField=(id,label)=>'<label>'+label+'<input id="'+id+'" type="text" maxlength="100" autocomplete="off"></label>';
@@ -377,6 +383,7 @@
       });
     });
     box.onkeydown=e=>{if(e.key==="Enter")e.target.blur()};
+    highlight();
   }
   // A suggested path is drawn separately. Only accepting inserts points,
   // with the authored endpoints and fight actions retained as-is.
@@ -610,10 +617,16 @@
   function pointerText(){
     const [x,z]=mouse?atlas.world(mouse):atlas.location();
     $("coords").textContent="X "+fmt(x)+"   Z "+fmt(z)+"   Y "+fmt(atlas.ground(x,z));
+    if(atlas.layers.deck){
+      const y=atlas.deckHeight(x,z),p=data.deck.center[9];
+      const floor=y===null?atlas.terrainHeight(p[0],p[2]):atlas.terrainHeight(x,z);
+      $("deck-measure").textContent=(y===null?"Crest":"Deck")+" Y "+fmt(y??p[1])+" · Ground Y "+fmt(floor);
+    }
   }
   function fit(){atlas.fit(plan.points.map(plane))}
   function hint(){
-    $("hint").textContent=space?"Drag to pan":!plan.points.length&&mode!=="pan"?"Click to place your start":
+    $("hint").textContent=space?"Drag to pan":mode==="trace"?"Drag to trace a path · Hold Space to pan":
+      !plan.points.length&&mode!=="pan"?"Click to place your start":
       ({select:"",draw:"Click to add a point · Esc to finish",fight:"Click to add a fight area · Edit its radius below the list",
         stop:"Click to add a required stop",pan:"Drag the map · Scroll to zoom"})[mode];
   }
@@ -623,7 +636,7 @@
     hint();cursor();requestDraw();
   }
   function cursor(near=false){
-    map.style.cursor=space||mode==="pan"?(drag?"grabbing":"grab"):hover>=0?"move":mode==="select"?(near?"copy":"grab"):"crosshair";
+    map.style.cursor=space||mode==="pan"?(drag?"grabbing":"grab"):mode==="trace"?"crosshair":hover>=0?"move":mode==="select"?(near?"copy":"grab"):"crosshair";
   }
   function pixel(e){
     const box=map.getBoundingClientRect();return [e.clientX-box.left,e.clientY-box.top];
@@ -641,7 +654,7 @@
   }
   function tooltip(){
     const el=$("tooltip");el.hidden=true;
-    if(!mouse||drag||space||mode==="pan")return;
+    if(!mouse||drag||space||mode==="pan"||mode==="trace")return;
     const p=plan.points[hover],near=!p&&segment(mouse);
     let text="";
     if(p)text=p.name+(p.action==="fight"?" · Fight within "+p.radius+" u":"")+"\nX "+fmt(p.xyz[0])+"   Y "+fmt(p.xyz[1])+"   Z "+fmt(p.xyz[2]);
@@ -649,7 +662,7 @@
     else{
       const [x,z]=atlas.world(mouse);
       const f=atlas.scale()>.7&&atlas.feature(x,z);
-      if(f)text=f.name+(f.kind==="bridge"?" · Deck height unknown":"");
+      if(f)text=f.name+(f.kind==="bridge"?" · Walking height unknown":"");
     }
     cursor(near);
     if(!text)return;
@@ -657,14 +670,38 @@
     el.style.left=clamp(mouse[0]+18,5,map.clientWidth-el.offsetWidth-6)+"px";
     el.style.top=clamp(mouse[1]-el.offsetHeight-12,5,map.clientHeight-el.offsetHeight-6)+"px";
   }
+  // Freehand mode appends only travel points. Simplification uses screen
+  // distance converted at the current zoom, with the two ends retained.
+  // Reject overlong strokes atomically instead of truncating a path.
+  function addStroke(d){
+    if(d.overflow){notice("Trace too long. Draw this path in shorter sections.");return}
+    if(!d.moved){notice("Drag across the map to trace a path.");return}
+    const last=plan.points.at(-1),stroke=d.stroke;
+    if(last&&span(atlas.screen(plane(last)),stroke[0])<14)stroke[0]=atlas.screen(plane(last));
+    const coords=simplifyStroke(stroke,2.6).map(p=>atlas.world(p).map(round));
+    let previous=last&&plane(last);
+    const extra=[];
+    for(const [x,z] of coords){
+      if(previous&&span(previous,[x,z])<.0001)continue;
+      const i=plan.points.length+extra.length;
+      extra.push({name:i?"Guide "+(i+1):"Start",kind:"guide",xyz:[x,atlas.ground(x,z),z],
+        action:"travel",radius:null,autoY:true});
+      previous=[x,z];
+    }
+    if(!extra.length)return;
+    if(plan.points.length+extra.length>500){notice("Too many bends for one route. Trace a shorter section.");return}
+    change(()=>{plan.points.push(...extra);selected=plan.points.length-1});
+  }
   map.onpointerdown=e=>{
     if(drag||e.button>1)return;
     e.preventDefault();map.focus({preventScroll:true});stopPlaying();
     const pos=pixel(e),pan=space||mode==="pan"||e.button===1;
-    const i=pan?-1:atlas.hit(pos,plan.points,selected);
+    const trace=!pan&&mode==="trace";
+    const i=pan||trace?-1:atlas.hit(pos,plan.points,selected);
     drag={id:e.pointerId,origin:pos,last:pos,i,pan,previous:snapshot(),moved:false};
+    if(trace)drag.stroke=[pos];
     map.setPointerCapture(e.pointerId);$("tooltip").hidden=true;
-    if(i>=0){clearProposal();selected=i;highlight();detail()}
+    if(i>=0){clearProposal();selected=i;detail()}
     hover=i;cursor();requestDraw();
   };
   map.onpointermove=e=>{
@@ -673,7 +710,11 @@
       if(drag.id!==e.pointerId)return;
       if(span(mouse,drag.origin)>3)drag.moved=true;
       if(!drag.moved)return;
-      if(drag.i>=0){
+      if(drag.stroke){
+        if(drag.stroke.length>=4095)drag.overflow=true;
+        else if(span(mouse,drag.stroke.at(-1))>=1.5)
+          drag.stroke.push([clamp(mouse[0],0,map.clientWidth),clamp(mouse[1],0,map.clientHeight)]);
+      }else if(drag.i>=0){
         const [x,z]=atlas.world(mouse).map(round);
         const p=plan.points[drag.i];
         p.xyz=[x,p.autoY?atlas.ground(x,z):p.xyz[1],z];
@@ -699,7 +740,10 @@
     const d=drag;drag=null;
     map.releasePointerCapture(e.pointerId);
     mouse=pixel(e);cursor();
-    if(d.moved){
+    if(d.stroke){
+      d.stroke.push([clamp(mouse[0],0,map.clientWidth),clamp(mouse[1],0,map.clientHeight)]);
+      addStroke(d);
+    }else if(d.moved){
       if(d.i>=0)change(()=>{},d.previous);
     }else if(!d.pan){
       if(d.i>=0){
@@ -737,11 +781,24 @@
   each("[data-layer]",el=>{
     const key=el.dataset.layer;
     const available={imagery:data.tiles.length,crisp:data.tiles.length,terrain:data.terrain.length,contours:data.terrain.length,
-      reference:data.reference,features:data.features.length,grid:true,labels:data.places.length||data.reference}[key];
+      reference:data.reference,features:data.features.length,grid:true,labels:true}[key];
     if(!available){el.checked=false;atlas.layers[key]=false;el.disabled=true;el.parentElement.classList.add("unavailable")}
     el.onchange=()=>{atlas.layers[key]=el.checked;requestDraw()};
   });
   $("atlas-extent").onclick=()=>{closeLayers();atlas.extent()};
+  $("inspect-bridge").hidden=!data.deck;
+  $("inspect-bridge").onclick=()=>{
+    closeLayers();setMode("select");reset();updatePlayer();
+    const points=data.deck.center;
+    atlas.layers.deck=true;$("deck-info").hidden=false;
+    atlas.fit(points.map(([x,,z])=>[x,z]));
+    const heights=points.map(p=>p[1]),lo=Math.min(...heights),hi=Math.max(...heights);
+    const graph=points.map(([x,y],i)=>[5+230*(x-points[0][0])/(points.at(-1)[0]-points[0][0]),
+      33-(y-lo)*29/(hi-lo)].join(",")).join(" ");
+    $("deck-profile").innerHTML='<svg viewBox="0 0 240 38" aria-hidden="true"><polygon points="5,37 '+
+      graph+' 235,37" fill="#537caf54"/><polyline points="'+graph+'" fill="none" stroke="#acdcff" stroke-width="2"/></svg>';
+  };
+  $("deck-close").onclick=()=>{atlas.layers.deck=false;$("deck-info").hidden=true;requestDraw()};
   $("example").hidden=!data.example;
   $("example").onclick=()=>{closeLayers();if(swap(imported(data.example,true),false))notice("Watch example loaded · Undo restores the previous route")};
   $("add-coord").onclick=()=>{
@@ -796,8 +853,9 @@
     });
   };
   $("open").onclick=()=>$("file").click();
-  $("file").onchange=async e=>{
-    const f=e.target.files[0];e.target.value="";if(!f)return;
+  async function openFile(f){
+    if(!f)return;
+    stopPlaying();cancelDrag();
     try{
       if(f.size>1048576)throw Error("Route plan exceeds 1 MiB.");
       const raw=new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer());
@@ -805,7 +863,20 @@
       if(!swap(p,true))return;
       notice(p.mapSha256===data.mapSha256?"Route opened · Saved heights stay fixed. The destination stays a stop if extended.":"Map revision differs · Check the route notes");
     }catch(error){notice("Could not open file. "+error.message)}
-  };
+  }
+  $("file").onchange=e=>{const f=e.target.files[0];e.target.value="";openFile(f)};
+  // Intercept actual file drops so the browser does not navigate away from
+  // the current draft. Keep text-based waypoint reordering independent.
+  window.addEventListener("dragover",e=>{
+    if(e.dataTransfer?.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy"}
+  });
+  window.addEventListener("drop",e=>{
+    if(!e.dataTransfer?.types.includes("Files"))return;
+    e.preventDefault();
+    if(modal.open)return;
+    if(e.dataTransfer.files.length!==1){notice("Drop one saved route at a time.");return}
+    openFile(e.dataTransfer.files[0]);
+  });
   $("save").onclick=()=>{
     if(failedEdit){failedEdit=false;notice("Edit rejected. Check the restored point before saving again.");return}
     try{
@@ -872,12 +943,13 @@
   };
   $("help").onclick=()=>dialog("Plan a journey",
     '<ul><li><b>Find</b> a place or type an X, Z pair with Ctrl+F. Layers shows the whole map and any local terrain.</li>'+
-    '<li><b>Draw</b> a start and more waypoints. Click a line to insert a point. Use <b>Edit</b> to drag markers. Drag empty map space to pan and scroll to zoom.</li>'+
+    '<li><b>Draw</b> a start and more waypoints. Click a line to insert a point. <b>Trace</b> a road freehand by dragging. <b>Edit</b> moves markers. Hold Space to pan and scroll to zoom.</li>'+
     '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight to set its radius. Set defensive intent under route details.</li>'+
     '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
     '<li><b>Preview</b> follows straight legs and pauses at stops. Amber dashes mark possible crossings or steep slopes. A blank Y means height is unknown.</li>'+
-    '<li><b>Save route</b> downloads a portable JSON file. Use Open to edit it again. Browser drafts may be cleared by your browser.</li></ul>'+
-    '<p>V Edit · D Draw · S Stop · F Fight · H Pan · 0 Fit · Delete removes a point · Ctrl+Z Undo · Ctrl+S Save</p>');
+    '<li>For a short leg, select its end and use <b>Find detour</b>. Check warnings in Route notes. Use the three dots by the title to reverse or retrace.</li>'+
+    '<li><b>Save route</b> downloads a portable JSON file. Use Open or drop the file onto the planner. Browser drafts may be cleared.</li></ul>'+
+    '<p>V Edit · D Draw · T Trace · S Stop · F Fight · H Pan · 0 Fit · Delete removes a point · Ctrl+Z Undo · Ctrl+S Save</p>');
   document.addEventListener("keydown",e=>{
     if(modal.open)return;
     const k=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
@@ -893,7 +965,7 @@
       $(action).click();return;
     }
     if(!ctrl){
-      const next=({v:"select",d:"draw",s:"stop",f:"fight",h:"pan"})[k];
+      const next=({v:"select",d:"draw",t:"trace",s:"stop",f:"fight",h:"pan"})[k];
       if(next)setMode(next);
     }
   });

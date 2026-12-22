@@ -53,3 +53,17 @@ test("map X goes right, Z goes down and the point under a zoom stays fixed",()=>
   const moved=a.screen(p);
   assert.ok(Math.abs(moved[0]-741)<1e-8&&Math.abs(moved[1]-446)<1e-8);
 });
+
+test("a raw deck projection stays separate from both routing and terrain height",()=>{
+  const a=atlas({features:[{kind:"bridge",polygon:[[0,0],[2,0],[2,2],[0,2]]}],
+    deck:{triangles:[[[0,20,0],[2,21,0],[0,22,2]]]}});
+  assert.equal(a.deckHeight(.5,.5),20.75);
+  assert.equal(a.deckHeight(2,2),null);
+  assert.equal(a.deckHeight(2,0),21);
+  assert.equal(a.terrainHeight(1,1),4);
+  for(const visible of [true,false]){
+    a.layers.deck=visible;
+    assert.equal(a.ground(.5,.5),null);
+    assert.equal(a.ground(2,2),null);
+  }
+});

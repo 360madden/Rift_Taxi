@@ -95,6 +95,35 @@ async function check(page,file){
   await press("Control+z");assert.equal(await text("count"),"4");
   await press("Control+f");await fill("query","7224, 3050");await press("Enter");
   assert.equal(await el("modal").isVisible(),false);
+  // One freehand gesture adds only travel guides and is undone as a unit.
+  await click("new");await click("apply");await press("t");
+  await page.mouse.move(...xy(.18,.32));await page.mouse.down();
+  for(const [u,v] of [[.4,.32],[.6,.62],[.82,.32]])await page.mouse.move(...xy(u,v),{steps:8});
+  await page.mouse.up();assert.equal(await text("count"),"4");
+  await click("undo");assert.equal(await text("count"),"0");
+  await click("redo");await click("actions");await click("return");
+  assert.equal(await text("count"),"7");await click("undo");
+  await page.evaluate(plan=>{
+    const bag=new DataTransfer();
+    bag.items.add(new File([JSON.stringify(plan)],"fixture.route.json",{type:"application/json"}));
+    document.getElementById("map").dispatchEvent(new DragEvent("drop",{dataTransfer:bag,bubbles:true,cancelable:true}));
+  },extended);
+  await page.waitForFunction(()=>document.querySelector("#fights").textContent==="1");
+  assert.deepEqual(await download(),extended);
+  if(!await el("inspect-bridge").evaluate(node=>node.hidden)){
+    // The pinned private pack has an observed deck that must stay distinct
+    // from automatic waypoint Y and a rock suitable for a short detour.
+    await click("layers");await click("inspect-bridge");
+    await page.mouse.move(...xy(.5,.5));
+    await page.waitForFunction(()=>document.getElementById("deck-measure").textContent.includes("876."));
+    assert.match(await text("coords"),/Y —/);await click("deck-close");
+    await click("new");await click("apply");
+    await add(7155,"",3066);await add(7165,"",3066,"fight");
+    await click("suggest");await click("accept-detour");
+    assert.equal(await text("count"),"4");
+    assert.equal(await el("action").inputValue(),"fight");
+    assert.doesNotMatch(await text("check-label"),/to review/);
+  }
   assert.deepEqual(errors,[]);
 }
 

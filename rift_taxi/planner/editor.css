@@ -16,6 +16,10 @@
 #detour-summary{width:max-content;color:#addefc}#suggest{height:28px;font-size:12px;color:#c5e3f2}
 .auto-row{display:flex;gap:6px;align-items:center;justify-content:space-between}
 .auto-row button{padding:0 7px;flex-shrink:0}
+#deck-info{bottom:53px;left:18px;width:278px;max-width:80%;padding:10px 14px;border-color:#6c99af}
+#deck-info h3{color:#c3ecff}#deck-measure{font:12px/1.5 var(--mono);margin-block:5px;color:#e1efff}
+#deck-profile svg{height:38px;width:100%;margin-bottom:6px}
+@media(max-height:680px){#deck-profile{display:none}#deck-info{bottom:40px}#deck-info .hint-text{font-size:11px}}
 #model{font-size:12px;padding:0 10px;height:33px;color:var(--muted)}
 #model[aria-pressed=true]{border-color:#5aaf9b;background:#254c46;color:#baf5e7}
 #events{display:grid;gap:6px;overflow:auto;max-height:38vh;scrollbar-width:thin}
@@ -104,11 +108,25 @@ dialog p,dialog li{font-size:13.5px;color:#b8c6cc;line-height:1.55}dialog ul{mar
   #detail{padding:10px 17px;gap:7px}.way{min-height:37px}.rowtop{padding-block:8px}.healthbar{height:34px}footer{padding:10px 17px}.way:not(:last-child) .symbol:after{height:16px}}
 @media(max-width:1150px){#layers{font-size:0;gap:0;padding:0 10px}.brand strong,.brand i{display:none}#tools button{padding:0 10px}.lefttools{left:12px}#compass{right:12px}#save-state{display:none}}
 @media(max-width:1210px){#find{font-size:0;gap:0;padding:0 10px}}
-@media(max-width:920px){#tools button{font-size:0;gap:0;width:34px;padding:0}#timer{display:none}#elev-info{display:none}#cursor-data{font-size:10px}.footnote{font-size:11px}.playrow{gap:4px}#play{min-width:auto}}
+@media(max-width:980px){#tools button{font-size:0;gap:0;width:34px;padding:0}#timer{display:none}#elev-info{display:none}#cursor-data{font-size:10px}.footnote{font-size:11px}.playrow{gap:4px}#play{min-width:auto}}
 @media(max-width:1040px){#timer{display:none}.playrow{gap:6px}}
 @media(max-width:740px){.offline,header .divider,#help{display:none}header{gap:4px;padding:0 8px}.brand{gap:3px}.brand b{font-size:17px}.brand svg{width:28px}
-  main{flex-direction:column-reverse}aside{width:100%;height:36vh;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto}
-  .summary{display:none}#detail{grid-column:2;grid-row:1/4;overflow:auto}#points{grid-row:2;min-height:0}
-  .healthbar{grid-row:3;font-size:11px}.rowtop{padding:4px}.way{gap:5px;padding-right:4px}.way .dist,.grip,#compass{display:none}
+  main{flex-direction:column-reverse}article{min-height:0}aside{width:100%;height:39vh;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto minmax(0,1fr) auto}
+  .summary{grid-column:1/3;padding:4px 12px}.route-heading{margin:0}.route-heading h1{font-size:15px}.summary .subtitle,.stats{display:none}
+  #detail{grid-column:2;grid-row:2/5;overflow:auto;padding:8px;gap:8px}#points{grid-row:3;min-height:0}
+  .healthbar{grid-row:4;font-size:11px;padding-inline:6px;gap:3px}.rowtop{padding:4px}.way{gap:5px;padding-right:4px}.way .dist,.grip,#compass{display:none}
   #tools{left:auto;right:9px;transform:none}#view-tools{right:8px;bottom:38px}#hint{bottom:39px;font-size:11px}
   #scale{font-size:10px;right:12px}#cursor-data{left:9px}#zone,.rowtop h2{font-size:12px}#count{display:none}}
+@media(max-width:540px){
+  #new,#open{font-size:0;gap:0;width:34px;padding:0}#save{padding:0 8px;font-size:12px}#recent{width:30px}
+  .brand b{font-size:16px}.brand svg{width:24px}header{height:48px}
+  .lefttools{left:6px}#tools{right:6px}#tools button{width:29px}
+  #detail .field-row{flex-wrap:wrap}#detail .field-row>*{flex:1 0 100%!important}#detail .auto-row{flex-wrap:wrap}
+  #detail .editorhead .icon{width:20px}.editorhead h3{font-size:11px}.rowtop{gap:0}.rowtop .small{width:22px}#add-coord{margin-left:2px}
+  .playrow{gap:2px}#speed{width:51px;padding:0 3px}#play,#model{font-size:11px;padding:0 7px;gap:5px}
+  #timeline{min-width:42px}footer{padding:6px 9px}#model-status{font-size:11px;width:max-content}
+  #hint{bottom:41px;width:max-content;max-width:75%}#cursor-data{font-size:9px;padding:4px}
+  #proposal{gap:3px;font-size:11px}#proposal button{font-size:11px;padding:0 7px}
+  #view-tools button.icon{height:29px;width:29px}
+}
+@media(max-width:370px){.brand b,#save .glyph,#recent{display:none}#tools button{width:26px}.lefttools button{width:30px}#tools .divider{display:none}}
