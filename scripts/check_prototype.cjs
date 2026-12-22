@@ -55,7 +55,16 @@ async function check(python){
     assert.ok(await el("finish-drawing").isHidden());
     await click("remove");await mode("select");
     await add(.19,.6);await add(.38,.34);await add(.64,.44);await add(.82,.60);
-    await click("finish-drawing");await add(.51,.39);
+    await click("finish-drawing");
+    // Pull a guide out of a line. Cancelling a second gesture or undoing
+    // the first must leave all original waypoints and the viewport intact.
+    const straight=await text("distance");
+    await drag(.51,.39,.52,.55);
+    assert.equal(await text("count"),"5");
+    assert.notEqual(await text("distance"),straight);
+    await click("undo");assert.equal(await text("distance"),straight);
+    await drag(.51,.39,-.06,.57);assert.equal(await text("count"),"4");
+    await add(.51,.39);
     assert.equal(await text("count"),"5");
     const length=await text("distance");
     await drag(.51,.39,-.08,.5);
@@ -64,8 +73,31 @@ async function check(python){
     assert.notEqual(await text("distance"),length);
     await click("undo");assert.equal(await text("distance"),length);
     await click("remove");assert.equal(await text("count"),"4");
-    await row(1).click();await action("stop");await action("fight");
+    await row(1).click();await action("stop");
+    await page.locator('[data-action="fight"]').press("Enter");
+    assert.ok(await el("radius").isVisible());
     await run();assert.match(await text("model-status"),/arrived.*2 \/ 2 stops.*1 strike/);
+
+    // Moving B across the diagonal of a rectangle is valid, even though
+    // changing only X would hit A and changing only Z would hit C.
+    await click("new");
+    for (const [x,z] of [[7170,3045],[7180,3045],[7180,3050]]){
+      await click("add-coord");await el("add-x").fill(String(x));
+      await el("add-z").fill(String(z));await el("add-y").fill("871.7");await click("apply");
+    }
+    await row(1).click();await el("px").fill("7170");await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");await page.keyboard.press("Control+a");
+    await page.keyboard.type("3050");await page.keyboard.press("Enter");
+    const xz=()=>Promise.all(["px","pz"].map(id=>el(id).inputValue()));
+    assert.deepEqual(await xz(),["7170","3050"]);
+    await click("undo");assert.deepEqual(await xz(),["7180","3045"]);
+    await el("px").fill("7178");await el("px").press("Escape");
+    assert.deepEqual(await xz(),["7180","3045"]);
+    await el("py").press("Control+a");await page.keyboard.type("871e");
+    await page.keyboard.press("Tab");await page.keyboard.press("Tab");
+    assert.equal(await el("py").inputValue(),"871.7");
+    assert.match(await text("notice"),/valid Y/);
+    await el("remove").press("Enter");assert.equal(await text("count"),"2");
 
     // Same route, different settings. A test must never attach to an
     // independently opened bare route just because the points match.

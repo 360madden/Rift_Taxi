@@ -459,11 +459,15 @@
     p.action=type==="fight"?"fight":"travel";
     p.radius=type==="fight"?(p.radius??8):null;
   }
-  function add([x,z],type,at=plan.points.length,y, name="",raise=false){
-    if(plan.points.length>=500)throw Error("This route already has 500 points.");
+  function newPoint([x,z],type,y,name=""){
     const p={name:name.trim(),autoName:!name.trim(),
       xyz:[x,y===undefined?atlas.ground(x,z):y,z],autoY:y===undefined};
     typePoint(p,type);
+    return p;
+  }
+  function add(xz,type,at=plan.points.length,y, name="",raise=false){
+    if(plan.points.length>=500)throw Error("This route already has 500 points.");
+    const p=newPoint(xz,type,y,name);
     change(()=>{plan.points.splice(at,0,p);selected=at},snapshot(),raise);
   }
   function remove(){
@@ -590,18 +594,38 @@
       slider.onpointercancel=()=>{slider.value=$("radius").value=p.radius;requestDraw()};
     }
     $("point-name").onchange=e=>change(()=>{p.name=e.target.value.trim();p.autoName=!p.name});
-    ["px","py","pz"].forEach((id,j)=>{
-      const el=$(id);
-      el.value=p.xyz[j]===null?"":round(p.xyz[j]);
+    // Commit X/Y/Z as a single edit. A valid move around a right angle
+    // can overlap a neighbor in either intermediate state. Preserve the
+    // full precision of fields that the user left at the displayed value.
+    const fields=[$("px"),$("py"),$("pz")];
+    const shown=p.xyz.map(value=>value===null?"":String(round(value)));
+    const changed=(el,j)=>el.validity.badInput||el.value!==shown[j];
+    fields.forEach((el,j)=>{
+      el.value=shown[j];
       el.title=p.xyz[j]==null?"Height unknown. Enter a measured height if available.":String(p.xyz[j]);
       if(j===1)el.placeholder="Unknown";
-      el.onchange=()=>change(()=>{
-        p.xyz[j]=j===1&&!el.value?null:number(el,"XYZ"[j]);
-        if(j===1)p.autoY=false;
-        else if(p.autoY)p.xyz[1]=atlas.ground(...plane(p));
-      });
+      el.onblur=e=>{
+        if(fields.includes(e.relatedTarget)||!fields.some(changed))return;
+        change(()=>{
+          const manualHeight=changed(fields[1],1);
+          p.xyz=fields.map((field,k)=>{
+            if(!changed(field,k))return p.xyz[k];
+            // Incomplete numbers such as "871e" also report an empty
+            // value. Only an intentional blank clears a known height.
+            if(k===1&&!field.value&&!field.validity.badInput)return null;
+            return number(field,"XYZ"[k]);
+          });
+          if(manualHeight)p.autoY=false;
+          else if(p.autoY)p.xyz[1]=atlas.ground(...plane(p));
+        });
+      };
     });
-    box.onkeydown=e=>{if(e.key==="Enter")e.target.blur()};
+    box.onkeydown=e=>{
+      if(!e.target.matches("input"))return;
+      if(e.key==="Escape"&&fields.includes(e.target)){
+        e.stopPropagation();fields.forEach((field,k)=>field.value=shown[k]);e.target.blur();
+      }else if(e.key==="Enter")e.target.blur();
+    };
     highlight();
   }
   // A suggested path is drawn separately. Only accepting inserts points,
@@ -879,10 +903,19 @@
         segment(mouse)?.projected:null;
       const points=plan.points;
       const radius=$("radius-drag");
-      const preview=radius&&radius.matches(":active")?points.map((p,i)=>
+      let preview=radius&&radius.matches(":active")?points.map((p,i)=>
         i===selected?{...p,radius:radius.valueAsNumber}:p):points;
-      atlas.draw({points:preview,selected,hover,drag,mode:space?"pan":mode,mouse,player,warnings,insertion,
-        trace:useModel?model.samples:null,blockers:useModel?model.blockers:[],suggestion:proposal?.line});
+      // A line drag previews the extra waypoint without publishing it to
+      // history, drafts, the sidebar or the running simulation until drop.
+      const bending=drag?.moved&&drag.bend;
+      if(bending){
+        preview=points.slice();
+        preview.splice(bending.i,0,newPoint(atlas.world(mouse).map(round),bending.type));
+      }
+      const editing=bending||drag?.moved&&drag.i>=0, replay=useModel&&!editing;
+      atlas.draw({points:preview,selected:bending?bending.i:selected,hover,drag,mode:space?"pan":mode,mouse,
+        player:editing?null:player,warnings:editing?null:warnings,insertion,
+        trace:replay?model.samples:null,blockers:replay?model.blockers:[],suggestion:proposal?.line});
       pointerText();
     });
   }
@@ -940,7 +973,7 @@
     const p=plan.points[hover],near=!p&&segment(mouse);
     let text="";
     if(p)text=p.name+(p.action==="fight"?" · Fight within "+p.radius+" u":"")+"\nX "+fmt(p.xyz[0])+"   Y "+fmt(p.xyz[1])+"   Z "+fmt(p.xyz[2]);
-    else if(near)text="Click to insert "+(mode==="fight"?"a fight":mode==="stop"?"a stop":"a point")+" on leg "+near.i;
+    else if(near)text="Click to insert "+(mode==="fight"?"a fight":mode==="stop"?"a stop":"a point")+" · Drag to bend the route";
     else{
       const [x,z]=atlas.world(mouse);
       const f=atlas.scale()>.7&&atlas.feature(x,z);
@@ -981,6 +1014,12 @@
     const trace=!pan&&mode==="trace";
     const i=pan||trace?-1:atlas.hit(pos,plan.points,selected);
     drag={id:e.pointerId,origin:pos,last:pos,i,pan,previous:snapshot(),moved:false};
+    // Hit-test the original press. The pointer will normally be clear
+    // of the line by the time the drag passes the movement threshold.
+    if(i<0&&!pan&&!trace&&plan.points.length<500){
+      const near=segment(pos);
+      if(near)drag.bend={i:near.i,type:mode==="select"?"draw":mode};
+    }
     if(trace)drag.stroke=[pos];
     map.setPointerCapture(e.pointerId);$("tooltip").hidden=true;
     if(i>=0){clearProposal();selected=i;detail()}
@@ -996,6 +1035,9 @@
         if(drag.stroke.length>=4095)drag.overflow=true;
         else if(span(mouse,drag.stroke.at(-1))>=1.5)
           drag.stroke.push([clamp(mouse[0],0,map.clientWidth),clamp(mouse[1],0,map.clientHeight)]);
+      }else if(drag.bend){
+        if(proposal)clearProposal();
+        map.style.cursor="grabbing";
       }else if(drag.i>=0){
         const [x,z]=atlas.world(mouse).map(round);
         const p=plan.points[drag.i];
@@ -1019,7 +1061,7 @@
   map.onpointercancel=map.onlostpointercapture=cancelDrag;
   map.onpointerup=e=>{
     if(!drag||e.pointerId!==drag.id)return;
-    if(drag.i>=0&&drag.moved){
+    if((drag.i>=0||drag.bend)&&drag.moved){
       const [u,v]=pixel(e);
       if(u<0||v<0||u>=map.clientWidth||v>=map.clientHeight){
         mouse=null;cancelDrag();notice("Move cancelled. Drop the marker inside the map.");return;
@@ -1032,7 +1074,8 @@
       d.stroke.push([clamp(mouse[0],0,map.clientWidth),clamp(mouse[1],0,map.clientHeight)]);
       addStroke(d);
     }else if(d.moved){
-      if(d.i>=0)change(()=>{},d.previous);
+      if(d.bend)add(atlas.world(mouse).map(round),d.bend.type,d.bend.i);
+      else if(d.i>=0)change(()=>{},d.previous);
     }else if(!d.pan){
       if(d.i>=0){
         if(!d.i&&(mode==="fight"||mode==="stop"))notice("The start is for travel. Choose another waypoint.");
@@ -1405,7 +1448,7 @@
   };
   $("help").onclick=()=>dialog("Plan a journey",
     '<ul><li><b>Find</b> a place or type an X, Z pair with Ctrl+F. Layers shows the whole map and any local terrain.</li>'+
-    '<li><b>Add points</b> places waypoints on click. Click a line to insert a point. Drag markers to move them. <b>Trace</b> follows a freehand stroke. Drag empty space to pan and scroll to zoom.</li>'+
+    '<li><b>Add points</b> places waypoints on click. Click a line to insert a point or drag it to create a bend. Drag markers to move them. <b>Trace</b> follows a freehand stroke. Drag empty space to pan and scroll to zoom.</li>'+
     '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight to set its radius. Set defensive intent under route details.</li>'+
     '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
     '<li><b>Preview</b> follows straight legs and pauses at stops. Amber dashes mark possible crossings or steep slopes. A blank Y means height is unknown.</li>'+
