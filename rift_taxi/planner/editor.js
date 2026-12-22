@@ -999,6 +999,20 @@
     option("loop","Close loop","Draw a direct return leg to your starting point.",n<2||n===500||span(plane(last),plane(pts[0]))<1e-5,()=>{
       const end=duplicate(pts[0]);end.name="Return to start";pts.push(end);selected=n;
     });
+    const trial=document.createElement("button");
+    trial.id="blocked-trial";trial.type="button";trial.className="operation";
+    trial.innerHTML='Test a blocked section<span class="dim">Preview a closure and rehearse late reinforcements offline.</span>';
+    trial.disabled=!pts.some((p,i)=>i>0&&i<n-1&&p.kind==="guide");
+    trial.onclick=()=>{
+      modal.close();
+      try{
+        if(!data.alternatingTriangles||plan.mapSha256!==data.mapSha256)
+          throw Error("Use the matching terrain map to test blocked sections.");
+        const copy=TaxiPlan.parse(TaxiPlan.stringify(exported(plan)));
+        showBlockedTrial(copy,selected,dialog,downloadPlan,notice);
+      }catch(error){notice(error.message)}
+    };
+    $("modal-content").append(trial);
   };
   $("open").onclick=()=>$("file").click();
   async function openFile(f){
@@ -1025,16 +1039,20 @@
     if(e.dataTransfer.files.length!==1){notice("Drop one saved route at a time.");return}
     openFile(e.dataTransfer.files[0]);
   });
+  function downloadPlan(text,extension){
+    const link=document.createElement("a");
+    link.download=plan.name.replace(/[^\p{L}\p{N} ._-]/gu,"_").slice(0,90)+extension;
+    link.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    return link.download;
+  }
   $("save").onclick=()=>{
     if(failedEdit){failedEdit=false;notice("Edit rejected. Check the restored point before saving again.");return}
     try{
       const text=TaxiPlan.stringify(exported(plan));
-      const link=document.createElement("a");
-      link.download=plan.name.replace(/[^\p{L}\p{N} ._-]/gu,"_").slice(0,90)+".route.json";
-      link.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));
-      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      const filename=downloadPlan(text,".route.json");
       try{archive(plan)}catch{/* File downloads work without draft storage. */}
-      draft=true;base=JSON.stringify(plan);remember();notice("Route download requested · "+link.download);
+      draft=true;base=JSON.stringify(plan);remember();notice("Route download requested · "+filename);
     }catch(error){notice(error.message)}
   };
   $("find").title="Search places or coordinates (Ctrl+F)";

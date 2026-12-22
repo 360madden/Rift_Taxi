@@ -100,7 +100,7 @@ def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0, attack_
                   prolonged=False, surface_profile=None, height_at=None, validate_sweep=None,
                   bridge_bounds=(), damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
                   last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-                  repeated=False, late_delays=(), late_counts=()) -> dict:
+                  repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False) -> dict:
     """Read one bounded snapshot for both the rehearsal and the plan digest."""
     raw = _read_bounded(Path(path), MAX_BYTES, "route plan")
     return rehearse_bytes(raw, scenario=scenario, half_width=half_width, attack_at=attack_at,
@@ -111,7 +111,7 @@ def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0, attack_
                           heal_response=heal_response, emergency=emergency, emergency_response=emergency_response,
                           last_stand=last_stand, reinforce=reinforce, late_hostiles=late_hostiles,
                           late_delay=late_delay, repeated=repeated, late_delays=late_delays,
-                          late_counts=late_counts)
+                          late_counts=late_counts, ambush_on_detour=ambush_on_detour)
 
 
 def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=(),
@@ -119,7 +119,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                    prolonged=False, surface_profile=None, height_at=None, validate_sweep=None,
                    bridge_bounds=(), damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
                    last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-                   repeated=False, late_delays=(), late_counts=()) -> dict:
+                   repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False) -> dict:
     """Return a bounded model trace with seconds and zero-based target point indices."""
     if type(raw) is not bytes:
         raise TraceError("expected the original route plan bytes")
@@ -196,6 +196,10 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
         knocks.append((when,dx,dz))
     if (knocks or circles) and not all(callable(f) for f in (height_at,surface_profile,validate_sweep)):
         raise TraceError("displacements and barriers require terrain and collision checks")
+    if type(ambush_on_detour) is not bool or ambush_on_detour and (
+            not circles or plan["intent"] != "travel_and_defend" or not reinforce
+            or scenario != "recovered" or attack_at or arrivals or knocks):
+        raise TraceError("detour ambushes require mapped barriers and a defensive reinforcement trial")
     if circles:
         validate_sweep = _blocked_sweep(validate_sweep, circles)
     options = dict(half_width=width, surface_profile=surface_profile, bridge_bounds=bridge_bounds,
@@ -224,6 +228,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     defenses, emergencies, stands = [], [], []
     reinforcements = []
     late_due = {}
+    ambushed = set()
     shield_until = -1.
     hp, fighting_frames, resting_frames = 100, 0, 0
     response_due = None
@@ -259,6 +264,25 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 # Relative to the actual stop, even if the approach was delayed.
                 scheduled.extend(i+15*n for n in range(1,waves_per_fight))
             new_hit = False
+            # Position-triggered trials stay aligned to actual detour motion
+            # even when a different approach or fight changes elapsed time.
+            # Inject once on the first measured step, then after every two
+            # completed U turns. Never use a timer to assume a turn was made.
+            if ambush_on_detour and start is None and samples and "W" in samples[-1]["movement"]:
+                prior = samples[-1]
+                bypass = prior.get("returnIndex")
+                if bypass is not None and rejoins[bypass]["reroute"]:
+                    done = prior.get("turnsPassed", 0)
+                    section = (bypass, done//2)
+                    if (section not in ambushed and done < max(1, rejoins[bypass]["switchbacks"])
+                            and math.dist(xyz[::2], prior["xyz"][::2]) > 1e-6):
+                        ambushed.add(section)
+                        start, strike_tick = i, None
+                        incoming.append(f"detour-{i}")
+                        scheduled.extend(i+15*n for n in range(1,waves_per_fight))
+                        events.append(dict(time=tick, xyz=list(xyz), state="ambush",
+                                           pointIndex=route.target, reason="observed-detour-step",
+                                           returnIndex=bypass, turnsPassed=done))
             while index < len(attacks) and tick >= attacks[index]:
                 # Repeated damage during a single battle does not create
                 # another encounter or reset the fault schedule. A new
@@ -540,6 +564,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 simulatedActions=actions, resumes=resumes, recoveries=route.guard.resumes,
                 reinforce=reinforce, lateHostiles=late_hostiles, lateDelay=offsets[0]/20 if offsets else delay,
                 repeated=repeated, lateDelays=[f/20 for f in offsets], lateCounts=list(counts),
+                ambushOnDetour=ambush_on_detour, detourAmbushes=len(ambushed),
                 reinforcements=reinforcements,
                 pendingLateArrivals=[f/20 for f in sorted(late_due) for _ in late_due[f]],
                 lastStand=last_stand, lastStands=stands,

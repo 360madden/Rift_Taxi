@@ -74,6 +74,45 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(len(list(self.replays.glob("*.html"))), 3)
         self.assertEqual(source.read_bytes(), original)
 
+    def test_exported_trial_replays_from_measured_motion_without_another_prompt(self):
+        """Exercise the full launcher and trial parser using an invented terrain grid."""
+        from rift_taxi.route_surface import RouteSurface
+        from scripts.check_chain_patrol import plan
+        grid = dict(xMin=7110, zMin=3030, step=2, rows=21, cols=49, heights=[10.]*1029)
+        data = dict(mapId="test", mapSha256=None, terrain=[grid], alternatingTriangles=True, bridgeMesh=None)
+        document = plan(data, RouteSurface(data))
+        trial = dict(schema="taxi.blocked-trial/1", plan=document, mode="four", firstGuide=2, lastGuide=17)
+        source = self.root / "Chain.trial (1).json"
+        payload = json.dumps(trial).encode()
+        source.write_bytes(payload)
+        self.ui.filedialog.askopenfilename.return_value = str(source)
+        with patch("rift_taxi.route_editor._map", return_value=data):
+            self.assertEqual(launcher.main([]), 0)
+        self.ui.simpledialog.askstring.assert_not_called()
+        self.assertEqual(source.read_bytes(), payload)
+        report = self.replay()
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual(report["settledStops"], [17,18])
+        self.assertEqual(len(report["reinforcements"]), 20)
+        self.assertFalse(report["executionEligible"] or report["gameInputSent"])
+        self.assertEqual(report["detourAmbushes"], 4)
+        events = [e for e in report["events"] if e["state"] == "ambush"]
+        self.assertEqual([e["turnsPassed"] for e in events], [0,2,4,6])
+        rows = {s["time"]:s for s in report["samples"]}
+        for e in events:
+            previous = rows[round(e["time"]-.05, 2)]
+            self.assertIn("W", previous["movement"])
+            self.assertNotEqual(previous["xyz"], e["xyz"])
+            self.assertFalse(rows[e["time"]]["movement"])
+
+    def test_bad_trial_does_not_launch_or_overwrite_a_route(self):
+        source = self.root / "Unknown.trial.json"
+        source.write_text('{"schema":"taxi.blocked-trial/1","executionEligible":true}', encoding="utf8")
+        self.assertEqual(launcher.main([str(source)]), 1)
+        self.open.assert_not_called()
+        self.ui.messagebox.showerror.assert_called_once()
+        self.assertFalse(self.replays.exists())
+
     def test_cancel_at_either_dialog_writes_and_opens_nothing(self):
         self.ui.filedialog.askopenfilename.return_value = ""
         self.assertEqual(launcher.main([]), 0)

@@ -17,22 +17,26 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from rift_taxi.route_editor import build
+from rift_taxi.route_editor import build, build_trial
 from rift_taxi.route_plan import load_plan
 
 
-def _save(plan, scenario, hostiles, waves, damage, failures, late, pairs):
+def _save(plan, scenario, hostiles, waves, damage, failures, late, pairs, *, trial=False):
     layers = ROOT / "artifacts" / "route-planner"
     guide = layers.parent / "watch-guide-1182-v1.json"
     folder = layers / "replays"
     if folder.resolve() != folder:
         raise ValueError("The private replay folder is redirected.")
-    page = build(layers=layers, guide=guide if guide.is_file() else None, plan=plan,
-                 scenario=scenario, hostiles=hostiles, waves_per_fight=waves, prolonged=waves>3 or pairs>1,
-                 damage_per_second=damage, emergency=bool(damage), heal_response=not failures,
-                 emergency_response=failures < 2, last_stand=bool(failures),
-                 reinforce=bool(late), late_hostiles=late, repeated=pairs>1,
-                 late_delays=tuple(.25+i for i in range(pairs)) if pairs>1 else ())
+    guide = guide if guide.is_file() else None
+    if trial:
+        page = build_trial(plan, layers=layers, guide=guide)
+    else:
+        page = build(layers=layers, guide=guide, plan=plan,
+                     scenario=scenario, hostiles=hostiles, waves_per_fight=waves, prolonged=waves>3 or pairs>1,
+                     damage_per_second=damage, emergency=bool(damage), heal_response=not failures,
+                     emergency_response=failures < 2, last_stand=bool(failures),
+                     reinforce=bool(late), late_hostiles=late, repeated=pairs>1,
+                     late_delays=tuple(.25+i for i in range(pairs)) if pairs>1 else ())
 
     # Exclusive random names prevent collisions and keep plan names out of
     # filenames. Close the file before handing it to the Windows browser.
@@ -56,14 +60,17 @@ def main(argv=None):
         if len(args) > 1:
             raise ValueError("Choose one exported route at a time.")
         selected = args[0] if args else filedialog.askopenfilename(
-            parent=parent, title="Choose a saved RiftTaxi route",
+            parent=parent, title="Choose a RiftTaxi route or blocked section trial",
             initialdir=str(Path.home() / "Downloads"),
-            filetypes=(("RiftTaxi routes", "*.route.json"), ("JSON files", "*.json")))
+            filetypes=(("RiftTaxi routes and trials", ("*.route.json", "*.trial*.json")), ("JSON files", "*.json")))
         if not selected:
             return 0
         if PureWindowsPath(selected).drive.startswith("\\\\"):
             raise ValueError("Choose a local route file.")
         plan = Path(selected)
+        # Browsers add a numbered suffix on duplicate downloads. Both
+        # paths still require the expected schema, independently of name.
+        trial = bool(re.search(r"\.trial(?: \([0-9]+\))?\.json$", plan.name, re.I))
         # Planned fights are explicit stop actions. A general preference to
         # defend while traveling does not imply a fight or a reason to prompt.
         scenario = "pause"
@@ -72,7 +79,7 @@ def main(argv=None):
         failures = 0
         late = 0
         pairs = 0
-        if any(point["action"] == "fight" for point in load_plan(plan)["points"]):
+        if not trial and any(point["action"] == "fight" for point in load_plan(plan)["points"]):
             choice = simpledialog.askstring(
                 title, "Attackers per planned fight (1–6), or 0 to pause.\n"
                 "For successive waves enter attackers × waves.\n"
@@ -98,7 +105,7 @@ def main(argv=None):
                 failures = (match[4] or "").count("!")
                 late = int(match[5] or 0)
                 pairs = int(match[6] or bool(late))
-        replay = _save(plan, scenario, hostiles, waves, damage, failures, late, pairs)
+        replay = _save(plan, scenario, hostiles, waves, damage, failures, late, pairs, trial=trial)
         if not webbrowser.open_new_tab(replay.as_uri()):
             raise OSError(f"The browser could not open the saved replay.\n\n{replay}")
         return 0

@@ -143,11 +143,22 @@ def bridge_plan(data, surface):
                               requiresFreshQualification=True, executionEligible=False))
 
 
+def build_trial(path, *, layers, guide=None):
+    """Open a bounded, self-contained trial from the planner.
+
+    Geometry is loaded only from the caller's trusted layers folder. The
+    trial cannot redirect the loader, choose a device or change live flags.
+    """
+    from .blocked_trial import MAX_BYTES as trial_limit, loads_trial
+    plan, settings = loads_trial(_read_bounded(Path(path), trial_limit, "blocked trial"))
+    return build(layers=layers, guide=guide, plan=dumps_plan(plan).encode(), **settings)
+
+
 def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
           hostiles=1, displacements=(), wave_at=(), waves_per_fight=1, blockers=(), prolonged=False,
           damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
           last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-          repeated=False, late_delays=(), late_counts=()):
+          repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -170,7 +181,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
         watch = load_watch_guide(guide, expected_sha256=GUIDE_SHA256)
         data.update(example=_example(watch, data), reference=watch.profile, guideSha256=watch.sha256)
     if plan is not None:
-        raw = _read_bounded(Path(plan), MAX_BYTES, "route plan")
+        raw = plan if type(plan) is bytes else _read_bounded(Path(plan), MAX_BYTES, "route plan")
         data["initial"] = loads_plan(raw)
         if data["initial"]["mapId"] != data["mapId"]:
             raise TraceError("plan belongs to another world map")
@@ -189,7 +200,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
                         heal_response=heal_response, emergency=emergency,
                         emergency_response=emergency_response, last_stand=last_stand,
                         reinforce=reinforce, late_hostiles=late_hostiles, late_delay=late_delay,
-                        late_delays=late_delays, **options)
+                        late_delays=late_delays, ambush_on_detour=ambush_on_detour, **options)
         data["model"] = rehearse_bytes(raw, repeated=repeated, late_counts=late_counts, **settings)
         data["model"]["surfaceModel"] = bool(options)
         if repeated and len(late_delays) > 1 and late_hostiles == 2:
@@ -202,7 +213,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
     packed = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
     read = lambda name: (base / name).read_text(encoding="utf-8")
     js = "\n".join(read(name) for name in (
-        "plan.js", "review.js", "terrain.js", "detour.js", "trace.js", "atlas.js", "editor.js"))
+        "plan.js", "review.js", "terrain.js", "detour.js", "trace.js", "atlas.js", "trial.js", "editor.js"))
     return (read("editor.html").replace("/*__CSS__*/", read("editor.css"))
             .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
 
@@ -211,7 +222,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layers", type=Path, help="private directory with geometry, tiles and optional places")
     parser.add_argument("--guide", type=Path, help="pinned watch-guide-1182-v1.json for the starter route")
-    parser.add_argument("--plan", type=Path, help="saved route to rehearse and display")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--plan", type=Path, help="saved route to rehearse and display")
+    source.add_argument("--trial", type=Path, help="local .trial.json exported from Test a blocked section")
     parser.add_argument("--scenario", choices=SCENARIOS, default="pause", help="synthetic encounter outcome")
     parser.add_argument("--hostiles", type=int, default=1, help="synthetic attackers per encounter (1-6)")
     parser.add_argument("--wave-at", type=float, action="append", default=[],
@@ -251,14 +264,17 @@ def main(argv=None):
                 or args.last_stand or args.reinforce or args.late_hostiles or args.late_count
                 or args.late_delay or args.repeated) and not args.plan:
             raise TraceError("select a saved plan for an encounter scenario")
-        page = build(layers=args.layers, guide=args.guide, plan=args.plan, scenario=args.scenario,
-                     attack_at=args.attack_at, hostiles=args.hostiles, displacements=args.displace,
-                     wave_at=args.wave_at, waves_per_fight=args.waves_per_fight, blockers=args.blocker,
-                     prolonged=args.prolonged, damage_per_second=args.damage_per_second,
-                     heal_response=not args.no_heal_response, emergency=args.emergency,
-                     emergency_response=not args.no_emergency_response,
-                     last_stand=args.last_stand, reinforce=args.reinforce, late_hostiles=args.late_hostiles,
-                     repeated=args.repeated, late_delays=args.late_delay, late_counts=args.late_count)
+        if args.trial:
+            page = build_trial(args.trial, layers=args.layers, guide=args.guide)
+        else:
+            page = build(layers=args.layers, guide=args.guide, plan=args.plan, scenario=args.scenario,
+                         attack_at=args.attack_at, hostiles=args.hostiles, displacements=args.displace,
+                         wave_at=args.wave_at, waves_per_fight=args.waves_per_fight, blockers=args.blocker,
+                         prolonged=args.prolonged, damage_per_second=args.damage_per_second,
+                         heal_response=not args.no_heal_response, emergency=args.emergency,
+                         emergency_response=not args.no_emergency_response,
+                         last_stand=args.last_stand, reinforce=args.reinforce, late_hostiles=args.late_hostiles,
+                         repeated=args.repeated, late_delays=args.late_delay, late_counts=args.late_count)
         temp = tempfile.NamedTemporaryFile(mode="w", delete=False, dir=args.out.parent,
                                            encoding="utf-8", suffix=".tmp")
         tmp = Path(temp.name)

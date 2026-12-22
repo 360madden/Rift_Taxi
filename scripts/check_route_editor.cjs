@@ -131,6 +131,25 @@ async function check(page,file){
     assert.equal(await text("count"),"4");
     assert.equal(await el("action").inputValue(),"fight");
     assert.doesNotMatch(await text("check-label"),/to review/);
+    // Verify the downloaded trial stays separate from the original route.
+    // Guides either side of a mandatory stop must not share a selector.
+    await click("new");await el("intent").selectOption("travel_and_defend");await click("apply");
+    await add(7200,875,3040);await add(7199,875,3040,"draw");await add(7180,875,3040,"draw");
+    await add(7180,875,3048,"draw");await add(7200,875,3048,"fight");
+    await add(7210,875,3048,"draw");await add(7220,875,3048,"draw");
+    const original=await download();
+    await click("actions");await click("blocked-trial");
+    assert.equal(await el("trial-first").locator("option").count(),3);
+    await el("trial-first").selectOption("2");
+    assert.equal(await el("trial-last").locator("option").count(),2);
+    assert.equal(await el("trial-last").inputValue(),"3");
+    assert.match(await text("trial-caption"),/20.0 units blocked/);
+    await el("trial-mode").selectOption("four");
+    const [d]=await Promise.all([page.waitForEvent("download"),click("apply")]);
+    assert.ok(d.suggestedFilename().endsWith(".trial.json"));
+    assert.deepEqual(JSON.parse(await fs.readFile(await d.path(),"utf8")),
+      {schema:"taxi.blocked-trial/1",plan:original,firstGuide:3,lastGuide:4,mode:"four"});
+    assert.deepEqual(await download(),original);
   }
   assert.deepEqual(errors,[]);
 }
