@@ -55,7 +55,7 @@ class LaunchTests(unittest.TestCase):
     def test_picker_opens_a_closed_local_file_and_skips_unplanned_fights(self):
         self.ui.filedialog.askopenfilename.return_value = str(self.plan())
         self.assertEqual(launcher.main([]), 0)
-        self.ui.simpledialog.askinteger.assert_not_called()
+        self.ui.simpledialog.askstring.assert_not_called()
         self.ui.Tk.return_value.destroy.assert_called_once()
         self.assertEqual(self.replay()["status"], "arrived")
         self.assertIn("%20", self.open.call_args.args[0])
@@ -64,7 +64,7 @@ class LaunchTests(unittest.TestCase):
         source = self.plan(fight=True)
         original = source.read_bytes()
         for choice, status in ((0, "paused"), (1, "arrived"), (6, "arrived")):
-            self.ui.simpledialog.askinteger.return_value = choice
+            self.ui.simpledialog.askstring.return_value = str(choice)
             self.assertEqual(launcher.main([str(source)]), 0)
             report = self.replay()
             self.assertEqual(report["status"], status)
@@ -77,11 +77,20 @@ class LaunchTests(unittest.TestCase):
     def test_cancel_at_either_dialog_writes_and_opens_nothing(self):
         self.ui.filedialog.askopenfilename.return_value = ""
         self.assertEqual(launcher.main([]), 0)
-        self.ui.simpledialog.askinteger.return_value = None
+        self.ui.simpledialog.askstring.return_value = None
         self.assertEqual(launcher.main([str(self.plan(fight=True))]), 0)
         self.open.assert_not_called()
         self.ui.messagebox.showerror.assert_not_called()
         self.assertFalse(self.replays.exists())
+
+    def test_successive_groups_at_planned_fight(self):
+        source = self.plan(fight=True)
+        self.ui.simpledialog.askstring.return_value = "4 × 3"
+        self.assertEqual(launcher.main([str(source)]), 0)
+        report = self.replay()
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual(len(report["waves"]), 3)
+        self.assertEqual(len(report["simulatedActions"]), 6)
 
     def test_invalid_plan_is_reported_without_a_browser(self):
         path = self.root / "invalid.json"

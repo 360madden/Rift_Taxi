@@ -71,7 +71,7 @@ function createAtlas(canvas, data, requestDraw) {
     canvas.width=Math.max(1,Math.round(width*ratio));
     canvas.height=Math.max(1,Math.round(height*ratio));
   }
-  function center(a,b,s=scale){x=a;z=b;scale=clamp(s,.012,38);requestDraw()}
+  function center(a,b,s=scale){x=a;z=b;scale=clamp(s,.012,96);requestDraw()}
   function fit(points){
     if(!points.length)return;
     const u=points.map(p=>p[0]), v=points.map(p=>p[1]);
@@ -87,7 +87,7 @@ function createAtlas(canvas, data, requestDraw) {
   }
   function zoom(factor,anchor=[width/2,height/2]){
     const [a,b]=world(anchor);
-    const s=clamp(scale*factor,.012,38);
+    const s=clamp(scale*factor,.012,96);
     center(a-(anchor[0]-width/2)/s,b-(anchor[1]-height/2)/s,s);
   }
   function pan(dx,dy){center(x-dx/scale,z-dy/scale)}
@@ -298,7 +298,7 @@ function createAtlas(canvas, data, requestDraw) {
       used.push([u,top,w]);
     }
   }
-  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,suggestion}){
+  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion}){
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
     background();
     const pts=points.map(p=>screen(plane(p)));
@@ -330,8 +330,21 @@ function createAtlas(canvas, data, requestDraw) {
       }
     }
     if(trace?.length){
-      path(trace.map(s=>screen(plane(s))));
+      // A knock is an observation jump, never a commanded path through a wall.
+      c.beginPath();
+      trace.forEach((s,i)=>{
+        const [x,z]=screen(plane(s));
+        if(!i||s.displaced)c.moveTo(x,z);else c.lineTo(x,z);
+      });
       stroke("#272320b0",4);stroke("#ffcd76",2.2);
+    }
+    for(const [x,z,r] of blockers){
+      const [a,b]=screen([x,z]),radius=r*scale;
+      dot(a,b,Math.max(radius,3));fill("#bf4346a0");stroke("#ff9691",2);
+      if(radius>=10){
+        c.textAlign="center";c.textBaseline="middle";c.font='600 12px "Segoe UI",sans-serif';
+        c.fillStyle="#fff";c.fillText("×",a,b);
+      }
     }
     if(suggestion){
       const line=suggestion.map(screen);
@@ -374,7 +387,9 @@ function createAtlas(canvas, data, requestDraw) {
       const [a,b]=screen(player.xy);
       if(player.anchor){
         const anchor=screen(player.anchor);
-        path([[a,b],anchor]);c.setLineDash([5,4]);stroke("#8dffe4",3);c.setLineDash([]);
+        const guides=player.correction?.guides;
+        path(guides?guides.map(([x,,z])=>screen([x,z])):[[a,b],anchor]);
+        c.setLineDash([5,4]);stroke("#8dffe4",3);c.setLineDash([]);
         dot(...anchor,8);stroke("#8dffe4",3);
       }
       dot(a,b,21);fill("#ffcd7666");arrow(a,b,player.angle,"#ffcc70",true);

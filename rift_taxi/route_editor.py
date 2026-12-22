@@ -144,7 +144,7 @@ def bridge_plan(data, surface):
 
 
 def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
-          hostiles=1, displacements=()):
+          hostiles=1, displacements=(), wave_at=(), waves_per_fight=1, blockers=()):
     """Build a self-contained editor with an optional offline controller trace.
 
     The replay and initial document always come from one byte snapshot.
@@ -177,7 +177,8 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
         if options and (data.get("initial") or data["example"])["mapSha256"] != data["mapSha256"]:
             raise TraceError("plan does not match the terrain map digest")
         data["model"] = rehearse_bytes(raw, scenario=scenario, attack_at=attack_at,
-                                       hostiles=hostiles, displacements=displacements, **options)
+                                       hostiles=hostiles, displacements=displacements, wave_at=wave_at,
+                                       waves_per_fight=waves_per_fight, blockers=blockers, **options)
         data["model"]["surfaceModel"] = bool(options)
     data.pop("bridgeMesh", None)
     base = Path(__file__).with_name("planner")
@@ -198,6 +199,11 @@ def main(argv=None):
     parser.add_argument("--plan", type=Path, help="saved route to rehearse and display")
     parser.add_argument("--scenario", choices=SCENARIOS, default="pause", help="synthetic encounter outcome")
     parser.add_argument("--hostiles", type=int, default=1, help="synthetic attackers per encounter (1-6)")
+    parser.add_argument("--wave-at", type=float, action="append", default=[],
+                        help="spawn another group at this elapsed second, repeatable")
+    parser.add_argument("--waves-per-fight", type=int, default=1, help="groups at planned stops (1-3)")
+    parser.add_argument("--blocker", type=float, nargs=3, action="append", default=[],
+                        metavar=("X","Z","RADIUS"), help="synthetic exclusion disk including clearance")
     parser.add_argument("--displace", type=float, nargs=3, action="append", default=[],
                         metavar=("SECONDS","DX","DZ"), help="model knockback during combat on terrain")
     parser.add_argument("--attack-at", action="append", type=float, default=[],
@@ -211,10 +217,12 @@ def main(argv=None):
         layer_names = (*_IMAGERY, "geometry.json", "geometry-extended.json")
         if args.layers and not any((args.layers/name).is_file() for name in layer_names):
             raise TraceError("no local map layers found")
-        if (args.scenario != "pause" or args.attack_at or args.displace or args.hostiles != 1) and not args.plan:
+        if (args.scenario != "pause" or args.attack_at or args.displace or args.hostiles != 1
+                or args.wave_at or args.waves_per_fight != 1 or args.blocker) and not args.plan:
             raise TraceError("select a saved plan for an encounter scenario")
         page = build(layers=args.layers, guide=args.guide, plan=args.plan, scenario=args.scenario,
-                     attack_at=args.attack_at, hostiles=args.hostiles, displacements=args.displace)
+                     attack_at=args.attack_at, hostiles=args.hostiles, displacements=args.displace,
+                     wave_at=args.wave_at, waves_per_fight=args.waves_per_fight, blockers=args.blocker)
         temp = tempfile.NamedTemporaryFile(mode="w", delete=False, dir=args.out.parent,
                                            encoding="utf-8", suffix=".tmp")
         tmp = Path(temp.name)

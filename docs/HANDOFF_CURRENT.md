@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## LEGION offline reinforcements and detours
+
+Open `artifacts/route-planner/BridgeRelief.html` or `SilverRelief.html`. The [planner guide](OFFLINE_PLANNER.md) covers the new controls. On retained terrain with two synthetic obstacles, the bridge route completed eight encounters totaling 24 groups, 48 synthetic strikes and four returns. Silver Landing completed four encounters totaling 12 groups, 24 strikes and two returns. Both included detours during ordinary travel and at a fight stop. A sealed return and a blocked deck allowed stationary defense at a supported landing, then stopped. A landing in the mapped boulder blocked immediately. No live game or input verification.
+
 ## LEGION offline group encounters and knockbacks
 
 Open `artifacts/route-planner/BridgeWaves.html` or `SilverWaves.html` in the same directory. The [planner guide](OFFLINE_PLANNER.md) covers the group assumptions and controls. Bridge rehearsed 16 groups of four and four returns, including both deck directions. Silver rehearsed ten groups of six and three returns, including a planned stop. All seven returns settled within 0.024 horizontal units of their interruption. The group driver is synthetic. Live ability behavior, movement and clearance remain unverified.

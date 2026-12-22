@@ -155,7 +155,9 @@
     dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
     $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
       " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
-      (model.hostiles>1?" · "+model.hostiles+" attackers per encounter":"")+
+      (model.hostiles>1?" · "+plural(model.waves.length,"wave")+" of "+model.hostiles:"")+
+      (model.unusedWaves.length?" · "+plural(model.unusedWaves.length,"unreached wave"):"")+
+      (model.blockers.length?" · "+plural(model.blockers.length,"test obstacle"):"")+
       (model.displacements.length?" · "+plural(model.displacements.length,"knockback")+" · "+
         model.rejoins.filter(r=>r.settledAt!==undefined).length+" completed returns":"")+
       (model.unusedDisplacements.length?" · "+model.unusedDisplacements.length+" unreached knockbacks":"")+
@@ -166,14 +168,15 @@
       entry.textContent=fmt(event.time)+"s · "+(strike?
         "Sweeping Strike [4] · "+(strike.planned?plan.points[event.pointIndex].name:"Ambush")+
         (strike.targets?" · "+strike.attackers+" → "+strike.remaining+" hostiles":""):
+        event.state==="wave"?"Wave arrived · "+event.count+" attackers":
         event.state==="displaced"?"Knocked off course":
-        event.state==="rejoining"?"Returning to the interrupted route":
+        event.state==="rejoining"?(event.detour?"Detour around obstacle":"Returning to the interrupted route"):
         event.state==="rejoined"?"Back on route":
         event.state+" · "+plan.points[event.pointIndex].name);
       if(strike)entry.style.color="#ffaf99";
       entry.title=event.reason||event.state;
       entry.onclick=()=>{
-        const zoom=["displaced","rejoining"].includes(event.state)?45:7;
+        const zoom=["displaced","rejoining","rejoined"].includes(event.state)?80:7;
         modal.close();progress=event.time*pace;updatePlayer();atlas.center(...plane(event),Math.max(zoom,atlas.scale()));
       };
       $("events").append(entry);
@@ -529,7 +532,8 @@
     const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
     return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
       health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,
-      anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null};
+      anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null,
+      correction:model.rejoins[s.returnIndex]};
   }
   function clock(d){
     const t=Math.round(d/pace);
@@ -645,7 +649,7 @@
       frame=null;
       if(playing)tick(t);
       atlas.draw({points:plan.points,selected,hover,drag,mode:space?"pan":mode,mouse,player,warnings,
-        trace:useModel?model.samples:null,suggestion:proposal?.line});
+        trace:useModel?model.samples:null,blockers:useModel?model.blockers:[],suggestion:proposal?.line});
       pointerText();
     });
   }
