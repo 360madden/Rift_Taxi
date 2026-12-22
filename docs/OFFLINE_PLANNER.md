@@ -2,6 +2,12 @@
 
 On LEGION, double-click **RiftTaxi Planner** in `C:\work\Rift_Taxi\artifacts\route-planner`. The shortcut opens the editor and offline simulation together. No account, internet connection or game session is needed. Private map data and saved files stay on LEGION.
 
+## Try a route through trees
+
+Choose **Examples → Forest fight**, then **Route notes → Find detours for 2 legs**. A trunk blocks the approach to the clearing and a steep slope blocks the exit. The dashed blue line previews both repairs. Wait for the result, choose **Use detours** and press **Run route**. The offline character should reach the clearing, fight and continue to the exit. Both guide points take one Undo to remove.
+
+**Tree detour** isolates the trunk. **Long ridge detour** starts with a 424-unit straight line across steep terrain. These examples use the private map layers on LEGION. Reopen the shortcut to pick up a new build.
+
 ## First route
 
 1. Choose **New route**. The name at the top left is optional. Click the map once for the start and again for the destination. Keep clicking to extend the route, then choose **Done**.
@@ -13,6 +19,22 @@ On LEGION, double-click **RiftTaxi Planner** in `C:\work\Rift_Taxi\artifacts\rou
 For precise entry choose **+ Coordinates**. Paste an X, Z pair into X, or enter the coordinates individually. **Add & next** or Shift+Enter keeps the form open. Leave Y blank for sampled terrain. Use a measured height for an elevated structure. In the sidebar, Tab between X, Y and Z, then press Enter to commit them together. Escape cancels the edit. New points follow terrain where available. Reopened numeric heights stay fixed unless you select **Terrain height**.
 
 The desktop editor saves one recovery draft, even if you only placed the start. Look for **Draft saved**. A fresh launch restores it. If you switched to an example, use **Open → Resume draft** before editing another route. Saving a route writes a separate `.route.json` file in `artifacts/route-planner/routes`. Existing files are preserved with numbered copies. Use **Save test with route** to keep blocked sections and ambush settings in a self-contained `.trial.json`. Drafts and plain routes contain no test settings.
+
+## Travel between zones
+
+Press **G** or choose **Zones**. The current local index covers 14 zone labels and 229 named pins. **Places** lets you search for a quest hub, portal, entrance or other landmark. A portal pin is a location only. Select a named place instead of relying on the approximate center of a zone.
+
+- **Routes → Terrain** has six routes between points in Silverwood and Sanctum. Each direction has been rehearsed separately. Try the **Silver Landing to Sanctum** example for a longer crossing with a fight. Its 15 points cover about 564 units.
+- **Routes → World map** offers five longer outlines. The Stillmoor trip from Sanctum visits six zones. Jump between zones to inspect the path. If terrain heights are missing, **Preview trip** shows the line on the map and skips motion, collision and combat tests.
+- **Layers → View surveyed area** shows where checks are available. Blue marks terrain, mint marks surveyed objects and gold marks objects known only by their bounds. The current pack has eight terrain tiles, four with overlapping object data. A blank area gives no clearance information.
+
+## Practice changing objectives
+
+Choose **Zones → Instant Adventures**. Start with the Guard post replay. Follow the objective from West trail, watch the group complete it during combat and see the next target change to Lookout. **Plot this leg** copies the selected travel segment into the planner. Check that path before saving it.
+
+Eight other examples use named pins in Silverwood, Freemarch, Stonefield, Gloamwood, Scarwood Reach, Stillmoor, Shimmersand and Ember Isle. Their objectives, group progress, transfers and fights are synthetic. The [historical zone list](https://riftgrate.wordpress.com/reference-list/reference-list-archive/) provides context for the selection. [Gamigo’s Instant Adventures guide](https://support.gamigo.com/en/support/solutions/articles/201000105424-rift-instant-adventures) describes the separate instance format.
+
+Open or drop a single `.adventure.json` file in the `taxi.adventure/1` format to review a recording. The replay holds travel during combat, death, instance transitions and uncertain objective or position updates. The [sample recorder](../samples/adventure/capture.lua) uses a supplied Inspect interface. Its [offline check](../samples/adventure/check_capture.py) supplies synthetic observations. The planner never queues, installs an addon or sends game input.
 
 ## Test a blocked road
 
@@ -41,7 +63,11 @@ The plus beside a search result appends the place with the current drawing actio
 
 ### Review a difficult leg
 
-Select a warning in **Route notes** to zoom to it. **Find detour** on the arrival point tries nearby guide points for a 1–64 unit leg. A blue line previews the suggestion. Choose **Use detour** to insert those points, or cancel to leave the plan unchanged. Only known terrain with nearby sampled grades at or below 50% is considered. The search avoids selected projected bodies. This is a local planning aid with incomplete obstacle coverage.
+Select a warning in **Route notes** to zoom to it. For a leg between 1 and 512 units, select its arrival point and choose **Find detour**. Taxi tries nearby guides on short legs and uses a bounded grid search for longer or more difficult paths. It checks known terrain, nearby grades up to 50% and selected object outlines. A blue line previews the suggestion. **Use detour** inserts the guides. **Keep as draft** leaves an unverified suggestion available for editing.
+
+The desktop planner can check two to eight flagged legs together. Choose **Find detours** to rehearse the entire proposed route with all mandatory stops and fights preserved. **Use detours** stays disabled if the simulated character fails to arrive. Cancel to leave the plan untouched. Review bridges separately.
+
+When a trunk blocks an endpoint, Taxi may suggest moving an automatic-height travel point up to four units. Review the displacement and choose **Move start** or **Move destination** to accept. Fixed heights, stops and fights stay put. Taxi will not relocate both ends of the same leg.
 
 ### Rehearse with Taxi
 
@@ -140,7 +166,9 @@ An attack suspends steering. A strike requires released movement, a selected att
 
 On LEGION the **Rehearse a route** shortcut lives next to the planner HTML. Pick a saved route with fight stops and enter 1–6 attackers per encounter, or leave 0 to pause at the first fight.
 
-On LEGION, open `WatchPatrol.html` in the same folder to see two example fight areas and a simulated recovery. For your own plan, double-click **Rehearse a route** in the planner folder, then choose a saved JSON file. You can also run `pythonw scripts/rehearse_editor_route.pyw` with Windows Python and Tk. The default pauses at the first planned fight. Choosing recovery tests the controller against synthetic combat and health events. No ability is cast. Each run opens a separate, private HTML page under `artifacts/route-planner/replays`.
+On LEGION, open `WatchPatrol.html` in the same folder to see two example fight areas and a simulated recovery. For your own plan, double-click **Rehearse a route** in the planner folder, then choose a saved JSON file. You can also run `pythonw scripts/rehearse_editor_route.pyw` with Windows Python and Tk. The default pauses at the first planned fight. Choosing recovery tests the controller against synthetic combat and health events. No ability is cast.
+
+The launcher reuses identical pages in `artifacts/route-planner/replays`. Its cache targets six pages and 256 MiB, retaining the page being opened. Only stamped, unedited cache files with matching hashes are eligible for eviction. The cleaner skips saved routes, older exports, changed files, hard links and busy files. Run `python -B -m scripts.planner_storage` for a read-only estimate of storage used by Watch simulation reports. On local NTFS, `--compact` compresses eligible reports in place and checks their content hashes.
 
 **Taxi model** toggles between the simple preview and the prerecorded controller path. **Play trace** follows the amber line. Red intervals show simulated holds. Select **View events** to jump to a turn, stop or recovery. Model time includes those holds. Changing the route hides the old trace. Save and rehearse again to update it.
 
@@ -150,7 +178,9 @@ The offline follower steers through guides and settles at required stops, carryi
 
 The main-world map uses source X to the right, Z down and Y for height. Other worlds may reuse XZ. Place names are search aids. Approximate zone centers do not define boundaries. Local terrain and source body outlines cover only part of this world. The profile samples the terrain beneath the line and leaves gaps over unknown surfaces. Entering a height fixes Y while moving the point. Check **Update Y from terrain** to estimate it again. Saved numeric heights reopen fixed.
 
-Amber dashes identify steep terrain or possible crossings of selected projected bodies. An outline can cover open space, multiple floors or an arch. A clear line on this overlay cannot establish walkability. The Watch example ends before the bridge. The terrain below the deck cannot supply deck height.
+Amber dashes identify steep terrain or possible crossings of selected bodies. The local tree survey covers 120 placements. Trunks, low branches and fallen trees have walking-height outlines. A canopy alone is advisory. The search leaves a 0.6-unit margin around blocking outlines and the desktop simulation checks actual tree triangles through each movement step. Some other objects have only conservative boxes. An outline may include open space, multiple floors or an arch.
+
+The local elevation grids include the riverbed. Without a water mask, Taxi withholds walking routes on ground at or below Y = 820 in these packs. The Watch example ends before the bridge. The terrain below the deck cannot supply deck height. Unmapped objects, water and dynamic obstacles still require independent verification.
 
 The two verified geometry exports retain the source mesh's alternating diagonals. These use triangle heights and contours. Other grids use bilinear estimates. Incomplete cells remain unknown. Run the geometry packer with `--verify-diagonals` and optionally `--extended` to repeat the check on retained inputs.
 
@@ -183,6 +213,13 @@ python -B -m rift_taxi.plan_rehearsal "path/to/my.route.json" --scenario persist
 ```
 
 The builder selects one of `tiles-world.json`, `tiles-silverwood.json` and `tiles.json`, in that order. Optional `geometry-extended.json` or `geometry.json` supplies the terrain and outlines. `places.json` adds the search index. The local packing scripts under `scripts/pack_planner_*.py` document their static inputs. Game assets stay outside Git.
+
+To compare the local tree and object packs against their retained sources, supply the corresponding folders and seam index. The tree pack contains 21,424 triangles in 151 bodies with 136 near-ground outlines. The bounds pack supplies 150 boxes across 80 objects. Anchors without shapes cannot establish collision geometry.
+
+```powershell
+python -B -m scripts.pack_planner_trees $worldArtifacts $patchArchive --verify
+python -B -m scripts.pack_planner_bounds $seamIndex --verify
+```
 
 Run the Python regression suite and the JavaScript checks with Node. The optional browser check needs an existing local playwright-core module and a Chromium executable. It runs headless in a temporary profile.
 

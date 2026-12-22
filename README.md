@@ -43,7 +43,9 @@ RIFT Taxi is being built to treat the **destination** as the objective—not eac
 
 ## Plot and test a route on LEGION
 
-Open `artifacts/route-planner/RiftTaxi Planner.lnk`. Select **New route**, click the map to place points, then choose **Done**. Drag the line to add a bend. Choose **Fight** on a waypoint and **Run route** to see a simulated encounter. **Examples → Continuous switchbacks** runs a longer patrol with four ambushes and a blocked road.
+Open `artifacts/route-planner/RiftTaxi Planner.lnk`. Try **Examples → Forest fight → Find detours**. Review the blue path around a tree and a steep slope, choose **Use detours** and watch the simulated character fight and resume. **Continuous switchbacks** tests a longer patrol with four ambushes and a blocked road.
+
+To draw a route, select **New route**, click the map to place points and choose **Done**. Drag a line to add a bend. Choose **Fight** on a waypoint and **Run route** to test it. **Zones** (G) opens the place directory, terrain routes, longer world-map previews and Instant Adventure replays.
 
 See the [offline planner guide](docs/OFFLINE_PLANNER.md) for saving, recovery, map requirements and the browser-only editor. The map packs, launcher shortcut and saved routes stay local to LEGION. The planner does not control the game.
 

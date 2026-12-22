@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## LEGION planner with tree avoidance and zone routes
+
+Start with **Examples → Forest fight → Find detours**. The two new guides avoid a trunk and a steep exit without moving the fight. The offline run took 10.9 simulated seconds and reached both stops after one strike. The desktop editor checks the complete proposal before enabling **Use detours**. A failed post-combat approach keeps the combined edit disabled.
+
+The current map has 120 tree placements, eight terrain tiles and four overlapping object tiles. Of 95 tree-blocked test legs, 77 reached their original endpoints. Nine more succeeded with an explicit start or destination adjustment. Six remained obstructed and three crossed possible water. The model checks the bridge deck separately from the ground and withholds walking support on ground at or below Y = 820 in these local packs. Unmapped and moving hazards remain unresolved.
+
+Open **Zones** for 229 pins across 14 zone labels, six terrain routes checked in both directions, five longer world-map outlines and nine synthetic adventure replays. The [planner guide](OFFLINE_PLANNER.md) covers map coverage, checked detours and bounded replay storage. The [instance roadmap](ROADMAP.md#instanced-runs) starts with identity checks and a two-room fixture. These are offline results. No client session, live survival or unattended journey was tested.
+
 ## LEGION offline route planner and repeated reinforcements
 
 Open **RiftTaxi Planner** in `artifacts/route-planner`. The [planner guide](OFFLINE_PLANNER.md) covers map editing, coordinate entry, recovery drafts, blocked sections and the private build. The shortcut opened a responsive **Silverwood patrol** window on LEGION. The editor runs the local Python rehearsal in an isolated desktop browser and saves offline JSON. The map layers, local shortcut, generated pages and routes stay outside Git. No RIFT session, game input, live clearance or combat qualification was involved.
