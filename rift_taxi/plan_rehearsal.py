@@ -119,8 +119,13 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                    prolonged=False, surface_profile=None, height_at=None, validate_sweep=None,
                    bridge_bounds=(), damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
                    last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
-                   repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0) -> dict:
-    """Return a bounded model trace with seconds and zero-based target point indices."""
+                   repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0,
+                   tight_bends=False) -> dict:
+    """Return a bounded model trace with seconds and zero-based point indices.
+
+    The optional tighter terrain approach applies to this new rehearsal
+    only. It cannot restart a stopped route or replace previous evidence.
+    """
     if type(raw) is not bytes:
         raise TraceError("expected the original route plan bytes")
     if scenario not in SCENARIOS:
@@ -205,7 +210,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     if circles:
         validate_sweep = _blocked_sweep(validate_sweep, circles)
     options = dict(half_width=width, surface_profile=surface_profile, bridge_bounds=bridge_bounds,
-                   height_at=height_at, validate_sweep=validate_sweep)
+                   height_at=height_at, validate_sweep=validate_sweep, tight_bends=tight_bends)
     if hostiles > 1:
         if damage_per_second:
             options["recovery"] = True
@@ -577,7 +582,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     # schedule. An arrival after the hold may have begun a separate fight.
     # Count only groups admitted against their original shield-loss budget.
     incomplete = bool(offsets and (not stands or len(reinforcements) < len(stands)*len(offsets)))
-    return dict(schema="taxi.plan-rehearsal/1", classification="OFFLINE_MODEL_ONLY",
+    report = dict(schema="taxi.plan-rehearsal/1", classification="OFFLINE_MODEL_ONLY",
                 planSha256=hashlib.sha256(raw).hexdigest(), scenario=scenario, halfWidth=width,
                 status=status, reason=reason, elapsedSeconds=elapsed, requiredStops=route.targets,
                 settledStops=route.settled, missingHeightIndices=missing, samples=samples, events=events,
@@ -601,6 +606,9 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 movementEdges=backend.edges, releasedAtEnd=not backend.keys,
                 gameInputSent=False, physicalQualification=False, worldCollisionVerified=False,
                 combatOutcomeVerified=False, requiresFreshQualification=True, executionEligible=False)
+    if tight_bends:
+        report["tightBends"] = route.tight_guides
+    return report
 
 
 def main(argv=None):

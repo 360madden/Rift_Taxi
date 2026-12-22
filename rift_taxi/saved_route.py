@@ -10,7 +10,7 @@ import math
 from .contracts import TraceError
 from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz, bearing
 from .steering import _angle_delta, _xz_distance
-from .corridor_rejoin import RejoinPolicy
+from .corridor_rejoin import RejoinPolicy, _box, _overlap
 from .journey_safety import HealthSample, TravelSafety
 from .route_plan import load_plan, validate_plan
 from .simulation import _bounded_number
@@ -45,26 +45,85 @@ class Decision:
 
 
 class _SavedFollower(CorridorFollower):
-    """Keep the approach to a sharp reversal on its own leg."""
+    """Keep sharp reversals and opted-in hillside bends on their own leg."""
 
-    def __init__(self, path, identity, **options):
+    def __init__(self, path, identity, *, tight_bends=False, **options):
         super().__init__(path, identity, **options)
-        self._sharp = [(path.stations[i], b, c)
-                       for i, (a, b, c) in enumerate(zip(path.guides, path.guides[1:], path.guides[2:]), 1)
-                       if abs(_angle_delta(bearing(b, c), bearing(a, b))) >= 100.]
+        self._look = 1.08*self.speed/math.radians(self.rate)
+        self._bends = []
+        self.tight_indices = []
+        # Leave the entire mandatory span unchanged near a bridge. Cross-
+        # slope probes must never decide whether to take a deck or its bank.
+        if tight_bends:
+            extent = _box(path.guides, path.width)
+            tight_bends = not any(_overlap(extent, bounds) for bounds in self._policy.bridges)
+        for i, (a, b, c) in enumerate(zip(path.guides, path.guides[1:], path.guides[2:]), 1):
+            delta = _angle_delta(bearing(b, c), bearing(a, b))
+            if abs(delta) >= 100.:
+                self._bends.append((path.stations[i], b, c, False))
+            elif tight_bends and self._cross_slope(i, a, b, c, delta):
+                self._bends.append((path.stations[i], b, c, True))
+                self.tight_indices.append(i)
+
+    def _cross_slope(self, index, a, b, c, delta):
+        """Detect where an inside cut can leave the 0.10 Y support band.
+
+        Require a real change of heading and a full lookahead on both arms.
+        Probe up to one normal step inward at the apex and along its
+        approaches. These samples can only request more careful steering.
+        They grant no movement, clearance, progress or new hold time.
+        """
+        if (abs(delta) <= self.rate*self.dt
+                or min(_xz_distance(a, b), _xz_distance(b, c)) < self._look):
+            return False
+        # Positive yaw rotates +Z toward -X. Offset the tangent towards
+        # the inside of the turn, using its bisector exactly at the apex.
+        step = min(self.speed*self.dt, self.path.width)
+        offset = math.copysign(step, delta)
+        start = bearing(a, b)
+        for fraction, heading in ((0., start+delta/2), (-.5, start), (.5, start+delta),
+                                  (-.75, start), (.75, start+delta)):
+            at = self.path.stations[index]+fraction*self._look
+            x, _, z = self.path.at(at)
+            x -= offset*math.cos(math.radians(heading))
+            z -= offset*math.sin(math.radians(heading))
+            y = self._policy.height_at(x, z)
+            if y is None:
+                continue
+            y = _bounded_number(y, "ground height", -1e6, 1e6)
+            arc, _ = self.path.project((x, y, z), at, step)
+            if abs(y-self.path.at(arc)[1]) > .10:
+                return True
+        return False
 
     def _steer(self, xyz, yaw, remaining, on_final):
         # Normal lookahead can aim back down the returning arm before
         # reaching the apex. Approach it on foot, then rotate in place.
-        for station, bend, after in self._sharp:
+        for station, bend, after, tight in self._bends:
             distance = station-self.progress
-            if distance < -.05:
+            if distance < (-1e-7 if tight else -.05):
                 continue
-            if distance > 1.08*self.speed/math.radians(self.rate):
+            if distance > self._look:
                 break
             gap = _xz_distance(xyz, bend)
-            at_bend = gap <= .05
+            at_bend = gap <= (self.speed*.010 if tight else .05)
+            if tight and distance <= 1e-7 and not at_bend:
+                # An observation or a completed correction has already
+                # reached this station. Never turn back to collect a guide.
+                continue
             delta = _angle_delta(bearing(xyz, after if at_bend else bend), yaw)
+            if tight:
+                # Divide the remaining rotation and approach into equal
+                # intervals. Clipping full pulses can otherwise leave a
+                # sub-millisecond remainder on a sloped triangle edge.
+                if abs(delta) > self.rate*.010:
+                    turn = delta/math.ceil(abs(delta)/(self.rate*self.dt))
+                    self.intent = Intent("aligning", "terrain-turn", False, turn)
+                    return self.intent
+                if at_bend:
+                    break
+                step = gap/math.ceil(gap/(self.speed*self.dt))
+                return self._advance(xyz, yaw, step, 0.)
             if abs(delta) > 2.:
                 turn = min(self.rate*self.dt, max(-self.rate*self.dt, delta))
                 self.intent = Intent("aligning", "sharp-turn", False, turn)
@@ -88,7 +147,7 @@ class SavedRoute:
         return cls(load_plan(path), identity, **kwargs)
 
     def __init__(self, plan, identity, *, half_width=1., surface_profile=None,
-                 height_at=None, validate_sweep=None, bridge_bounds=()):
+                 height_at=None, validate_sweep=None, bridge_bounds=(), tight_bends=False):
         document = validate_plan(plan)
         for callback in (surface_profile, height_at, validate_sweep):
             if callback is not None and not callable(callback):
@@ -98,6 +157,12 @@ class SavedRoute:
         self.validate_sweep = validate_sweep
         self.rejoin = (RejoinPolicy(surface_profile, height_at, validate_sweep, bridge_bounds=bridge_bounds)
                        if all(callable(f) for f in (surface_profile,height_at,validate_sweep)) else None)
+        if type(tight_bends) is not bool:
+            raise TraceError("expected a boolean tight bends option")
+        if tight_bends and self.rejoin is None:
+            raise TraceError("tight bends require terrain and collision checks")
+        self.tight_bends = tight_bends
+        self.tight_guides = []
         self.station_return = self.landing = None
         self.points = document["points"]
         self.defend = document["intent"] == "travel_and_defend"
@@ -344,7 +409,9 @@ class SavedRoute:
                 return self._end("blocked", "wrong-start")
             try:
                 self.follower = _SavedFollower(self._corridor(guides), self.identity,
-                                               rejoin=self.rejoin)
+                                               rejoin=self.rejoin, tight_bends=self.tight_bends)
+                # Record selected geometry, never a claim of reaching it.
+                self.tight_guides.extend(self.previous+i for i in self.follower.tight_indices)
             except TraceError as exc:
                 return self._end("blocked", str(exc).strip() or "invalid-surface-profile")
 
