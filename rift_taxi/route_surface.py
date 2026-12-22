@@ -1,0 +1,230 @@
+"""Offline support and collision queries for the pinned Watch exports.
+
+RouteSurface consumes validated source XYZ data, never a game session.
+The ground and elevated bridge share XZ. Resolve only the central crossing
+strip and fail closed outside it. Static geometry is not live clearance.
+"""
+from collections import defaultdict
+from itertools import pairwise
+import math
+
+from .contracts import TraceError
+
+
+def _bounds(points):
+    return tuple((min(v), max(v)) for v in zip(*points))
+
+
+def _inside(x, z, box, pad=0.):
+    return (box[0][0]-pad <= x <= box[0][1]+pad and
+            box[-1][0]-pad <= z <= box[-1][1]+pad)
+
+
+def _near_polygon(x, z, polygon, radius):
+    """Closed outline plus a conservative horizontal margin."""
+    inside = False
+    a, b = polygon[-1]
+    for c, d in polygon:
+        u, v = c-a, d-b
+        s = min(1., max(0., ((x-a)*u+(z-b)*v)/(u*u+v*v or 1.)))
+        if math.hypot(x-a-s*u, z-b-s*v) <= radius:
+            return True
+        if (b > z) != (d > z) and x < a+u*(z-b)/v:
+            inside = not inside
+        a, b = c, d
+    return inside
+
+
+def _intersects(face, box):
+    """Clip a triangle against six box planes. Edge contact counts."""
+    for axis, (low, high) in enumerate(box):
+        for bound, sign in ((low, 1), (high, -1)):
+            clipped = []
+            prev = face[-1]
+            for point in face:
+                a, b = sign*(prev[axis]-bound), sign*(point[axis]-bound)
+                if (a < 0) != (b < 0):
+                    clipped.append(tuple(p+(q-p)*a/(a-b) for p, q in zip(prev, point)))
+                if b >= 0:
+                    clipped.append(point)
+                prev = point
+            if not clipped:
+                return False
+            face = clipped
+    return True
+
+
+class RouteSurface:
+    """A ground grid plus optional deck, structural faces and mapped obstacles.
+
+    Half-width .35 and height 2 are explicit offline envelope assumptions.
+    A .05 foot allowance avoids treating contact as a vertical obstruction.
+    """
+    def __init__(self, data):
+        self.grids = [(g, set(g.get("invalidCells", ()))) for g in data["terrain"]]
+        self.bridges = []
+        self.objects = defaultdict(list)
+        for f in data.get("features", []):
+            poly = f["polygon"]
+            box = _bounds(poly)
+            if f["kind"] == "bridge":
+                self.bridges.append((box, poly))
+            elif f["kind"] in ("building", "rock") or f["name"].lower().startswith("fence"):
+                for i in range(math.floor((box[0][0]-1)/8), math.floor((box[0][1]+1)/8)+1):
+                    for j in range(math.floor((box[1][0]-1)/8), math.floor((box[1][1]+1)/8)+1):
+                        self.objects[i,j].append((box, f))
+        self.faces = []
+        self.deck = None
+        self.structures = defaultdict(list)
+        mesh = data.get("bridgeMesh")
+        if mesh and data.get("deck"):
+            self.deck = data["deck"]
+            self.faces = [(_bounds(t), t) for t in self.deck["triangles"]]
+            surface = {tuple(map(tuple,t)) for _, t in self.faces}
+            for body in mesh["bodies"]:
+                for index, indices in enumerate(body["faces"]):
+                    face = tuple(tuple(body["vertices"][i]) for i in indices)
+                    if body["offset"] == 31472 and face in surface:
+                        surface.remove(face)
+                        continue
+                    box = _bounds(face)
+                    for i in range(math.floor(box[0][0]-1), math.floor(box[0][1]+1)+1):
+                        self.structures[i].append((box, face, body["offset"], index))
+            if surface:
+                raise TraceError("deck selection does not match structural mesh")
+
+    def terrain(self, x, z):
+        """Exact source triangle height, retaining missing cells."""
+        for g, holes in self.grids:
+            u, v = (x-g["xMin"])/g["step"], (z-g["zMin"])/g["step"]
+            w, h = g["cols"], g["rows"]
+            if not (0 <= u <= w-1 and 0 <= v <= h-1):
+                continue
+            i, j = min(int(u), w-2), min(int(v), h-2)
+            if j*(w-1)+i in holes:
+                continue
+            k = i+j*w
+            a,b,c,d = (g["heights"][k+t] for t in (0,1,w,w+1))
+            if None in (a,b,c,d):
+                continue
+            u, v = u-i, v-j
+            share = max(0.,u+v-1) if (i+j)&1 else min(u,v)
+            return a+(b-a)*u+(c-a)*v+(a-b-c+d)*share
+        return None
+
+    def _deck_y(self, x, z):
+        for box, (p,q,r) in self.faces:
+            if not _inside(x,z,box,1e-8):
+                continue
+            u,v = q[0]-p[0],q[2]-p[2]
+            a,b = r[0]-p[0],r[2]-p[2]
+            det = u*b-v*a
+            s,t = ((x-p[0])*b-(z-p[2])*a)/det, (u*(z-p[2])-v*(x-p[0]))/det
+            if min(s,t,1-s-t) >= -1e-8:
+                return p[1]+s*(q[1]-p[1])+t*(r[1]-p[1])
+        return None
+
+    def height_at(self, x, z):
+        ground = self.terrain(x,z)
+        if not any(_inside(x,z,b) and _near_polygon(x,z,p,1e-8) for b,p in self.bridges):
+            return ground
+        if not self.deck or ground is None:
+            return None
+        a,b = self.deck["center"][0], self.deck["center"][-1]
+        t = (x-a[0])/(b[0]-a[0])
+        if abs(z-a[2]-t*(b[2]-a[2])) > 2:
+            return None
+        y = self._deck_y(x,z)
+        if y is None:
+            return ground if t < .001 or t > .999 else None
+        return max(y,ground)
+
+    def _cuts(self, a, b):
+        """Split chords at grid edges, diagonals and projected deck edges."""
+        x,z = a[0],a[2]
+        dx,dz = b[0]-x,b[2]-z
+        if math.hypot(dx,dz) > 2048:
+            raise TraceError("surface leg too long")
+        cuts = {0.,1.}
+        for g, _ in self.grids:
+            h = g["step"]
+            u,v = x-g["xMin"],z-g["zMin"]
+            for start, delta in ((u,dx),(v,dz),(u+v,dx+dz),(u-v,dx-dz)):
+                if abs(delta) < 1e-9:
+                    continue
+                lo,hi = sorted((start,start+delta))
+                for k in range(math.floor(lo/h)+1, math.ceil(hi/h)):
+                    cuts.add((k*h-start)/delta)
+        near = any(_inside(x+dx/2,z+dz/2,box,math.hypot(dx,dz)/2)
+                   for box,_ in self.bridges)
+        if not near:
+            return sorted(t for t in cuts if 0<=t<=1)
+        for face in [f for _,f in self.faces]+[[(x,0,z) for x,z in p] for _,p in self.bridges]:
+            for p,q in pairwise([*face,face[0]]):
+                u,v = q[0]-p[0],q[2]-p[2]
+                det = dx*v-dz*u
+                if abs(det)<1e-10:
+                    continue
+                t = ((p[0]-x)*v-(p[2]-z)*u)/det
+                s = ((p[0]-x)*dz-(p[2]-z)*dx)/det
+                if 0<t<1 and 0<=s<=1:
+                    cuts.add(t)
+        # Both planes are linear between edge cuts. Their intersection
+        # is the actual bank/deck handover, slightly inside each tip.
+        previous = None
+        for t in sorted(cuts):
+            u,v = x+t*dx,z+t*dz
+            ground,deck = self.terrain(u,v), self._deck_y(u,v)
+            gap = None if ground is None or deck is None else deck-ground
+            if previous is not None and gap is not None and previous*gap < 0:
+                cuts.add(start+(t-start)*previous/(previous-gap))
+            previous,start = gap,t
+        return sorted(t for t in cuts if 0<=t<=1)
+
+    def profile(self, guides):
+        """Preserve guide coordinates and reject holes or wrong-height layers."""
+        out = [tuple(guides[0])]
+        for a,b in pairwise(guides):
+            dx,dz = b[0]-a[0],b[2]-a[2]
+            for t,v in pairwise(self._cuts(a,b)):
+                x,z = a[0]+t*dx,a[2]+t*dz
+                y = self.height_at(x,z)
+                if y is None or self.height_at(a[0]+(v+t)*dx/2,a[2]+(v+t)*dz/2) is None:
+                    raise TraceError("unsupported-surface")
+                if not t and abs(a[1]-y) > .1:
+                    raise TraceError("wrong-surface-height")
+                if min(math.dist(p[::2],(x,z)) for p in (out[-1],b)) > 1e-5:
+                    out.append((x,y,z))
+                if len(out)>4096:
+                    raise TraceError("surface profile too long")
+            end = self.height_at(b[0],b[2])
+            if end is None or abs(end-b[1]) > .1:
+                raise TraceError("wrong-surface-height")
+            out.append(tuple(b))
+        return out
+
+    def validate_sweep(self, a, b):
+        """Conservative swept box, including below-deck and overhead separation."""
+        if math.dist(a[::2],b[::2]) > 1.01:
+            raise TraceError("oversize movement sweep")
+        heights = [a[1],b[1]]
+        for left,right in pairwise(self._cuts(a,b)):
+            for t in (left,(left+right)/2,right):
+                y = self.height_at(a[0]+t*(b[0]-a[0]),a[2]+t*(b[2]-a[2]))
+                if y is None or abs(y-a[1]-t*(b[1]-a[1])) > .1:
+                    raise TraceError("unsupported movement sweep")
+                heights.append(y)
+        x,z = (a[0]+b[0])/2,(a[2]+b[2])/2
+        pad = .35+math.dist(a[::2],b[::2])/2
+        low, high = min(heights)+.05,max(heights)+2.
+        for bounds,f in self.objects[math.floor(x/8),math.floor(z/8)]:
+            if (f["ymax"]>=low and f["ymin"]<=high and _inside(x,z,bounds,pad)
+                    and _near_polygon(x,z,f["polygon"],pad)):
+                raise TraceError("mapped obstacle "+f["name"])
+        box = [(min(a[k],b[k])-.35,max(a[k],b[k])+.35) for k in (0,2)]
+        box.insert(1,(low,high))
+        for bounds,face,body,index in self.structures[math.floor(x)]:
+            if any(c>v or d<u for (c,d),(u,v) in zip(bounds,box)):
+                continue
+            if _intersects(face,box):
+                raise TraceError(f"bridge obstruction {body}/{index}")
