@@ -5,7 +5,7 @@ import unittest
 
 from rift_taxi.contracts import TraceError
 from rift_taxi.corridor_follow import Corridor, CorridorFollower
-from rift_taxi.corridor_rejoin import RejoinPolicy
+from rift_taxi.corridor_rejoin import RejoinPolicy, _Arms, _ForwardSpan, _leg_distance, _near
 from rift_taxi.journey_safety import HealthSample
 from rift_taxi.plan_rehearsal import _blocked_sweep
 
@@ -39,6 +39,25 @@ def arm(path, *, bridges=(), missing=False, until=None, support=None):
 
 
 class BendTests(unittest.TestCase):
+    def test_rounding_onto_corner_keeps_point_clearance_and_exit_limits(self):
+        # The station immediately before a bend and the bend itself
+        # can map to the same world coordinate on a large source grid.
+        path = Corridor([(4096.,0.,4096.),(4096.,0.,4103.),(4110.,0.,4103.)], .5)
+        base = math.nextafter(path.stations[1], 0.)
+        start, end = path.at(base), path.at(base+4.)
+        self.assertEqual(start, path.guides[1])
+        span = _ForwardSpan(path, _Arms(path), 0, base, 4., start, [start,end], (), bypass=True)
+        self.assertEqual(span.center[0],span.center[1])
+        span.check(start)
+        span.check(path.at(base+2.))
+        with self.assertRaisesRegex(TraceError,"outside-forward-rejoin"):
+            span.check((end[0]+.02,0.,end[2]))
+        # The collapsed arm remains part of separation checks. Ignoring
+        # it could admit a second branch next to the attempted return.
+        self.assertEqual(_leg_distance(start,start,(4099.,17.,4107.)),5.)
+        self.assertTrue(_near(start,start,(4094.,0.,4104.),(4098.,0.,4104.),1.))
+        self.assertFalse(_near(start,start,(4094.,0.,4104.),(4098.,0.,4104.),.99))
+
     def test_each_bend_is_walked_before_the_same_measured_route_resumes(self):
         right = Corridor([(0,0,0),(0,0,7),(12,0,7)], .5)
         diagonal = Corridor([(0,0,0),(0,0,10),(15,0,-5)], .5)

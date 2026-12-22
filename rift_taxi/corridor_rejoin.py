@@ -154,8 +154,17 @@ def _parallel(points, offset, turns=()):
 
 
 def _leg_distance(a,b,p):
+    """Horizontal distance to a closed leg, including a single-point clip.
+
+    Adjacent stations can round to the same world XZ at a corner. Keep
+    that endpoint in clearance checks without granting a direction or
+    changing the authored route, station order or mandatory stops.
+    """
     dx,dz = b[0]-a[0], b[2]-a[2]
-    t = min(1.,max(0.,((p[0]-a[0])*dx+(p[2]-a[2])*dz)/(dx*dx+dz*dz)))
+    square = dx*dx+dz*dz
+    if square == 0.:
+        return _xz_distance(a,p)
+    t = min(1.,max(0.,((p[0]-a[0])*dx+(p[2]-a[2])*dz)/square))
     return math.hypot(p[0]-a[0]-t*dx,p[2]-a[2]-t*dz)
 
 
