@@ -185,6 +185,12 @@ async function checkTrips(page,desktop){
       await click("run-offline");await el("running").waitFor({state:"hidden"});
       assert.match(await text("model-status"),/arrived.*2 \/ 2 stops · 1 strike/);
       await click("undo");assert.equal(await text("title"),before);
+      await click("zones");await click("trip-adventure");await select("Broken Vale practice");
+      await click("trip-both");assert.match(await text("trip-title"),/^Phoenix Rise .*via Broken Vale/);
+      assert.match(await text("trip-safety"),/Travel only/);
+      assert.equal(await page.locator(".trip-stop").nth(1).textContent(),"Broken Vale");
+      assert.equal(await text("trip-fight"),"With fight");
+      await click("cancel");assert.equal(await text("title"),before);
       await click("zones");await click("trip-adventure");await select("King's Retreat practice");
     }
   }
@@ -192,6 +198,7 @@ async function checkTrips(page,desktop){
   assert.ok(await el("apply").isDisabled());
   assert.equal(await el("trip-safety").getAttribute("data-state"),"combat");
   assert.ok(await el("trip-trails").isHidden());
+  assert.ok(await el("trip-both").isHidden());
   assert.equal(await page.locator(".trip-pin.goal").count(),0);
   await click("adventure-next");await click("adventure-next");
   assert.match(await text("trip-title"),/Kelari Refuge/);

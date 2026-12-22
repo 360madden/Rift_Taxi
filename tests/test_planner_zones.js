@@ -7,6 +7,30 @@ require("../rift_taxi/planner/zones.js");
 const pin=(zone,name,x,z,kind="questhub")=>Object.freeze({zone,name,x,z,kind});
 const point=(x,z,y=null)=>({xyz:[x,y,z],name:"Renamed point"});
 
+test("both adventure legs require one checked three-hub pair in the original order",()=>{
+  const hubs=["Bank","Hill","Camp"].map((name,i)=>pin("North",name,i*30,2));
+  const item={zone:"North",itinerary:hubs.map(p=>({name:p.name,xyz:[p.x,null,p.z]}))};
+  const points=["Bank approach (2.0 away)","Hill","Camp"].map((name,i)=>({
+    ...point(i*30,i?2:4,5),name,kind:i<2?"guide":"destination",action:"travel"
+  }));
+  const path={zone:"North",points};
+  const encounter={...path,points:points.map((p,i)=>i===1?{...p,kind:"hard_stop",action:"fight"}:p)};
+  const first={...path,points:points.slice(0,2)},second={...path,points:points.slice(1)};
+  const check=(paths,variant=encounter,sample=item)=>{
+    const a=TaxiZones.trailAccess(TaxiZones.index(hubs),paths);
+    return a.rehearsal(sample,new Map([[path,variant]]));
+  };
+  assert.equal(check([first,second]),undefined);
+  assert.equal(check([path]),path);
+  assert.equal(check([path],path),undefined);
+  assert.equal(check([path],encounter,{...item,external:true}),undefined);
+  assert.equal(check([path],encounter,{...item,itinerary:item.itinerary.slice().reverse()}),undefined);
+  const shifted=structuredClone(encounter);shifted.points[1].xyz[1]+=1;
+  assert.equal(check([path],shifted),undefined);
+  const wrong=structuredClone(item);wrong.itinerary[1].name="Another objective";
+  assert.equal(check([path],encounter,wrong),undefined);
+});
+
 test("choose a verified arrival, distinguish local trailheads, preserve both directions",()=>{
   const camp=pin("West","Camp",0,0),gate=pin("East","Gate",130,0);
   const portal=pin("East","Gate",136,0,"portal");

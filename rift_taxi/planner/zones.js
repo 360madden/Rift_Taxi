@@ -191,7 +191,24 @@
       if(!from||!to)return;
       return arrivals.get(to)?.find(item=>item.start?.pin===from);
     }
-    return {nearest,between,resolve,label};
+    // The middle hub can be a nearby bank or clearing. Check all three
+    // pin identities in order. Never splice travel documents in the UI,
+    // even if two separate approaches share a place name.
+    function rehearsal(item,fights){
+      if(item.external||item.itinerary?.length!==3)return;
+      const pins=item.itinerary.map(q=>resolve(q,item.zone));
+      if(pins.some((p,i)=>!p||p.name!==item.itinerary[i].name)||new Set(pins).size!==3)return;
+      for(const {trail,start} of arrivals.get(pins[2])||[]){
+        const fight=fights.get(trail);
+        if(!fight||trail.zone!==item.zone||start?.pin!==pins[0]||
+           fight.zone!==item.zone||fight.points.length!==trail.points.length)continue;
+        const marks=fight.points.filter(p=>p.action==="fight");
+        if(marks.length!==1||marks[0].kind!=="hard_stop"||origin(marks[0],[item.zone])?.pin!==pins[1])continue;
+        if(trail.points.every((p,i)=>p.action==="travel"&&p.name===fight.points[i].name&&
+          p.xyz.every((n,k)=>Number.isFinite(n)&&n===fight.points[i].xyz[k])))return trail;
+      }
+    }
+    return {nearest,between,resolve,label,rehearsal};
   }
   globalThis.TaxiZones={index,placementHeight,surveyViews,trailAccess};
 })();

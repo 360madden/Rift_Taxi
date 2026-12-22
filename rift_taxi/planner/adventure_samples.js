@@ -86,7 +86,11 @@
       frames.push(frame(t,...transfer,0),frame(t+1,...transfer,0),frame(t+5,...transfer,5));
     }
     const name=first.name+" practice";
-    return {name,zone,doc:{schema:"taxi.adventure/1",name:"Synthetic adventure · "+name,mapId:world,frames}};
+    // Keep the three source pins beside the built-in sample only. These
+    // help find a separately rehearsed trail, never extend a recording.
+    const item={name,zone,doc:{schema:"taxi.adventure/1",name:"Synthetic adventure · "+name,mapId:world,frames}};
+    if(!route)item.itinerary=pins;
+    return item;
   }
 
   function build(data){

@@ -36,6 +36,7 @@
     '</div><div id="trip-local" hidden>'+
       '<button id="trip-area" type="button" class="quiet">View terrain</button>'+
       '<button id="trip-trails" type="button" hidden></button>'+
+      '<button id="trip-both" type="button" hidden>Preview both legs</button>'+
     '</div></div>'+
     '<div id="trip-body">'+
       '<div id="trip-browser">'+
@@ -103,6 +104,7 @@
     let scope="all",localZone=null;
     const samples=TaxiAdventureSamples.build(data);
     if(capture)samples.unshift({doc:capture,name:capture.name,zone:"Imported replay",external:true});
+    const rehearsals=new Map(samples.map(item=>[item,access.rehearsal(item,fights)]));
     let zone=null,stops=[],preset=null,tab=section,activeSample=null,replay=null;
     let points=[],marks=[],look=[],frame=null,disposed=false,warnings=new Set();
     dialog("Plan a trip",layout,()=>{
@@ -234,12 +236,20 @@
       link.hidden=!local.length||tab==="routes"||tab==="adventure"&&pair?.length!==2;
       link.textContent=match?(nearby&&!exact?"Preview nearby trail":"Preview checked trail"):count(local.length,"checked trail");
       link.title=match?match.name:"Browse checked trails in "+name;
-      link.onclick=()=>{
+      function previewTrail(trail){
         scope="survey";switchTab("routes");localZone=name;
-        query.value=name;loadRoute(match||local[0]);
+        query.value=name;loadRoute(trail);
         list.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest"});
         query.select();
-      };
+      }
+      link.onclick=()=>previewTrail(match||local[0]);
+      // An optional complete practice run is independent of the original
+      // markers. Keep every travel option hidden during holds and transfers.
+      const full=adventure&&pair?.length===2&&activeSample?.zone===name&&rehearsals.get(activeSample);
+      const both=$("trip-both");
+      both.hidden=!full;
+      both.title=full?full.name:"";
+      both.onclick=full?()=>previewTrail(full):null;
     }
     function add(pin){
       const p=travel(pin);
@@ -305,7 +315,8 @@
         context.append(make("span","Offline replays"),load);
         for(const item of samples){
           if(!matches(item.zone+" "+item.name))continue;
-          row(item.name,item.zone+(item.external?"":" · Simulated"),"play",
+          const info=item.external?"":rehearsals.get(item)?" · 2 checked legs":" · Simulated";
+          row(item.name,item.zone+info,"play",
             ()=>loadReplay(item),{selected:activeSample===item});
         }
       }else{
@@ -411,7 +422,8 @@
           const span=make("span",concise(p.name),"trip-stop"+(p.action==="fight"?" battle":""));
           span.title=p.name;chips.append(span);
         };
-        const middle=stops.slice(1,-1),pinned=middle.filter(p=>p.kind==="hard_stop");
+        const variant=fights.get(preset);
+        const pinned=stops.filter((p,i)=>p.kind==="hard_stop"||variant?.points[i].action==="fight");
         marker(stops[0]);
         pinned.forEach(marker);
         marker(stops.at(-1));

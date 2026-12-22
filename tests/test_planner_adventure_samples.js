@@ -55,6 +55,8 @@ test("all eight group exercises use exact source hubs without fabricated ground"
   assert.deepEqual(samples.map(s=>s.zone),Object.keys(hubs));
   for(const sample of samples){
     assert.match(sample.doc.name,/Synthetic/);
+    assert.deepEqual(sample.itinerary.map(p=>p.name),hubs[sample.zone]);
+    assert.ok(!("itinerary" in sample.doc));
     const rows=replay(sample,d);
     assert.equal(rows[0].zone,sample.zone);
     assert.equal(rows.at(-1).state,"complete");
