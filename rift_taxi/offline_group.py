@@ -40,17 +40,25 @@ def _token(value):
 
 
 class OfflineGroup:
-    """One group of 2–6. Select up to two different attackers per strike.
+    """One group of 2–6 or a single target pinned by a late wave.
 
-    The offline model uses a four-unit XYZ reach and a one-second minimum
+    Select up to two different attackers per strike. The offline model
+    uses a four-unit XYZ reach and a one-second minimum
     interval. Each repeat also requires a fresh ready transition and both
     later acknowledgments. Stop after three selections or roster exhaustion.
     """
 
-    def __init__(self, identity, encounter_id):
+    def __init__(self, identity, encounter_id, *, _late_solo=None):
         self._guard = TravelSafety(identity, max_gap_seconds=.1)
         self._encounter = _token(encounter_id)
         self._fault = self._remaining = self._area = None
+        # Only the repeated-wave model supplies a prebound single target.
+        # A changed or lost observation must never grant a replacement.
+        self._late_solo = _late_solo
+        if _late_solo is not None:
+            if _token(_late_solo) != self._encounter+"-0":
+                raise TraceError("invalid-late-solo")
+            self._remaining = {_late_solo}
         self._strikes = self._confirmed = self._released = 0
         self._cooling = False
         self._next = 0.
@@ -96,6 +104,8 @@ class OfflineGroup:
                 if (attacker.in_reach and distance <= 4.
                         and (center is None or math.dist(xyz[::2], center[::2]) <= radius)):
                     candidates.append((distance, attacker.token))
+            if self._late_solo is not None and (len(seen) != 1 or verified != {self._late_solo}):
+                raise TraceError("invalid-late-solo")
         except TraceError as exc:
             self._fault = str(exc)
             raise

@@ -77,6 +77,26 @@ class OfflineGroupTests(unittest.TestCase):
         self.assertEqual(step(group,frame(1,tuple(replace(a,verified=False) for a in MEMBERS))),())
         self.assertEqual(group.strikes,0)
 
+    def test_bound_late_solo_cannot_select_an_unknown_or_second_target(self):
+        solo = replace(MEMBERS[0], token="wave-0")
+        for invalid in (True, "", "other-0", "wave-1"):
+            with self.assertRaises(TraceError):
+                OfflineGroup("actor","wave",_late_solo=invalid)
+        for roster in ((), MEMBERS[:1], (solo,MEMBERS[0]), (replace(solo, verified=False),)):
+            group = OfflineGroup("actor","wave",_late_solo=solo.token)
+            self.assertEqual(step(group,frame(0,(solo,),False)),())
+            with self.assertRaisesRegex(TraceError,"invalid-late-solo"):
+                step(group,frame(1,roster))
+            with self.assertRaises(TraceError):
+                step(group,frame(2,(solo,)))
+            self.assertEqual(group.strikes,0)
+        group = OfflineGroup("actor","wave",_late_solo=solo.token)
+        self.assertEqual(step(group,frame(0,(replace(solo,in_reach=False),))),())
+        self.assertEqual(step(group,frame(1,(solo,))),("wave-0",))
+        for n in range(2,25):
+            self.assertEqual(step(group,frame(n,(solo,),n>2,1,1)),())
+        self.assertEqual(group.strikes,1)
+
     def test_fault_evidence_is_terminal(self):
         for fault in (dict(dead=True),dict(stop=True),dict(identity="other"),dict(fresh=False),
                       dict(released=False),dict(maximum=200)):

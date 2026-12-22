@@ -28,9 +28,9 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
-    def _repeated(self, repeated=True):
+    def _repeated(self, repeated=True, *, prolonged=False):
         route = make_wave(recovery=True,emergency=True,last_stand=True,
-                          reinforce=True,repeated=repeated)
+                          reinforce=True,repeated=repeated,prolonged=prolonged)
         route.observe_wave("first",ORIGIN,4,True)
         for n in range(51):
             step(route,n,current=62-n//10)
@@ -38,6 +38,14 @@ class WaveRouteTests(unittest.TestCase):
         return route
 
     def test_four_pairs_share_the_original_clock_and_need_actual_clear(self):
+        self._check_late_waves((2,2,2,2))
+
+    def test_mixed_late_sizes_need_one_cast_each_on_the_same_clock(self):
+        for sizes in ((1,2,1,2),(2,1,2,1),(1,1,1,1)):
+            with self.subTest(sizes=sizes):
+                self._check_late_waves(sizes)
+
+    def _check_late_waves(self, sizes):
         route = self._repeated()
         deadline = route.last_stand_request["deadline"]
         self.assertEqual(deadline,8.)
@@ -45,7 +53,10 @@ class WaveRouteTests(unittest.TestCase):
         for n in range(51,137):
             arrival = n in (55,75,95,115)
             if arrival:
-                route.observe_wave(str(n),ORIGIN,2,True)
+                count = sizes[len(casts)]
+                route.observe_wave(str(n),ORIGIN,count,True)
+                expected = {f"{n}-{i}" for i in range(count)}
+                self.assertEqual(set(route.members),expected)
             result = step(route,n,current=62-n//10)
             self.assertTrue(route.last_stand_active)
             self.assertEqual(result.motion.state,"holding")
@@ -55,16 +66,85 @@ class WaveRouteTests(unittest.TestCase):
             if arrival:
                 event = route.reinforcement_admitted
                 self.assertEqual(event["ordinal"],(n-55)//20+1)
+                self.assertEqual((event["count"],event["remaining"]),(count,count))
                 self.assertEqual(event["deadline"],deadline)
                 self.assertGreater(event["reserve"],25)
                 self.assertIsNone(result.ability)
             if result.ability:
                 casts.append(n)
+                self.assertEqual(set(route.hit["targets"]),expected)
                 self.assertEqual(route.hit["remaining"],0)
+                route.observe_wave(route.hit["encounter"],ORIGIN,count,True)
+                self.assertEqual(route.survivors,0)
         self.assertEqual(casts,[61,81,101,121])
         self.assertEqual(route.guard.hold_deadline,12.)
         self.assertEqual(step(route,137,current=49,fighting=False).motion.state,"holding")
         self.assertFalse(route.last_stand_active)
+
+    def test_late_solo_needs_a_live_repeated_stand_and_valid_frame(self):
+        with self.assertRaisesRegex(TraceError,"invalid-wave"):
+            self._repeated(False).observe_wave("solo",ORIGIN,1,True)
+        route = make_wave(recovery=True,emergency=True,last_stand=True,
+                          reinforce=True,repeated=True)
+        route.observe_wave("solo",ORIGIN,1,True)
+        self.assertEqual(step(route,0).motion.state,"stopped")
+        for fault,reason in ((dict(fresh=False),"stale-feed"),(dict(stop=True),"stop-requested"),
+                             (dict(released=False),"release-failed"),(dict(target=False),"last-stand-target"),
+                             (dict(current=26),"last-stand-damage-rate")):
+            route = self._repeated()
+            route.observe_wave("solo",ORIGIN,1,True)
+            result = step(route,51,**dict({"current":57},**fault))
+            self.assertEqual(result.motion.reason,reason)
+            self.assertIsNone(result.ability)
+            self.assertIsNone(route.reinforcement_admitted)
+            self.assertEqual(route.survivors,1)
+
+    def test_late_solo_after_clear_or_too_early_for_progress_is_a_latched_stop(self):
+        for case in ("clear","simultaneous","no-progress","unconfirmed"):
+            route = self._repeated()
+            if case == "clear":
+                step(route,51,fighting=False,current=57)
+            else:
+                route.observe_wave("first-late",ORIGIN,1,case!="unconfirmed")
+                if case != "simultaneous":
+                    step(route,51,current=57)
+            if case == "unconfirmed":
+                for n in range(52,62):
+                    result = step(route,n,current=57)
+                self.assertTrue(result.ability)
+                self.assertEqual(route.survivors,1)
+                n = 62
+            else:
+                route.observe_wave("another",ORIGIN,1,True)
+                n = 51 if case == "simultaneous" else 52
+            result = step(route,n,current=57)
+            self.assertEqual(result.motion.state,"stopped",case)
+            self.assertIsNone(result.ability)
+            self.assertIsNone(route.reinforcement_admitted)
+            self.assertGreater(route.survivors,0)
+            self.assertIs(step(route,n+1,fighting=False),result)
+
+    def test_solo_during_extended_rest_stays_visible_and_cannot_rearm(self):
+        route = self._repeated(prolonged=True)
+        for n in range(51,162):
+            step(route,n,fighting=False,current=57 if n<161 else 67)
+        self.assertTrue(route.rest_only)
+        route.observe_wave("late",ORIGIN,1,True)
+        result = step(route,162,current=67)
+        self.assertEqual(result.motion.reason,"rest-interrupted")
+        self.assertEqual(set(route.members),{"late-0"})
+        self.assertIsNone(route.reinforcement_admitted)
+        self.assertIsNone(result.ability)
+        self.assertIs(step(route,163,fighting=False),result)
+
+    def test_repeated_solo_needs_observed_hostile_not_just_a_ready_flag(self):
+        route = self._repeated()
+        route.observe_wave("late",ORIGIN,1,True)
+        sample = HealthSample(51/20,"actor",57,100,True,False,True,True,True,False,True)
+        result = route.update(ORIGIN,0,sample,CombatFrame(in_reach=True,ready=True))
+        self.assertEqual(result.motion.reason,"last-stand-target")
+        self.assertIsNone(result.ability)
+        self.assertIsNone(route.reinforcement_admitted)
 
     def test_unearned_disabled_or_fifth_reinforcement_stops_before_an_action(self):
         with self.assertRaises(TraceError):

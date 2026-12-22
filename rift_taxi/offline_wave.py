@@ -151,6 +151,7 @@ class WaveRoute(SavedRoute):
         self._last_stand = last_stand
         self._reinforce = reinforce
         self._repeated = repeated
+        self._inactive_solo = False
         self.reinforcement_admitted = None
         self.last_stand_request = None
         self._recovery = _Recovery(emergency) if recovery else None
@@ -201,7 +202,8 @@ class WaveRoute(SavedRoute):
     def observe_wave(self, token, xyz, count, recovered):
         """Add one fixed roster. Re-observing a token cannot reset its state."""
         token, xyz = _token(token), _xyz(xyz)
-        if (len(token) > 126 or type(count) is not int or not 2 <= count <= 6
+        minimum = 1 if self._repeated else 2
+        if (len(token) > 126 or type(count) is not int or not minimum <= count <= 6
                 or type(recovered) is not bool):
             raise TraceError("invalid-wave")
         if token in self._observed:
@@ -214,8 +216,17 @@ class WaveRoute(SavedRoute):
         for n in range(count):
             angle = 2*math.pi*n/count
             members[f"{token}-{n}"] = (xyz[0]+.45*math.cos(angle), xyz[1], xyz[2]+.45*math.sin(angle))
+        solo = None
+        if count == 1:
+            if self.last_stand_active:
+                solo = next(iter(members))
+            else:
+                # Keep the unresolved hostile visible. The next observation
+                # must stop through the normal health and release guards.
+                self._inactive_solo = True
+        policy = OfflineGroup(self.identity, token, _late_solo=solo)
         self._observed[token] = (count,recovered)
-        self._waves[token] = _Wave(OfflineGroup(self.identity, token), members, recovered)
+        self._waves[token] = _Wave(policy, members, recovered)
 
     def update(self, xyz, yaw, sample, combat=CombatFrame()):
         """Refresh actor position independently of arrivals, including knockbacks."""
@@ -266,12 +277,13 @@ class WaveRoute(SavedRoute):
         finish = policy.finish
         if self._repeated and loss > finish.loss_limit:
             raise TraceError("last-stand-damage-rate")
-        # A late pair must be one intact, never-targeted wave. Recheck the
+        # A late arrival must be one intact, never-targeted wave. Recheck the
         # entire combined roster before recording the admission. No waiting
         # for a better HP estimate and no new clock, shield or strike slot.
         new = members.keys() - finish.roster
         if new:
-            if (not self._reinforce or len(new) != 2 or finish.waves >= (4 if self._repeated else 1)
+            if (not self._reinforce or len(new) > 2 or (len(new) == 1 and not self._repeated)
+                    or finish.waves >= (4 if self._repeated else 1)
                     or not self._repeated and len(finish.roster)+len(new) > 4
                     or finish.last_arrival is not None and policy.reduced_at <= finish.last_arrival):
                 raise TraceError("last-stand-reinforced")
@@ -279,7 +291,8 @@ class WaveRoute(SavedRoute):
                           if wave.members.keys() == new and wave.policy.strikes == 0), None)
             if token is None or now+.05 > policy.reduced_at+1.+1e-9:
                 raise TraceError("last-stand-reinforced")
-        if members and (not sample.target or not combat.in_reach):
+        if members and (not sample.target or not combat.in_reach
+                        or self._repeated and combat.hostile_xyz is None):
             raise TraceError("last-stand-target")
         for xyz in members.values():
             if math.dist(self.actor,xyz) > 4.:
@@ -326,6 +339,8 @@ class WaveRoute(SavedRoute):
 
     def _strike(self, sample, combat, planned):
         """Admit at most one cast while feeding every active group each frame."""
+        if self._inactive_solo:
+            raise TraceError("last-stand-reengaged" if self._recovery.finish else "last-stand-reinforced")
         eligible = (not self.was_moving and sample.released and sample.combat
                     and bool(self._waves) and (planned or self.defend))
         request, confirmed, emergency = None, False, None
