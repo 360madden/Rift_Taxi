@@ -338,5 +338,16 @@ class SavedRoute:
             try:
                 return self._track(xyz, yaw, motion, start_height)
             except TraceError as exc:
+                # The rejected W was never sent. Only a named obstacle on
+                # an ordinary span permits planning another path. The next
+                # observation must confirm release before any turn or step.
+                if (self.rejoin is not None and self.follower.active is self.follower
+                        and str(exc).startswith("mapped obstacle ")):
+                    try:
+                        pause = self.follower.bypass(str(exc))
+                    except TraceError as refusal:
+                        return self._end("blocked", str(refusal) or "unsafe-bypass")
+                    self.was_moving = False
+                    return Decision(pause, self.target)
                 return self._end("blocked", str(exc).strip() or "unsafe-sweep")
         return Decision(motion, self.target)

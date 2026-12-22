@@ -21,14 +21,15 @@ from rift_taxi.route_editor import build
 from rift_taxi.route_plan import load_plan
 
 
-def _save(plan, scenario, hostiles, waves):
+def _save(plan, scenario, hostiles, waves, damage):
     layers = ROOT / "artifacts" / "route-planner"
     guide = layers.parent / "watch-guide-1182-v1.json"
     folder = layers / "replays"
     if folder.resolve() != folder:
         raise ValueError("The private replay folder is redirected.")
     page = build(layers=layers, guide=guide if guide.is_file() else None, plan=plan,
-                 scenario=scenario, hostiles=hostiles, waves_per_fight=waves, prolonged=waves>3)
+                 scenario=scenario, hostiles=hostiles, waves_per_fight=waves, prolonged=waves>3,
+                 damage_per_second=damage)
 
     # Exclusive random names prevent collisions and keep plan names out of
     # filenames. Close the file before handing it to the Windows browser.
@@ -64,21 +65,25 @@ def main(argv=None):
         # defend while traveling does not imply a fight or a reason to prompt.
         scenario = "pause"
         hostiles = waves = 1
+        damage = 0
         if any(point["action"] == "fight" for point in load_plan(plan)["points"]):
             choice = simpledialog.askstring(
                 title, "Attackers per planned fight (1–6), or 0 to pause.\n"
                 "For successive waves enter attackers × waves.\n"
                 "4x6 simulates six waves of four. With 4–9 waves,\n"
-                "confirmed progress can extend a fight up to 30 seconds.", parent=parent, initialvalue="0")
+                "progress can extend a fight up to 30 seconds.\n"
+                "Use 4x4 @ 6 to simulate losing 6 HP per second\n"
+                "and test a recovery response.", parent=parent, initialvalue="0")
             if choice is None:
                 return 0
-            match = re.fullmatch(r"([0-6])(?:\s*[xX×]\s*([1-9]))?", choice.strip())
-            if not match or (match[2] and int(match[1]) < 2):
-                raise ValueError("Use 0–6 or 2–6 attackers in 1–9 waves, such as 4x6.")
+            match = re.fullmatch(r"([0-6])(?:\s*[xX×]\s*([1-9]))?(?:\s*@\s*([0-9]{1,3}))?", choice.strip())
+            if not match or ((match[2] or match[3]) and int(match[1]) < 2):
+                raise ValueError("Use 0–6 or 2–6 attackers in 1–9 waves, such as 4x4 @ 6.")
             if match[1] != "0":
                 scenario = "recovered"
                 hostiles, waves = int(match[1]), int(match[2] or 1)
-        replay = _save(plan, scenario, hostiles, waves)
+                damage = int(match[3] or 0)
+        replay = _save(plan, scenario, hostiles, waves, damage)
         if not webbrowser.open_new_tab(replay.as_uri()):
             raise OSError(f"The browser could not open the saved replay.\n\n{replay}")
         return 0

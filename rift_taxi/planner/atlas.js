@@ -405,7 +405,17 @@ function createAtlas(canvas, data, requestDraw) {
         c.fillStyle=player.remaining?"#ffaf99":"#7beac5";
         c.fillText(player.remaining+" hostile"+(player.remaining===1?"":"s")+" left",a,b-47);
       }
-      if(player.hit){
+      if(player.showHealth&&player.health<100){
+        c.fillStyle="#142126";c.fillRect(a-62,b-35,124,7);
+        c.fillStyle=player.health<=60?"#ff907d":"#7beac5";
+        c.fillRect(a-61,b-34,122*player.health/100,5);
+      }
+      if(player.defense){
+        dot(a,b,27);stroke("#85ffd1",3);
+        c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
+        c.beginPath();c.roundRect(a-78,b+34,156,25,6);fill("#102826ed");stroke("#85ffd1");
+        c.fillStyle="#85ffd1";c.fillText(player.defense==="confirmed"?"HP now "+player.health+"%":"Heal test · "+player.health+"% HP",a,b+46);
+      }else if(player.hit){
         dot(a,b,29);stroke("#ffab79",3);
         c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
         c.beginPath();c.roundRect(a-72,b+34,144,25,6);fill("#311e1ced");stroke("#f98d71");

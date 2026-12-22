@@ -92,6 +92,14 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(len(report["waves"]), 3)
         self.assertEqual(len(report["simulatedActions"]), 6)
 
+    def test_damage_rate_in_group_picker(self):
+        self.ui.simpledialog.askstring.return_value = "4x5 @ 7"
+        self.assertEqual(launcher.main([str(self.plan(fight=True))]), 0)
+        report = self.replay()
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual(report["damagePerSecond"], 7)
+        self.assertEqual([d["healthAfter"] for d in report["defenses"]], [95, 95])
+
     def test_six_waves_enable_prolonged_rehearsal(self):
         self.ui.simpledialog.askstring.return_value = "4x6"
         self.assertEqual(launcher.main([str(self.plan(fight=True))]),0)

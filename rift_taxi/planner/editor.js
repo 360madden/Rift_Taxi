@@ -156,8 +156,11 @@
     $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
       " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
       (model.hostiles>1?" · "+plural(model.waves.length,"wave")+" of "+model.hostiles:"")+
+      (model.damagePerSecond?" · Lowest HP "+model.minimumHealth+"% · "+
+        model.defenses.filter(d=>d.confirmedAt!==undefined).length+"/"+model.defenses.length+" simulated heals confirmed":"")+
       (model.prolonged?" · Longest hold "+fmt(Math.max(0,...model.holds.map(h=>h.seconds)))+" s":"")+
-      (model.rejoins.some(r=>r.advanceXZ>0)?" · "+plural(model.rejoins.filter(r=>r.advanceXZ>0).length,"forward rejoin"):"")+
+      (model.rejoins.some(r=>r.reroute)?" · "+plural(model.rejoins.filter(r=>r.reroute).length,"reroute"):"")+
+      (model.rejoins.some(r=>r.advanceXZ>0&&!r.reroute)?" · "+plural(model.rejoins.filter(r=>r.advanceXZ>0&&!r.reroute).length,"forward rejoin"):"")+
       (model.unusedWaves.length?" · "+plural(model.unusedWaves.length,"unreached wave"):"")+
       (model.blockers.length?" · "+plural(model.blockers.length,"test obstacle"):"")+
       (model.displacements.length?" · "+plural(model.displacements.length,"knockback")+" · "+
@@ -171,13 +174,17 @@
         "Sweeping Strike [4] · "+(strike.planned?plan.points[event.pointIndex].name:"Ambush")+
         (strike.targets?" · "+strike.attackers+" → "+strike.remaining+" hostiles":""):
         event.state==="wave"?"Wave arrived · "+event.count+" attackers":
+        event.state==="recovery-request"?"Simulated heal requested · "+event.hp+"% HP":
+        event.state==="recovery-confirmed"?"HP rose to "+event.hp+"%":
         event.state==="extended"?"Hold extended · confirmed progress":
         event.state==="displaced"?"Knocked off course":
+        event.state==="rejoining"&&event.reroute?"Reroute · rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"&&event.advanceXZ>0?"Rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"?(event.detour?"Detour around obstacle":"Returning to the interrupted route"):
         event.state==="rejoined"?"Back on route":
         event.state+" · "+plan.points[event.pointIndex].name);
       if(strike)entry.style.color="#ffaf99";
+      if(event.state==="recovery-confirmed")entry.style.color="var(--mint)";
       entry.dataset.state=event.state;
       if(event.state==="rejoining"||event.state==="rejoined")entry.style.color="var(--mint)";
       entry.title=event.reason||event.state;
@@ -197,6 +204,7 @@
     const events=$("events"),filters=$("event-filters");
     if(model.events.length>12){
       for(const [name,states] of [["All",null],["Waves",["wave"]],["Strikes",["sweeping-strike"]],
+          ["Health",["recovery-request","recovery-confirmed","stopped"]],
           ["Long holds",["extended"]],["Recovery",["displaced","rejoining","rejoined","blocked","stopped"]]]){
         if(states&&!model.events.some(e=>states.includes(e.state)))continue;
         const button=document.createElement("button");
@@ -561,6 +569,7 @@
     const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
     return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
       health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,held:s.heldSeconds,
+      defense:s.defense,showHealth:model.damagePerSecond>0,
       anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null,
       correction:model.rejoins[s.returnIndex]};
   }
@@ -599,6 +608,16 @@
         ctx.fillStyle=colors[s.state]||"#86a1a8";
         ctx.fillRect(x,s.state==="moving"?h*.4:5,Math.max(1,end*w/(model.elapsedSeconds||1)-x+.4),s.state==="moving"?h*.2:h-10);
       });
+      if(model.damagePerSecond&&model.samples.length){
+        // HP is measured on the same clock as the release and steering trace.
+        ctx.beginPath();
+        for(const s of model.samples){
+          ctx.lineTo(s.time*w/(model.elapsedSeconds||1),4+(100-s.health)*(h-8)/100);
+        }
+        ctx.lineWidth=3;ctx.strokeStyle="#102120";ctx.stroke();
+        ctx.lineWidth=1.5;ctx.strokeStyle="#fff4ca";ctx.stroke();
+        $("elev-info").textContent="Simulated HP · Lowest "+model.minimumHealth+"% · "+fmt(model.elapsedSeconds)+" s";
+      }
       return;
     }
     const values=altitudes.filter(Number.isFinite);
@@ -636,7 +655,9 @@
     $("rewind").disabled=!progress&&!playing;
     const p=plan.points[hold];
     $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
-      (position.hit?"Sweeping Strike [4]":position.combat?"Combat":position.anchor?"Rejoining route":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
+      (position.defense==="requested"?"Simulated heal requested":position.defense==="confirmed"?"Health restored":
+        position.hit?"Sweeping Strike [4]":position.combat?"Combat":position.correction?.reroute?"Rerouting":
+        position.anchor?"Rejoining route":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
       (position.remaining===undefined?"":" · "+position.remaining+" left")+
       (position.held===undefined?"":" · Hold "+fmt(position.held)+" s")+
       (position.correction?.advanceXZ>0?" · "+fmt(position.correction.advanceXZ)+" units ahead":"")+

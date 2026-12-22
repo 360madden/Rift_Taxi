@@ -39,6 +39,67 @@ class PlanRehearsalTests(unittest.TestCase):
                                    height_at=lambda x,z: 10., validate_sweep=lambda a,b: True,
                                    **options)
 
+    def test_continuous_damage_requires_measured_rises_then_full_recovery(self):
+        result = self.terrain_run(scenario="recovered", hostiles=4, waves_per_fight=5,
+                                  prolonged=True, damage_per_second=7)
+        self.assertEqual(result["status"], "arrived")
+        self.assertGreater(result["holds"][0]["seconds"], 12)
+        self.assertEqual(result["minimumHealth"], 60)
+        self.assertEqual(len(result["simulatedActions"]), 10)
+        self.assertEqual([d["charge"] for d in result["defenses"]], [1, 2])
+        rows = {s["time"]: s for s in result["samples"]}
+        for d in result["defenses"]:
+            request = rows[d["time"]]
+            self.assertTrue(request["released"])
+            self.assertFalse(request["ability"])
+            self.assertEqual(request["defense"], "requested")
+            self.assertAlmostEqual(d["confirmedAt"] - d["time"], .25)
+            self.assertEqual(rows[d["confirmedAt"]]["health"], 95)
+        self.assertTrue(all(s["health"] == 100 for s in rows.values() if s["movement"]))
+
+    def test_failed_or_overwhelmed_recovery_ends_the_journey(self):
+        for rate, response, reason in ((6, False, "recovery-unconfirmed"),
+                                       (40, True, "recovery-cooldown"),
+                                       (80, True, "danger-health")):
+            with self.subTest(rate=rate):
+                result = self.terrain_run(scenario="recovered", hostiles=4, waves_per_fight=5,
+                                          prolonged=True, damage_per_second=rate, heal_response=response)
+                self.assertEqual((result["status"], result["reason"]), ("stopped", reason))
+                self.assertTrue(result["releasedAtEnd"])
+                if not response:
+                    self.assertNotIn("confirmedAt", result["defenses"][0])
+                    self.assertLess(result["minimumHealth"], result["defenses"][0]["health"])
+
+    def test_ambush_mid_bypass_resumes_the_same_path_before_planned_fight(self):
+        for point in self.plan["points"][2:]:
+            point["xyz"][2] += 35
+        save_plan(self.path, self.plan, overwrite=True)
+        result = self.terrain_run(
+            scenario="recovered", blockers=[(0, 6+i, .60) for i in range(18)],
+            hostiles=4, attack_at=(2.5,), wave_at=(3., 4.5, 6.5, 8.5),
+            waves_per_fight=5, prolonged=True, damage_per_second=7)
+        self.assertEqual(result["status"], "arrived")
+        self.assertEqual(result["settledStops"], [2, 3, 4])
+        bypass, = result["rejoins"]
+        first, planned = result["holds"]
+        self.assertTrue(bypass["reroute"])
+        self.assertGreater(bypass["advanceXZ"], 18)
+        self.assertLess(bypass["time"], first["start"])
+        self.assertLess(first["end"], bypass["settledAt"])
+        self.assertLess(bypass["settledAt"], planned["start"])
+        self.assertLessEqual(bypass["missXZ"], .30)
+        self.assertEqual([d["charge"] for d in result["defenses"]], [1, 2, 1, 2])
+        for row in result["samples"]:
+            x, _, z = row["xyz"]
+            if 6 <= z <= 23:
+                self.assertGreater(abs(x), .60)
+
+    def test_reject_invalid_attrition(self):
+        for options in (dict(hostiles=1, damage_per_second=7), dict(heal_response=1),
+                        *(dict(hostiles=4, damage_per_second=r) for r in (-1, 101, True, 1.5))):
+            with self.assertRaises(TraceError):
+                self.terrain_run(scenario="recovered", **options)
+
     def test_group_survivors_require_separate_confirmed_actions(self):
         for count in range(2,7):
             with self.subTest(count=count):
