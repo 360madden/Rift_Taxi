@@ -1,12 +1,16 @@
 # Current RIFT Taxi handoff
 
+## LEGION offline bridge patrol
+
+Open `artifacts/route-planner/BridgePatrol.html` for both directions over Guardian Bridge. The [planner guide](OFFLINE_PLANNER.md) includes reproduction commands. Both bank seams and the static mesh are modeled. The 1,019.96-unit saved plan completed six stops and resumed after all 16 synthetic encounters in 224.2 simulated seconds. Maximum ridge deviation was 0.091 units rounded up. No live clearance, ability success or physical input is implied.
+
 ## December 22, 2026 — saved-route control on LEGION
 
 The [planner](OFFLINE_PLANNER.md) now uses `SavedRoute` for frame-by-frame steering, stationary encounters and surprise attacks. The `WatchAmbush.html` example uses two ambushes and two planned fights. Its four Sweeping Strikes are simulated. The test backend holds and releases movement in memory. The Windows and supervised input backends have offline coverage for forwarding current pose evidence, clock rollback and delayed release acknowledgements. RIFT remains untouched. Live use still needs fresh session, movement, route and combat qualification.
 
 ## December 22, 2026 — offline route editor on LEGION
 
-Open `artifacts/route-planner/RiftTaxi.html` locally. See [Offline route planner](OFFLINE_PLANNER.md) for rebuilding, controls, file format and checks. The private main-world atlas and Watch geometry remain under ignored artifacts. The Watch example ends at the west approach. Deck height and live traversal remain unresolved. Saved travel intent, combat stops, and preview markers grant no input authority. Continue offline and leave RIFT untouched.
+Open `artifacts/route-planner/RiftTaxi.html` locally. See [Offline route planner](OFFLINE_PLANNER.md) for rebuilding, controls, file format and checks. The private main-world atlas and Watch geometry remain under ignored artifacts. The Watch example ends at the west approach. Saved travel intent, combat stops, and preview markers grant no input authority. Continue offline and leave RIFT untouched.
 
 The optional `WatchPatrol.html` example rehearses two stationary fight stops through the Taxi follower and a simulated recovery. The browser can preview local detours and grade warnings. The extended layer adds terrain only, retains the three-tile footprint coverage and masks 149 incomplete cells. No bridge crossing or live combat completion is established.
 

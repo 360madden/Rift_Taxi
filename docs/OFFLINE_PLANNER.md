@@ -21,6 +21,21 @@ Select a warning in **Route notes** to zoom to it. **Find detour** on the arriva
 
 ### Rehearse with Taxi
 
+Open `BridgePatrol.html` and select **View events**. Jump to the ambush at 209.05 seconds and choose **Layers → Inspect bridge deck** to see the return crossing. **Layers → Load bridge crossing** loads a separate three-point route with fixed heights and a matched replay. Undo restores your plan. Editing the route invalidates its model until the exact document is restored or rebuilt.
+
+The private Silver Landing patrol has 758 planned horizontal units and 10 encounters. The bridge version extends it to 1,020 units with five planned fights and eleven ambushes. Four occur on the deck. The example assumes a successful defense at each encounter.
+
+With the pinned extended geometry, imagery and deck already present, pack the static mesh once from the retained RiftWorld artifacts. The optional independent crossing report uses the same WORLD and PATCH roots as the deck packer. Both packers refuse to overwrite existing files.
+
+```powershell
+python -B -m scripts.pack_bridge_mesh WORLD
+python -B -m scripts.pack_bridge_crossing WORLD PATCH
+python -B -m scripts.plan_bridge_patrol
+python -B -m rift_taxi.route_editor --layers artifacts/route-planner --plan "artifacts/route-planner/Bridge patrol.route.json" --scenario recovered --attack-at 4 --attack-at 18 --attack-at 42 --attack-at 63 --attack-at 85 --attack-at 100 --attack-at 120 --attack-at 167 --attack-at 180 --attack-at 197 --attack-at 209 --out artifacts/route-planner/BridgePatrol.html
+```
+
+The builder preserves changed route files. Add `--replace` to regenerate an existing HTML replay.
+
 Open `WatchAmbush.html` on LEGION for a saved patrol with surprise attacks at 1.5 and 15 seconds plus two fight stops. Select **View events** and choose a Sweeping Strike to jump to its position. The bottom strip shows the simulated health and current action.
 
 For another route choose **Travel and defend** in route details to allow defense while traveling. **Travel** holds movement under attack and only requests a strike at an explicit fight stop. Rehearsal uses the same saved points and a synthetic hostile and ability feed. It never sends a real key.
@@ -39,7 +54,7 @@ On LEGION, open `WatchPatrol.html` in the same folder to see two example fight a
 
 **Taxi model** toggles between the simple preview and the prerecorded controller path. **Play trace** follows the amber line. Red intervals show simulated holds. Select **View events** to jump to a turn, stop or recovery. Model time includes those holds. Changing the route hides the old trace. Save and rehearse again to update it.
 
-The offline follower steers through guides and settles at required stops, carrying its ending pose forward. It interpolates heights between authored points. Missing heights can block a span. Inspect `unusedAttacks` for injections after arrival, `lastObservedRelease` for feedback and `releasedAtEnd` for the in-memory backend. A recovery at the destination counts separately from actual movement resuming.
+The offline follower steers through guides and settles at required stops, carrying its ending pose forward. The editor build checks the plan digest against the selected map and samples the pinned terrain triangles when available. Standalone rehearsals without surface callbacks interpolate authored heights. Missing heights can block a span. Inspect `unusedAttacks` for injections after arrival, `lastObservedRelease` for feedback and `releasedAtEnd` for the in-memory backend. A recovery at the destination counts separately from actual movement resuming.
 
 ## Understand the map
 
@@ -49,7 +64,7 @@ Amber dashes identify steep terrain or possible crossings of selected projected 
 
 The two verified geometry exports retain the source mesh's alternating diagonals. These use triangle heights and contours. Other grids use bilinear estimates. Incomplete cells remain unknown. Run the geometry packer with `--verify-diagonals` and optionally `--extended` to repeat the check on retained inputs.
 
-**Layers → Inspect bridge deck** centers the map on the Guardian Bridge. The optional pinned `deck.json` contains 76 source triangles and 19 centerline vertices. Move the pointer over the deck to compare the raw mesh elevation with the terrain beneath it. Neither value establishes where an actor will stand. The view leaves automatic waypoint height unknown over bridge outlines. The route never inherits the overlay.
+**Layers → Inspect bridge deck** compares the 76 deck triangles with the terrain beneath them. Automatic waypoint height stays unknown over bridge outlines. With the matching eight-body mesh, the rehearsal switches between ground and deck at the bank intersections and checks a swept box against 1,481 remaining bridge triangles. The box extends 0.35 units in X and Z and 0.05 to 2 units above the modeled feet. The crossing permits at most 0.12 units of lateral Z error from the ridge. An independent centerline estimate left 0.152 units beyond the nearest modeled moving-object margin. Unknown motion, unmapped objects and live actor contact remain unverified.
 
 The saved `taxi.route-plan/1` schema carries a route name, zone, map ID and hash, travel intent and two to 500 XYZ points. Height may be null. A fight has a 1–50 unit radius at a stop or destination. Taxi refuses unknown commands and documents claiming permission to execute. Fresh qualification of position, map, motion, survival and route clearance is required before online use.
 

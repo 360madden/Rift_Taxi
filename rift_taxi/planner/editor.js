@@ -820,7 +820,7 @@
     }
   };
   $("inspect-bridge").onclick=()=>{
-    closeLayers();setMode("select");reset();updatePlayer();
+    closeLayers();setMode("select");
     const points=data.deck.center;
     atlas.layers.deck=true;$("deck-info").hidden=false;
     atlas.fit(points.map(([x,,z])=>[x,z]));

@@ -286,7 +286,11 @@ function createAtlas(canvas, data, requestDraw) {
       const [u,v]=pts[i],fight=p.action==="fight";
       if(u<0||u>width||v<116||v>height-43)continue;
       const text=c.measureText(p.name).width>145?[...p.name].slice(0,17).join("")+"…":p.name;
-      const w=c.measureText(text).width+20,top=v-45;
+      const w=c.measureText(text).width+20;
+      // A return patrol can end at the same bank as an earlier fight.
+      const [ex,ey]=pts.at(-1);
+      const sharesEnd=Math.abs(u-ex)<w/2+33&&Math.abs(v-ey)<28;
+      const top=sharesEnd?v+21:v-45;
       if(u<w/2+5||u>width-w/2-5||used.some(q=>Math.abs(q[0]-u)<(w+q[2])/2+6&&Math.abs(q[1]-top)<28))continue;
       if(pts.some(([s,t],j)=>j!==i&&Math.abs(s-u)<w/2+13&&Math.abs(t-top-11)<24))continue;
       c.beginPath();c.roundRect(u-w/2,top,w,23,6);fill("#101c22ed");stroke(fight?"#ff907d":"#ffca7e");
