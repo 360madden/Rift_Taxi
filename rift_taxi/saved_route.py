@@ -81,19 +81,22 @@ class SavedRoute:
     def _corridor(self, guides):
         if self.surface_profile is None:
             return Corridor(guides, self.width)
-        # Keep the authored guide constraints independent of callback changes.
-        guides = [tuple(p) for p in guides]
+        # Validate each source height before profiling. Even a 6 cm offset
+        # can look like a cliff at the next grid cut. The plan and measured
+        # actor XYZ remain untouched, including at intermediate hard stops.
+        guides = [(x, self._ground(x,y,z), z) for x,y,z in guides]
         profile = self.surface_profile(guides.copy())
         if type(profile) not in (list, tuple) or not 2 <= len(profile) <= 4096:
             raise TraceError("invalid-surface-profile")
         # A measured start can be slightly above or below the surface knot.
         # Anchor the reference profile at ground level without moving the
         # actor, altering a later guide or inventing a near-vertical segment.
-        x, y, z = guides[0]
-        level = _xyz(profile[0])[1]
-        if abs(level-y) > .10:
-            raise TraceError("unsupported-start-height")
-        guides[0] = (x, level, z)
+        if self.height_at is None:
+            x, y, z = guides[0]
+            level = _xyz(profile[0])[1]
+            if abs(level-y) > .10:
+                raise TraceError("unsupported-start-height")
+            guides[0] = (x, level, z)
         return Corridor(guides, self.width, profile=profile)
 
     def _ground(self, x, y, z):
@@ -107,13 +110,17 @@ class SavedRoute:
             raise TraceError("outside-ground-support")
         return height
 
-    def _forward(self, xyz, yaw, motion):
+    def _forward(self, xyz, yaw, motion, start_height):
         travel = self.follower.speed*motion.forward_seconds
         mid = math.radians(yaw+motion.turn_degrees/2)
         x, z = xyz[0]-travel*math.sin(mid), xyz[2]+travel*math.cos(mid)
         path = self.follower.path
         arc, _ = path.project((x,xyz[1],z), self.follower.progress, travel)
         end = (x, self._ground(x, path.at(arc)[1], z), z)
+        if self.height_at is not None and self.validate_sweep is None:
+            # Check the actual swept segment between supported endpoints.
+            # The closest reference chord can switch abruptly at a corner.
+            self._ground((xyz[0]+x)/2, (start_height+end[1])/2, (xyz[2]+z)/2)
         if self.validate_sweep is not None:
             result = self.validate_sweep(xyz, end)
             if result is not None and result is not True:
@@ -166,7 +173,7 @@ class SavedRoute:
         except TraceError:
             return self._end("stopped", "invalid-observation")
         try:
-            self._ground(*xyz)
+            start_height = self._ground(*xyz)
         except TraceError as exc:
             return self._end("blocked", str(exc).strip() or "unsupported-ground")
         if self.spent and combat.area_clear:
@@ -231,6 +238,8 @@ class SavedRoute:
         self.spent = False
         self.was_moving = bool(motion.forward or motion.turn_degrees)
         if motion.state == "arrived":
+            if abs(xyz[1]-self.points[self.target]["xyz"][1]) > .10:
+                return self._end("blocked", "outside-settled-stop")
             self.station, self.arrival_tick = xyz, sample.tick
             self.settled.append(self.target)
             self.waiting = self.points[self.target]["action"] == "fight"
@@ -238,7 +247,7 @@ class SavedRoute:
             return Decision(Intent("settled", "settled-stop"), self.target)
         if motion.forward:
             try:
-                return Decision(motion, self.target, next_xyz=self._forward(xyz, yaw, motion))
+                return Decision(motion, self.target, next_xyz=self._forward(xyz, yaw, motion, start_height))
             except TraceError as exc:
                 return self._end("blocked", str(exc).strip() or "unsafe-sweep")
         return Decision(motion, self.target)

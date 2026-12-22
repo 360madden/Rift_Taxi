@@ -97,6 +97,32 @@ class SavedRouteTests(unittest.TestCase):
         self.assertEqual(sweeps[-1][0], origins[1])
         self.assertGreater(sweeps[-1][1][1], 1.04)
 
+    def test_ground_is_supplied_before_building_close_profile_knots(self):
+        def terrain(guides):
+            self.assertEqual(guides, [(0,1.05,0),(0,1.05,2),(0,1.05,4)])
+            return [guides[0], (0,1.05,.01), guides[1], (0,1.05,3.99), guides[-1]]
+
+        plan = route()
+        plan["points"].insert(1, dict(plan["points"][0], xyz=[0,1,2]))
+        self.driver = SavedRoute(plan, "actor", surface_profile=terrain,
+                                 height_at=lambda x,z: 1.05)
+        result = self.step(0)
+        self.assertTrue(result.motion.forward)
+        self.assertEqual(result.next_xyz[1], 1.05)
+        self.assertEqual(self.driver.points, plan["points"])
+        plan["points"][1]["xyz"][1] = 1.2
+        self.driver = SavedRoute(plan, "actor", surface_profile=terrain,
+                                 height_at=lambda x,z: 1.05)
+        self.assertEqual(self.step(0).motion.reason, "outside-ground-support")
+
+    def test_midstep_ground_gap_blocks_the_whole_motion(self):
+        self.driver = SavedRoute(route(), "actor",
+                                 height_at=lambda x,z: None if .1 < z < .2 else 1.)
+        result = self.step(0)
+        self.assertEqual(result.motion.reason, "missing-ground")
+        self.assertFalse(result.motion.forward)
+        self.assertIsNone(result.next_xyz)
+
     def test_missing_current_ground_precedes_defense_and_failed_sweep_precedes_motion(self):
         def veto(a, b):
             raise TraceError("unsafe-span")
