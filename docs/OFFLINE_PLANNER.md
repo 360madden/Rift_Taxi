@@ -21,6 +21,18 @@ Select a warning in **Route notes** to zoom to it. **Find detour** on the arriva
 
 ### Rehearse with Taxi
 
+Open **BridgeAttrition.html** or **SilverAttrition.html** in the same folder on LEGION. Choose **View events → Recovery → Reroute** to see Taxi leave the route around a simulated barrier. **View events → Health** jumps to a recovery request or the observed HP rise. The graph below the map tracks simulated health. Each of the three bypasses includes a fight partway along it.
+
+For your own saved fight stops, enter `4x5 @ 7` in **Rehearse a route** for five groups of four and 7 HP lost per second. The equivalent options are `--scenario recovered --hostiles 4 --waves-per-fight 5 --prolonged --damage-per-second 7`. Add `--no-heal-response` to test a failed recovery. Without a damage rate, the existing fixed-injury scenario still applies.
+
+The model starts combat at up to 88/100 HP and applies damage every half second. Two losses within one second at a resulting health of 60% or less can trigger a simulated heal while stationary. Each hold has two charges with a three-second cooldown. A successful response adds 35 HP after 0.25 seconds. Taxi needs to observe at least a ten-point rise within one second. It stops for a missing response, unavailable charge or health at or below 20%. Travel resumes after full health and two quiet seconds. No healing key is assigned.
+
+On a straight approach, a mapped obstacle can trigger a longer bypass while traveling or after a blocked combat return. Taxi checks up to 26 units ahead, stays within three units laterally and allows at most 34 units of bypass travel. It may first turn and walk back 0.6 units for clearance. It checks the underlying terrain and sweeps the actual path around the obstruction. A bend, bridge, nearby branch or required stop can rule out the bypass. No progress is credited for a proposed path alone.
+
+Run `python -B -m scripts.check_attrition_patrol` with the private layers and plans to check both patrols. The replay files use the EXTENDED_BRIDGE and EXTENDED_SILVER schedules. The 59 obstacle disks and all combat are synthetic.
+
+### Shorter corrections and fixed injuries
+
 Open **BridgeEndurance.html** or **SilverEndurance.html** on LEGION and choose **View events → Recovery → Rejoin 2.5 units ahead**. A synthetic wall blocks every local return to the interruption. The character starts walking to a clear point ahead, defends against another ambush, then completes the same correction. **Long holds** jumps to the 12-second mark of each extended encounter. The timer includes fighting, healing and quiet observation.
 
 For your own saved fight stops, enter `4x6` in **Rehearse a route** to model six waves of four. Four to nine waves enable prolonged combat in the launcher. The editor and rehearsal CLIs use `--scenario recovered --hostiles 4 --waves-per-fight 6 --prolonged`. The initial deadline remains 12 seconds. Confirmed removal of one or two attackers can extend it to five seconds after that strike, up to 30 seconds from the first hazard. Health must exceed half and be at its highest level observed during the hold. Damage and arrivals alone give no extra time. The recovery scenario models successful hits and a fixed injured health level, so results do not predict actual survival.

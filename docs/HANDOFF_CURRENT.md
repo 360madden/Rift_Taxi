@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## LEGION falling health and longer bypasses
+
+The private BridgeAttrition.html and SilverAttrition.html replays under `artifacts/route-planner` combine five waves of four per fight with three blocked road sections. Each detour was interrupted by combat. Bridge completed ten holds and Silver six, with two measured HP increases in each. Use **View events → Health** or **Recovery** in the [offline planner](OFFLINE_PLANNER.md). Obstacles and healing are simulated. Live healing remains unbound and untested.
+
 ## LEGION prolonged fights and forward recovery
 
 The [planner guide](OFFLINE_PLANNER.md) covers the **Long holds** and **Recovery** views. The private `BridgeEndurance.html` and `SilverEndurance.html` replays show nine and five extended holds respectively. Both rejoined 2.5 units ahead after a second ambush interrupted the correction. Travel stayed on the same straight approach and retained every required stop. The barrier, attackers, damage and recovery are synthetic. RIFT remained untouched.
