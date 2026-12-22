@@ -129,14 +129,25 @@ class SupervisedIntegrationTests(unittest.TestCase):
                 self.session, combined, max_pose_age_s=.40, max_hold_s=.5,
             ) as gate:
                 gate.apply(("W",), self.pose(1))
-                time.sleep(.28)  # independent helper expires
+                # Observe the actual worker exit before trying a second
+                # press. The parent watchdog can independently detect
+                # expiry and close the pipe while the child is in poll.
+                external._process.join(timeout=3.)
+                self.assertEqual(external._process.exitcode, 0)
                 with self.assertRaises(ControlRefused):
                     gate.apply(("W", "A"), self.pose(2))
                 self.assertTrue(gate.status.stop_latched)
                 self.assertNotIn(("A", True), self.sender.events)
         audit = [json.loads(line) for line in self.path.read_text().splitlines()]
-        self.assertIn("simulated-key-up", [row["event"] for row in audit])
-        self.assertIn("lease-expired", [row.get("reason") for row in audit])
+        deadline = [row["status"]["deadlineMonotonicSeconds"] for row in audit
+                    if row["event"] == "command"][-1]
+        self.assertEqual(audit[-2]["event"], "simulated-key-up")
+        self.assertEqual(audit[-2]["key"], "W")
+        self.assertGreaterEqual(audit[-2]["monotonicSeconds"], deadline)
+        self.assertEqual(audit[-1]["event"], "stop")
+        self.assertEqual(audit[-1]["reason"], "lease-expired")
+        self.assertEqual(audit[-1]["possibleHeld"], [])
+        self.assertEqual(self.sender.events, [("W", True), ("W", False)])
 
     @unittest.skipUnless(__import__("sys").platform == "win32", "Windows child test")
     def test_failed_inert_key_down_remains_reserved_until_release_or_ttl(self):

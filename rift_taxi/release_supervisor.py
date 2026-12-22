@@ -304,6 +304,17 @@ def _worker_entry(conn: Connection, pin: ReleaseLeasePin, ttl_s: float,
             return accepted
 
         state = ReleaseState(ttl_s=ttl_s, release=release)
+
+        def lost_parent(reason: str) -> None:
+            # Poll and recv may wake after the lease deadline, including
+            # when the parent's own watchdog closed the pipe. Give an
+            # already expired lease the same treatment as a late command.
+            # Both paths release before writing evidence. Preserve the
+            # connection event separately and never retry a DOWN.
+            if not state.expire():
+                state.stop(reason)
+            _audit(path, "stop", {**state.status(), "connectionEvent": reason})
+
         _audit(path, "ready", {"dryRun": dry_run, "pid": pin.pid,
                                 "gameResponseVerified": False})
         conn.send({"ok": True, "ready": True, "dryRun": dry_run})
@@ -318,16 +329,16 @@ def _worker_entry(conn: Connection, pin: ReleaseLeasePin, ttl_s: float,
             try:
                 has_data = conn.poll(timeout)
             except (OSError, EOFError):
-                has_data = False
-                state.stop("parent-connection-error")
+                # Windows can report a lost parent during poll, before
+                # recv gets a chance to record the terminal release.
+                lost_parent("parent-connection-error")
                 break
             if not has_data:
                 continue
             try:
                 request = conn.recv()
             except (EOFError, OSError):
-                state.stop("parent-disconnected")
-                _audit(path, "stop", state.status())
+                lost_parent("parent-disconnected")
                 break
             try:
                 if (not isinstance(request, dict) or set(request) != {"action", "key"}

@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 from rift_taxi.control import LivePose, SessionBinding
 from rift_taxi.release_supervisor import (
     ExternalReleaseSupervisor, ReleaseLeasePin, ReleaseState,
-    SupervisorUnavailable, _TaxiSessionMutex,
+    SupervisorUnavailable, _TaxiSessionMutex, _worker_entry,
 )
 
 
@@ -50,6 +50,57 @@ class StateTests(unittest.TestCase):
         self.clock.now += 3
         self.assertFalse(self.state.expire())
         self.assertEqual(self.events, [])
+
+    def test_lost_parent_records_stop_after_release_during_poll_or_receive(self):
+        # Windows can report a broken pipe in either operation. The local
+        # simulated release must precede the audit entry in both cases.
+        for phase, reason in (("poll", "parent-connection-error"), ("recv", "parent-disconnected")):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "worker.jsonl"
+                channel = Mock()
+                channel.poll.side_effect = [True, OSError("pipe closed") if phase == "poll" else True]
+                channel.recv.side_effect = [{"action": "reserve", "key": "W"}, EOFError()]
+                with patch("rift_taxi.release_supervisor._TaxiSessionMutex"):
+                    _worker_entry(channel, SimpleNamespace(pid=42), 1., True, str(path))
+                rows = [json.loads(row) for row in path.read_text(encoding="utf8").splitlines()]
+                self.assertEqual([r["event"] for r in rows],
+                                 ["ready", "command", "simulated-key-up", "stop"])
+                self.assertEqual(rows[-2]["key"], "W")
+                self.assertFalse(rows[-2]["acceptedByOS"])
+                self.assertEqual(rows[-1]["reason"], reason)
+                self.assertEqual(rows[-1]["possibleHeld"], [])
+                self.assertTrue(rows[-1]["stopped"])
+                self.assertFalse(rows[-1]["gameResponseVerified"])
+                channel.close.assert_called_once_with()
+
+    def test_expired_lease_and_transport_loss_on_the_same_wake_are_both_observed(self):
+        # Simulate the parent watchdog closing its end after its own copy
+        # of the deadline expires while the child is still inside poll.
+        for failure in ("parent-connection-error", "parent-disconnected"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder:
+                clock = FakeClock()
+                channel = Mock()
+                def wake(timeout):
+                    if not channel.recv.called:
+                        return True
+                    clock.now += .35
+                    if failure == "parent-connection-error":
+                        raise OSError("pipe closed")
+                    return True
+                channel.poll.side_effect = wake
+                channel.recv.side_effect = [{"action": "reserve", "key": "W"}, EOFError()]
+                path = Path(folder) / "worker.jsonl"
+                def state(**opts):
+                    return ReleaseState(clock=clock, **opts)
+                with patch("rift_taxi.release_supervisor._TaxiSessionMutex"), patch(
+                        "rift_taxi.release_supervisor.ReleaseState", side_effect=state):
+                    _worker_entry(channel, SimpleNamespace(pid=42), .2, True, str(path))
+                rows = [json.loads(row) for row in path.read_text(encoding="utf8").splitlines()]
+                self.assertEqual([r["event"] for r in rows],
+                                 ["ready", "command", "simulated-key-up", "stop"])
+                self.assertEqual(rows[-1]["reason"], "lease-expired")
+                self.assertEqual(rows[-1]["connectionEvent"], failure)
+                self.assertEqual(rows[-1]["possibleHeld"], [])
 
     def test_reserve_then_expiry_releases_in_order_and_latches_stop(self):
         self.state.command("reserve", "W")
