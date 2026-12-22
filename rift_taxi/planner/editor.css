@@ -21,6 +21,12 @@ dialog:has(#query){--offset:max(12px,50vh - 302px);width:min(480px,94vw);inset-b
 #find-filters button[aria-pressed=true]{background:#254c46;color:var(--mint);border-color:#5aaf9b}
 #find-tip{font-size:12px;color:var(--muted)}
 #modal-content>.operation{display:flex;flex-direction:column;align-items:flex-start;height:auto;padding:11px 14px;gap:4px;white-space:normal;text-align:left}
+#modal-content>.example-row{justify-content:flex-start;min-width:0}
+@media(min-width:670px){
+  dialog:has(.example-row){width:min(730px,94vw)}
+  #modal-content:has(.example-row){grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  #modal-content:has(.example-row)>p{grid-column:1/-1}
+}
 .operation span{font-weight:400}
 #result-bar,#running{position:absolute;top:73px;left:50%;transform:translateX(-50%);display:flex;gap:6px;max-width:93%;width:max-content;align-items:center}
 #result-bar #model-status{position:static;color:var(--mint);font-size:13px;white-space:normal;height:auto;min-height:36px;padding:6px 14px}

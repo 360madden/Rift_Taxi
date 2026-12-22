@@ -192,6 +192,18 @@ async function check(python){
     await run();assert.match(await text("model-status"),/arrived.*2 \/ 2 stops/);
     await example("Tree detour");
     assert.match(await text("model-status"),/Leg 1 → 2 · Tree/);
+    // Both approach and exit fail independently. The planned encounter
+    // must stay in its original location with its radius intact.
+    await example("Forest fight");assert.equal(await text("fix-issue"),"Find detours");
+    await click("fix-issue");
+    await page.waitForFunction(()=>document.querySelector("#detour-check").dataset.state==="pass");
+    assert.equal(await text("count"),"3");
+    assert.equal(await text("accept-detour"),"Use detours");
+    await click("accept-detour");assert.equal(await text("count"),"5");
+    await click("model");assert.match(await text("model-status"),/arrived.*2 \/ 2 stops.*1 strike/);
+    await row(2).click();assert.equal(await selected(),"Clearing");
+    assert.equal(await el("pz").inputValue(),"3002");assert.equal(await el("radius").inputValue(),"8");
+    await click("undo");assert.equal(await text("count"),"3");
     await example("Long ridge detour");await click("fix-issue");await idle();
     await page.waitForFunction(()=>document.querySelector("#detour-check").dataset.state==="pass");
     await click("accept-detour");assert.equal(await text("count"),"18");
@@ -357,6 +369,7 @@ async function checkLegs(page){
   // Dry slopes on each side of the approach require longer searches.
   for(const [a,b,guides] of [
     [[7035,2830],[7057,2846],4],
+    [[7060,2839],[7158,2834],1],
     [[6960,2890],[6960,3160],6],
     [[6930,3030],[7190,3035],13]]){
     await leg(a,b);await click("run-offline");await done();
@@ -367,6 +380,13 @@ async function checkLegs(page){
     assert.equal(await el("pz").inputValue(),String(b[1]));
     await click("model");assert.match(await text("model-status"),/arrived/);
   }
+  // Projected guides that fail the final steering check cannot be
+  // committed in bulk. The original route must stay intact.
+  await leg([7423,2978],[7423,3002],[7423,3020]);
+  await page.locator(".way").nth(1).click();await page.locator('[data-action="fight"]').click();
+  await click("checks");await click("fix-all");await checkPreview("warn",3);
+  assert.ok(await el("accept-detour").isDisabled());await click("decline-detour");
+  assert.equal(await text("count"),"3");assert.equal(await text("fights"),"1");
 }
 
 // Exercise real persistence in three different, empty browser profiles.

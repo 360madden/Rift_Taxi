@@ -192,6 +192,7 @@
       const y=atlas.ground(...plane(plan.points[issue.pointIndex]));
       if(y!==null&&Math.abs(y-issue.surfaceY)<.001)return "Use terrain height";
     }
+    if(flaggedLegs().length)return "Find detours";
     if((["steep","tree","object"].includes(issue.kind)||issue.kind==="water"&&!issue.atWaypoint)&&
        span(a,b)>=1&&span(a,b)<=512&&
        !review.legs.some(w=>w.index===issue.from&&w.kind==="bridge"))return "Find detour";
@@ -207,7 +208,8 @@
       notice("Terrain height applied · Run route to check it");
     }else{
       reset();useModel=false;updateModel();profile();updatePlayer();
-      if(action==="Find detour")propose();
+      if(action==="Find detours")proposeAll();
+      else if(action==="Find detour")propose();
       else notice(issue.kind==="length"?"Add a stop to split the route.":"Move the waypoint or drag the line onto supported terrain.");
     }
   };
@@ -819,11 +821,17 @@
     // Write the endpoint before inserting guides, while its index still
     // matches the original route. One acceptance means one undo step.
     if(shape.move)route.points[shape.move.index].xyz=shape.move.xyz.slice();
-    route.points.splice(shape.i,0,...shape.guides);
+    // Inserting from the end preserves indices of earlier authored legs.
+    for(const part of shape.batch?.slice().reverse()||[shape]){
+      route.points.splice(part.i,0,...part.guides);
+    }
   }
-  function describeDetour({guides,added,move}){
+  function describeDetour({guides,added,move,batch}){
     const label=$("detour-summary");
-    if(move){
+    if(batch){
+      label.textContent=plural(batch.length,"detour")+" · "+plural(guides.length,"guide")+" · +"+fmt(added)+" u";
+      label.title="All original waypoints and actions stay in order";
+    }else if(move){
       const [x,,z]=move.xyz;
       label.textContent="Move "+(move.index?"destination":"start")+" "+fmt(span(move.old,[x,z]))+" u · "+
         (guides.length?plural(guides.length,"guide"):"Direct path");
@@ -878,7 +886,7 @@
       // Only retry a motion refusal or a slope in the inserted section.
       // An unrelated bad height or a combat stop needs a different remedy.
       const {routeIssue:issue,reason,status}=primary.trace,i=pending.i;
-      if(status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
+      if(!pending.batch&&status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
         ["outside-ground-support","excessive-sweep-grade","predicted-corridor-exit",
          "unsupported movement sweep","no-heading-progress"].includes(reason)||reason.startsWith("mapped obstacle "))){
         const variants=function*(){
@@ -930,11 +938,69 @@
         check.dataset.state=passed?"pass":"warn";
         // A relocation changes where a journey begins or ends. With no
         // complete rehearsal, leave the original endpoint untouched.
-        accept.textContent=pending.move?(pending.move.index?"Move destination":"Move start"):
+        accept.textContent=pending.batch?"Use detours":pending.move?(pending.move.index?"Move destination":"Move start"):
           passed?"Use detour":"Keep as draft";
-        accept.disabled=!!pending.move&&!passed;frameProposal();requestDraw();
+        accept.disabled=!!(pending.move||pending.batch)&&!passed;frameProposal();requestDraw();
       }
     }
+  }
+  function findGuides(a,b){
+    let long=span(plane(a),plane(b))>64;
+    let result=(long?suggestLongDetour:suggestDetour)(a.xyz,b.xyz,data.features,atlas.ground);
+    if(!long&&!result.points.length&&!result.endpoint&&!result.direct){
+      long=true;result=suggestLongDetour(a.xyz,b.xyz,data.features,atlas.ground);
+    }
+    return {...result,long};
+  }
+  function flaggedLegs(){
+    if(!desktop||mapOnly||activeTest()||model?.status==="arrived"||
+       review.legs.some(w=>w.kind==="bridge")||warnings.size<2||warnings.size>8)return [];
+    const legs=[...warnings].map(from=>from+1).sort((a,b)=>a-b);
+    return legs.every(i=>{
+      const a=plane(plan.points[i-1]),b=plane(plan.points[i]);
+      const length=span(a,b);
+      return length>=1&&length<=512&&atlas.ground(...a)!==null&&atlas.ground(...b)!==null;
+    })?legs:[];
+  }
+  // Stage all affected legs together. A single proposed detour can be
+  // impossible to validate when the following exit is also blocked.
+  // Yield between searches so an edit or Cancel can abandon the work.
+  async function proposeAll(){
+    if(running)return;
+    const legs=flaggedLegs();
+    if(!legs.length)return;
+    setMode("select");reset();useModel=false;profile();updatePlayer();$("notice").hidden=true;
+    const pending={line:plan.points.map(plane),batch:[],guides:[],added:0,i:legs.at(-1)};
+    proposal=pending;
+    const check=$("detour-check");
+    $("proposal").hidden=false;$("accept-detour").disabled=true;$("accept-detour").textContent="Use detours";
+    $("detour-summary").textContent="Checking "+plural(legs.length,"leg");
+    check.dataset.state="pending";
+    running=true;updateModel();
+    try{
+      for(const i of legs){
+        check.textContent="Leg "+i+" → "+(i+1);
+        await new Promise(requestAnimationFrame);
+        if(proposal!==pending||drag)return;
+        const result=findGuides(plan.points[i-1],plan.points[i]);
+        const part=detourShape(i,result.points);
+        if(!part||plan.points.length+pending.guides.length+part.guides.length>500){
+          choose(i);
+          notice("Check leg "+i+" → "+(i+1)+". No combined change applied.");return;
+        }
+        pending.batch.push(part);pending.guides.push(...part.guides);pending.added+=part.added;
+      }
+      const staged={points:plan.points.slice()};
+      applyShape(staged,pending);
+      pending.line=staged.points.map(plane);
+      describeDetour(pending);frameProposal();requestDraw();
+    }catch{
+      clearProposal();notice("Could not prepare all detours. Your route is unchanged.");return;
+    }finally{
+      running=false;updateModel();
+      if(proposal===pending&&drag)clearProposal();
+    }
+    if(proposal===pending)await checkDetour(pending);
   }
   function propose(){
     if(running)return;
@@ -949,11 +1015,7 @@
       notice([a,b].some(p=>atlas.possibleWater(...plane(p)))?"Possible water at an endpoint. Choose higher ground.":
         "No local terrain at an endpoint. Choose two points on covered ground.");return;
     }
-    let long=span(plane(a),plane(b))>64;
-    let result=(long?suggestLongDetour:suggestDetour)(a.xyz,b.xyz,data.features,atlas.ground);
-    if(!long&&!result.points.length&&!result.endpoint&&!result.direct){
-      long=true;result=suggestLongDetour(a.xyz,b.xyz,data.features,atlas.ground);
-    }
+    const result=findGuides(a,b);
     if(!result.points.length&&!result.endpoint){notice(result.reason);return}
     if(plan.points.length+result.points.length>500){notice("Detour exceeds the 500-point limit.");return}
     if(result.endpoint){
@@ -963,7 +1025,7 @@
       proposal={...first,more};
     }else{
       proposal=detourShape(i,result.points);
-      if(proposal)proposal.long=long;
+      if(proposal)proposal.long=result.long;
     }
     if(!proposal){
       notice("No detour passed the available terrain and footprint checks.");return;
@@ -977,7 +1039,7 @@
   }
   $("decline-detour").onclick=clearProposal;
   $("accept-detour").onclick=()=>{
-    if(!proposal||running||proposal.move&&!proposal.checked)return;
+    if(!proposal||running||(proposal.move||proposal.batch)&&!proposal.checked)return;
     const {i,guides,checked,move}=proposal;
     change(()=>{applyShape(plan,proposal);selected=move?.index===0?0:i+guides.length});
     // Offer Show run immediately, without interrupting continued editing
@@ -999,6 +1061,14 @@
     dialog("Route notes",'<div id="items"></div><p>Amber dashes mark uncertain terrain, object crossings or slopes over 50%. Projections can span open space or a different floor. The map covers only part of the world.</p>'+
       '<p>Travel time assumes 6 units per second and excludes stops. Each fight is a planned pause with a radius. Online use needs fresh position, clearance, and combat checks.</p>');
     const parent=$("items");
+    const multiple=flaggedLegs();
+    if(multiple.length&&!running){
+      const all=document.createElement("button");
+      all.id="fix-all";all.type="button";all.className="primary";
+      all.textContent="Find detours for "+plural(multiple.length,"leg");
+      all.onclick=()=>{modal.close();proposeAll()};
+      parent.append(all);
+    }
     function item(text,fn){
       const el=document.createElement(fn?"button":"p");el.textContent=text;
       if(fn){el.type="button";el.onclick=()=>{modal.close();fn()}}
@@ -1749,7 +1819,7 @@
       dialog("Example routes",'<p>Choose a route to edit or run. Undo takes you back to your previous route.</p>');
       function example(label,info,load){
         const row=document.createElement("button"),sub=document.createElement("span");
-        row.type="button";row.className="operation";row.textContent=label;sub.className="dim";
+        row.type="button";row.className="operation example-row";row.textContent=label;sub.className="dim";
         sub.textContent=info;row.append(sub);$("modal-content").append(row);
         row.onclick=()=>{modal.close();load()};
       }
@@ -1759,6 +1829,12 @@
       if(data.treeSha256)example("Tree detour","Find a way around a trunk, then try the route again",()=>{
         const demo=blank("Tree detour","Sanctum");
         demo.points=[newPoint([7423,2978],"draw",undefined,"Approach"),newPoint([7423,3002],"draw",undefined,"Far side")];
+        if(swap(demo,false,true,1))runOffline();
+      });
+      if(data.treeSha256)example("Forest fight","Repair both the approach and exit without moving the fight",()=>{
+        const demo=blank("Forest fight","Sanctum","travel_and_defend");
+        demo.points=[newPoint([7423,2978],"draw",undefined,"Approach"),newPoint([7423,3002],"fight",undefined,"Clearing"),
+          newPoint([7423,3014],"draw",undefined,"Exit")];
         if(swap(demo,false,true,1))runOffline();
       });
       if(data.boundsSha256&&data.treeSha256)example("Long ridge detour","Find a walking path around a steep 424-unit leg",()=>{
