@@ -32,6 +32,23 @@ test("a cell without both source triangles stays blank even with four heights",(
   assert.equal(a.ground(1,1),1);
   assert.equal(a.ground(3,1),null);
   assert.equal(a.ground(4,2),null);
+  assert.equal(a.ground.precise(3,1),null);
+  assert.equal(a.ground.precise(4,2),null);
+});
+
+test("detours sample unrounded slopes while the public waypoint height stays at four places",()=>{
+  const g={rows:2,cols:2,xMin:0,zMin:0,step:2,heights:[0,1,0,1]};
+  for(const alternatingTriangles of [true,false]){
+    const a=atlas({terrain:[g],alternatingTriangles});
+    // A 50% incline rises exactly half the run. Rounding before computing
+    // grade would turn this short segment into an apparent >50% slope.
+    const x=.24691,z=.72;
+    assert.ok(Math.abs(a.ground.precise(x,z)-x/2)<1e-12);
+    assert.equal(a.ground(x,z),.1235);
+    assert.equal(a.terrainHeight(x,z),.1235);
+    assert.equal(a.ground.precise(-.001,z),null);
+    assert.equal(a.ground.precise(0,0),0);
+  }
 });
 
 test("bridge interior, vertices and edges never borrow the ground beneath them",()=>{
@@ -39,6 +56,7 @@ test("bridge interior, vertices and edges never borrow the ground beneath them",
   for(const q of [[.5,.5],[.5,.7],[1,1],[.7,1],[.8,.8]]){
     assert.equal(a.isBridge(...q),true);
     assert.equal(a.ground(...q),null);
+    assert.equal(a.ground.precise(...q),null);
   }
   assert.ok(Number.isFinite(a.ground(1.1,.8)));
 });

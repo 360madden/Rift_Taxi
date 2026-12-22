@@ -74,8 +74,14 @@ function createAtlas(canvas, data, requestDraw) {
   }
   // All routing and automatic Y updates enter here. The terrain under a
   // multi-level bridge is not its walking surface, with or without layers.
-  function ground(a,b){return isBridge(a,b)?null:terrainHeight(a,b)}
-  function terrainHeight(a,b){
+  // Keep full precision when checking the grade of a short detour segment.
+  // Automatic waypoint heights still round to four decimal places. Both
+  // ground queries share the same bridge veto and missing terrain rules.
+  const roundedHeight=h=>h===null?null:+h.toFixed(4);
+  function ground(a,b){return roundedHeight(ground.precise(a,b))}
+  ground.precise=(a,b)=>isBridge(a,b)?null:sampleHeight(a,b);
+  function terrainHeight(a,b){return roundedHeight(sampleHeight(a,b))}
+  function sampleHeight(a,b){
     for(const g of data.terrain){
       const u=(a-g.xMin)/g.step,v=(b-g.zMin)/g.step;
       if(u<0||v<0||u>g.cols-1||v>g.rows-1)continue;
@@ -90,9 +96,9 @@ function createAtlas(canvas, data, requestDraw) {
       // interpolation because their triangle layout has not been measured.
       if(data.alternatingTriangles){
         const share=(i+j)&1?Math.max(0,du+dv-1):Math.min(du,dv);
-        return +(l+(r-l)*du+(m-l)*dv+(l-r-m+n)*share).toFixed(4);
+        return l+(r-l)*du+(m-l)*dv+(l-r-m+n)*share;
       }
-      return +(((1-du)*l+du*r)*(1-dv)+((1-du)*m+du*n)*dv).toFixed(4);
+      return ((1-du)*l+du*r)*(1-dv)+((1-du)*m+du*n)*dv;
     }
     return null;
   }
