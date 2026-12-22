@@ -133,7 +133,31 @@ class CorridorFollower:
     def rejoin_advance(self):
         return self._returning.rejoin_advance if self._returning is not None else 0.
 
+    @property
+    def rejoin_bypass(self):
+        return self._returning is not None and self._returning.rejoin_bypass
+
+    def bypass(self, reason):
+        """Replace a rejected ordinary forward intent with a release, never a step."""
+        if (not isinstance(reason, str) or not reason.startswith("mapped obstacle ")
+                or self._policy is None or self._terminal or self._returning or not self.intent.forward):
+            raise TraceError("invalid-obstacle-bypass")
+        xyz = self._previous[1]
+        try:
+            self._returning = self._policy.follower(
+                self.path, self.progress, xyz, xyz, self._identity, speed=self.speed,
+                yaw_rate=self.rate, interval=self.dt, forward_from=self.progress, obstacle=reason)
+        except TraceError as exc:
+            self._end("blocked", str(exc) or "unsafe-bypass")
+            raise
+        self._held = self._displaced = xyz
+        self._held_arc = self.progress
+        self._started = False
+        return self._wait("settling", "obstacle-bypass")
+
     def _recover(self, xyz, yaw, sample, action):
+        if self.intent.reason == "obstacle-bypass" and math.dist(xyz, self._displaced) > .02:
+            return self._end("blocked", "bypass-start-drift")
         if self._settled is not None and not sample.released:
             return self._end("stopped", "arrival-release-failed")
         if self._returning is None:
@@ -173,6 +197,7 @@ class CorridorFollower:
         if self.rejoin_advance:
             # Credit only the measured station after the released settlement.
             self._resume_arc = self.progress = self._returning.settled_arc
+            self._high_water, self._last_advance = self.progress, self._driving
         else:
             self._resume_arc = self._held_arc
         self._held = self._displaced = self._returning = None
