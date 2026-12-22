@@ -6,7 +6,9 @@ temporary local HTML in these tests. Run python -m unittest discover -s tests
 """
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -200,3 +202,88 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(launcher.main([str(self.plan())]), 1)
         path, = self.replays.glob("*.html")
         self.assertIn(str(path), self.ui.messagebox.showerror.call_args.args[1])
+
+    def test_identical_launch_reuses_the_exact_closed_page_without_rewriting(self):
+        source = self.plan()
+        self.assertEqual(launcher.main([str(source)]), 0)
+        first, = self.replays.glob("*.html")
+        digest = hashlib.sha256(first.read_bytes()).hexdigest()
+        self.assertEqual(first.name, f"RiftTaxi-cache-{digest}.html")
+        with patch.object(launcher, "_publish", side_effect=AssertionError("unexpected write")):
+            self.assertEqual(launcher.main([str(source)]), 0)
+        self.assertEqual(self.open.call_args_list[0], self.open.call_args_list[1])
+        self.assertEqual(self.replay()["status"], "arrived")
+        self.assertEqual(list(self.replays.iterdir()), [first])
+
+    def test_keep_newest_six_then_pin_an_old_hit_under_byte_pressure(self):
+        # Set explicit timestamps so the test need not sleep on Windows.
+        pages = []
+        for i in range(8):
+            page = launcher._cache(f"Trip {i}")
+            os.utime(page, (1700000000+i, 1700000000+i))
+            pages.append(page)
+        self.assertEqual(set(self.replays.iterdir()), set(pages[-6:]))
+        with patch.object(launcher, "_MAX_BYTES", 2*pages[2].stat().st_size):
+            self.assertEqual(launcher._cache("Trip 2"), pages[2])
+            self.assertEqual(set(self.replays.iterdir()), {pages[2], pages[7]})
+            # A larger-than-budget current page must still open.
+            huge = launcher._cache("Large"*100)
+            self.assertEqual(list(self.replays.iterdir()), [huge])
+
+    def test_preserve_user_edits_legacy_exports_unfinished_writes_and_hardlinks(self):
+        edited = launcher._cache("Original")
+        # Retain the ownership marker but make a same-length edit.
+        edited.write_bytes(edited.read_bytes().replace(b"Original", b"Modified"))
+        linked = launcher._cache("Linked")
+        (self.root / "preserve.html").hardlink_to(linked)
+        contents = {edited: edited.read_bytes(), linked: linked.read_bytes()}
+        payload = b"Unstamped capture"
+        name = f"RiftTaxi-cache-{hashlib.sha256(payload).hexdigest()}.html"
+        for filename in (name, "RiftTaxi-old.html", ".RiftTaxi-work.tmp", "my.route.json", "capture.png"):
+            path = self.replays / filename
+            path.write_bytes(payload)
+            contents[path] = payload
+        with patch.object(launcher, "_MAX_PAGES", 1):
+            replacement = launcher._cache("Original")
+            self.assertNotEqual(replacement, edited)
+            self.assertEqual(replacement, launcher._cache("Original"))
+            self.assertIn(b"Original", replacement.read_bytes())
+            self.assertNotEqual(launcher._cache("Linked"), linked)
+        for path, expected in contents.items():
+            self.assertEqual(path.read_bytes(), expected)
+
+    def test_redirected_folder_cannot_be_used_for_publication_or_pruning(self):
+        external = self.root / "elsewhere"
+        external.mkdir()
+        self.replays.parent.mkdir(parents=True)
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(external), str(self.replays))
+        else:
+            self.replays.symlink_to(external, target_is_directory=True)
+        self.assertEqual(launcher.main([str(self.plan())]), 1)
+        self.open.assert_not_called()
+        with self.assertRaises(OSError):
+            launcher._cache("Stop")
+        self.assertFalse(list(external.iterdir()))
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows sharing modes")
+    def test_skip_a_busy_page_then_trim_after_its_reader_closes(self):
+        first = launcher._cache("Still in use")
+        with patch.object(launcher, "_MAX_PAGES", 1):
+            with first.open("rb"):
+                current = launcher._cache("Next")
+                self.assertTrue(first.exists())
+            self.assertEqual(launcher._cache("Next"), current)
+            self.assertFalse(first.exists())
+
+    def test_failed_publication_is_clean_and_never_replaces_a_race_winner(self):
+        with patch.object(launcher.os, "fsync", side_effect=OSError("full disk")), self.assertRaises(OSError):
+            launcher._cache("Interrupted")
+        self.assertFalse(list(self.replays.iterdir()))
+        winner = launcher._cache("Existing")
+        original = winner.read_bytes()
+        with self.assertRaises(FileExistsError):
+            launcher._publish(winner, b"Concurrent launch")
+        self.assertEqual(winner.read_bytes(), original)
+        self.assertEqual(list(self.replays.iterdir()), [winner])
