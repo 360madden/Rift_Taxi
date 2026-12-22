@@ -49,6 +49,7 @@ class PrototypeRunTests(unittest.TestCase):
             result = adapter.run(encode(doc), self.data)
             model = result["model"]
             self.assertEqual(model["status"], "arrived")
+            self.assertNotIn("routeIssue", model)
             self.assertEqual(model["requiredStops"], model["settledStops"])
             self.assertFalse(model["lateTrialIncomplete"])
             self.assertEqual([len(j["passedTurns"]) for j in model["rejoins"]], turns)
@@ -56,8 +57,81 @@ class PrototypeRunTests(unittest.TestCase):
             self.assertTrue(model["releasedAtEnd"])
             if groups:
                 self.assertEqual(result["singlePairModel"]["reason"], "last-stand-reinforced")
+                self.assertNotIn("routeIssue", result["singlePairModel"])
             else:
                 self.assertEqual(len(model["simulatedActions"]), 1)
+
+    def _road(self, xs):
+        """Horizontal synthetic road with known grid cuts and one final stop."""
+        return dict(self.plan, points=[
+            dict(self.plan["points"][-1 if i == len(xs) - 1 else 0], xyz=[x, 10, 3040])
+            for i, x in enumerate(xs)])
+
+    def test_wrong_saved_height_focuses_exact_waypoint_across_a_fight(self):
+        for index in (0, 1, 4):
+            # A harmless Y discrepancy earlier in the span must not hide
+            # the real failure. Index 4 follows the simulated fight at 3.
+            plan, _ = build_prototype.examples(self.data, RouteSurface(self.data))
+            plan["points"][0]["xyz"][1] = 10.09
+            plan["points"][index]["xyz"][1] = 13
+            model = adapter.run(encode(plan), self.data)["model"]
+            self.assertEqual(model["reason"], "outside-ground-support")
+            self.assertEqual(model["settledStops"], [3] if index == 4 else [])
+            self.assertEqual(model["events"][-1]["pointIndex"], 6 if index == 4 else 3)
+            to = max(1, index)
+            self.assertEqual(model["routeIssue"], {
+                "kind": "height", "pointIndex": index, "from": to-1, "to": to,
+                "savedY": 13, "surfaceY": 10})
+            self.assertTrue(model["releasedAtEnd"])
+            self.assertFalse(model["gameInputSent"])
+
+    def test_distinguish_a_missing_waypoint_height_from_a_gap_between_guides(self):
+        plan = self._road([7120, 7124, 7130, 7134])
+        grid = self.data["terrain"][0]
+        for reason, x, y, holes in (("unknown-height", 7130, None, []),
+                                    ("missing-ground", 100, 10, []),
+                                    ("unsupported-surface", 7130, 10, [5*59+8])):
+            # The last case removes the interior cell at 7126,3040.
+            # Both authored heights stay correct and changing Y cannot help.
+            plan["points"][2]["xyz"] = [x, y, 3040]
+            grid["invalidCells"] = holes
+            model = adapter.run(encode(plan), self.data)["model"]
+            self.assertEqual(model["reason"], reason)
+            self.assertEqual(model["routeIssue"], {
+                "kind": "unknown", "pointIndex": 2, "from": 1, "to": 2, "atWaypoint": not holes})
+
+    def test_flat_endpoints_do_not_hide_a_steep_interior_knot(self):
+        self.data["terrain"][0]["heights"][5*60+8] = 12
+        plan = self._road([7120, 7124, 7130, 7134])
+        model = adapter.run(encode(plan), self.data)["model"]
+        self.assertEqual(model["routeIssue"], {
+            "kind": "steep", "pointIndex": 2, "from": 1, "to": 2, "grade": 1.})
+
+    def test_length_issue_reports_the_edge_crossing_the_actual_knot_budget(self):
+        # Sixteen cuts per span plus the shared origin give 4,097 knots
+        # after 256 legs. A following leg triggers the earlier profile guard.
+        for legs, reason in ((256, "invalid-surface-profile"), (257, "surface profile too long")):
+            plan = self._road([7120 + 32*(i%2) for i in range(legs+1)])
+            model = adapter.run(encode(plan), self.data)["model"]
+            self.assertEqual(model["reason"], reason)
+            self.assertEqual(model["routeIssue"], {
+                "kind": "length", "pointIndex": 256, "from": 255, "to": 256})
+        # Two valid grid tiles can also be too far apart for a single leg.
+        self.data["terrain"].append(dict(self.data["terrain"][0], xMin=10110))
+        model = adapter.run(encode(self._road([7120, 7124, 10130])), self.data)["model"]
+        self.assertEqual(model["reason"], "surface leg too long")
+        self.assertEqual(model["routeIssue"], {"kind": "length", "pointIndex": 2, "from": 1, "to": 2})
+
+    def test_mapped_obstruction_is_not_mislabeled_as_a_later_bad_height(self):
+        plan = self._road([7120, 7124, 7130, 7134])
+        plan["points"][1]["kind"] = "hard_stop"
+        plan["points"][2]["xyz"][1] = 13
+        self.data["features"] = [dict(
+            kind="building", name="Gate", ymin=9, ymax=12,
+            polygon=[[7122, 3030], [7125, 3030], [7125, 3050], [7122, 3050]])]
+        model = adapter.run(encode(plan), self.data)["model"]
+        self.assertEqual(model["reason"], "mapped obstacle Gate")
+        self.assertNotIn("routeIssue", model)
 
     def test_split_trial_shares_plan_and_barriers_with_single_pair_comparison(self):
         self.plan["points"].insert(9, dict(name="Post", kind="hard_stop", action="fight",

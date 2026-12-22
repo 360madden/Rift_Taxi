@@ -1,5 +1,11 @@
-"""Read one offline plan or blocked trial on stdin and emit its rehearsal JSON."""
+"""Read one offline plan or blocked trial on stdin and emit rehearsal JSON.
+
+The desktop editor calls this local process with the private map installed.
+Only its terminal report is annotated. No decision, route or map is changed.
+"""
+from itertools import pairwise
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -13,6 +19,88 @@ from rift_taxi.plan_rehearsal import rehearse_bytes
 from rift_taxi.route_editor import _map
 from rift_taxi.route_plan import dumps_plan, loads_plan
 from rift_taxi.route_surface import RouteSurface
+
+
+def _route_issue(model, plan, surface):
+    """Locate a refused profile in the span ending at the next mandatory stop.
+
+    The event index is that stop, often many guides past the problem. Only
+    inspect a first-frame block. Later movement sweeps, combat and correction
+    paths can use the same refusal strings for an entirely different position.
+    """
+    reason = model["reason"]
+    steep = "disconnected or excessively steep elevation profile"
+    budget = ("surface profile too long", "invalid-surface-profile")
+    if model["status"] != "blocked" or reason not in (
+            "unknown-height", "missing-ground", "outside-ground-support",
+            "unsupported-surface", "surface leg too long", steep, *budget):
+        return None
+
+    event, samples = model["events"][-1], model["samples"]
+    start = model["settledStops"][-1] if model["settledStops"] else 0
+    end = event["pointIndex"]
+    if start >= end or (len(samples) > 1 and samples[-2]["pointIndex"] == end):
+        return None
+
+    def issue(kind, index, **details):
+        # A bad start has no preceding leg. Focus the first outgoing one.
+        to = max(start + 1, index)
+        return {"kind": kind, "from": to - 1, "to": to, "pointIndex": index, **details}
+
+    if reason == "unknown-height":
+        for index in model["missingHeightIndices"]:
+            if start <= index <= end:
+                return issue("unknown", index, atWaypoint=True)
+        return None
+
+    # SavedRoute builds a new span from the actual settled pose. Preserve
+    # that offset and snap only within its same 0.10-unit support tolerance.
+    guides = []
+    for index in range(start, end + 1):
+        x, saved, z = event["xyz"] if index == start else plan["points"][index]["xyz"]
+        y = surface.height_at(x, z)
+        if y is None:
+            return issue("unknown", index, atWaypoint=True) if reason == "missing-ground" else None
+        if saved is None:
+            return None
+        if abs(y - saved) > .10:
+            if reason == "outside-ground-support":
+                return issue("height", index, savedY=saved, surfaceY=y)
+            return None
+        guides.append((x, y, z))
+
+    if reason in ("missing-ground", "outside-ground-support"):
+        return None  # No authored point explains this motion refusal.
+
+    # Recheck just the rejected span, one original edge at a time. Retain
+    # the shared endpoint once, as in RouteSurface.profile. Never continue
+    # beyond the controller's knot budget or run a second simulation.
+    count, arc = 1, 0.
+    for index, edge in enumerate(pairwise(guides), start + 1):
+        try:
+            knots = surface.profile(edge)
+        except TraceError as error:
+            if str(error) == reason:
+                if reason == "unsupported-surface":
+                    return issue("unknown", index, atWaypoint=False)
+                if reason in ("surface leg too long", "surface profile too long"):
+                    return issue("length", index)
+            return None
+        count += len(knots) - 1
+        if count > 4096:
+            return issue("length", index) if reason in budget else None
+        if reason == steep:
+            # Match Corridor's cumulative XZ station arithmetic, including
+            # rounding at the exact 50% boundary. A gap is not a slope.
+            for a, b in pairwise(knots):
+                previous = arc
+                arc += math.hypot(b[0] - a[0], b[2] - a[2])
+                span, rise = arc - previous, abs(b[1] - a[1])
+                if span < 1e-7:
+                    return None
+                if rise > .5 * span:
+                    return issue("steep", index, grade=rise / span)
+    return None
 
 
 def run(raw, data=None):
@@ -44,6 +132,9 @@ def run(raw, data=None):
         result["singlePairModel"] = rehearse_bytes(raw, repeated=False, **settings)
     for model in result.values():
         model["surfaceModel"] = True
+        issue = _route_issue(model, plan, surface)
+        if issue:
+            model["routeIssue"] = issue
     return result
 
 
