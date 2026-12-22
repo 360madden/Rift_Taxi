@@ -1,0 +1,166 @@
+/*
+ * Offline suggestion for one short XZ leg. The search checks sampled render
+ * terrain and closed map outlines. Neither establishes physical clearance.
+ * Keep the user's endpoints and actions. Only return interior guide positions.
+ */
+(() => {
+  "use strict";
+
+  const WIDTH = 12, PAD = 0.6;
+  const finite = n => Number.isFinite(n) && Math.abs(n) <= 1000000;
+  const distance = (p, q) => Math.hypot(q[0] - p[0], q[2] - p[2]);
+  const none = reason => ({points: [], reason});
+
+  function nearby(features, a, b) {
+    if (!Array.isArray(features) || features.length > 4096) return null;
+    const shapes = [];
+    let remaining = 24000;
+    for (const f of features) {
+      if (!f) return null;
+      if (!(f.kind === "rock" || f.kind === "building" || f.kind === "bridge" ||
+            (f.kind === "other" && typeof f.name === "string" && /^fence\b/i.test(f.name)))) continue;
+      const poly = f.polygon;
+      if (!Array.isArray(poly) || poly.length < 3 || (remaining -= poly.length) < 0) return null;
+      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+      for (const p of poly) {
+        if (!Array.isArray(p) || !finite(p[0]) || !finite(p[1])) return null;
+        left = Math.min(left, p[0] - PAD);
+        right = Math.max(right, p[0] + PAD);
+        top = Math.min(top, p[1] - PAD);
+        bottom = Math.max(bottom, p[1] + PAD);
+      }
+      if (left <= Math.max(a[0], b[0]) + WIDTH && right >= Math.min(a[0], b[0]) - WIDTH &&
+          top <= Math.max(a[2], b[2]) + WIDTH && bottom >= Math.min(a[2], b[2]) - WIDTH)
+        shapes.push({poly, left, right, top, bottom});
+    }
+    return shapes;
+  }
+
+  function blocked(poly, x, z) {
+    let inside = false, a = poly[poly.length - 1];
+    for (const b of poly) {
+      const u = x - a[0], v = z - a[1], dx = b[0] - a[0], dz = b[1] - a[1];
+      const length2 = dx*dx + dz*dz;
+      const t = length2 ? Math.max(0, Math.min(1, (u*dx + v*dz) / length2)) : 0;
+      if ((u - t*dx)**2 + (v - t*dz)**2 <= PAD*PAD) return true;
+      if ((a[1] > z) !== (b[1] > z) && u < v * dx / dz) inside = !inside;
+      a = b;
+    }
+    return inside;
+  }
+
+  globalThis.suggestDetour = function suggestDetour(a, b, features, ground) {
+    if (typeof ground !== "function" || ![a, b].every(p =>
+        Array.isArray(p) && p.length === 3 && finite(p[0]) && finite(p[1]) && finite(p[2])))
+      return none("Set both endpoint heights to terrain first.");
+    const span = distance(a, b);
+    if (span < 1 || span > 64) return none("Choose a leg between 1 and 64 units long.");
+    const shapes = nearby(features, a, b);
+    if (!shapes) return none("The footprint layer is incomplete or too large to check.");
+
+    let samples = 36000, work = 3000000;
+    function probe(x, z) {
+      if (!finite(x) || !finite(z) || --samples < 0 || (work -= shapes.length) < 0) return null;
+      for (const s of shapes) {
+        if (x < s.left || x > s.right || z < s.top || z > s.bottom) continue;
+        if ((work -= s.poly.length) < 0 || blocked(s.poly, x, z)) return null;
+      }
+      const y = ground(x, z);
+      return finite(y) ? [x, y, z] : null;
+    }
+
+    const endpoints = new Map();
+    for (const p of [a, b]) {
+      const q = probe(p[0], p[2]);
+      if (!q) return none("Move both endpoints onto known ground clear of mapped footprints.");
+      endpoints.set(p, q);
+      if (Math.abs(q[1] - p[1]) > 0.01)
+        return none("Set both endpoint heights to terrain before suggesting a detour.");
+    }
+
+    // Two-unit terrain cells align to even source X and Z. Half-unit probes
+    // can miss a clipped cell only when both grid lines are crossed between
+    // them. Check halfway between those crossings, even on very short clips.
+    function knownCorner(p, q) {
+      const x = Math.floor(p[0]/2), z = Math.floor(p[2]/2);
+      const u = Math.floor(q[0]/2), v = Math.floor(q[2]/2);
+      if (x === u || z === v) return true;
+      const dx = q[0] - p[0], dz = q[2] - p[2];
+      const t = ((2*Math.max(x,u) - p[0])/dx + (2*Math.max(z,v) - p[2])/dz) / 2;
+      const mid = probe(p[0] + dx*t, p[2] + dz*t);
+      return mid && Math.abs(mid[1] - p[1]) <= 0.5 * distance(p, mid) &&
+        Math.abs(mid[1] - q[1]) <= 0.5 * distance(mid, q);
+    }
+
+    // Same intervals as terrainReview. Every position on a checked leg is
+    // within 0.25 of a probe, so even a very thin fence meets the 0.6 pad.
+    function visible(p, q) {
+      const count = 2 * Math.ceil(distance(p, q));
+      let prev = endpoints.get(p) || p;
+      for (let k = 1; k <= count; k++) {
+        const s = k === count ? endpoints.get(q) || q :
+          probe(p[0] + (q[0] - p[0]) * (k / count), p[2] + (q[2] - p[2]) * (k / count));
+        if (!s || !knownCorner(prev, s)) return false;
+        const rise = 0.5 * distance(prev, s);
+        // Check both the measured surface and the unchanged user heights.
+        if (Math.abs(s[1] - prev[1]) > rise ||
+            (k === 1 && Math.abs(s[1] - p[1]) > rise) ||
+            (k === count && Math.abs(q[1] - prev[1]) > rise)) return false;
+        prev = s;
+      }
+      return true;
+    }
+    if (visible(a, b)) return none("The direct leg is already clear in this map review.");
+
+    // A* on a one-unit lattice aligned to the selected leg. At most 65 by
+    // 25 nodes. Limit total length, footprint work and terrain probes too.
+    const steps = Math.ceil(span), ux = (b[0] - a[0]) / span, uz = (b[2] - a[2]) / span;
+    const nodes = [], limit = Math.min(2*span + 8, span + 32);
+    function node(i, j) {
+      const key = i * (2*WIDTH + 1) + j + WIDTH;
+      if (nodes[key] === undefined) {
+        const p = j === 0 && i === 0 ? a : j === 0 && i === steps ? b :
+          probe(+(a[0] + ux * span * i / steps - uz * j).toFixed(4),
+                +(a[2] + uz * span * i / steps + ux * j).toFixed(4));
+        nodes[key] = p && {i, j, p, cost: Infinity};
+      }
+      return nodes[key];
+    }
+    const start = node(0, 0), end = node(steps, 0), open = [start];
+    start.cost = 0;
+    start.score = span;
+    while (open.length && samples > 0 && work > 0) {
+      let best = 0;
+      for (let k = 1; k < open.length; k++) if (open[k].score < open[best].score) best = k;
+      const cur = open.splice(best, 1)[0];
+      if (cur === end) break;
+      cur.closed = true;
+      for (let i = Math.max(0, cur.i - 1); i <= Math.min(steps, cur.i + 1); i++) {
+        for (let j = Math.max(-WIDTH, cur.j - 1); j <= Math.min(WIDTH, cur.j + 1); j++) {
+          const to = node(i, j);
+          if (!to || to.closed) continue;
+          const cost = cur.cost + distance(cur.p, to.p), score = cost + distance(to.p, b);
+          if (score > limit || cost >= to.cost || !visible(cur.p, to.p)) continue;
+          if (!to.from) open.push(to);
+          Object.assign(to, {cost, score, from: cur});
+        }
+      }
+    }
+    if (!end.from || samples <= 0 || work <= 0)
+      return none("No short detour found on covered terrain within the 50% grade limit.");
+
+    const path = [], points = [];
+    for (let n = end; n; n = n.from) path.push(n.p);
+    // Retest every shortcut. A straight line between valid nodes may still
+    // cut through terrain gaps, a steep ridge, a bridge or another footprint.
+    for (let k = path.length - 1; k > 0;) {
+      let next = 0;
+      while (next < k && !visible(path[k], path[next])) next++;
+      if (next === k || (next > 0 && points.length >= 8))
+        return none("Try a shorter leg or move the endpoints for a simpler detour.");
+      if (next > 0) points.push(path[next]);
+      k = next;
+    }
+    return {points, reason: "Review the suggested guides against the map before using them."};
+  };
+})();
