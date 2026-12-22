@@ -257,6 +257,62 @@ def _tree_tiles(data):
     return groups
 
 
+def _edge_cases(name, pins, trunks, surface, stats):
+    """Try exposed sides of trees when longer center crossings fail.
+
+    A tree beside a rock can have no clean six-unit approach through its
+    center. Probe a shorter chord through an exposed part or just to one
+    side. Keep the same minimum of three independent mesh contact steps,
+    clear endpoints, planner, full-width tests and both movement directions.
+    No origin on its own qualifies as evidence of a collision.
+    """
+    sites = []
+    for f in trunks:
+        xs, zs = zip(*f["polygon"])
+        center = ((min(xs)+max(xs))/2, (min(zs)+max(zs))/2)
+        for x, z in (center, *f["polygon"]):
+            height = surface.height_at(x, z)
+            if height is None:
+                continue
+            p = (x, height, z)
+            try:
+                surface.validate_sweep(p, p)
+            except TraceError as exc:
+                if str(exc) == "mapped obstacle tree " + f["bodyId"]:
+                    sites.append((x, z, f["bodyId"]))
+    # Limit expensive editor retries to a few dozen real crossings.
+    # Half-lengths and lateral distances are horizontal source units.
+    seen = set()
+    spread = (0., .4, -.4, .8, -.8)
+    for shift, radius, angle, (x, z, body) in product(
+            spread, (3., 2., 4.5), range(0, 180, 15), sites[:512]):
+        if stats["sideProbes"] >= 6000 or stats["sideContacts"] >= 36:
+            return
+        dx, dz = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        x, z = x-dz*shift, z+dx*shift
+        ends = tuple((round(x+dx*r, 3), round(z+dz*r, 3)) for r in (-radius, radius))
+        if (body, ends) in seen:
+            continue
+        seen.add((body, ends))
+        stats["sideProbes"] += 1
+        endpoints = []
+        for u, v in ends:
+            y = surface.height_at(u, v)
+            if y is not None:
+                endpoints.append([u, round(y, 4), v])
+        if len(endpoints) != 2:
+            continue
+        try:
+            hits = _contacts(surface, endpoints, body)
+        except TraceError:
+            continue
+        if hits >= 3:
+            stats["sideContacts"] += 1
+            distance = min(math.hypot(x-p["x"], z-p["z"]) for p in pins)
+            yield dict(zone=name, bodyId=body, endpoints=endpoints, exposedSide=True,
+                       contactSteps=hits, nearestPinXZ=round(distance, 3))
+
+
 def _tile_examples(data, surface):
     """Find a two-way detour per occupied tile with bounded retries.
 
@@ -267,7 +323,7 @@ def _tile_examples(data, surface):
     """
     groups = _tree_tiles(data)
     pins = [p for p in data["places"] if p["kind"] == "questhub" and not p.get("approximate")]
-    stats, rejected, examples, sources = {}, {}, {}, {}
+    stats, rejected, examples, sources, sides = {}, {}, {}, {}, {}
     empty = []
     for tile, trunks in groups.items():
         if not trunks:
@@ -276,12 +332,13 @@ def _tile_examples(data, surface):
         name = f"Tile {tile[0]} {tile[1]}"
         stats[name], rejected[name], examples[name] = Counter(), Counter(), []
         sources[name] = _cases(name, pins, trunks, surface, stats[name], owner=tile)
+        sides[name] = _edge_cases(name, pins, trunks, surface, stats[name])
     require(pins and sources, "no quest hubs or mapped trunk tiles")
-    for batch in (1, 3, 6, 10):
-        cases = [c for name, stream in sources.items() if not examples[name]
+    for pool, batch in ((sources, 1), (sources, 3), (sources, 6), (sources, 10), (sides, 6), (sides, 30)):
+        cases = [c for name, stream in pool.items() if not examples[name]
                  for c in islice(stream, batch)]
         if not cases:
-            break
+            continue
         for case, proposal in zip(cases, _proposals(data, cases), strict=True):
             name = case["zone"]
             if examples[name]:

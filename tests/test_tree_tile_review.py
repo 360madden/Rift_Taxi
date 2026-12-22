@@ -47,7 +47,8 @@ class TreeTileTests(unittest.TestCase):
                 raise review._FootprintRefusal("possible-water")
             return dict(case, direct=dict(forward="automatic bypass", reverse="blocked")), None
 
-        with patch.object(review, "_cases", stream), patch.object(review, "_proposals", propose), \
+        with patch.object(review, "_cases", stream), patch.object(review, "_edge_cases", return_value=iter(())), \
+                patch.object(review, "_proposals", propose), \
                 patch.object(review, "_rehearse", rehearse):
             result = review._tile_examples(fixture(), None)
         self.assertEqual(result["checkedTiles"], 2)
@@ -59,6 +60,21 @@ class TreeTileTests(unittest.TestCase):
         self.assertEqual(result["directDirections"], {"automatic bypass": 1, "blocked": 1})
         self.assertEqual(result["rejected"]["Tile 0 0"]["possible-water"], 1)
         self.assertEqual(result["rejected"]["Tile 256 0"]["obstructed"], 2)
+
+    def test_shorter_exposed_side_still_requires_three_exact_body_contacts(self):
+        data, surface = fixture(), Mock()
+        piece = data["features"][0]
+        surface.height_at.return_value = 10.
+        surface.validate_sweep.side_effect = TraceError("mapped obstacle tree "+piece["bodyId"])
+        from collections import Counter
+        with patch.object(review, "_contacts", side_effect=[2, 1, 3]) as contacts:
+            found = next(review._edge_cases("Source", data["places"], [piece], surface, Counter()))
+        self.assertTrue(found["exposedSide"])
+        self.assertEqual(found["contactSteps"], 3)
+        self.assertEqual(contacts.call_count, 3)
+        # A different tree at this location does not count for this tile.
+        surface.validate_sweep.side_effect = TraceError("mapped obstacle tree other")
+        self.assertFalse(list(review._edge_cases("Source", data["places"], [piece], surface, Counter())))
 
     def test_ground_width_rejection_cannot_hide_a_collision_recheck_failure(self):
         surface = Mock()
