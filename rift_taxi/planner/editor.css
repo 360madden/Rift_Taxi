@@ -7,7 +7,19 @@
 #matches .dim{text-align:right}#items button{font-size:13px}
 #matches>div{display:flex;gap:6px;min-width:0}
 #matches>div button+button{width:40px;justify-content:center;flex-shrink:0;padding:5px}
-#matches>div:first-child button:first-child{border-color:#5a877d}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Keep the search input in place when results shrink to one row. */
+dialog:has(#query){--offset:max(12px,50vh - 302px);width:min(480px,94vw);inset-block:var(--offset) auto;margin-block:0;max-height:calc(100vh - var(--offset) - 12px)}
+#query::placeholder{color:#acbbc4}
+#matches{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+#matches>div.active button:first-child{background:#233f3b;border-color:#6dc6b5}
+#matches button:first-child{min-width:0}
+#matches button .dim{flex:0 0 auto;max-width:48%}
+#matches .issue{color:var(--gold)}
+#find-filters{display:flex;gap:5px;flex-wrap:wrap}
+#find-filters button{padding:0 10px;height:30px;font-size:12px}
+#find-filters button[aria-pressed=true]{background:#254c46;color:var(--mint);border-color:#5aaf9b}
+#find-tip{font-size:12px;color:var(--muted)}
 #modal-content>.operation{display:flex;flex-direction:column;align-items:flex-start;height:auto;padding:11px 14px;gap:4px;white-space:normal;text-align:left}
 .operation span{font-weight:400}
 #result-bar,#running{position:absolute;top:73px;left:50%;transform:translateX(-50%);display:flex;gap:6px;max-width:93%;width:max-content;align-items:center}
@@ -106,6 +118,8 @@ h2,h3,p{margin:0}h2,h3{font-size:15px;font-weight:600}#count{font-size:12px;back
 .grip{cursor:grab;color:#596974;font-size:15px;letter-spacing:-2px}.way:hover .grip{color:var(--muted)}
 .way .point-name{flex:1;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font-weight:500;font-size:13.5px}
 .way .dist{font:12px var(--mono);color:#99aab5;white-space:nowrap}
+.way.review-point .dist{color:var(--gold)}
+.way.review-point .dist:before{content:"!";display:inline-block;text-align:center;width:14px;margin-right:5px;border-radius:4px;background:#5a4529;font-weight:bold}
 .symbol{display:grid;place-content:center;border-radius:50%;width:23px;height:23px;flex:none;position:relative;font-weight:600;font-size:11px;background:#233d3d;border:1px solid #4c887e;color:#93dfce}
 .way:not(:last-child) .symbol:after{content:"";position:absolute;width:1px;height:19px;background:#45615e;top:22px;left:10px}
 .symbol .glyph{width:14px;height:14px;stroke-width:2.2}.symbol.start{background:var(--mint);color:#133a30;border-color:var(--mint)}

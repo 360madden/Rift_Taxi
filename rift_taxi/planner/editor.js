@@ -72,6 +72,7 @@
     $("problem").textContent="";
     $("cancel").hidden=!submit;
     $("apply").textContent=submit?verb:"Done";
+    $("apply").disabled=false;
     $("entry").onsubmit=e=>{
       e.preventDefault();
       try{if(submit)submit();modal.close()}
@@ -127,7 +128,7 @@
   let plan=data.initial?imported(data.initial,!!data.examples):data.example?imported(data.example,true):blank(), selected=plan.points.length?0:-1;
   let mode=plan.points.length?"select":"draw",past=[],future=[],base=JSON.stringify(plan),draft=false;
   let review={legs:[],missingHeight:0}, warnings=new Set(), distances=[],length=0,altitudes=[];
-  let terrain={legs:[]};
+  let terrain={legs:[]}, pointIssues=new Map();
   let hover=-1,mouse,drag,space=false,frame,player,playing=false,progress=0,hold=-1,lastTick;
   // Only the unmodified embedded plan owns the recorded controller trace.
   // Changing a fight radius, label or point detaches it until a full match.
@@ -556,10 +557,12 @@
           '</span><span class="point-name"></span><span class="dist"></span>';
       }
       row.querySelector(".point-name").textContent=p.name;
+      row.classList.toggle("review-point",pointIssues.has(i));
       row.querySelector(".dist").textContent=i?display(distances[i])+" u":"0 u";
       row.setAttribute("aria-label",p.name+", "+(!i?"start":p.action==="fight"?"fight":i===pts.length-1?"destination":p.kind==="hard_stop"?"stop":"waypoint"));
       row.title=p.name+" · X "+fmt(p.xyz[0])+" · Y "+fmt(p.xyz[1])+" · Z "+fmt(p.xyz[2])+
-        (i?"\n"+fmt(distances[i]-distances[i-1])+" units from previous point":"")+"\nDouble-click to zoom here.";
+        (i?"\n"+fmt(distances[i]-distances[i-1])+" units from previous point":"")+
+        (pointIssues.has(i)?"\n"+pointIssues.get(i):"")+"\nDouble-click to zoom here.";
       row.onclick=()=>choose(i);row.ondblclick=()=>choose(i,true);
       row.onkeydown=e=>{
         if(e.key==="Enter"){choose(i,true);e.preventDefault()}
@@ -784,6 +787,13 @@
     if(deckReview)review.legs=review.legs.filter(w=>w.kind!=="bridge");
     terrain=terrainReview(pts,profileHeight);
     warnings=new Set([...review.legs,...terrain.legs.filter(w=>w.maxGrade>.5)].map(w=>w.index));
+    // Use the arrival waypoint for leg warnings, just like Route notes.
+    // An unknown waypoint height is more specific than a partial leg.
+    pointIssues=new Map();
+    for(const w of terrain.legs)pointIssues.set(w.index+1,w.maxGrade>.5?"Steep slope":
+      w.kind==="unknown"?"Unknown terrain":"Partial terrain");
+    for(const w of review.legs)pointIssues.set(w.index+1,w.kind==="bridge"?"Bridge height":"Object crossing");
+    pts.forEach((p,i)=>{if(p.xyz[1]===null)pointIssues.set(i,"Unknown height")});
     waypoints();detail();drawNotes();updateModel();sampleElevations();profile();updatePlayer();requestDraw();hint();
     if(changed)remember();
   }
@@ -1502,13 +1512,10 @@
       draft=true;base=JSON.stringify(plan);remember();notice("Route download requested · "+filename);
     }catch(error){notice(error.message)}
   };
-  $("find").title="Search places or coordinates (Ctrl+F)";
+  $("find").title="Find waypoints, places or coordinates (Ctrl+F)";
   $("find").setAttribute("aria-label",$("find").title);
   $("find").onclick=()=>{
-    const pins=plan.points.map((p,i)=>({name:p.name,x:p.xyz[0],z:p.xyz[2],zone:"Point "+(i+1),kind:"point",pointIndex:i}));
-    const zones=data.places.filter(p=>p.kind==="zone");
-    const places=data.places.filter(p=>p.kind!=="zone");
-    const all=[...zones,...places,...pins];
+    const {search,groups}=plannerSearch(plan.points,data.places,pointIssues);
     function locate(p,index=p.pointIndex){
       if(index!==undefined){
         choose(index);
@@ -1519,31 +1526,53 @@
       atlas.center(p.x,p.z,p.kind==="zone"?.48:p.kind==="point"?Math.max(6,atlas.scale()):2.3);
       notice(p.name+(p.approximate?" · Approximate area":" · X "+fmt(p.x)+"   Z "+fmt(p.z)));
     }
-    let match;
-    dialog("Find a place",'<input type="text" id="query" aria-label="Place name or coordinates" autocomplete="off" placeholder="Search places or enter X, Z">'+
-      '<div id="matches"></div><p>Click a place to view it or + to append it to your route. Zone centers are approximate.</p>',()=>{
-        if(!match)throw Error("Enter a place name or two coordinates.");
-        locate(match);
+    let scope="all",found=[],active=-1;
+    dialog("Find",'<input type="text" id="query" aria-label="Find by name, waypoint number or coordinates" autocomplete="off" placeholder="Name, waypoint # or X, Z" aria-controls="matches">'+
+      '<div id="find-filters" role="group" aria-label="Search in"></div><div id="matches"></div>'+
+      '<p id="find-tip">↑ ↓ to select · Enter to go · + to append</p><span id="find-selection" class="sr-only" role="status"></span>',()=>{
+        if(found[active])locate(found[active]);
       },"Go to");
-    function search(){
-      const text=$("query").value.trim().toLowerCase(),tokens=text.split(/[\s,]+/);
-      let found;
-      if(tokens.length===2&&tokens.every(s=>s&&Number.isFinite(+s)&&Math.abs(+s)<=1e6))
-        found=[{name:"Coordinates",zone:"X "+tokens[0]+"    Z "+tokens[1],x:+tokens[0],z:+tokens[1],kind:"point"}];
-      else if(!text)found=[...zones,...pins];
-      else found=all.filter(p=>tokens.every(t=>(p.name+" "+p.zone+" "+p.kind).toLowerCase().includes(t)))
-        .sort((a,b)=>score(b)-score(a));
-      function score(p){const n=p.name.toLowerCase();return n===text?3:n.startsWith(text)?2:n.includes(text)?1:0}
-      match=found[0];
-      const results=$("matches");results.replaceChildren();
-      if(!found.length)results.textContent="No matching places";
-      for(const p of found.slice(0,60)){
+    const query=$("query"),results=$("matches");
+    for(const [key,label] of [["all","All"],["waypoints","Waypoints"],["fights","Fights"],["review","Review"]]){
+      if(key!=="all"&&!groups[key].length)continue;
+      const tab=document.createElement("button");
+      tab.type="button";tab.dataset.scope=key;
+      tab.textContent=label+(key==="all"?"":" "+groups[key].length);
+      tab.onclick=()=>{scope=key;refresh();query.focus()};
+      $("find-filters").append(tab);
+    }
+    $("find-filters").hidden=!groups.waypoints.length;
+    function select(index){
+      if(!found.length)return;
+      results.children[active]?.classList.remove("active");
+      active=clamp(index,0,found.length-1);
+      const row=results.children[active],p=found[active];
+      row.classList.add("active");
+      row.scrollIntoView({block:"nearest"});
+      $("find-selection").textContent=p.name+" "+p.zone+", "+(active+1)+" of "+found.length;
+    }
+    function refresh(){
+      each("#find-filters button",el=>el.setAttribute("aria-pressed",String(el.dataset.scope===scope)));
+      query.placeholder=scope==="all"?"Name, waypoint # or X, Z":"Waypoint name or #";
+      const matches=search(query.value,scope);
+      // All 500 authored waypoints remain reachable. Bound even a broad
+      // world search and let the user narrow it with the Waypoints filter.
+      found=matches.slice(0,500);active=-1;
+      results.replaceChildren();results.scrollTop=0;$("problem").textContent="";
+      $("apply").disabled=!found.length;
+      if(!found.length){
+        results.textContent=scope==="all"?"No matches. Try a name, #2 or X, Z.":"No matching waypoints in this group.";
+        $("find-selection").textContent=results.textContent;
+      }
+      for(const p of found){
         const el=document.createElement("button"),name=document.createElement("span"),desc=document.createElement("span");
         el.type="button";name.textContent=p.name;desc.className="dim";
         desc.textContent=p.kind==="zone"?"Zone":p.zone+(p.kind==="point"?"":" · "+p.kind);
+        if(p.issue){desc.textContent+=" · "+p.issue;desc.classList.add("issue")}
         el.append(name,desc);el.onclick=()=>{modal.close();locate(p)};
         const row=document.createElement("div");row.append(el);
-        if(!p.approximate&&p.kind!=="zone"){
+        if(!p.approximate&&p.kind!=="zone"&&plan.points.length<500&&
+            (!plan.points.length||span(plane(plan.points.at(-1)),[p.x,p.z])>=1e-5)){
           const append=document.createElement("button");append.type="button";append.innerHTML=icon("plus");
           append.title="Append "+p.name;append.setAttribute("aria-label",append.title);
           append.onclick=()=>{
@@ -1557,11 +1586,16 @@
         }
         results.append(row);
       }
+      select(0);
     }
-    $("query").oninput=search;search();
+    query.onkeydown=e=>{
+      if(e.key!=="ArrowUp"&&e.key!=="ArrowDown")return;
+      e.preventDefault();select(active+(e.key==="ArrowUp"?-1:1));
+    };
+    query.oninput=refresh;refresh();
   };
   $("help").onclick=()=>dialog("Plan a journey",
-    '<ul><li><b>Find</b> a place or type an X, Z pair with Ctrl+F. Layers shows the whole map and any local terrain.</li>'+
+    '<ul><li><b>Find</b> a place, waypoint number (such as #4) or X, Z pair with Ctrl+F. Choose Fights or Review to narrow the list.</li>'+
     '<li><b>Add points</b> places waypoints on click. Click a line to insert a point or drag it to create a bend. Drag markers to move them. <b>Trace</b> follows a freehand stroke. Drag empty space to pan and scroll to zoom.</li>'+
     '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight, then drag the arrow on its circle or the radius slider. <b>Auto-defend</b> covers ambushes during travel.</li>'+
     '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
@@ -1573,7 +1607,7 @@
   document.addEventListener("keydown",e=>{
     if(modal.open)return;
     const k=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
-    if(e.target.matches("input,select,textarea")&&!(ctrl&&k==="s"))return;
+    if(e.target.matches("input,select,textarea")&&!(ctrl&&(k==="s"||k==="f")))return;
     if(k==="escape"){cancelDrag();closeLayers();setMode("select");return}
     if(drag||e.altKey)return;
     if(k===" "&&!e.target.closest("button")){e.preventDefault();space=true;cursor();hint();requestDraw();return}
@@ -1581,7 +1615,7 @@
       ({"?":"help","0":"fit","+":"zoom-in","=":"zoom-in","-":"zoom-out",delete:"remove"})[k];
     if(action&&$(action)){
       e.preventDefault();
-      if(k==="s"&&ctrl&&e.target.matches("input"))e.target.blur();
+      if((k==="s"||k==="f")&&ctrl&&e.target.matches("input"))e.target.blur();
       $(action).click();return;
     }
     if(!ctrl){

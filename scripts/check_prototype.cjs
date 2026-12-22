@@ -180,6 +180,16 @@ async function check(python){
     await click("close");await run();
     assert.match(await text("model-status"),/arrived.*55 strikes/);
     await example("Two mountain posts");
+    await click("find");await page.locator('[data-scope="fights"]').click();
+    assert.equal(await page.locator("#matches>div").count(),2);
+    await el("query").press("ArrowDown");await el("query").press("Enter");
+    assert.equal(await selected(),"Western post");
+    await click("find");await el("query").fill("#18");await el("query").press("Enter");
+    assert.equal(await selected(),"Halfway post");
+    // Invalid searches cannot leave a previous result active or disable
+    // the submit button in a later, unrelated form.
+    await click("find");await el("query").fill("#500");
+    assert.ok(await el("apply").isDisabled());await el("query").press("Escape");
     await click("test-block");
     assert.equal(await el("trial-first").inputValue(),"18");
     assert.equal(await el("trial-mode").inputValue(),"three");
