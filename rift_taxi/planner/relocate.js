@@ -15,6 +15,8 @@
   // alone says nothing about a trunk at walking height. Keep only boxes
   // within reach of a candidate, its neighbor, or a bridge crossing.
   function neighborhood(features,a,b){
+    if(features?.length>512&&globalThis.TaxiFootprints)
+      features=TaxiFootprints.near(features,[a[0],a[2]],[b[0],b[2]],RADIUS+1+PAD);
     if(!Array.isArray(features)||features.length>4096)return;
     const local=[];
     let vertices=24000;

@@ -7,12 +7,67 @@
 (() => {
   "use strict";
 
-  function outlines(features) {
+  // The whole atlas is immutable for one editor session. Keep *source*
+  // feature order for tied crossings, independently of tile and pan order.
+  // A WeakMap lets a closed view release its index with the feature array.
+  const cache=new WeakMap(), cell=n=>Math.floor(n/32);
+  const finite=n=>Number.isFinite(n)&&Math.abs(n)<=1e6;
+  function prepare(features){
+    if(features.length>100000)return null;
+    const buckets=new Map(),wide=[],bounds=[];
+    let vertices=2000000,copies=500000;
+    for(const [index,f] of features.entries()){
+      const poly=f?.polygon;
+      if(!Array.isArray(poly)||poly.length<3||poly.length>10000||(vertices-=poly.length)<0)return null;
+      let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+      for(const p of poly){
+        if(!Array.isArray(p)||p.length!==2||!finite(p[0])||!finite(p[1]))return null;
+        x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);
+        z0=Math.min(z0,p[1]);z1=Math.max(z1,p[1]);
+      }
+      bounds.push({x0,x1,z0,z1});
+      const a=cell(x0),b=cell(x1),c=cell(z0),d=cell(z1);
+      // A huge outline belongs in the overflow list once. Do not allocate
+      // a world-sized grid or silently discard a shared-edge obstacle.
+      if((b-a+1)*(d-c+1)>64){wide.push(index);continue}
+      for(let i=a;i<=b;i++)for(let j=c;j<=d;j++){
+        if(--copies<0)return null;
+        const key=i*65536+j;
+        if(!buckets.has(key))buckets.set(key,[]);
+        buckets.get(key).push(index);
+      }
+    }
+    return {buckets,wide,bounds};
+  }
+
+  // Return all features touching a padded XZ rectangle, or null if the
+  // layer cannot be checked. Detours apply their existing work limits
+  // *after* this query, so remote zones cannot consume the local budget.
+  function near(features,a,b,pad=0){
+    if(!Array.isArray(features)||!a||!b||![a[0],a[1],b[0],b[1],pad].every(finite)||pad<0)return null;
+    if(!cache.has(features))cache.set(features,prepare(features));
+    const index=cache.get(features);
+    if(!index||index.bounds.length!==features.length)return null;
+    const {buckets,wide,bounds}=index;
+    const x0=Math.min(a[0],b[0])-pad,x1=Math.max(a[0],b[0])+pad;
+    const z0=Math.min(a[1],b[1])-pad,z1=Math.max(a[1],b[1])+pad;
+    const overlaps=({x0:l,x1:r,z0:t,z1:u})=>l<=x1&&r>=x0&&t<=z1&&u>=z0;
+    const i0=cell(x0),i1=cell(x1),j0=cell(z0),j1=cell(z1);
+    // For world overviews a single linear scan is cheaper and bounded.
+    if((i1-i0+1)*(j1-j0+1)>2048)
+      return features.filter((_,i)=>overlaps(bounds[i]));
+    const found=new Set(wide);
+    for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){
+      const bucket=buckets.get(i*65536+j);
+      if(bucket)for(const k of bucket)found.add(k);
+    }
+    return [...found].filter(k=>overlaps(bounds[k])).sort((a,b)=>a-b).map(i=>features[i]);
+  }
+  globalThis.TaxiFootprints=Object.freeze({near});
+
+  function outlines(features,limit=12000) {
     const bridges = [], structures = [];
-    // Bound drag-time work even for a pathological layer. The original
-    // Watch layer contains 1,123 features and 4,528 relevant vertices.
-    for (let i = 0; i < Math.min(features.length, 4096); i++) {
-      const feature = features[i];
+    for (const feature of features) {
       if (!feature || typeof feature.name !== "string" || typeof feature.id !== "string") continue;
       // Some Silverwood fences are tagged "other" alongside decorative
       // plants, props and effects. Only the separate walk-height tree parts
@@ -24,11 +79,10 @@
     }
     // Separate budgets prevent structures earlier in the layer from
     // consuming the bridge review budget.
-    return [bounded(bridges), bounded(structures)];
+    return [bounded(bridges,limit), bounded(structures,limit)];
   }
 
-  function bounded(group) {
-    let remaining = 12000;
+  function bounded(group,remaining) {
     const shapes = [];
     for (const {polygon, name, id} of group) {
       if (!Array.isArray(polygon) || polygon.length < 3 || polygon.length > remaining) continue;
@@ -96,19 +150,31 @@
   }
 
   globalThis.routeReview = function routeReview(points, features) {
-    const [bridges, structures] = outlines(Array.isArray(features) ? features : []);
+    const local = Array.isArray(features) && features.length>512;
+    const small = local ? null : outlines(Array.isArray(features) ? features : []);
     const legs = [];
-    let missingHeight = 0;
+    let missingHeight = 0, remaining=3000000, incomplete=false;
     for (let i = 0; i < Math.min(points.length, 500); i++) {
       const b = points[i].xyz;
       if (!Number.isFinite(b[1])) missingHeight++;
       if (!i) continue;
       const a = points[i - 1].xyz;
+      let groups=small;
+      if(local){
+        if(remaining<=0){incomplete=true;continue}
+        const candidates=near(features,[a[0],a[2]],[b[0],b[2]]);
+        if(!candidates){incomplete=true;continue}
+        // Do not silently clear an unreviewed leg on a dense world route.
+        const count=candidates.reduce((sum,f)=>sum+f.polygon.length,0);
+        if((remaining-=count)<0){incomplete=true;continue}
+        groups=outlines(candidates,count);
+      }
+      const [bridges,structures]=groups;
       const bridge = earliest(a, b, bridges);
       const match = bridge || earliest(a, b, structures);
       if (match) legs.push({index: i - 1, kind: bridge ? "bridge" : "footprint",
         name: match.name, id: match.id});
     }
-    return {legs, missingHeight};
+    return incomplete ? {legs,missingHeight,incomplete} : {legs,missingHeight};
   };
 })();

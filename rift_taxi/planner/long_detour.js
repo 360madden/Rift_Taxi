@@ -49,7 +49,6 @@
     if(!point(a)||!point(b)||typeof ground!=="function")return none("Set both endpoint heights to terrain first.");
     const length=Math.hypot(a[0]-b[0],a[2]-b[2]);
     if(length<1||length>512)return none("Choose a leg between 1 and 512 units long.");
-    if(!Array.isArray(features)||features.length>4096)return none("Check the footprint layer first.");
 
     // Limit the area to these two endpoints and a local margin. Keep the
     // lattice on world grid lines. Even a diagonal crosses its terrain cell
@@ -74,6 +73,9 @@
     // margin. Cap both polygon size and bucket copies for large overlapping
     // outlines. Whole tree crowns are display hints, never solid trunks.
     const pad=1.2, buckets=new Map(), stride=Math.ceil(cols*step/8)+1;
+    if(features?.length>512&&globalThis.TaxiFootprints)
+      features=TaxiFootprints.near(features,[x0,z0],[x0+(cols-1)*step,z0+(rows-1)*step],pad);
+    if(!Array.isArray(features)||features.length>4096)return none("Check the footprint layer first.");
     let vertices=24000,copies=65536;
     for(const f of features){
       if(!f)throw LIMIT;

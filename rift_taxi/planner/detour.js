@@ -18,6 +18,8 @@
   const budget = () => ({samples: 36000, work: 3000000, trees: false, searched: false});
 
   function nearby(features, a, b, pad, width) {
+    if(features?.length>512&&globalThis.TaxiFootprints)
+      features=TaxiFootprints.near(features,[a[0],a[2]],[b[0],b[2]],pad+width);
     if (!Array.isArray(features) || features.length > 4096) return null;
     const shapes = [];
     let remaining = 24000;
@@ -61,9 +63,12 @@
   // The projected margin is a warning only. Passing the pointer test
   // cannot replace the complete walking and triangle sweep.
   globalThis.placementReview = function placementReview(features){
-    const shapes=nearby(features,[-1e6,0,-1e6],[1e6,0,1e6],BASE_PAD,0);
+    const local=features?.length>512&&globalThis.TaxiFootprints;
+    const all=local?null:nearby(features,[-1e6,0,-1e6],[1e6,0,1e6],BASE_PAD,0);
     return (x,z,y)=>{
-      if(!shapes||!finite(x)||!finite(z))return null;
+      if(!finite(x)||!finite(z))return null;
+      const shapes=local?nearby(features,[x,y,z],[x,y,z],BASE_PAD,0):all;
+      if(!shapes)return null;
       for(const s of shapes){
         if(x<s.left||x>s.right||z<s.top||z>s.bottom)continue;
         const f=s.source;

@@ -785,6 +785,8 @@
       throw Error("The tree map changed. Reopen the planner before running.");
     if((trace.boundsSha256??null)!==(data.boundsSha256??null))
       throw Error("The obstacle map changed. Reopen the planner before running.");
+    if((trace.adventureSha256??null)!==(data.adventureSha256??null))
+      throw Error("The zone survey changed. Reopen the planner before running.");
     if((trace.waterReviewY??null)!==(data.waterReviewY??null))
       throw Error("The walking map changed. Reopen the planner before running.");
     return trace;
@@ -795,7 +797,8 @@
       kind:"guide",action:"travel",radius:null}));
     const at=index=>move?.index===index?{...plan.points[index],xyz:move.xyz}:plan.points[index];
     const via=[at(i-1),...guides,at(i)],line=via.map(plane);
-    if(routeReview(via,data.features).legs.length||terrainReview(via,atlas.ground).legs.length)return null;
+    const crossings=routeReview(via,data.features);
+    if(crossings.incomplete||crossings.legs.length||terrainReview(via,atlas.ground).legs.length)return null;
     const added=line.slice(1).reduce((sum,p,j)=>sum+span(line[j],p),0)-span(line[0],line.at(-1));
     return {i,guides,line,added,move};
   }
@@ -1070,8 +1073,9 @@
   };
   function drawNotes(){
     const problems=new Set([...warnings,...terrain.legs.map(w=>w.index)]).size;
-    $("checks").classList.toggle("warn",!!problems||plan.mapSha256!==data.mapSha256);
+    $("checks").classList.toggle("warn",!!problems||!!review.incomplete||plan.mapSha256!==data.mapSha256);
     $("check-label").textContent=plan.mapSha256!==data.mapSha256?"Map revision differs":
+      review.incomplete?"Partial obstacle review":
       !plan.points.length?"Route notes":problems?plural(problems,"leg")+" to review":
       review.missingHeight?plural(review.missingHeight,"unknown height"):
       "Route notes · "+plural(plan.points.filter(p=>p.kind==="hard_stop").length,"planned stop");
@@ -1103,10 +1107,12 @@
     }
     if(review.missingHeight)item(plural(review.missingHeight,"point")+" with unknown height. On a bridge, ground height can be far below the deck.");
     if(terrain.legs.some(w=>w.water))item("Possible water at or below Y "+data.waterReviewY+
+      (data.terrain.some(g=>g.waterReviewY>data.waterReviewY)?" or a higher local lake level":"")+
       ". Walking requires higher ground or a supported deck. Swimming is not modeled.");
     if(model?.routeIssue)item(issueText(model.routeIssue),()=>focusIssue(model.routeIssue));
     if(deckReview)item("Modeled across the bridge using deck triangles and static collision checks. Moving objects remain uncertain.");
-    else if(!review.legs.length)item(plan.points.length<2?"Add at least two points to save a route.":"No marked footprint crossings found. Unmapped hazards may remain.");
+    if(review.incomplete)item("Some legs exceed the obstacle review limit. Check shorter sections separately.");
+    else if(!deckReview&&!review.legs.length)item(plan.points.length<2?"Add at least two points to save a route.":"No marked footprint crossings found. Unmapped hazards may remain.");
     const notes=new Map();
     function legNote(i,reason){
       if(!notes.has(i))notes.set(i,[]);

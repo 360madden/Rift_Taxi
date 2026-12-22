@@ -21,6 +21,21 @@ def scene():
 
 
 class SurfaceTests(unittest.TestCase):
+    def test_local_lake_cutoff_does_not_flood_the_adjacent_grid(self):
+        # The same low ground may be dry in the neighboring region. Be
+        # conservative at the exact divide regardless of source order.
+        grids = [dict(xMin=x,zMin=0,step=2,rows=2,cols=2,heights=[850.]*4) for x in (254,256,258)]
+        grids[1]["waterReviewY"] = 880.
+        for order in (grids, list(reversed(grids))):
+            s = RouteSurface(dict(terrain=order,waterReviewY=820.))
+            self.assertEqual(s.height_at(255.9,0.),850.)
+            self.assertEqual(s.height_at(258.1,0.),850.)
+            for x in (256.,257.5,258.):
+                self.assertTrue(s.possible_water(x,1.))
+                self.assertIsNone(s.height_at(x,1.))
+            with self.assertRaisesRegex(TraceError, "possible-water"):
+                s.profile([(255.,850.,1.),(259.,850.,1.)])
+
     def test_bed_is_not_walking_support_but_deck_above_it_is(self):
         data = scene()
         data["waterReviewY"] = 1

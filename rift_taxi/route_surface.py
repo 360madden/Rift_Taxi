@@ -73,6 +73,12 @@ class RouteSurface:
             key = (step, g["xMin"] % step, g["zMin"] % step)
             self._lattices.setdefault(key, g)
         self.water_review_y = data.get("waterReviewY")
+        # Only grids with an independently identified, higher water
+        # reference add to the base cutoff. Keep both shores local.
+        self._lakes = [(g["xMin"], g["xMin"]+(g["cols"]-1)*g["step"],
+                        g["zMin"], g["zMin"]+(g["rows"]-1)*g["step"],
+                        g["waterReviewY"]) for g, _ in self.grids
+                       if g.get("waterReviewY") is not None]
         self.bridges = []
         self.objects = defaultdict(list)
         for f in data.get("features", []):
@@ -213,13 +219,23 @@ class RouteSurface:
         # Resolve the actual walking layer before comparing to the local
         # water reference. The bed beneath a supported deck is irrelevant.
         y = self._floor(x, z)
-        if y is not None and self.water_review_y is not None and y <= self.water_review_y:
+        if self._low(x, z, y):
             return None
         return y
 
+    def _low(self, x, z, y):
+        """Apply the more restrictive threshold on a shared lake edge."""
+        if y is None:
+            return False
+        if self.water_review_y is not None and y <= self.water_review_y:
+            return True
+        for left, right, top, bottom, level in self._lakes:
+            if y <= level and left <= x <= right and top <= z <= bottom:
+                return True
+        return False
+
     def possible_water(self, x, z):
-        y = self._floor(x, z)
-        return y is not None and self.water_review_y is not None and y <= self.water_review_y
+        return self._low(x, z, self._floor(x, z))
 
     def _floor(self, x, z):
         ground = self.terrain(x,z)
