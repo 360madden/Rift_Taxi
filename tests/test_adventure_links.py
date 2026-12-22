@@ -68,6 +68,18 @@ class AdventureLinkTests(unittest.TestCase):
         self.rows[1]["kind"] = "portal"
         self.assertEqual(adventure_links.links(self.data, self.surface, self.trails), [])
 
+    def test_long_names_keep_endpoints_and_offsets_distinct_in_both_directions(self):
+        west, east = "Western Promontory", "Eastern Promontory"
+        a, b, c, d = deepcopy(self.trails)
+        a["points"][0]["name"] = b["points"][-1]["name"] = f"{west} nearby trail (55.5 away)"
+        c["points"][-1]["name"] = d["points"][0]["name"] = f"{east} nearby trail (44.4 away)"
+        for start, end, beginning in ((a, c, west), (d, b, east)):
+            for doc in adventure_links._variants(start, end):
+                self.assertTrue(doc["name"].startswith(beginning))
+                for detail in ("55.5 away", "44.4 away", "via Camp", "2.0 away"):
+                    self.assertIn(detail, doc["name"])
+                self.assertIn("nearby trail", doc["points"][0]["name"])
+
     def test_failed_reverse_combat_or_unobserved_action_withholds_entire_chain(self):
         original = adventure_links.prototype_run.run
 

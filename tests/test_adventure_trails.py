@@ -73,6 +73,40 @@ class AdventureTrailTests(unittest.TestCase):
             self.assertFalse(doc["executionEligible"])
             self.assertTrue(all(q["action"] == "travel" for q in doc["points"]))
 
+    def test_finer_sweeps_fit_beside_a_prop_but_cannot_cross_it(self):
+        # A one-unit clearance disk overestimates the width of a step.
+        # The smaller follower sweeps fit at Z=64 but still hit at Z=65.
+        self.data["features"] = [dict(barrier(72, 74),
+                                     polygon=[[72, 64.6], [72, 66], [74, 66], [74, 64.6]])]
+        surface = RouteSurface(self.data)
+        path = [(30, 64), (121, 64)]
+        self.assertFalse(Search(surface).visible(*path))
+        narrow = Search(surface, narrow=True)
+        self.assertTrue(narrow.visible(*path))
+        self.assertFalse(narrow.visible((30, 65), (121, 65)))
+        docs, _ = trails._check(self.data, surface, self.rows, 0, 1, path)
+        self.assertEqual(len(docs), 2)
+
+    def test_hidden_rejoin_requires_visible_guides_and_new_rehearsals(self):
+        # The ordinary follower can reach its destination by inserting
+        # a bypass. It must not qualify the original straight line.
+        self.data["features"] = [dict(barrier(72, 74),
+                                     polygon=[[72, 64], [72, 65], [74, 65], [74, 64]])]
+        surface = RouteSurface(self.data)
+        original = [(30, 64), (121, 64)]
+        docs, runs = trails._check(self.data, surface, self.rows, 0, 1, original)
+        self.assertEqual(docs, [])
+        self.assertIn("rejoin", runs[0])
+        trials = []
+        revised = trails._repair(self.data, surface, self.rows, 0, original, runs, trials)
+        self.assertGreater(len(revised), 2)
+        self.assertEqual([revised[0], revised[-1]], original)
+        self.assertLessEqual(len(trials), 12)
+        self.assertTrue(all(run["accepted"] for run in trials[-1]["runs"]))
+        docs, runs = trails._check(self.data, surface, self.rows, 0, 1, revised)
+        self.assertEqual(len(docs), 2)
+        self.assertTrue(all("rejoin" not in run for run in runs))
+
     def test_water_separates_hubs_but_allows_independent_local_trail(self):
         # A bank-to-bank guide crosses the water guard even though both
         # pins are supported. No approach may move far enough to skip it.

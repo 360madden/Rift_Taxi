@@ -167,6 +167,12 @@ def _check(data, surface, rows, first, last, path, *, wide=False):
         runs.append(dict(direction="return" if docs else "outbound", accepted=bool(valid),
                          seconds=model["elapsedSeconds"], reason=model["reason"], end=end,
                          planSha256=model["planSha256"], tight=bool(model.get("tightBends"))))
+        if model["rejoins"]:
+            # The controller may have arrived via a bypass the user
+            # cannot see in the authored guides. Try to author a visible
+            # alternative at that first diversion. Preserve the actual end.
+            first_rejoin = model["rejoins"][0]
+            runs[-1].update(rejoin=first_rejoin["xyz"], rejoinSeconds=first_rejoin["time"])
         if not valid:
             return [], runs
         docs.append(doc)
@@ -196,16 +202,63 @@ def _local(search, center):
                     yield [start, end]
 
 
-def _attempt(data, surface, rows, first, last, *, wide=False):
+def _repair(data, surface, rows, first, path, runs, trials, *, wide=False):
+    """Retest a few adjustments before abandoning a near miss.
+
+    Work from the failed end, while always testing the original outbound
+    trip first. A later block can provide a better search hint. It never
+    counts as a successful trial. Limit this expensive step to 12 full
+    rehearsals for a single proposal. Nothing about the follower changes.
+    """
+    search = Search(surface, narrow=True)
+    remaining = 12
+    while remaining:
+        failure = runs[-1]
+        blocked = failure.get("rejoin", failure["end"])
+        if not blocked or not ("rejoin" in failure or failure["reason"] in (
+                "excessive-sweep-grade", "outside-ground-support", "possible-water")
+                or failure["reason"].startswith("mapped obstacle ")):
+            break
+        reverse = failure["direction"] == "return"
+        way = path[::-1] if reverse else path
+        for detour in search.detours(way, blocked[::2]):
+            remaining -= 1
+            candidate = detour[::-1] if reverse else detour
+            try:
+                docs, new = _check(data, surface, rows, first, first+1, candidate, wide=wide)
+            except TraceError as error:
+                trials.append(dict(detour=True, error=str(error)))
+                if not remaining:
+                    break
+                continue
+            trials.append(dict(detour=True, runs=new))
+            if docs:
+                return candidate
+            if not remaining:
+                break
+            # A half-second of simulated motion is about three units.
+            # Avoid cycling between nearly identical spots on a bend.
+            before = failure.get("rejoinSeconds", failure["seconds"])
+            after = new[-1].get("rejoinSeconds", new[-1]["seconds"])
+            if len(new) > len(runs) or len(new) == len(runs) and after >= before+.5:
+                path, runs = candidate, new
+                break
+        else:
+            break
+    return None
+
+
+def _attempt(data, surface, rows, first, last, *, wide=False, narrow=False):
     """Search one connection. Retain exact offsets and all rehearsal failures."""
     before = time.perf_counter()
-    search = Search(surface)
-    hillside = Search(surface, hillside=True, shared=search)
+    search = Search(surface, narrow=narrow)
+    hillside = Search(surface, hillside=True, shared=search, narrow=narrow)
     start, end = _pin(rows[first]), _pin(rows[last])
     local = first == last
     trials, result = [], None
     options = _local(search, start) if local else None
     current = search
+    may_repair = narrow and not local
     for attempt in range(8 if wide else 6):
         if local:
             path = next(options, None)
@@ -232,7 +285,14 @@ def _attempt(data, surface, rows, first, last, *, wide=False):
             trials.append(dict(error=str(error)))
             break
         trials.append(dict(runs=runs, hillside=current.hillside))
-        if docs:
+        accepted = bool(docs)
+        if not accepted and may_repair:
+            may_repair = False
+            adjusted = _repair(data, surface, rows, first, path, runs, trials, wide=wide)
+            if adjusted:
+                path = adjusted
+                accepted = True
+        if accepted:
             result = dict(first=first, last=last, path=path, wide=wide,
                           offsets=[math.dist(start, path[0]), math.dist(end, path[-1])],
                           length=sum(math.dist(p, q) for p, q in pairwise(path)))
@@ -240,15 +300,42 @@ def _attempt(data, surface, rows, first, last, *, wide=False):
         if not local:
             if runs[-1]["end"] is None:
                 break
-            current.avoid.append(runs[-1]["end"][::2])
+            current.avoid.append(runs[-1].get("rejoin", runs[-1]["end"])[::2])
     elapsed = round(time.perf_counter()-before, 3)
     label = rows[first]["name"] + (" local trail" if local else " to " + rows[last]["name"])
     if wide:
         label += " (nearby)"
+    if narrow:
+        label += " (tight gaps)"
     status = (f"both directions, {result['length']:.1f} units, offsets "
               f"{result['offsets'][0]:.1f}/{result['offsets'][1]:.1f}" if result else "unresolved")
     print(f"{rows[0]['zone']} | {label} | {status} | {elapsed:.3f}s", flush=True)
     return dict(first=first, last=last, seconds=elapsed, trials=trials, result=result)
+
+
+def _connection(data, surface, rows, first):
+    """Try generous clearance before tight gaps and keep closer approaches.
+
+    A tighter search can take an attractive shortcut that fails while
+    steering, while a conservative chord takes a longer successful turn.
+    Finish both close approaches before falling back to distant banks.
+    A disconnected lattice has no new edges on the tighter sweep pass.
+    """
+    check = dict(first=first, last=first+1, seconds=0., result=None)
+    for wide in (False, True):
+        key = "nearbyTrials" if wide else "trials"
+        check[key] = []
+        for narrow in (False, True):
+            trial = _attempt(data, surface, rows, first, first+1, wide=wide, narrow=narrow)
+            check[key].extend(dict(row, narrow=narrow) for row in trial["trials"])
+            check["seconds"] += trial["seconds"]
+            if trial["result"]:
+                check["result"] = trial["result"]
+                return check
+            if trial["trials"][0].get("error") in (
+                    "no start approach", "no end approach", "no lattice connection", "search budget"):
+                break
+    return check
 
 
 def _write(data, surface, rows, folder):
@@ -260,15 +347,7 @@ def _write(data, surface, rows, folder):
             checks.append(dict(first=i, last=i+1, seconds=0, result=None,
                                trials=[dict(error="map-only portal, arrival floor unverified")]))
             continue
-        check = _attempt(data, surface, rows, i, i+1)
-        if check["result"] is None:
-            # Keep the original negative result. A distant bank-to-bank
-            # route cannot silently promote a failed hub-to-hub request.
-            nearby_check = _attempt(data, surface, rows, i, i+1, wide=True)
-            check["nearbyTrials"] = nearby_check["trials"]
-            check["seconds"] += nearby_check["seconds"]
-            check["result"] = nearby_check["result"]
-        checks.append(check)
+        checks.append(_connection(data, surface, rows, i))
     visited = {i for row in checks if row["result"] for i in (row["first"], row["last"])}
     checks.extend(_attempt(data, surface, rows, i, i) for i, row in enumerate(rows)
                   if row["kind"] == "questhub" and i not in visited)

@@ -50,14 +50,17 @@ class Search:
     one direction failed in motion. These are planning hints only.
     """
 
-    def __init__(self, surface, *, hillside=False, shared=None):
+    def __init__(self, surface, *, hillside=False, shared=None, narrow=False):
         self.surface = surface
         # Endpoint and spot checks are independent of the steering hints.
         # Share only on this immutable source surface within a connection.
+        if shared is not None and shared.surface is not surface:
+            raise TraceError("cannot reuse another surface's trail checks")
         self._points = {} if shared is None else shared._points
         self._banks = {}
         self.avoid = []
         self.hillside = hillside
+        self.narrow = narrow
         self.failure = ""
 
     def point(self, pos):
@@ -127,7 +130,7 @@ class Search:
                         # needed beside fences and small props. Try the
                         # follower's actual 6 units/s × .05 s step before
                         # excluding this chord. All substeps must pass.
-                        if not str(error).startswith("mapped obstacle "):
+                        if not self.narrow or not str(error).startswith("mapped obstacle "):
                             raise
                         steps = math.ceil(math.dist(previous[::2], point[::2])/.30)
                         at = previous
@@ -292,9 +295,50 @@ class Search:
                 # A single raster path can clip several unrelated props.
                 # Discover those obstructions together before replanning
                 # instead of repeating the same route for each new prop.
-                blocked = [a for a, b in pairwise(chain[index:]) if not self._chord(a, b)]
-                self.avoid.extend(blocked or [chain[index]])
+                if self.narrow:
+                    blocked = [a for a, b in pairwise(chain[index:]) if not self._chord(a, b)]
+                    self.avoid.extend(blocked or [chain[index]])
+                else:
+                    self.avoid.append(chain[index])
                 return []
             result.append(chain[good])
             index = good
         return result
+
+    def detours(self, path, stopped):
+        """Offer small changes near a failed sweep, keeping both pins fixed.
+
+        A smooth follower can clip the inside of a bend or wander slightly
+        from a long chord. Project its last safe pose onto the guide line.
+        Try moving one nearby bend, then adding a lateral guide. Every new
+        edge must pass the support and swept checks in its own right. The
+        caller still has to re-run the entire trip in both directions.
+        """
+        def projection(a, b):
+            u, v = b[0]-a[0], b[1]-a[1]
+            t = ((stopped[0]-a[0])*u + (stopped[1]-a[1])*v)/(u*u+v*v)
+            t = max(0., min(1., t))
+            return a[0]+t*u, a[1]+t*v
+
+        edges = [(i, projection(a, b)) for i, (a, b) in enumerate(pairwise(path)) if a != b]
+        if not edges:
+            return
+        j, p = min(edges, key=lambda edge: math.dist(stopped, edge[1]))
+        i = min((j, j+1), key=lambda index: math.dist(path[index], p))
+        if 0 < i < len(path)-1 and math.dist(path[i], p) < 4:
+            a, b, c = path[i-1:i+2]
+            if self.visible(a, c):
+                yield path[:i] + path[i+1:]
+            for radius in (1, 2, .5, 3, 4, 6, 8):
+                for u, v, _ in _NEIGHBORS:
+                    q = b[0]+radius*u/2, b[1]+radius*v/2
+                    if (min(math.dist(a, q), math.dist(q, c)) > 1
+                            and self.visible(a, q) and self.visible(q, c)):
+                        yield path[:i] + [q] + path[i+1:]
+        a, b = path[j:j+2]
+        length = math.dist(a, b)
+        for side in (1, -1, 2, -2, 3, -3, 4, -4, 6, -6, 8, -8):
+            q = p[0]+side*(a[1]-b[1])/length, p[1]+side*(b[0]-a[0])/length
+            if (min(math.dist(a, q), math.dist(q, b)) > 1
+                    and self.visible(a, q) and self.visible(q, b)):
+                yield path[:j+1] + [q] + path[j+1:]

@@ -48,7 +48,9 @@ def _variants(before, after):
     via = points[middle]["name"]
     title = f"{points[0]['name']} to {points[-1]['name']} via {via}"
     if len(title+" (fight)") > route_plan.MAX_TEXT:
-        title = f"{before['zone']} via {via}"
+        # Keep both directions distinguishable even when all three pins
+        # require offsets. The individual point labels remain unchanged.
+        title = title.replace(" nearby trail (", " (").replace(" approach (", " (")
     travel = route_plan.validate_plan(dict(before, name=title, points=points))
     points[middle] = dict(points[middle], kind="hard_stop", action="fight", radius=4)
     fight = route_plan.validate_plan(dict(
