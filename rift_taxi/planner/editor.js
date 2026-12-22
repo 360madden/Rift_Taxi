@@ -133,7 +133,7 @@
   const comparable=()=>data.singlePairModel&&(model===data.model||model===data.singlePairModel);
   const defenseName=trace=>trace.repeated?"Repeated pairs":"One pair";
   // Arrival and exhausting an encounter schedule are separate results.
-  const incomplete=trace=>trace.status==="arrived" && !!trace.pendingLateArrivals?.length;
+  const incomplete=trace=>trace.status==="arrived" && trace.lateTrialIncomplete;
   const outcome=trace=>incomplete(trace)?"arrived · incomplete trial":trace.status;
   function stopExplanation(trace) {
     const decision=trace.reserveRefusal;
@@ -205,6 +205,8 @@
     const explanation=[];
     if(model.status!=="arrived")explanation.push(stopExplanation(model));
     if(model.pendingLateArrivals?.length)explanation.push(plural(model.pendingLateArrivals.length,"scheduled group still pending","scheduled groups still pending"));
+    else if(incomplete(model))explanation.push(model.lastStands.length?
+      "An arrival came after the original encounter ended":"No shield loss occurred");
     $("trial-reason").hidden=!explanation.length;
     $("trial-reason").textContent=explanation.join(" · ");
     $("trial-reason").title=model.reason;

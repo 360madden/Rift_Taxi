@@ -573,6 +573,10 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                           reason=reason))
     if not events or events[-1]["state"] != status:
         events.append(dict(time=elapsed, pointIndex=target, xyz=list(xyz), state=status, reason=reason))
+    # Reaching the destination does not prove we defended a requested
+    # schedule. An arrival after the hold may have begun a separate fight.
+    # Count only groups admitted against their original shield-loss budget.
+    incomplete = bool(offsets and (not stands or len(reinforcements) < len(stands)*len(offsets)))
     return dict(schema="taxi.plan-rehearsal/1", classification="OFFLINE_MODEL_ONLY",
                 planSha256=hashlib.sha256(raw).hexdigest(), scenario=scenario, halfWidth=width,
                 status=status, reason=reason, elapsedSeconds=elapsed, requiredStops=route.targets,
@@ -580,6 +584,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 simulatedActions=actions, resumes=resumes, recoveries=route.guard.resumes,
                 reinforce=reinforce, lateHostiles=late_hostiles, lateDelay=offsets[0]/20 if offsets else delay,
                 repeated=repeated, lateDelays=[f/20 for f in offsets], lateCounts=list(counts),
+                lateTrialIncomplete=incomplete,
                 lateDamagePerSecond=late_dps, extraDamage=sum(s.get("lateDamage", 0) for s in samples),
                 ambushOnDetour=ambush_on_detour, detourAmbushes=len(ambushed),
                 reinforcements=reinforcements,
@@ -642,7 +647,9 @@ def main(argv=None):
             print(json.dumps({k: v for k, v in report.items() if k not in ("samples", "events")}))
         else:
             print(text, end="")
-        return 0 if report["status"] == "arrived" and not report["unusedAttacks"] and not report["unusedWaves"] else 1
+        complete = (report["status"] == "arrived" and not report["unusedAttacks"]
+                    and not report["unusedWaves"] and not report["lateTrialIncomplete"])
+        return 0 if complete else 1
     except (OSError, TraceError) as exc:
         parser.exit(2, f"Cannot rehearse the plan. {exc}\n")
 

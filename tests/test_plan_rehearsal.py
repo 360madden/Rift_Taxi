@@ -336,6 +336,34 @@ class PlanRehearsalTests(unittest.TestCase):
         self.assertEqual([g["count"] for g in report["reinforcements"]], [1, 2])
         self.assertEqual(report["lateDamagePerSecond"], 1)
         self.assertEqual(report["extraDamage"], 2)
+        self.assertFalse(report["lateTrialIncomplete"])
+
+    def test_cli_distinguishes_arrival_from_exercising_the_late_schedule(self):
+        args = [str(self.path), "--scenario", "recovered", "--hostiles", "2", "--prolonged",
+                "--emergency", "--no-heal-response", "--no-emergency-response", "--last-stand",
+                "--reinforce", "--repeated", "--late-hostiles", "2", "--late-delay", "5.5"]
+        # A short fight never triggers the stand. With seven waves the
+        # stand does happen, but the remaining walk ends before the pair.
+        for waves in (1, 7):
+            with self.subTest(waves=waves), redirect_stdout(StringIO()) as stdout:
+                self.assertEqual(model.main(args + ["--waves-per-fight", str(waves),
+                                                    "--damage-per-second", "5"]), 1)
+                report = json.loads(stdout.getvalue())
+                self.assertEqual(report["status"], "arrived")
+                self.assertTrue(report["lateTrialIncomplete"])
+                self.assertFalse(report["reinforcements"])
+                self.assertEqual(len(report["pendingLateArrivals"]), int(waves==7))
+                if waves==7:
+                    self.assertGreater(report["pendingLateArrivals"][0], report["elapsedSeconds"])
+
+    def test_separate_surprise_attack_does_not_prove_cover_during_shield_loss(self):
+        report = self.reinforced(hostiles=2, waves_per_fight=7, damage_per_second=5,
+                                 prolonged=True, repeated=True, late_delays=(4.,))
+        self.assertEqual(report["status"], "arrived")
+        self.assertFalse(report["pendingLateArrivals"] or report["reinforcements"])
+        self.assertGreater(report["waves"][-1]["time"], report["holds"][0]["end"])
+        self.assertTrue(report["lateTrialIncomplete"])
+        self.assertEqual(report["simulatedActions"][-1]["encounter"], report["waves"][-1]["encounter"])
 
     def test_long_barriers_are_bounded_and_final_disk_is_checked(self):
         disks = [(500,500,.3)]*511+[(0,0,.6)]

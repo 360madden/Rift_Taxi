@@ -1,4 +1,4 @@
-"""Double-click to rehearse a saved route, or pass one local .route.json file.
+"""Rehearse one local .route.json or .trial.json file.
 
 From the Taxi root use pythonw scripts/rehearse_editor_route.pyw [PLAN].
 Requires standard Python with Tk. Each launch creates a private HTML file
