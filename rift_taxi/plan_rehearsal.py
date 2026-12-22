@@ -10,14 +10,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 
 from .contracts import TraceError, _read_bounded
-from .corridor_follow import Corridor
-from .journey_safety import TravelSafety
+from .control import HeldInputController, LivePose, SessionBinding
+from .corridor_follow import bearing
+from .saved_route import CombatFrame, SavedRoute
+from .steering import _angle_delta
 from .route_plan import MAX_BYTES, loads_plan
 from .simulation import _bounded_number
-from .watch_journey import ACTOR, OUTCOMES, _health, rehearse
+from .watch_journey import ACTOR, OUTCOMES, _health
 
 
 SCENARIOS = ("pause", *OUTCOMES)
@@ -25,103 +28,144 @@ MAX_SAMPLES = 8000
 MAX_RESULT_BYTES = 4 << 20
 
 
-def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0) -> dict:
+class _MemoryKeys:
+    """Inert key state for deterministic movement and release assertions."""
+    def __init__(self):
+        self.keys, self.edges = set(), 0
+
+    def write_key(self, key, is_down):
+        (self.keys.add if is_down else self.keys.discard)(key)
+        self.edges += 1
+        return True
+
+
+def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0, attack_at=()) -> dict:
     """Read one bounded snapshot for both the rehearsal and the plan digest."""
     raw = _read_bounded(Path(path), MAX_BYTES, "route plan")
-    return rehearse_bytes(raw, scenario=scenario, half_width=half_width)
+    return rehearse_bytes(raw, scenario=scenario, half_width=half_width, attack_at=attack_at)
 
 
-def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0) -> dict:
+def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()) -> dict:
     """Return a bounded model trace with seconds and zero-based target point indices."""
     if type(raw) is not bytes:
         raise TraceError("expected the original route plan bytes")
     if scenario not in SCENARIOS:
         raise TraceError("unknown encounter scenario")
     width = _bounded_number(half_width, "half width", .25, 4.)
-    plan = loads_plan(raw)  # Hash and parse the same byte snapshot.
-    points = plan["points"]
-    targets = [i for i, p in enumerate(points) if p["kind"] in ("hard_stop", "destination")]
+    plan = loads_plan(raw)
+    route = SavedRoute(plan, ACTOR, half_width=width)
+    points = route.points
     missing = [i for i, p in enumerate(points) if p["xyz"][1] is None]
-    samples, events, settled = [], [], []
-    xyz, yaw = points[0]["xyz"], None
-
-    def record(time, state, reason, released):
-        row = dict(time=round(time, 6), pointIndex=target, xyz=list(xyz), state=state)
-        samples.append(dict(row, yaw=yaw, released=released))
-        if not events or (events[-1]["state"], events[-1]["pointIndex"]) != (state, target):
-            events.append(dict(row, reason=reason))
-
-    def finish(status, reason):
-        elapsed = samples[-1]["time"] if samples else 0.
-        if not events or events[-1]["state"] != status:
-            events.append(dict(time=elapsed, pointIndex=target, xyz=list(xyz), state=status, reason=reason))
-        return dict(schema="taxi.plan-rehearsal/1", classification="OFFLINE_MODEL_ONLY",
-                    planSha256=hashlib.sha256(raw).hexdigest(), scenario=scenario, halfWidth=width,
-                    status=status, reason=reason, elapsedSeconds=elapsed, requiredStops=targets,
-                    settledStops=settled, missingHeightIndices=missing, samples=samples, events=events,
-                    gameInputSent=False, physicalQualification=False, worldCollisionVerified=False,
-                    combatOutcomeVerified=False, requiresFreshQualification=True, executionEligible=False)
-
-    previous, offset = 0, 0.
-    for target in targets:
-        # End a corridor only at an obligation. Its successor starts at the
-        # measured model pose, including residual position error and heading.
-        guides = [xyz, *(p["xyz"] for p in points[previous + 1:target + 1])]
-        if any(p[1] is None for p in guides):
-            return finish("blocked", "unknown-height")
-        try:
-            corridor = Corridor(guides, width)
-        except TraceError as exc:
-            return finish("blocked", str(exc))
-        walk = rehearse(corridor, initial_yaw=yaw, trace=True)
-        reasons = {event["time"]: event["reason"] for event in walk["events"]}
-        dt = walk["stepSeconds"]
-        for row in walk["samples"]:
-            if len(samples) >= MAX_SAMPLES:
-                return finish("blocked", "sample-budget")
-            xyz, yaw = row["xyz"], row["yaw"]
-            state = "settled" if row["state"] == "arrived" else row["state"]
-            reason = "settled-stop" if state == "settled" else reasons.get(row["time"])
-            record(offset + row["time"], state, reason, row["released"])
-        if walk["status"] != "arrived":
-            return finish(walk["status"], walk["reason"])
-        if not samples[-1]["released"] or samples[-1]["state"] != "settled":
-            return finish("blocked", "unverified-stop")
-        settled.append(target)
-        previous = target
-        offset = samples[-1]["time"] + dt
-
-        if points[target]["action"] == "fight":
-            if scenario == "pause":
-                return finish("paused", "fight-not-modeled")
-            # Test a separate stationary encounter after verified release.
-            # The scenario controls observations. Only the safety policy can
-            # clear a hold. A terminal fault ends the entire rehearsal.
-            safety = TravelSafety(ACTOR, max_gap_seconds=2 * dt)
-            for i in range(MAX_SAMPLES - len(samples)):
-                health = _health(offset + i * dt, i * dt, scenario, released=True)
-                decision = safety.update(health)
-                state = {"hold": "holding", "move": "quiet", "stop": "stopped"}[decision]
-                record(health.tick, state, safety.reason, health.released)
-                if decision == "stop":
-                    return finish("stopped", safety.reason)
-                if decision == "move":
-                    offset = samples[-1]["time"] + dt
+    samples, events, actions = [], [], []
+    xyz = tuple(points[0]["xyz"])
+    yaw = bearing(xyz, points[1]["xyz"])
+    dt = .05
+    attacks = [_bounded_number(a, "attack time", 0, 400) for a in attack_at]
+    if len(attacks) > 32 or any(a >= b for a, b in zip(attacks, attacks[1:])):
+        raise TraceError("use at most 32 increasing attack times")
+    index = 0
+    start = strike_tick = None
+    status, reason = "blocked", "sample-budget"
+    target = route.target
+    backend = _MemoryKeys()
+    session = SessionBinding("offline", 1, 1, "0"*64, 1, ACTOR, plan["mapId"])
+    tick = 0.
+    # Apply every movement decision through the same gate as a held-key
+    # driver. The only backend here records transitions in local memory.
+    with HeldInputController(session, backend, clock=lambda: tick) as controller:
+        for i in range(MAX_SAMPLES):
+            tick = round(i*dt, 6)
+            if route.waiting and start is None:
+                if scenario == "pause":
+                    status, reason = "paused", "fight-not-modeled"
                     break
+                start = i
+            if index < len(attacks) and tick >= attacks[index]:
+                start, strike_tick = i, None
+                index += 1
+            # Recovery in this scenario depends on the simulated strike.
+            # A withheld or out-of-range action cannot silently win a fight.
+            age = None if start is None else (i-start)*dt
+            outcome = scenario
+            if start is not None and scenario in ("recovered", "pause"):
+                outcome = "persistent" if strike_tick is None else "recovered"
+                if strike_tick is not None:
+                    age = (i-strike_tick)*dt
+            health = _health(tick, age, outcome, not backend.keys)
+            combat = CombatFrame(xyz, True, True) if health.combat else CombatFrame()
+            if xyz[1] is None:
+                status, reason = "blocked", "unknown-height"
+                break
+            d = route.update(xyz, yaw, health, combat)
+            motion, target = d.motion, d.target
+            state = motion.state
+            keys = []
+            if motion.forward:
+                keys.append("W")
+            if motion.turn_degrees:
+                keys.append("D" if motion.turn_degrees > 0 else "A")
+            if state in ("stopped", "blocked", "arrived"):
+                controller.stop(motion.reason)
             else:
-                return finish("blocked", "sample-budget")
-    return finish("arrived", "settled-destination")
+                pose = LivePose(session, i+1, tick, xyz, yaw, True, True, tick)
+                controller.apply(keys, pose)
+            if backend.keys != set(keys):
+                raise TraceError("offline movement gate mismatch")
+            if d.ability:
+                if backend.keys or not health.released:
+                    raise TraceError("combat without confirmed movement release")
+                strike_tick = i
+                actions.append(dict(time=tick, pointIndex=target, ability=d.ability,
+                                    binding="4", planned=route.waiting, xyz=list(xyz)))
+            row = dict(time=tick, pointIndex=target, xyz=list(xyz), state=state)
+            samples.append(dict(row, yaw=yaw, released=health.released,
+                                movement=keys, ability=d.ability, health=health.current,
+                                combat=health.combat))
+            if not events or (events[-1]["state"], events[-1]["pointIndex"]) != (state, target):
+                events.append(dict(row, reason=motion.reason))
+            if d.ability:
+                events.append(dict(row, state="sweeping-strike", reason="simulated-4"))
+            if state in ("stopped", "blocked", "arrived"):
+                status, reason = state, motion.reason
+                break
+            if start is not None and state != "holding":
+                start = strike_tick = None
+            # Integrate only admitted motion. Project height locally, keeping
+            # lateral tracking error and the measured yaw between spans.
+            if "W" in backend.keys:
+                follower = route.follower
+                travel = follower.speed*motion.forward_seconds
+                mid = math.radians(yaw+motion.turn_degrees/2)
+                nxt = (xyz[0]-travel*math.sin(mid), xyz[1], xyz[2]+travel*math.cos(mid))
+                arc, _ = follower.path.project(nxt, follower.progress, travel)
+                xyz = (nxt[0], follower.path.at(arc)[1], nxt[2])
+            yaw = _angle_delta(yaw+motion.turn_degrees, 0.)
+
+    elapsed = samples[-1]["time"] if samples else 0.
+    if not events or events[-1]["state"] != status:
+        events.append(dict(time=elapsed, pointIndex=target, xyz=list(xyz), state=status, reason=reason))
+    return dict(schema="taxi.plan-rehearsal/1", classification="OFFLINE_MODEL_ONLY",
+                planSha256=hashlib.sha256(raw).hexdigest(), scenario=scenario, halfWidth=width,
+                status=status, reason=reason, elapsedSeconds=elapsed, requiredStops=route.targets,
+                settledStops=route.settled, missingHeightIndices=missing, samples=samples, events=events,
+                simulatedActions=actions, resumes=route.guard.resumes, unusedAttacks=attacks[index:],
+                movementEdges=backend.edges, releasedAtEnd=not backend.keys,
+                gameInputSent=False, physicalQualification=False, worldCollisionVerified=False,
+                combatOutcomeVerified=False, requiresFreshQualification=True, executionEligible=False)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Rehearse a saved Taxi route offline.")
     parser.add_argument("plan", type=Path)
     parser.add_argument("--scenario", choices=SCENARIOS, default="pause")
+    parser.add_argument("--attack-at", type=float, action="append", default=[],
+                        help="inject an ambush at this elapsed second, repeatable")
     parser.add_argument("--half-width", type=float, default=1., help="assumed corridor half width in source units")
     parser.add_argument("--out", type=Path, help="new JSON trace file, otherwise print the trace")
     args = parser.parse_args(argv)
     try:
-        report = rehearse_plan(args.plan, scenario=args.scenario, half_width=args.half_width)
+        report = rehearse_plan(args.plan, scenario=args.scenario, half_width=args.half_width,
+                               attack_at=args.attack_at)
         text = json.dumps(report, separators=(",", ":"), allow_nan=False) + "\n"
         if len(text) > MAX_RESULT_BYTES:  # ASCII JSON, including the final newline
             raise TraceError("rehearsal exceeds 4 MiB")
@@ -131,7 +175,7 @@ def main(argv=None):
             print(json.dumps({k: v for k, v in report.items() if k not in ("samples", "events")}))
         else:
             print(text, end="")
-        return 0 if report["status"] == "arrived" else 1
+        return 0 if report["status"] == "arrived" and not report["unusedAttacks"] else 1
     except (OSError, TraceError) as exc:
         parser.exit(2, f"Cannot rehearse the plan. {exc}\n")
 

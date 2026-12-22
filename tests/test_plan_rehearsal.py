@@ -132,3 +132,39 @@ class PlanRehearsalTests(unittest.TestCase):
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             model.main(args)
         self.assertEqual(out.read_bytes(), raw)
+
+    def test_ambush_uses_the_same_gate_as_scheduled_fight(self):
+        result = model.rehearse_plan(self.path, scenario="recovered", attack_at=[.25])
+        self.assertEqual(result["status"], "arrived")
+        self.assertEqual(result["settledStops"], [2, 3, 4])
+        self.assertEqual(result["resumes"], 2)
+        self.assertTrue(result["releasedAtEnd"])
+        self.assertGreater(result["movementEdges"], 0)
+        self.assertEqual(result["unusedAttacks"], [])
+        self.assertEqual([a["planned"] for a in result["simulatedActions"]], [False, True])
+        for row in result["samples"]:
+            if row["ability"]:
+                self.assertTrue(row["released"] and row["combat"])
+                self.assertEqual(row["ability"], "sweeping-strike")
+            if row["combat"] or row["health"] < 100 or row["state"] == "holding":
+                self.assertEqual(row["movement"], [])
+
+    def test_unplanned_threats_cannot_clear_by_timer_or_advance_stops(self):
+        for scenario in ("death", "stop", "release-failed", "persistent", "stale"):
+            result = model.rehearse_plan(self.path, scenario=scenario, attack_at=[.25])
+            self.assertTrue(result["releasedAtEnd"])
+            self.assertEqual(result["status"], "stopped")
+            self.assertEqual(result["settledStops"], [])
+            self.assertEqual(result["resumes"], 0)
+            self.assertLessEqual(len(result["simulatedActions"]), 1)
+        save_plan(self.path, dict(self.plan, intent="travel"), overwrite=True)
+        result = model.rehearse_plan(self.path, scenario="recovered", attack_at=[.25])
+        self.assertEqual(result["reason"], "recovery-timeout")
+        self.assertEqual(result["simulatedActions"], [])
+
+    def test_unreached_or_invalid_ambush_time(self):
+        result = model.rehearse_plan(self.path, scenario="recovered", attack_at=[200])
+        self.assertEqual(result["unusedAttacks"], [200])
+        for attacks in ([2, 1], [-1], [1, 1], [float("nan")]):
+            with self.assertRaises(model.TraceError):
+                model.rehearse_plan(self.path, attack_at=attacks)
