@@ -4,7 +4,8 @@ Run python -B -m scripts.build_adventure_atlas to inspect the deterministic
 index. --regions selects the supplementary survey and four Watch object
 tiles. --links selects additional ground between existing areas. --hubs
 checks the remaining named neighborhoods in the main-world directory.
---passages selects the final infill between previously separated hubs.
+--passages selects the gaps between previously separated hubs.
+--landmarks selects supported outdoor points from the same place directory.
 --install creates a new, pinned index in the ignored layers folder.
 --verify checks the installed bytes without writing. Only the complete set
 of reviewed geometry, objects and named pins can become a survey.
@@ -24,6 +25,7 @@ from scripts import pack_adventure_objects as inventory, pack_region_terrain, re
 from scripts import link_targets, pack_link_terrain
 from scripts import hub_targets, pack_hub_terrain
 from scripts import passage_targets, pack_passage_terrain
+from scripts import landmark_targets, pack_landmark_terrain
 
 
 LAYERS = Path(__file__).resolve().parents[1] / "artifacts" / "route-planner"
@@ -31,7 +33,8 @@ GEOMETRY = "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e"
 # These are explicit horizontal water chunks. Do not expand an isolated
 # pond, fountain or decorative water anchor to a whole 256-unit tile.
 GREAT_LAKE = {(6400,6912), (6656,6912), (5376,6400), (5376,6656), (5632,6400),
-              (5632,6656), (6400,6400), (6656,6400), (6912,5888), (6656,6656)}
+              (5632,6656), (6400,6400), (6656,6400), (6912,5888), (6656,6656),
+              (6400,6144), (6656,6144)}
 
 
 def _digest(raw):
@@ -122,11 +125,14 @@ def _inspect(objects, tile, grid_sha, grid_set=source.GRIDS):
                 waterReviewY=880. if lake else None)
 
 
-def assemble(layers=LAYERS, *, regions=False, links=False, hubs=False, passages=False):
+def assemble(layers=LAYERS, *, regions=False, links=False, hubs=False, passages=False, landmarks=False):
     """Produce only a compact digest inventory. Never duplicate the meshes."""
-    if sum((links, regions, hubs, passages)) > 1:
+    if sum((links, regions, hubs, passages, landmarks)) > 1:
         raise ValueError("select one survey")
-    if passages:
+    if landmarks:
+        name, selection, terrain_source = "landmarks", landmark_targets, pack_landmark_terrain
+        schema, object_pin = terrain_source.SCHEMA, inventory.LANDMARK_TILES_SHA256
+    elif passages:
         name, selection, terrain_source = "passages", passage_targets, pack_passage_terrain
         schema, object_pin = terrain_source.SCHEMA, inventory.PASSAGE_TILES_SHA256
     elif hubs:
@@ -156,13 +162,15 @@ def assemble(layers=LAYERS, *, regions=False, links=False, hubs=False, passages=
         raise ValueError("changed terrain sources or survey targets")
     entries, counts = [], Counter()
     neighbors = [source.GRIDS, pack_region_terrain.GRIDS, inventory.CITY_GRIDS_SHA256]
-    if hubs or passages:
+    if hubs or passages or landmarks:
         neighbors.append(pack_link_terrain.GRIDS)
-    if passages:
+    if passages or landmarks:
         neighbors.append(pack_hub_terrain.GRIDS)
-    if hubs:
+    if landmarks:
+        neighbors.append(pack_passage_terrain.GRIDS)
+    if hubs or landmarks:
         missing = [dict(tileXZ=list(tile), reason=reason)
-                   for tile,reason in sorted(hub_targets.OMITTED.items())]
+                   for tile,reason in sorted(selection.OMITTED.items())]
         if p.get("omittedTiles") != missing:
             raise ValueError("changed terrain omissions")
 
@@ -173,7 +181,7 @@ def assemble(layers=LAYERS, *, regions=False, links=False, hubs=False, passages=
         entry = _inspect(objects, tile, digest, grid_set)
         entries.append(dict(entry, objectsSha256=_digest(raw)))
         refs = objects["provenance"]
-        if (links or hubs or passages) and refs.get("neighborTerrainArraySha256") != neighbors:
+        if (links or hubs or passages or landmarks) and refs.get("neighborTerrainArraySha256") != neighbors:
             raise ValueError("changed neighboring grids for tree outlines")
         counts.update(dict(tiles=1, triangles=triangles, masked=masked,
                            treePlacements=len({b["id"].split("@", 1)[0] for b in objects["bodies"]}),
@@ -189,18 +197,22 @@ def assemble(layers=LAYERS, *, regions=False, links=False, hubs=False, passages=
             raise ValueError("mismatched terrain receipt")
         collect(tile, digest, terrain_source.GRIDS, receipt["triangles"], len(g.get("invalidCells", [])))
     binding = {}
-    if links or hubs or passages:
+    if links or hubs or passages or landmarks:
         _read(layers / "adventure/atlas.json", 1 << 20, atlas.INDEX_SHA256)
         _read(layers / "regions/atlas.json", 1 << 20, atlas.REGION_SHA256)
         binding = dict(adventureSha256=atlas.INDEX_SHA256, regionSha256=atlas.REGION_SHA256)
-    if hubs or passages:
+    if hubs or passages or landmarks:
         _read(layers / "links/atlas.json", 1 << 20, atlas.LINK_SHA256)
         binding.update(linkSha256=atlas.LINK_SHA256)
     if hubs:
         binding.update(omittedTiles=missing)
-    if passages:
+    if passages or landmarks:
         _read(layers / "hubs/atlas.json", 1 << 20, atlas.HUB_SHA256)
         binding.update(hubSha256=atlas.HUB_SHA256)
+    if landmarks:
+        _read(layers / "passages/atlas.json", 1 << 20, atlas.PASSAGE_SHA256)
+        binding.update(passageSha256=atlas.PASSAGE_SHA256, omittedTiles=missing)
+        counts["landmarks"] = sum(map(len, selection.landmarks(places).values()))
     if regions:
         _read(layers / "adventure/atlas.json", 1 << 20, atlas.INDEX_SHA256)
         binding = dict(baseTiles=len(inventory.CITY_TILES), adventureSha256=atlas.INDEX_SHA256)
@@ -230,16 +242,20 @@ def main():
     survey.add_argument("--links", action="store_true")
     survey.add_argument("--hubs", action="store_true")
     survey.add_argument("--passages", action="store_true")
+    survey.add_argument("--landmarks", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--install", action="store_true")
     mode.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     try:
-        raw = assemble(regions=args.regions, links=args.links, hubs=args.hubs, passages=args.passages)
+        raw = assemble(regions=args.regions, links=args.links, hubs=args.hubs, passages=args.passages,
+                       landmarks=args.landmarks)
         print(_digest(raw), json.loads(raw)["summary"])
         if not (args.install or args.verify):
             return
-        if args.passages:
+        if args.landmarks:
+            folder, expected = "landmarks", atlas.LANDMARK_SHA256
+        elif args.passages:
             folder, expected = "passages", atlas.PASSAGE_SHA256
         elif args.hubs:
             folder, expected = "hubs", atlas.HUB_SHA256

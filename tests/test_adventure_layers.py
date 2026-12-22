@@ -190,8 +190,8 @@ class ZoneLayerTests(unittest.TestCase):
         # reaches it and must block the same steps as on the full map.
         def extra(folder, schema, x, **parents):
             root = self.layers / folder
-            (root / "objects").mkdir(parents=True)
-            (root / "terrain").mkdir()
+            (root / "objects").mkdir(parents=True, exist_ok=True)
+            (root / "terrain").mkdir(exist_ok=True)
             layer = dict(schema=schema, terrain=[_grid(x)])
             (root / "terrain/terrain.json").write_bytes(_raw(layer))
             item = _tree(x)
@@ -232,13 +232,31 @@ class ZoneLayerTests(unittest.TestCase):
                 self.assertEqual(surface.height_at(780,1),850.)
                 data["hubSha256"] = "stale"
                 self.assertFalse(surface.matches(data))
-                # The last survey may add a nearby corridor, but cannot
-                # silently turn an earlier explicitly missing tile into
-                # trusted ground even if a new index lists it.
+                # A passage may add a nearby corridor, but cannot reuse
+                # an omitted tile. The explicit rejection takes priority.
                 fifth = extra("passages", "taxi.passage-terrain/1", 1280,
                               regionSha256=second, linkSha256=third, hubSha256=fourth)
                 with patch.object(atlas, "PASSAGE_SHA256", fifth):
                     with self.assertRaisesRegex(TraceError,"omitted ground"):
+                        self.load()
+                # Move the synthetic passage to genuinely new ground.
+                # Keep an unrelated second omission on the landmark map.
+                fifth = extra("passages", "taxi.passage-terrain/1", 1792,
+                              regionSha256=second, linkSha256=third, hubSha256=fourth)
+                sixth = extra("landmarks","taxi.landmark-terrain/1",2304,regionSha256=second,
+                              linkSha256=third,hubSha256=fourth,passageSha256=fifth,
+                              omittedTiles=[dict(tileXZ=[2816,0], reason="unresolved objects")])
+                with patch.multiple(atlas,PASSAGE_SHA256=fifth,LANDMARK_SHA256=sixth):
+                    current = self.load()
+                    self.assertEqual(current["provenance"]["omittedTilesXZ"], [[1280,0],[2816,0]])
+                    self.assertEqual(current["landmarkSurvey"], dict(tiles=1))
+                    surface = RouteSurface(current)
+                    self.assertEqual(surface.height_at(2320,1),850.)
+                    self.assertIsNone(surface.height_at(2820,1))
+                    current["landmarkSha256"] = "stale"
+                    self.assertFalse(surface.matches(current))
+                    (self.layers / "passages/atlas.json").unlink()
+                    with self.assertRaisesRegex(TraceError,"matching passage"):
                         self.load()
                 prior = self.layers / "links/atlas.json"
                 saved = prior.read_bytes()

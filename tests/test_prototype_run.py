@@ -48,10 +48,16 @@ class PrototypeRunTests(unittest.TestCase):
         # object inventories, even when their terrain is identical.
         raw = encode(self._road([7120,7123]))
         self.data["adventureSha256"] = "c"*64
+        self.data["landmarkSha256"] = "d"*64
+        self.data["landmarkOutlineSha256"] = "f"*64
         surface = RouteSurface(self.data)
         result = adapter.run(raw, self.data, surface=surface)
         self.assertEqual(result, adapter.run(raw, self.data))
         self.assertEqual(result["model"]["adventureSha256"], "c"*64)
+        for key in ("landmarkSha256", "landmarkOutlineSha256"):
+            self.assertEqual(result["model"][key], self.data[key])
+            with patch.dict(self.data,{key:"0"*64}), self.assertRaises(TraceError):
+                adapter.run(raw, self.data, surface=surface)
         with self.assertRaises(TraceError):
             adapter.run(raw, dict(self.data), surface=surface)
         self.data["adventureSha256"] = "b"*64

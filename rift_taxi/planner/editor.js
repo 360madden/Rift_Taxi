@@ -795,6 +795,8 @@
        (trace.hubSha256??null)!==(data.hubSha256??null)||
        (trace.passageSha256??null)!==(data.passageSha256??null)||
        (trace.passageOutlineSha256??null)!==(data.passageOutlineSha256??null)||
+       (trace.landmarkSha256??null)!==(data.landmarkSha256??null)||
+       (trace.landmarkOutlineSha256??null)!==(data.landmarkOutlineSha256??null)||
        (trace.linkOutlineSha256??null)!==(data.linkOutlineSha256??null)||
        (trace.hubOutlineSha256??null)!==(data.hubOutlineSha256??null)||
        (trace.outlineSha256??null)!==(data.outlineSha256??null))

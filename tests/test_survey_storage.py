@@ -63,6 +63,14 @@ class SurveyStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(TraceError, "digest"):
             storage.inventory()
 
+    def test_only_matched_tree_seam_outputs_join_the_inventory(self):
+        target = self.root / "landmark-seam-trunks.json"
+        target.write_bytes(self.terrain.read_bytes())
+        with patch.object(atlas.seam_trunks,"LANDMARK_SHA256",digest(target.read_bytes())):
+            self.assertEqual(storage.inventory()["candidateFiles"],4)
+            target.write_bytes(self.body.read_bytes())
+            self.assertEqual(storage.inventory()["candidateFiles"],3)
+
     def test_no_other_source_or_unrelated_copy_is_modified(self):
         if os.name != "nt":
             with self.assertRaisesRegex(RuntimeError,"Windows"):

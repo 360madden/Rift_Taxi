@@ -1,7 +1,7 @@
 """Build a small optional set of terrain-independent XZ obstacle outlines.
 
 Run python -B -m scripts.pack_zone_outlines from the Taxi checkout. Use
---verify for a read-only replay. Use --links, --hubs or --passages for a
+--verify for a read-only replay. Use --links, --hubs, --passages or --landmarks for a
 later survey on its own. Requires the selected private atlases and
 retained build-1182 source inventories. Does not open a client or sibling
 repository. The originals stay intact, including their full height ranges.
@@ -33,6 +33,7 @@ HUB_LAYER_SHA256 = "d76a83fb71b943e9eb94cae88377d9f744cd8bf2f4de0ae8438fe256bf6c
 PASSAGE_OUT = OUT.with_name("passage-outlines.json")
 PASSAGE_ATLAS_SHA256 = "894716c54420d586cff965537f5f447533af87f24934525a6385a1046f234ba9"
 PASSAGE_LAYER_SHA256 = "7b0b110585d5c157b7348afb2f4e66321c38b358a7a9b575a130db43e6288fa9"
+LANDMARK_OUT = OUT.with_name("landmark-outlines.json")
 LIMIT = 4*MIB
 
 
@@ -232,13 +233,13 @@ def replacements(layer, source):
         yield feature, record
 
 
-def pack(*, links=False, hubs=False, passages=False):
+def pack(*, links=False, hubs=False, passages=False, landmarks=False):
     """Verify the selected atlas snapshots and source indexes before use."""
     features, records = [], []
     extra = {}
-    if sum((links, hubs, passages)) > 1:
+    if sum((links, hubs, passages, landmarks)) > 1:
         raise ValueError("select one outline inventory per pass")
-    if links or hubs or passages:
+    if links or hubs or passages or landmarks:
         # Each later survey has a separate output and object set. A later
         # survey also binds the prior atlas digests without reissuing them.
         for name, enabled, root, atlas_pin, index_pin, object_pin in (
@@ -247,7 +248,9 @@ def pack(*, links=False, hubs=False, passages=False):
                 ("hub", hubs, objects.HUB_ROOT, HUB_ATLAS_SHA256, objects.HUB_INDEX_SHA256,
                  objects.HUB_TILES_SHA256),
                 ("passage", passages, objects.PASSAGE_ROOT, PASSAGE_ATLAS_SHA256,
-                 objects.PASSAGE_INDEX_SHA256, objects.PASSAGE_TILES_SHA256)):
+                 objects.PASSAGE_INDEX_SHA256, objects.PASSAGE_TILES_SHA256),
+                ("landmark", landmarks, objects.LANDMARK_ROOT, atlas.LANDMARK_SHA256,
+                 objects.LANDMARK_INDEX_SHA256, objects.LANDMARK_TILES_SHA256)):
             extra[name+"Sha256"] = atlas_pin
             extra[name+"ObjectsSha256"] = object_pin
             if enabled:
@@ -306,7 +309,8 @@ def main():
     survey = parser.add_mutually_exclusive_group()
     survey.add_argument("--links", action="store_true", help="select connecting tiles only")
     survey.add_argument("--hubs", action="store_true", help="select remaining quest hub tiles only")
-    survey.add_argument("--passages", action="store_true", help="select final connector tiles only")
+    survey.add_argument("--passages", action="store_true", help="select hub connectors only")
+    survey.add_argument("--landmarks", action="store_true", help="select exterior landmark tiles only")
     args = parser.parse_args()
     path, digest = OUT, LAYER_SHA256
     if args.links:
@@ -315,8 +319,10 @@ def main():
         path, digest = HUB_OUT, HUB_LAYER_SHA256
     elif args.passages:
         path, digest = PASSAGE_OUT, PASSAGE_LAYER_SHA256
+    elif args.landmarks:
+        path, digest = LANDMARK_OUT, atlas.LANDMARK_OUTLINE_SHA256
     try:
-        raw = pack(links=args.links, hubs=args.hubs, passages=args.passages)
+        raw = pack(links=args.links, hubs=args.hubs, passages=args.passages, landmarks=args.landmarks)
         publish(path, raw, digest, verify=args.verify)
     except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"Zone outlines refused. {exc}\n")

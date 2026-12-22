@@ -19,10 +19,12 @@ REGION_SHA256 = "a048e2f3a556523d7d98c4ebb720b53e6140314fab0cfc8de84e125d3ceef90
 LINK_SHA256 = "be6ad2ecdcd4fa2beba10423f23d90a2b1526fca4fffb0f1fffa85d1f946b56d"
 HUB_SHA256 = "6e0f58beaff9565b914721b52a38fc18a44c8f6b648656a55fd3861fc5e30eab"
 PASSAGE_SHA256 = "894716c54420d586cff965537f5f447533af87f24934525a6385a1046f234ba9"
+LANDMARK_SHA256 = "0f009b2b5a5930033fa002d1867b9aa861ff77a103007fd2277cfad564326225"
 OUTLINE_SHA256 = "91992362da7a72b34373c941d5e290daa43535fceb8a81275ff051b51ba193d3"
 LINK_OUTLINE_SHA256 = "08b4333494d8c0befd2ab268ae70bfe936c300ced5efc01afe0629e4847b9843"
 HUB_OUTLINE_SHA256 = "d76a83fb71b943e9eb94cae88377d9f744cd8bf2f4de0ae8438fe256bf6c3eb5"
 PASSAGE_OUTLINE_SHA256 = "7b0b110585d5c157b7348afb2f4e66321c38b358a7a9b575a130db43e6288fa9"
+LANDMARK_OUTLINE_SHA256 = "6a8f2d9192dac0b0adc1e232009bd5874b6dc47db377263a551f31f488c4103d"
 SCHEMA = "taxi.adventure-atlas/1"
 BUILD = "STABLE-1-1182-a-1256710"
 FRAME = "rift-source-xyz"
@@ -73,6 +75,7 @@ def surveys():
         ("links", LINK_SHA256, "linkSha256", "linkSurvey", "taxi.link-terrain/1"),
         ("hubs", HUB_SHA256, "hubSha256", "hubSurvey", "taxi.hub-terrain/1"),
         ("passages", PASSAGE_SHA256, "passageSha256", "passageSurvey", "taxi.passage-terrain/1"),
+        ("landmarks", LANDMARK_SHA256, "landmarkSha256", "landmarkSurvey", "taxi.landmark-terrain/1"),
     )
 
 
@@ -81,7 +84,8 @@ def outlines():
     return {"zone": (OUTLINE_SHA256, "outlineSha256", 2),
             "link": (LINK_OUTLINE_SHA256, "linkOutlineSha256", 3),
             "hub": (HUB_OUTLINE_SHA256, "hubOutlineSha256", 4),
-            "passage": (PASSAGE_OUTLINE_SHA256, "passageOutlineSha256", 5)}
+            "passage": (PASSAGE_OUTLINE_SHA256, "passageOutlineSha256", 5),
+            "landmark": (LANDMARK_OUTLINE_SHA256, "landmarkOutlineSha256", 6)}
 
 
 def attach(folder, data, *, geometry_sha, places_sha, region=None):
@@ -112,13 +116,15 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
                 raise TraceError(f"{name} requires its matching {label} survey")
         data[key] = sha
         data[summary] = index["summary"]
-        if name == "hubs":
-            data["provenance"]["omittedTilesXZ"] = [list(_tile(row)) for row in index["omittedTiles"]]
+        if name in ("hubs", "landmarks"):
+            # Never forget an earlier failed tile as new support is added.
+            omitted = data["provenance"].setdefault("omittedTilesXZ", [])
+            omitted.extend(list(_tile(row)) for row in index["omittedTiles"])
         pending.extend((root,row) for row in index["tiles"])
     overlays = {k: folder / (k+"-outlines.json") for k in outlines()}
-    seams = folder / seam_trunks.FILENAME
+    seams = {folder / name: (digest, key, count) for name,digest,key,count in seam_trunks.layers()}
     if not pending:
-        if any(path.exists() or path.is_symlink() for path in (*overlays.values(), seams)):
+        if any(path.exists() or path.is_symlink() for path in (*overlays.values(), *seams)):
             raise TraceError("zone outlines require the installed surveys")
         return
     if len({_tile(row) for _,row in pending}) != len(pending):
@@ -129,12 +135,16 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     _objects(data, pending, region)
     for name,path in overlays.items():
         _outlines(path, data, name=name)
-    if seams.exists() or seams.is_symlink():
-        layer = _read(seams, seam_trunks.LIMIT, seam_trunks.SHA256, seam_trunks.SCHEMA)
+    # A previous tree can cast low branches onto more than one newer
+    # inventory. Each supplement names only its own verified dependencies.
+    for path, (digest, key, count) in seams.items():
+        if not path.exists() and not path.is_symlink():
+            continue
+        layer = _read(path, seam_trunks.LIMIT, digest, seam_trunks.SCHEMA)
         required = dict(frame=FRAME, build=BUILD, geometrySha256=geometry_sha,
                         treeSha256=data.get("treeSha256"), **OFFLINE)
-        required.update((key, data.get(key)) for _, _, key, _, _ in sources)
-        seam_trunks.attach(data, layer, required, regional=region is not None)
+        required.update((parent, data.get(parent)) for _, _, parent, _, _ in sources[:count])
+        seam_trunks.attach(data, layer, required, regional=region is not None, digest=digest, key=key)
 
 
 def _grids(root, sha, schema, data, geometry_sha, places_sha, region):

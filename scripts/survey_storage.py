@@ -43,7 +43,9 @@ def _groups():
         candidate = folder / "objects/candidate"
         if candidate.is_dir():
             yield candidate, objects
-    yield LAYERS, {name+"-outlines.json": row[0] for name,row in atlas.outlines().items()}
+    extras = {name+"-outlines.json": row[0] for name,row in atlas.outlines().items() if row[0]}
+    extras.update((name, digest) for name, digest, *_ in atlas.seam_trunks.layers() if digest)
+    yield LAYERS, extras
 
 
 def inventory(*, compact=False):

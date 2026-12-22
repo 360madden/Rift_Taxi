@@ -413,7 +413,9 @@ def _summary(data, sample, stats, examples, rejected):
                                                "adventureSha256", "regionSha256", "linkSha256",
                                                "hubSha256", "passageSha256", "outlineSha256",
                                                "linkOutlineSha256", "hubOutlineSha256",
-                                               "passageOutlineSha256", "seamTrunksSha256")},
+                                               "passageOutlineSha256", "seamTrunksSha256",
+                                               "landmarkSha256", "landmarkOutlineSha256",
+                                               "landmarkSeamTrunksSha256")},
                 screening=stats, rejected=rejected, examples=examples, gameInputSent=False,
                 executionEligible=False, worldCollisionVerified=False)
 
