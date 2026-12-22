@@ -5,6 +5,7 @@ The caller must supply same-frame observations, release on silence, and own
 actuation. This module opens no device and cannot authorize physical input.
 """
 from dataclasses import dataclass, replace
+from itertools import pairwise
 import math
 
 from .contracts import TraceError
@@ -52,11 +53,11 @@ class _SavedFollower(CorridorFollower):
         self._look = 1.08*self.speed/math.radians(self.rate)
         self._bends = []
         self.tight_indices = []
-        # Leave the entire mandatory span unchanged near a bridge. Cross-
-        # slope probes must never decide whether to take a deck or its bank.
-        if tight_bends:
-            extent = _box(path.guides, path.width)
-            tight_bends = not any(_overlap(extent, bounds) for bounds in self._policy.bridges)
+        # A bridge anywhere near the motion still vetoes tighter steering
+        # for this entire mandatory span. A distant bridge inside a long
+        # route's enclosing rectangle need not suppress every hillside turn.
+        if tight_bends and self._policy.bridges:
+            tight_bends = not self._near_bridge()
         for i, (a, b, c) in enumerate(zip(path.guides, path.guides[1:], path.guides[2:]), 1):
             delta = _angle_delta(bearing(b, c), bearing(a, b))
             if abs(delta) >= 100.:
@@ -64,6 +65,28 @@ class _SavedFollower(CorridorFollower):
             elif tight_bends and self._needs_careful_turn(i, a, b, c, delta, blocked_at):
                 self._bends.append((i, True))
                 self.tight_indices.append(i)
+
+    def _near_bridge(self):
+        """Include every guide arm and corner, allowing for off-line motion.
+
+        A normal step, including a cut across a bend, must stay within
+        path.width of the profile. The profile follows the original guide
+        chords. Reserve the full three-unit displacement from any point in
+        that tube, .05 observation tolerance, .35 body clearance and two
+        more movement steps for the turn probes. A correction has its own
+        independent bridge veto and still uses all the original bounds.
+        """
+        pad = self.path.width + 3. + .40 + 2*self.speed*self.dt + 1e-8
+        extent = _box(self.path.guides, pad)
+        nearby = [box for box in self._policy.bridges if _overlap(extent, box)]
+        if nearby:
+            for edge in pairwise(self.path.guides):
+                # Closed, overlapping rectangles include both sides of
+                # every apex and the full extent of diagonal arms.
+                arm = _box(edge, pad)
+                if any(_overlap(arm, box) for box in nearby):
+                    return True
+        return False
 
     def _needs_careful_turn(self, index, a, b, c, delta, blocked_at):
         """Choose careful steering on a bank or near a previous blocked step.

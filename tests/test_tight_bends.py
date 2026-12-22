@@ -93,6 +93,56 @@ class TightBendTests(unittest.TestCase):
                 self.assertEqual(actual.pop("tightBends"), [])
                 self.assertEqual(actual, expected)
 
+    def test_distant_bridge_between_arms_does_not_suppress_a_supported_hillside_turn(self):
+        # The bridge lies in the empty southeast corner of the enclosing
+        # rectangle. Neither arm, the corner cut nor a displaced return can
+        # reach it. The tightened sweep still checks every movement.
+        for side in (-1, 1):
+            plan = loads_plan(_route(side, turn_z=40))
+            plan["points"][-1]["xyz"] = [40*side, 10, 80]
+            lo, hi = sorted((24*side, 26*side))
+            for reverse in (False, True):
+                if reverse:
+                    start, end = plan["points"][0], plan["points"][-1]
+                    start["xyz"], end["xyz"] = end["xyz"], start["xyz"]
+                case = dict(raw=dumps_plan(plan).encode(), tight_bends=True,
+                            height_at=lambda x,z: _slope(x,z,side=side,turn_z=40))
+                clear = _run(**case)
+                with self.subTest(side=side, reverse=reverse):
+                    checked = _run(**case, bridge_bounds=(((lo, hi), (8., 10.)),))
+                    self.assertEqual(checked, clear)
+                    self.assertEqual(checked["tightBends"], [1])
+                    self.assertEqual(checked["status"], "arrived")
+                    self.assertTrue(checked["lastObservedRelease"])
+
+    def test_bridge_veto_includes_corner_cuts_displacement_and_closed_arm_limits(self):
+        # At default width 1, displacement 3, observation and body margin
+        # .40 and two .30 steps the protected radius is five. Contact with
+        # any edge protects the full span, even with a previous turn hint.
+        plan = loads_plan(_route(turn_z=40))
+        plan["points"][-1]["xyz"] = [40, 10, 80]
+        bridges = (
+            ((.1, .4), (39.5, 39.8)),       # Inside the corner shortcut.
+            ((4.39, 4.6), (2., 3.)),        # Displacement from an off-line anchor.
+            ((5., 5.), (18., 19.)),         # Exact touch on first arm.
+            ((22., 24.), (34., 35.)),       # Exact touch on second arm.
+            ((40., 45.), (85., 86.)),       # Endpoint of the final arm.
+            ((30., 31.), (45., 46.)),       # Conservative diagonal rectangle.
+        )
+        for reverse in (False, True):
+            if reverse:
+                start, end = plan["points"][0], plan["points"][-1]
+                start["xyz"], end["xyz"] = end["xyz"], start["xyz"]
+            case = dict(raw=dumps_plan(plan).encode(), height_at=lambda x,z: _slope(x,z,turn_z=40))
+            expected = _run(**case)
+            self.assertEqual(expected["reason"], "outside-ground-support")
+            for box in bridges:
+                with self.subTest(reverse=reverse, bridge=box):
+                    held = _run(**case, tight_bends=True, turn_hint=(2, (0,10,40)),
+                                bridge_bounds=(((26.,28.), (7.,8.)), box))
+                    self.assertEqual(held.pop("tightBends"), [])
+                    self.assertEqual(held, expected)
+
     def test_compact_bank_and_shallower_cross_slope_get_independent_checks(self):
         # The first turn has less than one lookahead on its approach.
         # The second bank rises by less than 0.10 in a single step but
@@ -105,6 +155,33 @@ class TightBendTests(unittest.TestCase):
                 self.assertEqual(result["tightBends"], [1])
                 self.assertEqual(result["status"], "arrived")
                 self.assertTrue(result["releasedAtEnd"])
+
+    def test_bridge_margin_preserves_a_real_detour_after_displacement(self):
+        # Knock the actor onto a flat patch and block the direct return.
+        # Only steering at the later bank can differ. The detoured rejoin
+        # and all of its collision checks must stay intact.
+        plan = loads_plan(_route(turn_z=40))
+        plan["points"][-1]["xyz"] = [40, 10, 80]
+
+        def obstacle(a, b):
+            x, z = (a[0]+b[0])/2, (a[2]+b[2])/2
+            if .35 <= x <= 1.15 and 2.16 < z < 2.64:
+                raise TraceError("mapped obstacle rock")
+
+        case = dict(raw=dumps_plan(plan).encode(), scenario="recovered", attack_at=(.4,),
+                    displacements=((.4,1.5,0),), validate_sweep=obstacle,
+                    height_at=lambda x,z: 10 if z < 9 else _slope(x,z,turn_z=40))
+        near = (((4.39,4.5), (2.,3.)),)
+        original = _run(**case, bridge_bounds=near)
+        self.assertTrue(original["rejoins"][0]["detour"])
+        self.assertEqual(original["reason"], "outside-ground-support")
+        held = _run(**case, tight_bends=True, bridge_bounds=near)
+        self.assertEqual(held.pop("tightBends"), [])
+        self.assertEqual(held, original)
+        far = _run(**case, tight_bends=True, bridge_bounds=(((24.,26.), (8.,10.)),))
+        self.assertEqual(far["status"], "arrived")
+        self.assertEqual(far["rejoins"], original["rejoins"])
+        self.assertEqual(far["simulatedActions"], original["simulatedActions"])
 
     def test_neighboring_reversals_finish_the_first_turn_before_the_next(self):
         # A full 0.30 step from 4.50 would leave only 0.058 units.
