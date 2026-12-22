@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## LEGION shield loss and switchbacks
+
+The [offline planner](OFFLINE_PLANNER.md#rehearse-with-taxi) includes private ShieldFailed.html and ShieldExpired.html replays under `artifacts/route-planner`. Both completed the 22.8-unit U-turn detour and the 12.6-unit tight corner after ambushes. Each also completed the mandatory Guard post fight. The simulated HP floors were 42% and 46% respectively. The model kept taking damage after shield loss and used existing strikes. Heals, shielding, incoming attacks and blockers were synthetic. No live input was sent.
+
 ## LEGION failed heals and multi-bend bypasses
 
 Under `artifacts/route-planner`, BridgeBends.html and SilverBends.html show 11 and 7 failed heals respectively. Each patrol completed four interrupted bypasses spanning one, two, three and two guide bends. The longest rejoined 25.2 units ahead. A separate three-barrier control also cleared the sloped approach with a shorter checked step. BridgeDepleted.html covers five fights that exhausted both charges. See the [replay controls and limits](OFFLINE_PLANNER.md#rehearse-with-taxi). Protection, attacks and obstacles are simulated. No live shield or heal has been identified or bound.
