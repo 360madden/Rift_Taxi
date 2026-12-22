@@ -28,6 +28,54 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
+    def test_live_count_uses_unique_encounters_and_retains_unconfirmed_survivors(self):
+        route = make_wave()
+        route.observe_wave("first",ORIGIN,3,True)
+        route.observe_wave("second",ORIGIN,2,False)
+        self.assertEqual(route.live_count(["first","second","first","missing"]),5)
+        self.assertEqual(route.live_count([]),0)
+        step(route,0)
+        self.assertEqual(route.live_count("first"),1)
+        self.assertEqual(route.live_count({"second"}),2)
+        for n in range(1,42):
+            step(route,n)
+        self.assertEqual(route.live_count({"first"}),0)
+        self.assertEqual(route.live_count({"second"}),2)
+        self.assertEqual(route.live_count(("second","first")),route.survivors)
+
+    def test_repeated_stand_prioritizes_two_recipients_on_the_existing_clock(self):
+        for initial,extra,order in ((5,2,["new","old"]),(6,2,["new","old"]),(6,1,["old","new"])):
+            route = make_wave(recovery=True,emergency=True,last_stand=True,
+                              reinforce=True,repeated=True)
+            route.observe_wave("old",ORIGIN,initial,True)
+            hits = []
+            for n in range(82):
+                if n == 55:
+                    route.observe_wave("new",ORIGIN,extra,True)
+                result = step(route,n,current=62-n//10)
+                if result.ability and n >= 50:
+                    hits.append((n,route.hit["encounter"]))
+                    self.assertEqual(route.live_count([hits[-1][1]]),0)
+                self.assertEqual(result.motion.state,"holding")
+            self.assertEqual(hits,list(zip((61,81),order)))
+            self.assertEqual(route.survivors,0)
+
+    def test_equal_priorities_keep_arrival_order_even_when_the_strike_will_fail(self):
+        route = make_wave(recovery=True,emergency=True,last_stand=True,
+                          reinforce=True,repeated=True)
+        route.observe_wave("initial",ORIGIN,4,True)
+        for n in range(62):
+            if n == 42:
+                route.observe_wave("untouched",ORIGIN,2,False)
+            if n == 55:
+                route.observe_wave("another",ORIGIN,2,True)
+            step(route,n,current=62-n//10)
+        self.assertEqual(route.hit["encounter"],"untouched")
+        self.assertEqual(route.live_count(["untouched","another"]),4)
+        result = step(route,62,current=56)
+        self.assertEqual(result.motion.reason,"last-stand-no-progress")
+        self.assertIsNone(result.ability)
+
     def _repeated(self, repeated=True, *, prolonged=False):
         route = make_wave(recovery=True,emergency=True,last_stand=True,
                           reinforce=True,repeated=repeated,prolonged=prolonged)

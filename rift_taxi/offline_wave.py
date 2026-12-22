@@ -173,6 +173,13 @@ class WaveRoute(SavedRoute):
     def survivors(self):
         return sum(len(w.members) for w in self._waves.values())
 
+    def live_count(self, tokens):
+        """Count survivors of the named encounters, never counting a wave twice."""
+        if isinstance(tokens, str):
+            tokens = (tokens,)
+        names = {_token(token) for token in tokens}
+        return sum(len(w.members) for key,w in self._waves.items() if key in names)
+
     @property
     def emergency_active(self):
         return bool(self._recovery and self._recovery.deadline is not None
@@ -382,7 +389,14 @@ class WaveRoute(SavedRoute):
                  and (self._recovery is None or self._recovery.pending is None)
                  and (self.last_cast is None or sample.tick >= self.last_cast+1.))
         choice = None
-        for token, wave in self._waves.items():
+        waves = self._waves.items()
+        if ready and self._repeated and self.last_stand_active and len(self._waves) > 1:
+            # The budget verified the entire roster in range and excluded
+            # unconfirmed strikes. Prefer two recipients, then the least
+            # engaged group. Equal scores retain observation order.
+            waves = sorted(waves, key=lambda item: (-min(2,len(item[1].members)),
+                                                    item[1].policy.strikes))
+        for token, wave in waves:
             targets = tuple(Attacker(key, pos, math.dist(self.actor,pos) <= 4, True)
                             for key,pos in wave.members.items())
             ordinal = wave.policy.strikes
