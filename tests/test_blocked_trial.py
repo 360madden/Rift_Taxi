@@ -108,6 +108,48 @@ class BlockedTrialTests(unittest.TestCase):
             with self.assertRaisesRegex(TraceError, "too close"):
                 trial.loads_trial(raw(plan=blocked))
 
+    def test_up_to_eight_ordered_sections_keep_first_range_required(self):
+        doc = road(*((20*i, 0) for i in range(11)))
+        extra = [dict(firstGuide=i, lastGuide=i) for i in range(3, 11)]
+        base = dict(plan=doc, lastGuide=2)
+        self.assertEqual(trial.loads_trial(raw(**base)), trial.loads_trial(raw(**base, additionalSections=[])))
+        _, opts = trial.loads_trial(raw(**base, additionalSections=extra[:7]))
+        self.assertEqual(len(opts["blockers"]), 8*13)
+        self.assertEqual([d[0] for d in opts["blockers"][6::13]], list(range(20, 161, 20)))
+        with self.assertRaisesRegex(TraceError, "seven"):
+            trial.loads_trial(raw(**base, additionalSections=extra))
+        missing = json.loads(raw(**base, additionalSections=extra[:2]))
+        del missing["firstGuide"]
+        with self.assertRaisesRegex(TraceError, "fields"):
+            trial.loads_trial(json.dumps(missing).encode())
+
+    def test_additional_ranges_cannot_overlap_reorder_or_override_options(self):
+        doc = road(*((20*i, 0) for i in range(8)))
+        valid = dict(firstGuide=5, lastGuide=6)
+        for extra in (None, {}, "5-6", [None], [[5, 6]], [valid, valid], [dict(firstGuide=4)],
+                      [dict(valid, mode="three")], [dict(valid, path="local.json")],
+                      [dict(valid, firstGuide=3)], [dict(valid, firstGuide=5.)],
+                      [dict(valid, lastGuide=True)], [dict(valid, lastGuide=8)],
+                      [valid, dict(firstGuide=4, lastGuide=4)]):
+            with self.subTest(extra=extra), self.assertRaises(TraceError):
+                trial.loads_trial(raw(plan=doc, additionalSections=extra))
+
+    def test_new_sections_also_respect_stop_clearance_and_intervening_fights(self):
+        doc = road((0, 0), (10, 0), (20, 0), (30, 0), (40, 0), (42, 0), (55, 0))
+        doc["points"][4].update(kind="hard_stop", action="fight", radius=4)
+        for start, reason in ((4, "required stop"), (6, "too close")):
+            with self.subTest(start=start), self.assertRaisesRegex(TraceError, reason):
+                trial.loads_trial(raw(plan=doc, additionalSections=[dict(firstGuide=start, lastGuide=6)]))
+
+    def test_shared_disk_limit_includes_each_approach_and_departure(self):
+        doc = road((0, 0), (10, 0), (253, 0), (300, 0), (543, 0), (560, 0))
+        sections = [dict(firstGuide=4, lastGuide=5)]
+        opts = trial.loads_trial(raw(plan=doc, additionalSections=sections))[1]
+        self.assertEqual(len(opts["blockers"]), 512)
+        doc["points"][4]["xyz"][0] += .01
+        with self.assertRaisesRegex(TraceError, "512 disks"):
+            trial.loads_trial(raw(plan=doc, additionalSections=sections))
+
     def test_no_silent_truncation_at_512_disks(self):
         doc = road((0, 0), (10, 0), (509, 0), (520, 0))
         self.assertEqual(len(trial.loads_trial(raw(plan=doc))[1]["blockers"]), 512)
@@ -142,6 +184,32 @@ class ChainHandoffTests(unittest.TestCase):
         ambushes = [e["turnsPassed"] for e in report["events"] if e["state"] == "ambush"]
         self.assertEqual(ambushes, [0, 2, 4, 6])
         self.assertEqual([g["count"] for g in report["reinforcements"]], [1, 2, 1, 2]*5)
+        self.assertTrue(report["releasedAtEnd"])
+        self.assertFalse(report["gameInputSent"] or report["executionEligible"])
+
+    def test_two_detours_keep_the_intervening_fight_under_pressure(self):
+        doc = route_plan.validate_plan(self.plan)
+        doc["points"].insert(9, dict(name="Central post", kind="hard_stop", action="fight",
+                                     xyz=[7167, 10, 3045], radius=4))
+        plan, opts = trial.loads_trial(raw(plan=doc, lastGuide=9, mode="three", extraDamage=True,
+                                         additionalSections=[dict(firstGuide=11, lastGuide=18)]))
+        self.assertTrue(all(math.hypot(x-7167, z-3045) >= 3 for x, z, _ in opts["blockers"]))
+        report = plan_rehearsal.rehearse_bytes(
+            route_plan.dumps_plan(plan).encode(), **opts, surface_profile=self.surface.profile,
+            height_at=self.surface.height_at, validate_sweep=self.surface.validate_sweep,
+            bridge_bounds=self.surface.bridge_bounds)
+        self.assertEqual(report["status"], "arrived")
+        self.assertEqual(report["settledStops"], [9, 18, 19])
+        first, second = report["rejoins"]
+        self.assertEqual([first["switchbacks"], second["switchbacks"]], [4, 4])
+        self.assertTrue(first["missXZ"] <= .05 and second["missXZ"] <= .05)
+        guards = [a for a in report["simulatedActions"] if a["planned"] and a["pointIndex"] == 9]
+        self.assertEqual(len(guards), 10)
+        self.assertTrue(first["settledAt"] < guards[0]["time"] < guards[-1]["time"] < second["time"])
+        self.assertEqual([(e["returnIndex"], e["turnsPassed"]) for e in report["events"]
+                          if e["state"] == "ambush"], [(0, 0), (0, 2), (1, 0), (1, 2)])
+        self.assertEqual((report["resumes"], len(report["reinforcements"]), report["extraDamage"]),
+                         (6, 18, 18))
         self.assertTrue(report["releasedAtEnd"])
         self.assertFalse(report["gameInputSent"] or report["executionEligible"])
 
