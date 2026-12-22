@@ -9,6 +9,7 @@ A missing installation is supported. A changed installation is an error.
 from hashlib import sha256
 import json
 
+from . import seam_trunks
 from .contracts import TraceError, _read_bounded
 from .survey_markers import review_markers
 
@@ -115,8 +116,9 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
             data["provenance"]["omittedTilesXZ"] = [list(_tile(row)) for row in index["omittedTiles"]]
         pending.extend((root,row) for row in index["tiles"])
     overlays = {k: folder / (k+"-outlines.json") for k in outlines()}
+    seams = folder / seam_trunks.FILENAME
     if not pending:
-        if any(path.exists() or path.is_symlink() for path in overlays.values()):
+        if any(path.exists() or path.is_symlink() for path in (*overlays.values(), seams)):
             raise TraceError("zone outlines require the installed surveys")
         return
     if len({_tile(row) for _,row in pending}) != len(pending):
@@ -127,6 +129,12 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     _objects(data, pending, region)
     for name,path in overlays.items():
         _outlines(path, data, name=name)
+    if seams.exists() or seams.is_symlink():
+        layer = _read(seams, seam_trunks.LIMIT, seam_trunks.SHA256, seam_trunks.SCHEMA)
+        required = dict(frame=FRAME, build=BUILD, geometrySha256=geometry_sha,
+                        treeSha256=data.get("treeSha256"), **OFFLINE)
+        required.update((key, data.get(key)) for _, _, key, _, _ in sources)
+        seam_trunks.attach(data, layer, required, regional=region is not None)
 
 
 def _grids(root, sha, schema, data, geometry_sha, places_sha, region):
