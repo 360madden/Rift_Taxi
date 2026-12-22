@@ -67,3 +67,86 @@ test("a raw deck projection stays separate from both routing and terrain height"
     assert.equal(a.ground(2,2),null);
   }
 });
+
+const edges=vm.runInNewContext(core+"\nblockerEdges");
+const tau=2*Math.PI;
+const sweep=arcs=>arcs.reduce((n,[a,b])=>n+b-a,0);
+
+test("only exposed circle arcs survive overlaps, nesting, duplicates and wraparound",()=>{
+  const disks=[[0,0,1],[1,0,1],[0,0,.25],[1,0,1],[3,0,1],[5.01,0,1]];
+  const arcs=edges(disks);
+  for(const i of [0,1])assert.ok(Math.abs(sweep(arcs[i])-tau*2/3)<1e-10);
+  assert.equal(arcs[0].length,1);
+  assert.equal(arcs[1].length,2);
+  assert.equal(sweep(arcs[2])+sweep(arcs[3]),0);
+  for(const i of [4,5])assert.equal(sweep(arcs[i]),tau);
+});
+
+test("a bent chain with mixed radii leaves internal openings and exposed tips intact",()=>{
+  const disks=[[0,0,1],[1,0,.75],[2,0,.8],[2,1,.75],[2,2,.8],[1,2,.7],[0,2,.8],[0,1,.65]];
+  const arcs=edges(disks);
+  disks.forEach(([x,z,r],i)=>{
+    for(let k=0;k<360;k++){
+      const a=(k+.3)*tau/360,u=x+r*Math.cos(a),v=z+r*Math.sin(a);
+      const covered=disks.some(([p,q,s],j)=>i!==j&&Math.hypot(p-u,q-v)<s);
+      assert.equal(arcs[i].some(([start,end])=>start<=a&&a<=end),!covered);
+    }
+  });
+});
+
+// A small drawing recorder checks geometry and paint order without requiring
+// private maps or Chromium. Methods unused by these assertions are no-ops.
+function recording(){
+  let path=[];
+  const fills=[],strokes=[],labels=[];
+  const context=new Proxy({
+    beginPath(){path=[]},
+    arc(...args){path.push(["arc",...args])},
+    moveTo(...args){path.push(["move",...args])},
+    lineTo(...args){path.push(["line",...args])},
+    fill(){fills.push({color:this.fillStyle,path})},
+    stroke(){strokes.push({color:this.strokeStyle,path})},
+    fillText(...args){labels.push(args)}
+  },{get:(target,key)=>target[key]||(()=>{})});
+  const canvas={getBoundingClientRect:()=>({width:960,height:540}),getContext:()=>context};
+  const globals={window:{devicePixelRatio:1},document:{getElementById:()=>({style:{}})}};
+  const create=vm.runInNewContext(core+"\ncreateAtlas",globals);
+  const a=create(canvas,{terrain:[],features:[],tiles:[],places:[]},()=>{});
+  a.layers.grid=false;a.center(0,0,10);
+  return {a,fills,strokes,labels};
+}
+
+test("replay fills exact disks once and credits only observations through the playhead",()=>{
+  const {a,fills,strokes,labels}=recording();
+  const points=[-12,0,12].map(x=>({xyz:[x,0,0]}));
+  const trace=[-12,-11,-4,-3,1,12].map((x,i)=>({xyz:[x,0,1],displaced:i===2}));
+  a.draw({points,trace,blockers:[[0,0,.7],[1,0,.7],[2,0,.15]],
+    player:{sampleIndex:3,xy:[-3,1],angle:0,anchor:[1,0]},selected:0});
+  const barrier=fills.filter(f=>f.path.filter(p=>p[0]==="arc").length===3);
+  assert.equal(barrier.length,1);
+  assert.deepEqual(barrier[0].path.filter(p=>p[0]==="arc").map(p=>p[3]),[7,7,1.5]);
+  const observed=strokes.find(s=>s.path.length===4&&s.path[0][1]===360);
+  assert.deepEqual(observed.path,[["move",360,280],["line",370,280],["move",440,280],["line",450,280]]);
+  assert.ok(!labels.some(([text])=>text==="2"));
+});
+
+test("editing keeps numbered guides and centers the plus exactly on the proposed insertion",()=>{
+  const {a,fills,strokes,labels}=recording();
+  const points=[-12,0,12].map(x=>({xyz:[x,0,0]}));
+  a.draw({points,insertion:[530,270]});
+  assert.ok(labels.some(([text])=>text==="2"));
+  assert.ok(fills.some(({path})=>path[0]?.[0]==="arc"&&path[0][1]===530&&path[0][2]===270));
+  assert.deepEqual(strokes.slice(-4,-2).map(s=>s.path),[
+    [["move",526,270],["line",534,270]],[["move",530,266],["line",530,274]]
+  ]);
+});
+
+test("combat and return labels stay inside the viewport when the actor is near an edge",()=>{
+  for(const xy of [[-47,-24],[47,25]]){
+    const {a,labels}=recording();
+    a.draw({points:[],trace:[{xyz:[0,0,0]}],blockers:[[0,0,.5]],
+      player:{xy,angle:0,sampleIndex:0,hit:true,remaining:2,anchor:[-xy[0],-10],correction:{advanceXZ:4}}});
+    assert.equal(labels.length,3);
+    for(const [,x,y] of labels)assert.ok(x>=60&&x<=900&&y>12&&y<528);
+  }
+});

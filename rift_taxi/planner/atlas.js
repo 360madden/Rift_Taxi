@@ -1,5 +1,36 @@
 /* Canvas map, Y-up source coordinates. A map pixel is not ground evidence.
    Imagery and conservative body footprints are independent layers. */
+// Exact exposed arcs of the (bounded, offline) rehearsal disks, in XZ radians.
+// A single nonzero fill handles their union. Only the boundary needs pairwise
+// intersections, computed once per trace, independent of pan and zoom.
+function blockerEdges(disks){
+  const turn=2*Math.PI;
+  return disks.map(([x,z,r],i)=>{
+    const covered=[];
+    for(let j=0;j<disks.length;j++){
+      if(i===j)continue;
+      const [u,v,s]=disks[j],dx=u-x,dz=v-z;
+      if(Math.abs(dx)>=r+s||Math.abs(dz)>=r+s)continue;
+      const d=Math.hypot(dx,dz);
+      if(d+r<=s&&(r!==s||j<i))return []; // Draw coincident boundaries once.
+      if(d>=r+s||d+s<=r)continue;
+      const half=Math.acos(Math.max(-1,Math.min(1,(d*d+r*r-s*s)/(2*r*d))));
+      const start=(Math.atan2(dz,dx)-half+turn)%turn,end=start+2*half;
+      covered.push([start,Math.min(end,turn)]);
+      if(end>turn)covered.push([0,end-turn]);
+    }
+    covered.sort((p,q)=>p[0]-q[0]);
+    const edges=[];
+    let cursor=0;
+    for(const [start,end] of covered){
+      if(start>cursor)edges.push([cursor,start]);
+      cursor=Math.max(end,cursor);
+    }
+    if(cursor<turn)edges.push([cursor,turn]);
+    return edges;
+  });
+}
+
 function createAtlas(canvas, data, requestDraw) {
   "use strict";
   const c = canvas.getContext("2d", {alpha:false});
@@ -218,7 +249,7 @@ function createAtlas(canvas, data, requestDraw) {
       const zone=p.kind==="zone";
       if(zone?scale>.52:scale<.22||(scale<.6&&p.kind!=="questhub"))continue;
       const [u,v]=screen([p.x,p.z]),r=(zone?5:4)*p.name.length+12;
-      if(u<0||v<60||u>width||v>height-45)continue;
+      if(u<r||v<60||u>width-r||v>height-45)continue;
       if(used.some(q=>Math.abs(q[0]-u)<q[2]+r&&Math.abs(q[1]-v)<25))continue;
       used.push([u,v,r]);
       if(!zone){
@@ -275,7 +306,7 @@ function createAtlas(canvas, data, requestDraw) {
     c.textAlign="center";c.textBaseline="middle";c.fillStyle="#fff";c.font='600 12px "Segoe UI",sans-serif';
     c.fillText(name,left+w/2,top+11.5);
   }
-  function stopNames(points,pts){
+  function stopNames(points,pts,actor){
     // Keep a readable annotation for planned encounters even when the
     // pointer is elsewhere. Skip labels that would obscure another stop.
     if(!layers.labels||scale<.42)return;
@@ -290,7 +321,9 @@ function createAtlas(canvas, data, requestDraw) {
       // A return patrol can end at the same bank as an earlier fight.
       const [ex,ey]=pts.at(-1);
       const sharesEnd=Math.abs(u-ex)<w/2+33&&Math.abs(v-ey)<28;
-      const top=sharesEnd?v+21:v-45;
+      const close=actor&&Math.abs(actor[0]-u)<w/2+20&&Math.abs(actor[1]-v+34)<37;
+      const top=sharesEnd||close?v+21:v-45;
+      if(top>height-34||(actor&&Math.abs(actor[0]-u)<w/2+20&&Math.abs(actor[1]-top-11)<35))continue;
       if(u<w/2+5||u>width-w/2-5||used.some(q=>Math.abs(q[0]-u)<(w+q[2])/2+6&&Math.abs(q[1]-top)<28))continue;
       if(pts.some(([s,t],j)=>j!==i&&Math.abs(s-u)<w/2+13&&Math.abs(t-top-11)<24))continue;
       c.beginPath();c.roundRect(u-w/2,top,w,23,6);fill("#101c22ed");stroke(fight?"#ff907d":"#ffca7e");
@@ -298,10 +331,57 @@ function createAtlas(canvas, data, requestDraw) {
       used.push([u,top,w]);
     }
   }
-  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion}){
+  function joinLabel([u,v],[a,b],advance){
+    if(u<0||u>width||v<0||v>height||width<128)return;
+    // Reserve the top toolbar and keep the label clear of the actor.
+    const x=clamp(u,64,width-64);
+    const top=[v-45,v+21].find(y=>y>=110&&y<=height-34&&
+      (Math.abs(x-a)>84||Math.abs(y+12-b)>42));
+    if(top===undefined)return;
+    c.textAlign="center";c.textBaseline="middle";c.font='600 12px "Segoe UI",sans-serif';
+    c.beginPath();c.roundRect(x-59,top,118,24,6);fill("#101c22ed");stroke("#8dffe4");
+    c.fillStyle="#8dffe4";c.fillText("Rejoin +"+advance.toFixed(1)+" u",x,top+12);
+  }
+  let edgeSource,edges;
+  function barriers(disks){
+    if(edgeSource!==disks){
+      edges=blockerEdges(disks);edgeSource=disks;
+    }
+    // Each disk gets its own subpath. Connecting centers would fill safe
+    // gaps. Clip the outline inward so even a narrow opening stays open.
+    c.save();c.beginPath();
+    const visible=[];
+    for(let i=0;i<disks.length;i++){
+      const [x,z,r]=disks[i],[u,v]=screen([x,z]),radius=r*scale;
+      if(u+radius<0||v+radius<0||u-radius>width||v-radius>height)continue;
+      c.moveTo(u+radius,v);c.arc(u,v,radius,0,2*Math.PI);
+      visible.push([u,v,radius,edges[i]]);
+    }
+    fill("#c3454eb3");c.clip();
+    c.beginPath();
+    for(const [u,v,r,arcs] of visible)for(const [start,end] of arcs){
+      c.moveTo(u+r*Math.cos(start),v+r*Math.sin(start));
+      c.arc(u,v,r,start,end);
+    }
+    stroke("#ff9583",2.8);c.restore();
+  }
+  function travel(trace,last,blocked){
+    // A knock is an observation jump, never a commanded path through a wall.
+    // The playhead's exact sample also handles dwells and repeated positions.
+    c.beginPath();
+    for(let i=0;i<=last;i++){
+      const s=trace[i],[u,v]=screen(plane(s));
+      if(!i||s.displaced)c.moveTo(u,v);else c.lineTo(u,v);
+    }
+    stroke("#182124de",blocked?6:4);stroke("#ffcc74",blocked?3.4:2.2);
+  }
+  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion,insertion}){
+    const blocked=!!(trace?.length&&blockers.length);
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
     background();
     const pts=points.map(p=>screen(plane(p)));
+    const actor=player&&screen(player.xy),anchor=player?.anchor&&screen(player.anchor);
+    const returnLine=anchor&&(player.correction?.guides?.map(([x,,z])=>screen([x,z]))||[actor,anchor]);
     for(let i=0;i<points.length;i++){
       if(points[i].action!=="fight")continue;
       const [u,v]=pts[i];
@@ -309,14 +389,16 @@ function createAtlas(canvas, data, requestDraw) {
       c.setLineDash([6,5]);stroke("#ff957c",2);c.setLineDash([]);
     }
     if(pts.length>1){
-      path(pts);stroke("#0c2329dd",9);stroke("#28ae97",5);stroke("#8cffdb",3);
+      path(pts);
+      if(blocked){stroke("#112a32ce",5);stroke("#bfd8e7",2.4)}
+      else{stroke("#0c2329dd",9);stroke("#28ae97",5);stroke("#8cffdb",3)}
       for(let i=1;i<pts.length;i++){
         const [a,b]=pts[i-1],[u,v]=pts[i],dx=u-a,dy=v-b;
         if(warnings?.has(i-1)){
           path([[a,b],[u,v]]);c.setLineDash([8,6]);stroke("#ffb264",4);c.setLineDash([]);
         }
         const len=Math.hypot(dx,dy),n=Math.floor(len/87);
-        if(!n)continue;
+        if(!n||blocked)continue;
         // Only visit arrows inside the viewport. Imported plans may span
         // millions of units even when zoomed all the way in on one bend.
         let lo=0,hi=1;
@@ -329,22 +411,16 @@ function createAtlas(canvas, data, requestDraw) {
           arrow(a+dx*(j+.5)/n,b+dy*(j+.5)/n,Math.atan2(dy,dx),"#e9fff1");
       }
     }
-    if(trace?.length){
-      // A knock is an observation jump, never a commanded path through a wall.
-      c.beginPath();
-      trace.forEach((s,i)=>{
-        const [x,z]=screen(plane(s));
-        if(!i||s.displaced)c.moveTo(x,z);else c.lineTo(x,z);
-      });
-      stroke("#272320b0",4);stroke("#ffcd76",2.2);
-    }
-    for(const [x,z,r] of blockers){
-      const [a,b]=screen([x,z]),radius=r*scale;
-      dot(a,b,Math.max(radius,3));fill("#bf4346a0");stroke("#ff9691",2);
-      if(radius>=10){
-        c.textAlign="center";c.textBaseline="middle";c.font='600 12px "Segoe UI",sans-serif';
-        c.fillStyle="#fff";c.fillText("×",a,b);
+    if(blockers.length)barriers(blockers);
+    if(trace?.length&&!blocked)travel(trace,trace.length-1,false);
+    if(blocked&&player){
+      if(returnLine){
+        path(returnLine);stroke("#10232be6",5.8);
+        c.setLineDash([7,6]);stroke("#77ffe4",3);c.setLineDash([]);
       }
+      // Amber is measured travel only. It covers the dashed return as
+      // the current sample advances, without predicting a future success.
+      if(Number.isInteger(player.sampleIndex))travel(trace,player.sampleIndex,true);
     }
     if(suggestion){
       const line=suggestion.map(screen);
@@ -363,64 +439,73 @@ function createAtlas(canvas, data, requestDraw) {
     const order=points.map((_,i)=>i).filter(i=>i!==selected);if(points[selected])order.push(selected);
     for(const i of order){
       const [u,v]=pts[i];if(u<-40||v<-40||u>width+40||v>height+40)continue;
-      const active=i===selected||i===hover,start=!i,end=i&&i===pts.length-1;
+      const active=i===hover||i===selected&&(!blocked||i>0),start=!i,end=i&&i===pts.length-1;
       const fight=points[i].action==="fight",stop=points[i].kind==="hard_stop",mark=start||end||fight||stop;
       const color=fight?"#ff907d":start?"#72edc9":end||stop?"#ffca7e":"#e5fff8";
-      const r=active?11:mark?10:crowded?3.5:8;
+      // During a blocked replay, keep important stations and any guide
+      // explicitly selected for editing. Do not number the barrier itself.
+      if(blocked&&!mark&&!active)continue;
+      const r=active?11:mark?10:crowded?3.5:scale>=8?9:8;
       if(active){dot(u,v,r+6);fill("#f8c87844");stroke("#ffe3a9",2)}
       dot(u,v,r);stroke("#0e2529",5);fill(color);
       if(start){dot(u,v,4);fill("#154339")}
       else if(fight){
-        path([[u-4,v-4],[u+4,v+4]]);stroke("#61221d",2.5);
-        path([[u+4,v-4],[u-4,v+4]]);stroke("#61221d",2.5);
+        path([[u-4.5,v-4.5],[u+4.5,v+4.5]]);stroke("#5a1e1a",2.7);
+        path([[u+4.5,v-4.5],[u-4.5,v+4.5]]);stroke("#5a1e1a",2.7);
       }else if(end){
-        path([[u-3,v+5],[u-3,v-5],[u+5,v-3],[u-3,v]],true);fill("#3d2a15");stroke("#3d2a15",1.4);
+        path([[u-3,v+5],[u-3,v-5]]);stroke("#3d2a15",2);
+        path([[u-3,v-5],[u+6,v-2],[u-3,v+1]],true);fill("#3d2a15");
       }else if(stop){c.fillStyle="#3d2a15";c.fillRect(u-4,v-4,8,8)}
       else if(r>=8){
         c.textAlign="center";c.textBaseline="middle";c.fillStyle="#13302d";c.font='bold '+(i>98?8:10)+'px "Segoe UI",sans-serif';
         c.fillText(String(i+1),u,v+.5);
       }
     }
-    stopNames(points,pts);
+    if(insertion){
+      const [u,v]=insertion;
+      dot(u,v,8.5);fill("#99ffe2");stroke("#10272b",2);
+      path([[u-4,v],[u+4,v]]);stroke("#13302d",2);
+      path([[u,v-4],[u,v+4]]);stroke("#13302d",2);
+    }
+    stopNames(points,pts,actor);
     if(pts.length){flag(...pts[0],true);if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)flag(...pts.at(-1),false)}
-    if(player){
-      const [a,b]=screen(player.xy);
-      if(player.anchor){
-        const anchor=screen(player.anchor);
-        const guides=player.correction?.guides;
-        const line=guides?guides.map(([x,,z])=>screen([x,z])):[[a,b],anchor];
-        path(line);
-        c.setLineDash([5,4]);stroke("#8dffe4",3);c.setLineDash([]);
-        // Color only the portion completed at observed switchback exits.
-        // The dashed line still shows the unwalked portion during combat.
-        const exits=player.correction?.turnExits;
-        if(exits?.length){
-          if(player.turnsPassed){
-            path(line.slice(0,exits[player.turnsPassed-1]+1));stroke("#64e0b3",4);
-          }
-          exits.forEach((index,i)=>{
-            dot(...line[index],5);fill(i<player.turnsPassed?"#64e0b3":"#0c222a");stroke("#8dffe4",2);
-          });
-        }
-        dot(...anchor,8);stroke("#8dffe4",3);
-        if(player.correction?.advanceXZ>0){
-          const [u,v]=anchor;
-          c.textAlign="center";c.textBaseline="middle";c.font='600 12px "Segoe UI",sans-serif';
-          c.beginPath();c.roundRect(u-59,v-45,118,24,6);fill("#101c22ed");stroke("#8dffe4");
-          c.fillStyle="#8dffe4";c.fillText("Rejoin +"+player.correction.advanceXZ.toFixed(1)+" u",u,v-33);
-        }
+    if(anchor){
+      if(!blocked){
+        path(returnLine);c.setLineDash([5,4]);stroke("#8dffe4",3);c.setLineDash([]);
       }
-      dot(a,b,21);fill("#ffcd7666");arrow(a,b,player.angle,"#ffcc70",true);
+      // Color only the portion completed at observed switchback exits.
+      // The dashed line still shows the unwalked portion during combat.
+      const exits=player.correction?.turnExits;
+      if(exits?.length){
+        if(player.turnsPassed&&!blocked){
+          path(returnLine.slice(0,exits[player.turnsPassed-1]+1));stroke("#64e0b3",4);
+        }
+        exits.forEach((index,i)=>{
+          const passed=i<player.turnsPassed;
+          dot(...returnLine[index],4);fill(passed?"#ffcc74":"#0c222a");stroke(passed?"#182124":"#8dffe4",2);
+        });
+      }
+      dot(...anchor,7);fill("#122a31");stroke("#8dffe4",2.5);
+      if(player.correction?.advanceXZ>0)joinLabel(anchor,actor,player.correction.advanceXZ);
+    }
+    if(actor&&actor[0]>=0&&actor[0]<=width&&actor[1]>=0&&actor[1]<=height){
+      const [a,b]=actor;
+      dot(a,b,20);fill("#142229dc");stroke("#ffcc70",2);arrow(a,b,player.angle,"#ffcc70",true);
+      // Keep the marker at its exact location. Move only the status
+      // captions when the actor approaches a map edge or the toolbar.
+      const panel=clamp(a,82,width-82);
+      const statusTop=b<174?Math.max(112,b+36):b-66;
+      const actionTop=b<174?statusTop+36:b>height-99?statusTop-30:b+35;
       if(player.remaining!==undefined){
         c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
-        c.beginPath();c.roundRect(a-63,b-59,126,23,6);fill("#101c22ed");
+        c.beginPath();c.roundRect(panel-63,statusTop,126,23,6);fill("#101c22ed");
         c.fillStyle=player.remaining?"#ffaf99":"#7beac5";
-        c.fillText(player.remaining+" hostile"+(player.remaining===1?"":"s")+" left",a,b-47);
+        c.fillText(player.remaining+" hostile"+(player.remaining===1?"":"s")+" left",panel,statusTop+11.5);
       }
       if(player.showHealth&&player.health<100){
-        c.fillStyle="#142126";c.fillRect(a-62,b-35,124,7);
+        c.fillStyle="#142126";c.fillRect(panel-62,statusTop+23,124,7);
         c.fillStyle=player.health<=60?"#ff907d":"#7beac5";
-        c.fillRect(a-61,b-34,122*player.health/100,5);
+        c.fillRect(panel-61,statusTop+24,122*player.health/100,5);
       }
       if(player.emergency){
         c.strokeStyle="#79caff";c.lineWidth=3;c.beginPath();c.arc(a,b,31,0,Math.PI*2);c.stroke();
@@ -428,15 +513,15 @@ function createAtlas(canvas, data, requestDraw) {
       if(player.defense||player.emergency||player.lastStand){
         dot(a,b,27);stroke("#85ffd1",3);
         c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
-        c.beginPath();c.roundRect(a-78,b+34,156,25,6);fill("#102826ed");stroke("#85ffd1");
+        c.beginPath();c.roundRect(panel-78,actionTop,156,25,6);fill("#102826ed");stroke("#85ffd1");
         c.fillStyle=player.lastStand?"#ffb290":player.emergency?"#79caff":"#85ffd1";
         c.fillText(player.lastStand?"Shield down · "+player.health+"%":player.emergency?"Shield test · "+player.health+"%":
-          player.defense==="confirmed"?"HP now "+player.health+"%":"Heal test · "+player.health+"% HP",a,b+46);
+          player.defense==="confirmed"?"HP now "+player.health+"%":"Heal test · "+player.health+"% HP",panel,actionTop+12.5);
       }else if(player.hit){
         dot(a,b,29);stroke("#ffab79",3);
         c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
-        c.beginPath();c.roundRect(a-72,b+34,144,25,6);fill("#311e1ced");stroke("#f98d71");
-        c.fillStyle="#ffcbac";c.fillText("Sweeping Strike [4]",a,b+46);
+        c.beginPath();c.roundRect(panel-72,actionTop,144,25,6);fill("#311e1ced");stroke("#f98d71");
+        c.fillStyle="#ffcbac";c.fillText("Sweeping Strike [4]",panel,actionTop+12.5);
       }
     }
     const bar=document.getElementById("scale"), step=spacing();
