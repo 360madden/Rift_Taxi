@@ -83,9 +83,10 @@ class ScanInputTests(unittest.TestCase):
         )
 
     def pose(self, **kwargs) -> LivePose:
+        observed = kwargs.pop("observed_monotonic_s", self.clock())
         base = LivePose(
-            self.binding, 1, self.clock(), (1.0, 2.0, 3.0), 43.0,
-            True, True,
+            self.binding, 1, observed, (1.0, 2.0, 3.0), 43.0,
+            True, True, position_verified_monotonic_s=observed,
         )
         return replace(base, **kwargs)
 
@@ -133,6 +134,8 @@ class ScanInputTests(unittest.TestCase):
         for bad in (
             self.pose(actor_yaw_verified=False),
             self.pose(foreground_verified=False),
+            self.pose(position_verified_monotonic_s=None),
+            self.pose(position_verified_monotonic_s=self.clock.value - 1),
             self.pose(session=replace(self.binding, zone_id="OTHER")),
             self.pose(observed_monotonic_s=self.clock.value - 1),
         ):
@@ -140,6 +143,183 @@ class ScanInputTests(unittest.TestCase):
                 b.arm(bad)
         self.assertFalse(b.armed)
         self.assertEqual(self.sender.events, [])
+
+    def test_xyz_evidence_expires_during_final_process_check(self):
+        # The read is current; the independent source has only 50 ms left.
+        # Advance the clock inside the last foreground check, without waiting.
+        backend = self.backend()
+        pose = self.pose(position_verified_monotonic_s=self.clock.value - .30)
+
+        def foreground():
+            if self.admits:
+                self.clock.value += .10
+            return self.binding.window_handle
+
+        self.probe.foreground_root = foreground
+        with self.assertRaises(ControlRefused):
+            backend.arm(pose)
+        self.assertFalse(backend.armed)
+        self.assertEqual(self.sender.events, [])
+
+    def test_final_press_predicate_observes_time_spent_checking_foreground(self):
+        # Arm the fixture before introducing the simulated OS delay. With W
+        # already held, a canceled second DOWN must still permit ordinary UP.
+        backend = self.backend()
+        backend.arm(self.pose())
+        self.assertTrue(backend.write_key("W", True))
+        deadline = self.clock() + .01
+
+        def slow_foreground():
+            self.clock.value += .02
+            return self.binding.window_handle
+
+        self.probe.foreground_root = slow_foreground
+        self.assertFalse(backend.press_if("D", lambda: self.clock() < deadline))
+        self.assertTrue(backend.write_key("W", False))
+        self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+
+    def test_bare_down_and_true_predicates_cannot_extend_arm_evidence(self):
+        # The most recent read starts current, but its independent XYZ source
+        # is already near expiry. Exercise each public direct-DOWN entry point.
+        for method in ("write", "guarded_write", "press"):
+            with self.subTest(method=method):
+                backend = self.backend()
+                backend.arm(self.pose(position_verified_monotonic_s=self.clock() - .30))
+                self.clock.value += .10
+                if method == "write":
+                    result = backend.write_key("W", True)
+                elif method == "guarded_write":
+                    result = backend.write_key("W", True, down_guard=lambda: True)
+                else:
+                    result = backend.press_if("W", lambda: True)
+                self.assertFalse(result)
+                self.assertFalse(backend.armed)
+                self.assertEqual(self.sender.events, [])
+
+    def test_fresh_explicit_pose_can_authorize_one_press_after_arm_pose_expires(self):
+        backend = self.backend()
+        backend.arm(self.pose())
+        self.clock.value += 1
+        self.assertTrue(backend.press_if("W", lambda: True, pose=self.pose(sequence=2)))
+        self.assertTrue(backend.write_key("W", False))
+        # The explicit authorization was for W; it never refreshes the
+        # fallback used by a direct D with no current pose supplied.
+        self.assertFalse(backend.write_key("D", True))
+        self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+
+    def test_explicit_pose_must_be_qualified_bound_and_current_after_predicate(self):
+        unbound = replace(self.binding, actor_id="different actor")
+        for bad in (self.pose(session=unbound), self.pose(actor_yaw_verified=False),
+                    self.pose(foreground_verified=False), self.pose(position_verified_monotonic_s=None),
+                    self.pose(observed_monotonic_s=self.clock() + 1), self.pose()):
+            with self.subTest(bad=bad):
+                backend = self.backend()
+                backend.arm(self.pose())
+                def slow_allowed():
+                    self.clock.value += .4
+                    return True
+
+                self.assertFalse(backend.press_if("W", slow_allowed, pose=bad))
+                self.assertEqual(self.sender.events, [])
+
+    def test_true_guard_cannot_renew_expiring_xyz_or_reverse_clock(self):
+        # Both times below are near the host observation. In the second
+        # case a rollback stays inside the ordinary pose age window.
+        for delay in (.06, -.01):
+            with self.subTest(delay=delay):
+                backend = self.backend()
+                pose = self.pose(position_verified_monotonic_s=self.clock() - .28)
+                backend.arm(pose)
+                self.clock.value += .02
+
+                def changed_clock():
+                    self.clock.value += delay
+                    return True
+
+                self.assertFalse(backend.press_if("W", changed_clock, pose=pose))
+                self.assertFalse(backend.armed)
+                self.assertEqual(self.sender.events, [])
+
+    def test_down_requires_a_current_pose_at_entry_and_after_target_checks(self):
+        # A future pose must not become valid by waiting out a foreground check.
+        for future in (True, False):
+            with self.subTest(future=future):
+                backend = self.backend()
+                backend.arm(self.pose())
+                now = self.clock()
+                pose = (self.pose(observed_monotonic_s=now + .05) if future else
+                        self.pose(position_verified_monotonic_s=now - .30))
+
+                def delayed_foreground():
+                    self.clock.value += .10
+                    return self.binding.window_handle
+
+                self.probe.foreground_root = delayed_foreground
+                self.assertFalse(backend.press_if("W", lambda: True, pose=pose))
+                self.assertEqual(self.sender.events, [])
+
+    def test_same_window_cannot_switch_actors_during_guard_or_after_arm(self):
+        # Fast OS checks alone cannot distinguish these two bindings.
+        other = replace(self.binding, actor_id="different actor")
+        for switch_in_guard in (False, True):
+            with self.subTest(switch_in_guard=switch_in_guard):
+                backend = self.backend()
+                backend.arm(self.pose())
+                if not switch_in_guard:
+                    backend.session = other
+                pose = self.pose(session=backend.session)
+
+                def swap_actor():
+                    backend.session = other
+                    return True
+
+                self.assertFalse(backend.press_if("D", swap_actor, pose=pose))
+                self.assertFalse(backend.armed)
+                self.assertEqual(self.sender.events, [])
+
+    def test_callback_cannot_disarm_then_insert_or_issue_a_nested_down(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                backend = self.backend()
+                backend.arm(self.pose())
+
+                def cancel():
+                    if nested:
+                        backend.write_key("A", True)
+                    else:
+                        backend.disarm()
+                    return True
+
+                self.assertFalse(backend.press_if("W", cancel))
+                self.assertFalse(backend.armed)
+                self.assertEqual(self.sender.events, [])
+
+    def test_late_accepted_down_compensates_and_failed_up_remains_retryable(self):
+        # No controller or supervisor is present. The adapter's independent
+        # position check must still handle a late sender without a second DOWN.
+        for fail_up in (False, True):
+            with self.subTest(fail_up=fail_up):
+                self.sender = FakeSender()
+                backend = self.backend()
+                backend.arm(self.pose())
+                pose = self.pose(position_verified_monotonic_s=self.clock() - .30)
+                send = self.sender.send
+
+                def delayed_send(key, down):
+                    if down:
+                        self.clock.value += .10
+                    return send(key, down)
+
+                self.sender.send = delayed_send
+                if fail_up:
+                    self.sender.fail.add(("W", False))
+                self.assertFalse(backend.press_if("W", lambda: True, pose=pose))
+                self.assertEqual(self.sender.events, [("W", True), ("W", False)])
+                self.assertEqual(backend.possibly_held, ("W",) if fail_up else ())
+                self.assertFalse(backend.armed)
+                self.sender.fail.clear()
+                self.assertTrue(backend.write_key("W", False))
+                self.assertEqual(backend.possibly_held, ())
 
     def test_successful_arm_press_and_release_is_only_os_acceptance(self):
         b = self.backend()
