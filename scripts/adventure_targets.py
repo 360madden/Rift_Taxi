@@ -32,17 +32,27 @@ def areas():
 
 def hubs(places):
     """Keep the order, coordinates and identity used by the replay."""
+    return resolve_places(places, {zone: [("questhub", name) for name in names]
+                                   for zone, names in areas().items()})
+
+
+def resolve_places(places, requested):
+    """Resolve exact (kind, name) pairs within each zone, preserving original rows.
+
+    Capitals have a quest hub, portal and approximate label with the same
+    name. A portal must never stand in for one of the replay's quest hubs.
+    """
     locations = {}
     for p in places:
-        if p.get("kind") == "questhub" and not p.get("approximate"):
-            locations.setdefault((p["zone"], p["name"]), []).append(p)
+        if p.get("kind") in ("questhub", "portal") and not p.get("approximate"):
+            locations.setdefault((p.get("zone"), p["kind"], p.get("name")), []).append(p)
     selected = {}
-    for zone, names in areas().items():
+    for zone, pins in requested.items():
         rows = selected[zone] = []
-        for name in names:
-            found = locations.get((zone, name), [])
+        for kind, name in pins:
+            found = locations.get((zone, kind, name), [])
             if len(found) != 1:
-                raise ValueError(f"need exactly one quest hub for {zone} / {name}")
+                raise ValueError(f"need exactly one {kind} for {zone} / {name}")
             p = found[0]
             if (not all(type(p.get(k)) in (float, int) and 0 <= p[k] < 16384 for k in ("x", "z"))
                     or any(q["x"] == p["x"] and q["z"] == p["z"] for q in rows)):
@@ -75,9 +85,13 @@ def _intersects(a, b, x, z, margin):
 
 def tiles(places, margin=24):
     """Return unique tile minima in XZ units, visiting hub tiles first."""
+    return tiles_for_hubs(hubs(places), margin)
+
+
+def tiles_for_hubs(sites, margin=24):
+    """Survey each zone's own consecutive legs without connecting different zones."""
     if type(margin) is not int or not 0 <= margin <= SIZE:
         raise ValueError("expected a whole-tile margin or less")
-    sites = hubs(places)
     chosen = {(_origin(p["x"]), _origin(p["z"])): None for rows in sites.values() for p in rows}
     for pad in dict.fromkeys((0, margin)):
         for rows in sites.values():

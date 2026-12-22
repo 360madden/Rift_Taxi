@@ -30,12 +30,13 @@ from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 
 from rift_taxi.contracts import _read_bounded, _strict_json
-from scripts.adventure_targets import hubs, tiles
+from scripts import adventure_targets
 from scripts.pack_planner_geometry import diagonal_counts, terrain_grid, terrain_mesh
 
 
 LAYERS = Path(__file__).resolve().parents[1] / "artifacts/route-planner"
 OUTPUT = LAYERS / "adventure/terrain/terrain.json"
+SCHEMA = "taxi.adventure-terrain/1"
 PLACES = "d71079292f6fc58534cf4de331971b74f04dac620a6ae5f25c6044b95c97d21a"
 MANIFEST = "972b5765ec2228a1040ff06001b81d8f2be5577319c9c0ace481f4e629f6e66a"
 # Ordered [xMin, zMin, unpacked SHA-256] rows bind the exact 48 NIFs, including
@@ -163,29 +164,33 @@ def _tile(origin, *, reader, install, manifest, table, scratch, dotnet):
     return grid, receipt
 
 
-def _package(results, zones):
+def _package(results, zones, schema, payloads_sha, grids_sha):
     """Admit only the complete reviewed survey and preserve its limits."""
     grids, receipts = zip(*results)
     sources = [[r["xMin"], r["zMin"], r["payloadSha256"]] for r in receipts]
-    if _digest(sources) != PAYLOADS or _digest(grids) != GRIDS:
-        raise ValueError("adventure tile source set or packed terrain changed")
+    if _digest(sources) != payloads_sha or _digest(grids) != grids_sha:
+        raise ValueError("tile source set or packed terrain changed")
     provenance = dict(
         source="RiftWorld", frame="rift-source-xyz", yUp=True, zFlipped=False,
         build="STABLE-1-1182-a-1256710", manifestSha256=MANIFEST, placesSha256=PLACES,
-        readerSha256=READERS, payloadsSha256=PAYLOADS, gridsSha256=GRIDS,
+        readerSha256=READERS, payloadsSha256=payloads_sha, gridsSha256=grids_sha,
         tileSize=256, margin=24, terrainHeightDecimals=4, zones=zones, tiles=receipts,
         limits=["Render surface only. Missing or partial cells are unknown.",
                 "No water, structure floor, clearance or physical traversal qualification."],
         offlineOnly=True, worldCollisionVerified=False, navigationQualified=False,
         executionEligible=False, STOP=True)
-    return _raw(dict(schema="taxi.adventure-terrain/1", terrain=grids, provenance=provenance))
+    return _raw(dict(schema=schema, terrain=grids, provenance=provenance))
 
 
-def pack(world, install, scratch):
-    """Build deterministic bytes from a pinned selection in a fresh scratch directory."""
+def pack_survey(world, install, scratch, targets, schema, payloads_sha, grids_sha):
+    """Build one pinned survey in a fresh scratch directory.
+
+    The two authoring entry points supply their own place selectors, schema
+    and digests. Both must pass the same reader, build and triangle checks.
+    """
     places = _strict_json(_pinned(LAYERS / "places.json", PLACES), "private places")
-    origins = tiles(places, margin=24)
-    zones = {zone: rows[0]["zoneId"] for zone, rows in hubs(places).items()}
+    origins = targets.tiles(places, margin=24)
+    zones = {zone: rows[0]["zoneId"] for zone, rows in targets.hubs(places).items()}
     dotnet = shutil.which("dotnet")
     if not dotnet:
         raise ValueError("the .NET host is required for static archive reading")
@@ -198,32 +203,42 @@ def pack(world, install, scratch):
         # Each independent worker gets a new private folder. Preserve the
         # original hub-first selection order regardless of completion time.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            return _package(pool.map(load, origins), zones)
+            return _package(pool.map(load, origins), zones, schema, payloads_sha, grids_sha)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def pack(world, install, scratch):
+    """Build only the adventure survey. Its original bytes must stay stable."""
+    return pack_survey(world, install, scratch, adventure_targets, SCHEMA, PAYLOADS, GRIDS)
+
+
+def run_cli(description, output, build):
+    """Create or recheck one fixed private destination without replacing any layer."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("world", type=Path)
     parser.add_argument("install", type=Path)
     parser.add_argument("--verify", action="store_true", help="rebuild and compare without replacing")
     args = parser.parse_args()
     try:
-        if OUTPUT.resolve() != OUTPUT or OUTPUT.is_symlink():
+        if output.resolve() != output or output.is_symlink():
             raise ValueError("redirected terrain output")
-        if OUTPUT.exists() != args.verify:
+        if output.exists() != args.verify:
             raise ValueError("use --verify for an existing terrain pack only")
-        OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=OUTPUT.parent) as temp:
-            raw = pack(args.world, args.install, Path(temp))
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=output.parent) as temp:
+            raw = build(args.world, args.install, Path(temp))
         if args.verify:
-            if _read_bounded(OUTPUT, 16 * 1024 * 1024, "terrain pack") != raw:
+            if _read_bounded(output, 16 * 1024 * 1024, "terrain pack") != raw:
                 raise ValueError("existing terrain pack differs")
         else:
-            with OUTPUT.open("xb") as stream:
+            with output.open("xb") as stream:
                 stream.write(raw)
     except (OSError, ValueError, KeyError, ImportError, subprocess.SubprocessError) as exc:
-        parser.exit(2, f"Adventure terrain refused: {exc}\n")
-    print(OUTPUT, len(raw), hashlib.sha256(raw).hexdigest())
+        parser.exit(2, f"Terrain refused: {exc}\n")
+    print(output, len(raw), hashlib.sha256(raw).hexdigest())
+
+
+def main():
+    run_cli(__doc__, OUTPUT, pack)
 
 
 if __name__ == "__main__":

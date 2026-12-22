@@ -82,16 +82,16 @@ class AdventureTerrainTests(unittest.TestCase):
         # Independent identities catch missing sources and edited heights.
         results = [({"heights": [x]}, dict(xMin=x, zMin=0, payloadSha256=str(x)))
                    for x in [0, 256]]
-        with patch.object(terrain, "PAYLOADS", terrain._digest([[0, 0, "0"], [256, 0, "256"]])), \
-                patch.object(terrain, "GRIDS", terrain._digest([r[0] for r in results])):
-            doc = json.loads(terrain._package(results, {}))
-            self.assertEqual(doc["schema"], "taxi.adventure-terrain/1")
-            p = doc["provenance"]
-            self.assertTrue(p["STOP"] and p["offlineOnly"])
-            self.assertFalse(p["worldCollisionVerified"] or p["executionEligible"] or p["navigationQualified"])
-            for changed in [results[:1], results[::-1], [({}, results[0][1]), results[1]]]:
-                with self.assertRaisesRegex(ValueError, "changed"):
-                    terrain._package(changed, {})
+        pins = (terrain.SCHEMA, terrain._digest([[0, 0, "0"], [256, 0, "256"]]),
+                terrain._digest([r[0] for r in results]))
+        doc = json.loads(terrain._package(results, {}, *pins))
+        self.assertEqual(doc["schema"], "taxi.adventure-terrain/1")
+        p = doc["provenance"]
+        self.assertTrue(p["STOP"] and p["offlineOnly"])
+        self.assertFalse(p["worldCollisionVerified"] or p["executionEligible"] or p["navigationQualified"])
+        for changed in [results[:1], results[::-1], [({}, results[0][1]), results[1]]]:
+            with self.assertRaisesRegex(ValueError, "changed"):
+                terrain._package(changed, {}, *pins)
 
     def test_changed_reader_refused_before_import(self):
         with TemporaryDirectory() as temp:
