@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## LEGION prolonged fights and forward recovery
+
+The [planner guide](OFFLINE_PLANNER.md) covers the **Long holds** and **Recovery** views. The private `BridgeEndurance.html` and `SilverEndurance.html` replays show nine and five extended holds respectively. Both rejoined 2.5 units ahead after a second ambush interrupted the correction. Travel stayed on the same straight approach and retained every required stop. The barrier, attackers, damage and recovery are synthetic. RIFT remained untouched.
+
 ## LEGION offline reinforcements and detours
 
 Open `artifacts/route-planner/BridgeRelief.html` or `SilverRelief.html`. The [planner guide](OFFLINE_PLANNER.md) covers the new controls. On retained terrain with two synthetic obstacles, the bridge route completed eight encounters totaling 24 groups, 48 synthetic strikes and four returns. Silver Landing completed four encounters totaling 12 groups, 24 strikes and two returns. Both included detours during ordinary travel and at a fight stop. A sealed return and a blocked deck allowed stationary defense at a supported landing, then stopped. A landing in the mapped boulder blocked immediately. No live game or input verification.

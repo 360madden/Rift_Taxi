@@ -92,6 +92,15 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(len(report["waves"]), 3)
         self.assertEqual(len(report["simulatedActions"]), 6)
 
+    def test_six_waves_enable_prolonged_rehearsal(self):
+        self.ui.simpledialog.askstring.return_value = "4x6"
+        self.assertEqual(launcher.main([str(self.plan(fight=True))]),0)
+        report = self.replay()
+        self.assertEqual(report["status"],"arrived")
+        self.assertTrue(report["prolonged"])
+        self.assertGreater(report["holds"][0]["seconds"],12)
+        self.assertEqual(len(report["simulatedActions"]),12)
+
     def test_invalid_plan_is_reported_without_a_browser(self):
         path = self.root / "invalid.json"
         path.write_text("{}", encoding="utf-8")

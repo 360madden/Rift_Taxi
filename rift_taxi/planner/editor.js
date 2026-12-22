@@ -152,14 +152,16 @@
   };
   $("model-status").onclick=()=>{
     const method=model.surfaceModel?"Sampled terrain and static obstacles"+(deckReview?" including the bridge deck":""):"Interpolated waypoint heights";
-    dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
+    dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="event-filters"></div><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
     $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
       " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
       (model.hostiles>1?" · "+plural(model.waves.length,"wave")+" of "+model.hostiles:"")+
+      (model.prolonged?" · Longest hold "+fmt(Math.max(0,...model.holds.map(h=>h.seconds)))+" s":"")+
+      (model.rejoins.some(r=>r.advanceXZ>0)?" · "+plural(model.rejoins.filter(r=>r.advanceXZ>0).length,"forward rejoin"):"")+
       (model.unusedWaves.length?" · "+plural(model.unusedWaves.length,"unreached wave"):"")+
       (model.blockers.length?" · "+plural(model.blockers.length,"test obstacle"):"")+
       (model.displacements.length?" · "+plural(model.displacements.length,"knockback")+" · "+
-        model.rejoins.filter(r=>r.settledAt!==undefined).length+" completed returns":"")+
+        plural(model.rejoins.filter(r=>r.settledAt!==undefined).length,"completed return"):"")+
       (model.unusedDisplacements.length?" · "+model.unusedDisplacements.length+" unreached knockbacks":"")+
       (model.unusedAttacks.length?" · "+plural(model.unusedAttacks.length,"unreached ambush","unreached ambushes"):"");
     for(const event of model.events){
@@ -169,17 +171,44 @@
         "Sweeping Strike [4] · "+(strike.planned?plan.points[event.pointIndex].name:"Ambush")+
         (strike.targets?" · "+strike.attackers+" → "+strike.remaining+" hostiles":""):
         event.state==="wave"?"Wave arrived · "+event.count+" attackers":
+        event.state==="extended"?"Hold extended · confirmed progress":
         event.state==="displaced"?"Knocked off course":
+        event.state==="rejoining"&&event.advanceXZ>0?"Rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"?(event.detour?"Detour around obstacle":"Returning to the interrupted route"):
         event.state==="rejoined"?"Back on route":
         event.state+" · "+plan.points[event.pointIndex].name);
       if(strike)entry.style.color="#ffaf99";
+      entry.dataset.state=event.state;
+      if(event.state==="rejoining"||event.state==="rejoined")entry.style.color="var(--mint)";
       entry.title=event.reason||event.state;
       entry.onclick=()=>{
         const zoom=["displaced","rejoining","rejoined"].includes(event.state)?80:7;
-        modal.close();progress=event.time*pace;updatePlayer();atlas.center(...plane(event),Math.max(zoom,atlas.scale()));
+        modal.close();progress=event.time*pace;updatePlayer();
+        if(event.advanceXZ>0){
+          const leg=model.rejoins.find(r=>r.time===event.time);
+          const [x,z]=plane(event),[u,,v]=leg.anchor;
+          atlas.center((x+u)/2,(z+v)/2,Math.min(zoom,440/Math.max(1,Math.hypot(u-x,v-z))));
+        }else atlas.center(...plane(event),Math.max(zoom,atlas.scale()));
       };
       $("events").append(entry);
+    }
+    // Long patrols can contain hundreds of combat events. Keep returns
+    // and the point where each hold crossed 12 seconds easy to find.
+    const events=$("events"),filters=$("event-filters");
+    if(model.events.length>12){
+      for(const [name,states] of [["All",null],["Waves",["wave"]],["Strikes",["sweeping-strike"]],
+          ["Long holds",["extended"]],["Recovery",["displaced","rejoining","rejoined","blocked","stopped"]]]){
+        if(states&&!model.events.some(e=>states.includes(e.state)))continue;
+        const button=document.createElement("button");
+        button.type="button";button.textContent=name;
+        button.setAttribute("aria-pressed",String(!states));
+        button.onclick=()=>{
+          for(const other of filters.children)other.setAttribute("aria-pressed",String(other===button));
+          for(const row of events.children)row.hidden=!!states&&!states.includes(row.dataset.state);
+          events.scrollTop=0;
+        };
+        filters.append(button);
+      }
     }
   };
   function snapshot(){return {plan:structuredClone(plan),selected}}
@@ -531,7 +560,7 @@
     if(!s)return null;
     const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
     return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
-      health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,
+      health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,held:s.heldSeconds,
       anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null,
       correction:model.rejoins[s.returnIndex]};
   }
@@ -609,6 +638,8 @@
     $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
       (position.hit?"Sweeping Strike [4]":position.combat?"Combat":position.anchor?"Rejoining route":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
       (position.remaining===undefined?"":" · "+position.remaining+" left")+
+      (position.held===undefined?"":" · Hold "+fmt(position.held)+" s")+
+      (position.correction?.advanceXZ>0?" · "+fmt(position.correction.advanceXZ)+" units ahead":"")+
       " · "+position.health+"% HP · "+plan.points[position.i].name):
       p?(p.action==="fight"?"Fight area · "+p.radius+" u · ":"Required stop · ")+p.name+(atEnd?" · Arrived":""):
       atEnd?"Arrived · "+plan.points.at(-1).name:

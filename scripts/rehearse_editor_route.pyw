@@ -28,7 +28,7 @@ def _save(plan, scenario, hostiles, waves):
     if folder.resolve() != folder:
         raise ValueError("The private replay folder is redirected.")
     page = build(layers=layers, guide=guide if guide.is_file() else None, plan=plan,
-                 scenario=scenario, hostiles=hostiles, waves_per_fight=waves)
+                 scenario=scenario, hostiles=hostiles, waves_per_fight=waves, prolonged=waves>3)
 
     # Exclusive random names prevent collisions and keep plan names out of
     # filenames. Close the file before handing it to the Windows browser.
@@ -68,12 +68,13 @@ def main(argv=None):
             choice = simpledialog.askstring(
                 title, "Attackers per planned fight (1–6), or 0 to pause.\n"
                 "For successive waves enter attackers × waves.\n"
-                "Typing 4x3 simulates three groups of four.", parent=parent, initialvalue="0")
+                "4x6 simulates six waves of four. With 4–9 waves,\n"
+                "confirmed progress can extend a fight up to 30 seconds.", parent=parent, initialvalue="0")
             if choice is None:
                 return 0
-            match = re.fullmatch(r"([0-6])(?:\s*[xX×]\s*([1-3]))?", choice.strip())
+            match = re.fullmatch(r"([0-6])(?:\s*[xX×]\s*([1-9]))?", choice.strip())
             if not match or (match[2] and int(match[1]) < 2):
-                raise ValueError("Use 0–6 or 2–6 attackers in 1–3 waves, such as 4x3.")
+                raise ValueError("Use 0–6 or 2–6 attackers in 1–9 waves, such as 4x6.")
             if match[1] != "0":
                 scenario = "recovered"
                 hostiles, waves = int(match[1]), int(match[2] or 1)

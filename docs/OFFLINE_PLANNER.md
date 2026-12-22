@@ -21,9 +21,17 @@ Select a warning in **Route notes** to zoom to it. **Find detour** on the arriva
 
 ### Rehearse with Taxi
 
+Open **BridgeEndurance.html** or **SilverEndurance.html** on LEGION and choose **View events → Recovery → Rejoin 2.5 units ahead**. A synthetic wall blocks every local return to the interruption. The character starts walking to a clear point ahead, defends against another ambush, then completes the same correction. **Long holds** jumps to the 12-second mark of each extended encounter. The timer includes fighting, healing and quiet observation.
+
+For your own saved fight stops, enter `4x6` in **Rehearse a route** to model six waves of four. Four to nine waves enable prolonged combat in the launcher. The editor and rehearsal CLIs use `--scenario recovered --hostiles 4 --waves-per-fight 6 --prolonged`. The initial deadline remains 12 seconds. Confirmed removal of one or two attackers can extend it to five seconds after that strike, up to 30 seconds from the first hazard. Health must exceed half and be at its highest level observed during the hold. Damage and arrivals alone give no extra time. The recovery scenario models successful hits and a fixed injured health level, so results do not predict actual survival.
+
+After every local return fails on a mapped obstacle, Taxi checks points 0.5 to 6 horizontal units ahead on the same straight segment. The skipped section and the actual connecting path both require support and obstacle checks. Corrections can travel up to eight units while staying within three units laterally. Nearby branches, bridge footprints, corners and required stops constrain the search. A settled stop must still return to its original position. Progress is credited only after observed arrival and release. The driver stops if no checked path exists.
+
+Run `python -B -m scripts.check_prolonged_patrol` with the existing private layers and plans to reproduce the two schedules and refusal cases. Python callers using custom map callbacks should pass `bridge_bounds=surface.bridge_bounds` together with the profile, height and sweep callbacks.
+
 Open **BridgeRelief.html** or **SilverRelief.html** for overlapping attacks. Select **View events → Detour around obstacle** to zoom to a return. A red disk represents a synthetic exclusion zone, including the actor's clearance. The mint dashes show the checked detour and the ring marks the interruption point. The amber trace breaks at a knockback so it never depicts the shove as a driven shortcut.
 
-In **Rehearse a route**, enter `4x3` for three successive groups of four at each planned fight. Groups arrive 0.75 seconds apart. Each keeps its own survivors and shares one ability cooldown. New arrivals interrupt healing. None reset the overall 12-second safety deadline. The group scenario assumes simulated hits and does not predict real damage or healing.
+In **Rehearse a route**, enter `4x3` for three successive groups of four at each planned fight. Groups arrive 0.75 seconds apart. Each keeps its own survivors and shares one ability cooldown. New arrivals interrupt healing. The default safety deadline stays at 12 seconds.
 
 The editor accepts `--waves-per-fight 3` with `--hostiles 2` through `--hostiles 6`. Each `--wave-at SECONDS` adds a distinct group, even while fighting. Repeated `--attack-at` times during an active battle represent hits from the existing group. Use `--blocker X Z RADIUS` with mapped terrain for a synthetic circular obstacle. Run `python -B -m scripts.check_patrol_reinforcements` to reproduce both patrols and three refusal cases. The script contains the exact schedules under `SILVER` and `BRIDGE`.
 
