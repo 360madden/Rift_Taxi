@@ -156,6 +156,10 @@ function createAtlas(canvas, data, requestDraw, options) {
   // ground queries share the same bridge veto and missing terrain rules.
   const roundedHeight=h=>h===null?null:+h.toFixed(4);
   function ground(a,b){return roundedHeight(ground.precise(a,b))}
+  // Projected obstacles on another floor can only be ruled out with
+  // actual terrain under the stroke. Never infer that from a route Y.
+  ground.surveyed=data.alternatingTriangles===true&&grids.length>0&&
+    grids.every(g=>g.step===2&&g.xMin%2===0&&g.zMin%2===0);
   // A higher lake can span the seam between two tiles. Compare against
   // every containing threshold, even if the first valid sample came from
   // the other grid. A threshold alone can never supply a missing height.

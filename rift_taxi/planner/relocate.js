@@ -35,14 +35,15 @@
       const range=RADIUS+1;
       if(l<=Math.max(a[0]+range,b[0])&&r>=Math.min(a[0]-range,b[0])&&
          t<=Math.max(a[2]+range,b[2])&&u>=Math.min(a[2]-range,b[2]))
-        local.push({kind:f.kind,poly,l,r,t,u});
+        local.push({kind:f.kind,poly,l,r,t,u,source:f});
     }
     return local;
   }
 
-  function touches({poly,l,r,t,u},x,z,work){
+  function touches({poly,l,r,t,u,source},x,z,work,y){
     if(--work.left<0)return true;
     if(x<l||x>r||z<t||z>u)return false;
+    if(work.surveyed&&globalThis.TaxiFootprints?.separated(source,y,y))return false;
     if((work.left-=poly.length)<0)return true;
     let inside=false,p=poly.at(-1);
     for(const q of poly){
@@ -70,9 +71,9 @@
       if(!finite(y)||Math.abs(y-p[1])>.01)return [];
     }
     // Bound repeated footprint tests even for a dense or malformed layer.
-    const shapes=neighborhood(features,a,b),work={left:1000000};
-    if(!shapes||shapes.some(f=>touches(f,b[0],b[2],work)))return [];
-    const contacts=new Set(shapes.filter(f=>touches(f,a[0],a[2],work)));
+    const shapes=neighborhood(features,a,b),work={left:1000000,surveyed:ground.surveyed};
+    if(!shapes||shapes.some(f=>touches(f,b[0],b[2],work,b[1])))return [];
+    const contacts=new Set(shapes.filter(f=>touches(f,a[0],a[2],work,a[1])));
     if(!contacts.size||[...contacts].some(f=>f.kind!=="trunk"))return [];
     const bridges=shapes.filter(f=>f.kind==="bridge");
     function crossesBridge(p){
@@ -107,7 +108,7 @@
           if(!finite(y))return false;
           const rounding=8*Number.EPSILON*Math.max(1,Math.abs(y),Math.abs(h));
           if(Math.abs(y-h)>.5*Math.hypot(u-px,v-pz)+rounding||
-             avoid.some(f=>touches(f,u,v,work)))return false;
+             avoid.some(f=>touches(f,u,v,work,y)))return false;
           last=t;h=y;px=u;pz=v;
         }
       }
@@ -124,9 +125,10 @@
     for(const {dx,dz} of candidates){
       if(work.left<=0)break;
       const x=a[0]+dx,z=a[2]+dz;
-      if(!finite(x)||!finite(z)||shapes.some(f=>touches(f,x,z,work)))continue;
+      if(!finite(x)||!finite(z))continue;
       const q=[x,ground(x,z),z],span=distance(q,b);
-      if(!finite(q[1])||span<1||span>64||result.some(p=>distance(p,q)<.75)||crossesBridge(q))continue;
+      if(!finite(q[1])||span<1||span>64||shapes.some(f=>touches(f,x,z,work,q[1]))||
+         result.some(p=>distance(p,q)<.75)||crossesBridge(q))continue;
       const approach=[x+(b[0]-x)/span,null,z+(b[2]-z)/span];
       if(!supported(a,q,other)||!supported(q,approach,shapes))continue;
       result.push(q);

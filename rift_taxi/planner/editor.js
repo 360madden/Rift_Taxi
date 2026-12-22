@@ -807,7 +807,7 @@
       kind:"guide",action:"travel",radius:null}));
     const at=index=>move?.index===index?{...plan.points[index],xyz:move.xyz}:plan.points[index];
     const via=[at(i-1),...guides,at(i)],line=via.map(plane);
-    const crossings=routeReview(via,data.features);
+    const crossings=routeReview(via,data.features,atlas.ground);
     if(crossings.incomplete||crossings.legs.length||terrainReview(via,atlas.ground).legs.length)return null;
     const added=line.slice(1).reduce((sum,p,j)=>sum+span(line[j],p),0)-span(line[0],line.at(-1));
     return {i,guides,line,added,move};
@@ -1186,7 +1186,7 @@
     $("fights").textContent=pts.filter(p=>p.action==="fight").length;
     currentKey=pts.length>1?TaxiPlan.stringify(exported(plan)):null;
     model=currentKey?models.get(currentKey):null;
-    review=routeReview(pts,data.features);
+    review=routeReview(pts,data.features,atlas.ground);
     // The first projected object on a leg can differ from the object
     // actually hit by the actor. Check the reported body independently.
     // A single outgoing leg is unambiguous even with a lateral contact.

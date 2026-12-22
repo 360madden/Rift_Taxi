@@ -63,7 +63,46 @@
     }
     return [...found].filter(k=>overlaps(bounds[k])).sort((a,b)=>a-b).map(i=>features[i]);
   }
-  globalThis.TaxiFootprints=Object.freeze({near});
+  // Preserve the whole XZ warning for bridges, walk-height tree pieces
+  // and incomplete bodies. For a surveyed static obstacle require clear
+  // vertical separation from the entire actor band. Add .35 to both ends
+  // for movement between probes, steering height error and rounding.
+  function separated(f,low,high){
+    return f.kind!=="bridge"&&f.kind!=="trunk"&&finite(low)&&finite(high)&&low<=high&&
+      finite(f.ymin)&&finite(f.ymax)&&f.ymin<=f.ymax&&
+      (f.ymax<low+.05-.35||f.ymin>high+2+.35);
+  }
+  globalThis.TaxiFootprints=Object.freeze({near,separated});
+
+  // Restrict height-aware review to short ground legs with a complete
+  // two-unit triangle profile. A straight interpolation between authored
+  // Y values would miss the crest of a hill. Intersect the grid and both
+  // diagonal families, also sampling each open interval to catch holes.
+  // Outside this budget, retain the original projection warning.
+  function groundBand(a,b,ground,budget){
+    if(!ground?.surveyed||typeof ground.precise!=="function"||
+       !finite(a[1])||!finite(b[1])||budget.left<=0)return null;
+    const [x,,z]=a,dx=b[0]-x,dz=b[2]-z;
+    if(!(Math.hypot(dx,dz)<=64))return null;
+    const cuts=new Set([0,1]);
+    for(const [v,d] of [[x,dx],[z,dz],[x+z,dx+dz],[x-z,dx-dz]]){
+      if(!d)continue;
+      for(let k=Math.floor(Math.min(v,v+d)/2)+1;k<Math.ceil(Math.max(v,v+d)/2);k++){
+        cuts.add((2*k-v)/d);
+      }
+    }
+    if((budget.left-=2*cuts.size-1)<0)return null;
+    let lo=Infinity,hi=-Infinity,last=0;
+    for(const t of [...cuts].sort((u,v)=>u-v)){
+      for(const u of t===0?[0]:[(last+t)/2,t]){
+        const y=ground.precise(x+u*dx,z+u*dz);
+        if(!finite(y)||u===0&&Math.abs(y-a[1])>.01||u===1&&Math.abs(y-b[1])>.01)return null;
+        lo=Math.min(lo,y);hi=Math.max(hi,y);
+      }
+      last=t;
+    }
+    return [lo,hi];
+  }
 
   function outlines(features,limit=12000) {
     const bridges = [], structures = [];
@@ -84,7 +123,8 @@
 
   function bounded(group,remaining) {
     const shapes = [];
-    for (const {polygon, name, id} of group) {
+    for (const source of group) {
+      const {polygon,name,id}=source;
       if (!Array.isArray(polygon) || polygon.length < 3 || polygon.length > remaining) continue;
       remaining -= polygon.length;
       let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
@@ -98,7 +138,7 @@
         top = Math.min(top, p[1]);
         bottom = Math.max(bottom, p[1]);
       }
-      if (Number.isFinite(left)) shapes.push({polygon, left, right, top, bottom, name, id});
+      if (Number.isFinite(left)) shapes.push({polygon, left, right, top, bottom, name, id, source});
     }
     return shapes;
   }
@@ -133,14 +173,18 @@
     return inside ? 0 : first;
   }
 
-  function earliest(a, b, shapes) {
+  function earliest(a, b, shapes, ground, budget) {
     const left = Math.min(a[0], b[0]), right = Math.max(a[0], b[0]);
     const top = Math.min(a[2], b[2]), bottom = Math.max(a[2], b[2]);
-    let match = null, best = Infinity;
+    let match = null, best = Infinity, band;
     for (const shape of shapes) {
       if (shape.left > right || shape.right < left || shape.top > bottom || shape.bottom < top) continue;
       const t = entry(a, b, shape.polygon);
       if (t < best) {
+        if(ground&&shape.source.kind!=="trunk"){
+          if(band===undefined)band=groundBand(a,b,ground,budget);
+          if(band&&separated(shape.source,...band))continue;
+        }
         match = shape;
         best = t;
         if (best === 0) break;
@@ -149,7 +193,8 @@
     return match;
   }
 
-  globalThis.routeReview = function routeReview(points, features) {
+  globalThis.routeReview = function routeReview(points, features, ground) {
+    const budget={left:12000};
     const local = Array.isArray(features) && features.length>512;
     const small = local ? null : outlines(Array.isArray(features) ? features : []);
     const legs = [];
@@ -171,7 +216,7 @@
       }
       const [bridges,structures]=groups;
       const bridge = earliest(a, b, bridges);
-      const match = bridge || earliest(a, b, structures);
+      const match = bridge || earliest(a, b, structures, ground, budget);
       if (match) legs.push({index: i - 1, kind: bridge ? "bridge" : "footprint",
         name: match.name, id: match.id});
     }

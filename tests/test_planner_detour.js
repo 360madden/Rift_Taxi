@@ -13,6 +13,40 @@ function box(kind, name = kind, x0 = 4, x1 = 8, z0 = -1, z1 = 1) {
 }
 const rock = box("rock");
 
+test("a cave below a surveyed road no longer blocks an unrelated tree detour",()=>{
+  const cave={...box("bound","Cave",-2,15,-20,20),ymin:-40,ymax:-6};
+  const crown={...box("rock","Overhang",-2,15,-20,20),ymin:20,ymax:40};
+  const trunk=box("trunk","Trunk");
+  const ground=Object.assign(()=>10,{surveyed:true,precise:flat});
+  const shapes=[cave,crown,trunk];
+  // This distinction needs a known floor. External or incomplete maps
+  // keep the projected warning instead of trusting waypoint heights.
+  assert.equal(suggestDetour(a,b,shapes,flat).endpoint,true);
+  for(const [p,q] of [[a,b],[b,a]]){
+    const result=suggestDetour(p,q,shapes,ground);
+    assert.ok(result.points.length,result.reason);
+    const leg=[p,q].map(xyz=>({xyz}));
+    assert.equal(routeReview(leg,shapes).legs[0].id,"Cave");
+    assert.equal(routeReview(leg,shapes,ground).legs[0].id,"Trunk");
+    assert.deepEqual(routeReview([p,...result.points,q].map(xyz=>({xyz})),shapes,ground).legs,[]);
+  }
+  for(const extra of [{ymax:10},{ymax:NaN},{ymin:50},{kind:"bridge"},{kind:"trunk"}]){
+    assert.ok(suggestDetour(a,b,[{...cave,...extra}],ground).endpoint);
+  }
+});
+
+test("route review retains incomplete, wrong-floor and crest contacts",()=>{
+  const overhead={...rock,ymin:13.5,ymax:23};
+  const leg=[a,b].map(xyz=>({xyz}));
+  const review=height=>routeReview(leg,[overhead],{surveyed:true,precise:height}).legs;
+  assert.deepEqual(review(flat),[]);
+  assert.equal(review(x=>10+Math.min(x,12-x)*.45).length,1);
+  assert.equal(review(x=>x>6&&x<8?null:10).length,1);
+  assert.equal(review(()=>5).length,1);
+  const long=[a,[65,10,0]].map(xyz=>({xyz}));
+  assert.equal(routeReview(long,[overhead],{surveyed:true,precise:flat}).legs.length,1);
+});
+
 test("placement advice matches the search margin and ignores elevated or decorative objects",()=>{
   const trunk=box("trunk","Old oak");
   const query=placementReview([box("tree","Crown",1,9),{...rock,ymin:12.1,ymax:18},trunk]);

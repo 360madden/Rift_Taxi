@@ -13,6 +13,14 @@ const route=(a=0,b=20,ground=flat)=>[a,b].map((x,i)=>({
 }));
 const range=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
 
+test("an unrelated underground structure does not disqualify a surveyed tree landing",()=>{
+  const tunnel={...box("bound",0,0,26),ymin:-25,ymax:-5};
+  const ground=Object.assign(()=>0,{surveyed:true,precise:flat});
+  assert.equal(suggestRelocations(route(),0,[trunk,tunnel],flat).length,0);
+  assert.equal(suggestRelocations(route(),0,[trunk,tunnel],ground).length,4);
+  assert.equal(suggestRelocations(route(),0,[trunk,{...tunnel,ymax:.1}],ground).length,0);
+});
+
 test("suggest nearby alternatives at either end without changing any route or feature",()=>{
   const features=[trunk,box("tree",0,0,12)];
   const ground=(x,z)=>10+x/4+z/8;

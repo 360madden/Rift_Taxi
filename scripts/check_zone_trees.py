@@ -47,7 +47,8 @@ const results=cases.map(([start,end])=>{
   const {points,reason}=api.suggestDetour(start,end,map.features,atlas.ground);
   if(!points.length)return {reason};
   const path=[start,...points,end].map(xyz=>({xyz}));
-  if(api.routeReview(path,map.features).legs.length||
+  const review=api.routeReview(path,map.features,atlas.ground);
+  if(review.incomplete||review.legs.length||
      api.terrainReview(path,atlas.ground,atlas.possibleWater).legs.length)
     return {reason:"suggestion still flagged in editor"};
   return {points};

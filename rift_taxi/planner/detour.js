@@ -97,12 +97,16 @@
       // of travel. Every intervening probe still requires at least 0.6.
       const clearance = taper ? Math.min(pad, BASE_PAD+.2*Math.min(
         Math.hypot(x-a[0],z-a[2]), Math.hypot(x-b[0],z-b[2]))) : pad;
+      const y = ground(x, z);
+      if(!finite(y))return null;
       for (const s of shapes) {
         if (x < s.left || x > s.right || z < s.top || z > s.bottom) continue;
+        // Placement already distinguishes objects far below the road.
+        // Keep a wider Y margin here for steering between half-unit probes.
+        if(ground.surveyed&&globalThis.TaxiFootprints?.separated(s.source,y,y))continue;
         if ((remaining.work -= s.poly.length) < 0 || blocked(s.poly, x, z, clearance)) return null;
       }
-      const y = ground(x, z);
-      return finite(y) ? [x, y, z] : null;
+      return [x, y, z];
     }
 
     const endpoints = new Map();
