@@ -1,15 +1,17 @@
-"""Offline short returns to one measured pre-combat position.
+"""Offline short returns to an interruption or a checked point just ahead.
 
-Never search for a new route index. Both the complete return path and each
+Never change the mandatory stop. Both the complete correction and each
 requested step require independent support and swept-clearance callbacks.
 """
 from __future__ import annotations
 
+from bisect import bisect_right
 from itertools import pairwise
 import math
 
 from .contracts import TraceError
 from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz, bearing
+from .journey_entry import entry_station
 from .simulation import _bounded_number
 from .steering import _angle_delta, _xz_distance
 
@@ -29,14 +31,65 @@ def _alternatives(start, end):
                        for t in fractions]
 
 
+def _box(points, pad=0.):
+    return tuple((min(p[k] for p in points)-pad, max(p[k] for p in points)+pad)
+                 for k in (0, 2))
+
+
+def _overlap(a, b):
+    return all(lo <= right and hi >= left for (lo,hi),(left,right) in zip(a,b))
+
+
+def _bridge_bounds(boxes):
+    """Copy the closed XZ bounds so later mutation cannot erase a veto."""
+    try:
+        for (x0,x1),(z0,z1) in boxes:
+            for value in (x0,x1,z0,z1):
+                _bounded_number(value, "bridge bound", -1e6, 1e6)
+            if x0 > x1 or z0 > z1:
+                raise TraceError("reversed bridge bounds")
+            yield ((x0,x1), (z0,z1))
+    except (TypeError, ValueError) as exc:
+        raise TraceError("invalid-bridge-bounds") from exc
+
+
+class _ForwardSpan:
+    """A bounded lane on one uninterrupted straight guide chord only."""
+    def __init__(self, path, index, base, advance, anchor, guides, bridges):
+        self.goal, self.advance = base+advance, advance
+        self.start, self.end = path.at(base), path.at(self.goal)
+        # Allow .05 observation error within the checked envelope and
+        # reserve another .35 for the actor at every point, including turns.
+        points = [anchor, self.start, *guides]
+        self.bounds = _box(points, .05)
+        clearance = _box(points, .40)
+        if any(_overlap(clearance, box) for box in bridges):
+            raise TraceError("bridge-near-rejoin")
+        for i, segment in enumerate(pairwise(path.guides)):
+            if i != index and _overlap(clearance, _box(segment)):
+                raise TraceError("another-guide-near-rejoin")
+
+    def check(self, xyz):
+        # The initial knock still has a three-unit radius. Once advancing,
+        # keep the same lateral limit along this selected portion only.
+        fraction = sum((xyz[k]-self.start[k])*(self.end[k]-self.start[k])
+                       for k in (0, 2)) / self.advance**2
+        nearest = tuple(a+min(1., max(0., fraction))*(b-a)
+                        for a,b in zip(self.start, self.end))
+        if (_xz_distance(xyz, nearest) > 3.+1e-9 or not _overlap(self.bounds, _box([xyz]))
+                or fraction > 1.+1e-7):
+            raise TraceError("outside-forward-rejoin")
+
+
 class RejoinPolicy:
     """A displacement of at most three horizontal units, on the original span."""
-    def __init__(self, surface_profile, height_at, validate_sweep):
+    def __init__(self, surface_profile, height_at, validate_sweep, *, bridge_bounds=()):
         if not all(callable(f) for f in (surface_profile, height_at, validate_sweep)):
             raise TraceError("missing-rejoin-validators")
         self.profile = surface_profile
         self.height_at = height_at
         self.validate_sweep = validate_sweep
+        self.bridges = tuple(_bridge_bounds(bridge_bounds))
 
     def _height(self, x, z):
         return _bounded_number(self.height_at(x, z), "rejoin height", -1e6, 1e6)
@@ -48,8 +101,10 @@ class RejoinPolicy:
             raise TraceError("wrong-rejoin-floor")
         return x, actual, z
 
-    def check(self, path, progress, anchor, xyz):
-        if _xz_distance(anchor, xyz) > 3. + 1e-9:
+    def check(self, path, progress, anchor, xyz, forward=None):
+        if forward:
+            forward.check(xyz)
+        elif _xz_distance(anchor, xyz) > 3. + 1e-9:
             raise TraceError("rejoin-too-far")
         # A winding route may run behind the destination's infinite plane.
         # Enforce it on the final leg and within knock + arrival range.
@@ -101,11 +156,11 @@ class RejoinPolicy:
                     continue
             raise  # Keep the original collision, including its source name.
 
-    def _checked(self, path, progress, anchor, xyz, guides):
-        if sum(_xz_distance(a, b) for a,b in pairwise(guides)) > 5.:
+    def _checked(self, path, progress, anchor, xyz, guides, forward=None):
+        if sum(_xz_distance(a, b) for a,b in pairwise(guides)) > (8. if forward else 5.):
             raise TraceError("rejoin-path-too-long")
         for p in guides[1:-1]:
-            self.check(path, progress, anchor, p)
+            self.check(path, progress, anchor, p, forward)
         knots = self.profile(guides.copy())
         if type(knots) not in (list, tuple) or not 2 <= len(knots) <= 256:
             raise TraceError("invalid-rejoin-profile")
@@ -115,39 +170,100 @@ class RejoinPolicy:
             n = math.ceil(_xz_distance(a.xyz, b.xyz)/.30)
             for k in range(1, n+1):
                 p = tuple(l+(h-l)*k/n for l,h in zip(a.xyz, b.xyz))
-                self.check(path, progress, anchor, p)
+                self.check(path, progress, anchor, p, forward)
                 self.sweep(previous, p)
                 previous = p
-        if len(guides) > 2:
+        if len(guides) > 2 or forward:
             # Profile edges and actual pulses can have different endpoints.
             # Check the nominal .30 sweeps too, restarting at every bend.
             previous = xyz
             for start, end in pairwise(leg.stations):
                 for i in range(1, math.ceil((end-start)/.30)+1):
                     p = leg.at(min(start+i*.30, end))
-                    self.sweep(previous, self.check(path, progress, anchor, p))
+                    self.sweep(previous, self.check(path, progress, anchor, p, forward))
                     previous = p
         return leg
 
-    def follower(self, path, progress, anchor, xyz, identity, *, speed=6., yaw_rate=172., interval=.05):
-        leg = self.plan(path, progress, anchor, xyz)
+    def _forward(self, path, progress, anchor, xyz, base):
+        """Try straight corrections before a single bend parallel to the leg."""
+        base = _bounded_number(base, "held arc", 0., path.length)
+        try:
+            measured = entry_station(path, anchor, 0., max_lateral=path.width, max_elevation=.10)
+        except TraceError:
+            return None
+        if abs(measured-base) > .05 or base < progress-.05 or base >= path.length:
+            return None
+        index = bisect_right(path.stations, base)-1
+        limit = min(path.length-1., path.stations[index+1]-.40)
+        origin = self.ground(path.at(base))
+        start = self.check(path, progress, anchor, xyz)
+        self.sweep(xyz, xyz)
+        for bend in (False, True):
+            for i in range(1, 13):
+                advance = i*.5
+                if base+advance > limit:
+                    break
+                try:
+                    end = self.ground(path.at(base+advance))
+                    dx, dz = (end[k]-origin[k] for k in (0,2))
+                    remaining = sum((end[k]-start[k])*d for k,d in ((0,dx),(2,dz))) / advance
+                    if remaining < .30:
+                        continue  # The knock alone cannot count as progress.
+                    guides = [start, end]
+                    if bend:
+                        x = start[0]+dx*remaining/advance
+                        z = start[2]+dz*remaining/advance
+                        guides.insert(1, (x, self._height(x,z), z))
+                    span = _ForwardSpan(path, index, base, advance, anchor, guides, self.bridges)
+                    span.check(start)
+                    # Both the original guide and the actual correction require
+                    # known support and clearance. Never jump over a closed leg.
+                    self._checked(path, progress, anchor, origin, [origin, end], span)
+                    return self._checked(path, progress, anchor, xyz, guides, span), span
+                except TraceError:
+                    continue
+        return None
+
+    def follower(self, path, progress, anchor, xyz, identity, *, speed=6., yaw_rate=172.,
+                 interval=.05, forward_from=None):
+        forward = None
+        try:
+            leg = self.plan(path, progress, anchor, xyz)
+        except _Obstacle as obstacle:
+            # Station callers never grant permission to advance along the route.
+            if forward_from is None or not str(obstacle).startswith("mapped obstacle "):
+                raise
+            choice = self._forward(path, progress, _xyz(anchor), _xyz(xyz), forward_from)
+            if choice is None:
+                raise
+            leg, forward = choice
         return _ReturnFollower(leg, identity, speed=speed, yaw_rate=yaw_rate, interval=interval,
-                               policy=self, original=path, station=progress, anchor=_xyz(anchor))
+                               policy=self, original=path, station=progress, anchor=_xyz(anchor),
+                               forward=forward)
 
 
 class _ReturnFollower(CorridorFollower):
-    """Keep the original stop plane in force while returning to the hold."""
+    """Keep the original stop plane in force during any correction."""
     _arrival_radius = .05
 
-    def __init__(self, *args, policy, original, station, anchor, **kwargs):
+    def __init__(self, *args, policy, original, station, anchor, forward, **kwargs):
         super().__init__(*args, **kwargs)
         self.policy, self.original = policy, original
         self.station, self.anchor = station, anchor
         self._next = 1
         self._travel = 0.
+        self.forward = forward
+
+    @property
+    def rejoin_anchor(self):
+        return self.path.guides[-1] if self.forward else self.anchor
+
+    @property
+    def rejoin_advance(self):
+        return self.forward.advance if self.forward else 0.
 
     def _steer(self, xyz, yaw, remaining, on_final):
-        if len(self.path.guides) == 2:
+        if len(self.path.guides) == 2 and not self.forward:
             return super()._steer(xyz, yaw, remaining, on_final)
         # A normal lookahead can cut straight through the avoided object.
         # Reach each bend from observations, then align before moving again.
@@ -176,14 +292,14 @@ class _ReturnFollower(CorridorFollower):
             return intent
         try:
             xyz = _xyz(xyz)
-            self.policy.check(self.original, self.station, self.anchor, xyz)
-            if len(self.path.guides) > 2:
+            self.policy.check(self.original, self.station, self.anchor, xyz, self.forward)
+            if len(self.path.guides) > 2 or self.forward:
                 if self.progress > self.path.stations[self._next]+.01:
                     raise TraceError("missed-rejoin-bend")
                 if last and xyz != last[1]:
                     self._travel += _xz_distance(last[1], xyz)
                     self.policy.sweep(last[1], xyz)
-                if self._travel+self.speed*intent.forward_seconds > 5.+1e-9:
+                if self._travel+self.speed*intent.forward_seconds > (8. if self.forward else 5.)+1e-9:
                     raise TraceError("rejoin-path-too-long")
             if intent.forward:
                 run = self.speed*intent.forward_seconds
@@ -191,8 +307,13 @@ class _ReturnFollower(CorridorFollower):
                 x, z = xyz[0]-run*math.sin(mid), xyz[2]+run*math.cos(mid)
                 arc, _ = self.path.project((x,xyz[1],z), self.progress, run)
                 end = self.policy.check(self.original, self.station, self.anchor,
-                                        (x, self.path.at(arc)[1], z))
+                                        (x, self.path.at(arc)[1], z), self.forward)
                 self.policy.sweep(xyz, end)
+            if self.forward and intent.state == "arrived":
+                self.settled_arc = entry_station(self.original, xyz, yaw,
+                                                 max_lateral=.05, max_elevation=.10)
+                if abs(self.settled_arc-self.forward.goal) > .05:
+                    raise TraceError("wrong-rejoin-station")
             return intent
         except TraceError as exc:
             return self._end("blocked", str(exc) or "unsafe-rejoin")

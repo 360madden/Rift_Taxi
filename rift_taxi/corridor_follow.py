@@ -125,7 +125,13 @@ class CorridorFollower:
 
     @property
     def rejoin_anchor(self):
+        if self._returning is not None:
+            return self._returning.rejoin_anchor
         return self._held if self._displaced is not None else None
+
+    @property
+    def rejoin_advance(self):
+        return self._returning.rejoin_advance if self._returning is not None else 0.
 
     def _recover(self, xyz, yaw, sample, action):
         if self._settled is not None and not sample.released:
@@ -150,7 +156,8 @@ class CorridorFollower:
                     return self._wait("holding", self.safety.reason)
                 self._returning = self._policy.follower(
                     self.path, self.progress, self._held, xyz, self._identity,
-                    speed=self.speed, yaw_rate=self.rate, interval=self.dt)
+                    speed=self.speed, yaw_rate=self.rate, interval=self.dt,
+                    forward_from=self._held_arc)
             except TraceError as exc:
                 return self._end("blocked", str(exc) or "unsafe-rejoin")
         move = self._returning.update(xyz, yaw, sample)
@@ -163,7 +170,11 @@ class CorridorFollower:
             return move
         # Completion of this short leg is not completion of the original span.
         self._previous = (sample.tick, xyz, yaw)
-        self._resume_arc = self._held_arc
+        if self.rejoin_advance:
+            # Credit only the measured station after the released settlement.
+            self._resume_arc = self.progress = self._returning.settled_arc
+        else:
+            self._resume_arc = self._held_arc
         self._held = self._displaced = self._returning = None
         self._aligning = self._no_turn = 0.
         return self._wait("settling", "rejoined")
