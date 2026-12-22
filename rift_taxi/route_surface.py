@@ -132,7 +132,9 @@ class RouteSurface:
             return None
         a,b = self.deck["center"][0], self.deck["center"][-1]
         t = (x-a[0])/(b[0]-a[0])
-        if abs(z-a[2]-t*(b[2]-a[2])) > 2:
+        # The ridge trial has only .152 units of spare separation at
+        # the nearest moving bounds. Do not grant the full guide width.
+        if abs(z-a[2]-t*(b[2]-a[2])) > .12:
             return None
         y = self._deck_y(x,z)
         if y is None:

@@ -126,11 +126,14 @@
   let hover=-1,mouse,drag,space=false,frame,player,playing=false,progress=0,hold=-1,lastTick;
   // Only the unmodified embedded plan owns the recorded controller trace.
   // Changing a fight radius, label or point detaches it until a full match.
-  const model=data.model, modelDocument=model?TaxiPlan.stringify(data.initial||data.example):null;
+  const models=new Map();
+  if(data.crossing)models.set(TaxiPlan.stringify(data.crossing),data.crossingModel);
+  if(data.model)models.set(TaxiPlan.stringify(data.initial||data.example),data.model);
+  let model=data.model, deckReview=false;
   let useModel=!!data.initial;
   const duration=()=>useModel?model.elapsedSeconds*pace:length;
   function updateModel(){
-    const match=!!model&&plan.points.length>1&&TaxiPlan.stringify(exported(plan))===modelDocument;
+    const match=!!model;
     if(!match)useModel=false;
     $("model").hidden=!match;
     $("model").setAttribute("aria-pressed",String(useModel));
@@ -148,7 +151,8 @@
     reset();useModel=!useModel;updateModel();profile();updatePlayer();
   };
   $("model-status").onclick=()=>{
-    dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="events"></div><p>These are offline steering and health estimates. The simulation interpolates waypoint heights. It cannot verify collision, survival, or combat outcomes.</p>');
+    const method=model.surfaceModel?"Sampled terrain and static obstacles"+(deckReview?" including the bridge deck":""):"Interpolated waypoint heights";
+    dialog("Taxi rehearsal",'<p id="model-summary"></p><div id="events"></div><p>'+method+'. Live clearance and combat outcomes remain unverified.</p>');
     $("model-summary").textContent=model.status+" · "+model.reason+" · "+fmt(model.elapsedSeconds)+" seconds · Scenario "+model.scenario+
       " · "+plural(model.recoveries,"recovery","recoveries")+" · Movement resumed "+model.resumes+"×"+
       (model.unusedAttacks.length?" · "+plural(model.unusedAttacks.length,"unreached ambush","unreached ambushes"):"");
@@ -453,7 +457,8 @@
         fmt(terrain.uphill)+" · Fall "+fmt(terrain.downhill)+" · Peak grade "+fmt(terrain.maxGrade*100)+"%"));
     }
     if(review.missingHeight)item(plural(review.missingHeight,"point")+" with unknown height. On a bridge, ground height can be far below the deck.");
-    if(!review.legs.length)item(plan.points.length<2?"Add at least two points to save a route.":"No marked footprint crossings found. Unmapped hazards may remain.");
+    if(deckReview)item("Modeled across the bridge using deck triangles and static collision checks. Moving objects remain uncertain.");
+    else if(!review.legs.length)item(plan.points.length<2?"Add at least two points to save a route.":"No marked footprint crossings found. Unmapped hazards may remain.");
     const notes=new Map();
     function legNote(i,reason){
       if(!notes.has(i))notes.set(i,[]);
@@ -470,6 +475,11 @@
       });
     }
   };
+  function profileHeight(x,z){
+    if(!deckReview||!atlas.isBridge(x,z))return atlas.ground(x,z);
+    const floor=atlas.terrainHeight(x,z),deck=atlas.deckHeight(x,z);
+    return floor===null||deck===null?floor:Math.max(floor,deck);
+  }
   function render(changed=false){
     clearProposal();reset();
     const pts=plan.points;
@@ -485,7 +495,11 @@
     pts.forEach((p,i)=>{if(i)length+=span(plane(pts[i-1]),plane(p));distances.push(length)});
     $("distance").textContent=display(length);$("duration").textContent=clock(length);
     $("fights").textContent=pts.filter(p=>p.action==="fight").length;
-    review=routeReview(pts,data.features);terrain=terrainReview(pts,atlas.ground);
+    model=pts.length>1?models.get(TaxiPlan.stringify(exported(plan))):null;
+    review=routeReview(pts,data.features);
+    deckReview=!!model?.surfaceModel&&model.status==="arrived"&&review.legs.some(w=>w.kind==="bridge");
+    if(deckReview)review.legs=review.legs.filter(w=>w.kind!=="bridge");
+    terrain=terrainReview(pts,profileHeight);
     warnings=new Set([...review.legs,...terrain.legs.filter(w=>w.maxGrade>.5)].map(w=>w.index));
     waypoints();detail();drawNotes();updateModel();sampleElevations();profile();updatePlayer();requestDraw();hint();
     if(changed)remember();
@@ -524,7 +538,7 @@
     const count=clamp(Math.ceil(length*2),50,1100);
     for(let k=0;k<=count;k++){
       const [a,b]=at(length*k/count).xy;
-      altitudes.push(atlas.ground(a,b));
+      altitudes.push(profileHeight(a,b));
     }
   }
   function profile(){
@@ -797,6 +811,14 @@
   });
   $("atlas-extent").onclick=()=>{closeLayers();atlas.extent()};
   $("inspect-bridge").hidden=!data.deck;
+  $("load-crossing").hidden=!data.crossing;
+  $("load-crossing").onclick=()=>{
+    closeLayers();
+    if(swap(imported(data.crossing),false)){
+      useModel=true;updateModel();profile();updatePlayer();requestDraw();
+      notice("Bridge crossing loaded · Undo restores the previous route");
+    }
+  };
   $("inspect-bridge").onclick=()=>{
     closeLayers();setMode("select");reset();updatePlayer();
     const points=data.deck.center;

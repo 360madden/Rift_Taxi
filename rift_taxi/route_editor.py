@@ -19,6 +19,7 @@ import tempfile
 from .contracts import TraceError, _read_bounded
 from .route_plan import MAX_BYTES, dumps_plan, loads_plan, validate_plan
 from .plan_rehearsal import SCENARIOS, rehearse_bytes
+from .route_surface import RouteSurface
 from .watch_guide import load_watch_guide
 from .watch_journey import GUIDE_SHA256
 
@@ -61,6 +62,7 @@ _TRIANGLE_PACKS = frozenset({
     "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e",
 })
 _DECK_PACK = "2c5f404a127c5a85646f1085138021dbf3aef08003b61397d1a2bf53b98c4519"
+_BRIDGE_MESH = "e8e3a30cbe887146b399f53faf38c8bd7ac9628c9d243b163b160dea7421f72e"
 
 
 def _map(folder):
@@ -68,9 +70,11 @@ def _map(folder):
     geometry = "geometry-extended.json" if folder and (folder / "geometry-extended.json").is_file() else "geometry.json"
     terrain, h1 = _layer(folder, geometry, "taxi.planner-geometry/1")
     deck, deck_sha = _layer(folder, "deck.json", "taxi.planner-deck/1")
-    # A separate view-only overlay. It neither supplies Y nor changes the
-    # base map digest of existing documents. Only the inspected Watch mesh
-    # on a matched geometry pack is meaningful in this coordinate frame.
+    # Only the complete pair enables deck support in the Python model.
+    # Keep the base map digest stable for existing documents.
+    mesh, mesh_sha = _layer(folder, "bridge-mesh.json", "taxi.bridge-mesh/1")
+    if mesh_sha and (mesh_sha != _BRIDGE_MESH or not deck_sha):
+        raise TraceError("bridge mesh requires the verified deck and structure")
     if deck_sha and (deck_sha != _DECK_PACK or h1 not in _TRIANGLE_PACKS):
         raise TraceError("bridge overlay does not match the verified geometry")
     name = next((n for n in _IMAGERY if folder and (folder / n).is_file()), "tiles.json")
@@ -99,7 +103,7 @@ def _map(folder):
         if prefix not in headers or not base64.b64decode(data, validate=True).startswith(headers[prefix]):
             raise TraceError("expected embedded PNG, JPEG or WebP")
     pin = hashlib.sha256(f"{h1}/{h2}".encode()).hexdigest() if h1 or h2 else None
-    return dict(terrain=grids, features=features, tiles=tiles, overview=overview,
+    return dict(terrain=grids, features=features, tiles=tiles, overview=overview, bridgeMesh=mesh,
                 places=_places(folder), deck=deck or None, mapId="telara-world", mapSha256=pin,
                 provenance=terrain.get("provenance"), alternatingTriangles=h1 in _TRIANGLE_PACKS)
 
@@ -124,6 +128,21 @@ def _example(guide, data):
                               requiresFreshQualification=True, executionEligible=False))
 
 
+def bridge_plan(data, surface):
+    """Explicit XYZ anchors along the retained ridge, including flat banks."""
+    a, b = data["deck"]["center"][0], data["deck"]["center"][-1]
+    points = []
+    for x, name in ((7218., "West bank"), (7284., "Guardian arch"), (7348., "East bank")):
+        z = a[2]+(x-a[0])*(b[2]-a[2])/(b[0]-a[0])
+        points.append(dict(name=name, kind="guide", xyz=[x, surface.height_at(x,z), z],
+                           radius=None, action="travel"))
+    points[-1]["kind"] = "destination"
+    return validate_plan(dict(schema="taxi.route-plan/1", name="Guardian Bridge", zone="Sanctum Watch",
+                              mapId=data["mapId"], mapSha256=data["mapSha256"], axisOrder=["x","y","z"],
+                              upAxis="y", intent="travel", points=points,
+                              requiresFreshQualification=True, executionEligible=False))
+
+
 def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=()):
     """Build a self-contained editor with an optional offline controller trace.
 
@@ -132,6 +151,17 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=())
     or trace can specify scripts, authorize inputs or set controller flags.
     """
     data = _map(Path(layers) if layers is not None else None)
+    options = {}
+    if data["alternatingTriangles"]:
+        surface = RouteSurface(data)
+        options.update(surface_profile=surface.profile, height_at=surface.height_at,
+                       validate_sweep=surface.validate_sweep)
+        if data["bridgeMesh"]:
+            crossing = bridge_plan(data, surface)
+            result = rehearse_bytes(dumps_plan(crossing).encode(), **options)
+            if result["status"] == "arrived":
+                result["surfaceModel"] = True
+                data.update(crossing=crossing, crossingModel=result)
     if guide is not None:
         watch = load_watch_guide(guide, expected_sha256=GUIDE_SHA256)
         data.update(example=_example(watch, data), reference=watch.profile, guideSha256=watch.sha256)
@@ -140,9 +170,14 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=())
         data["initial"] = loads_plan(raw)
         if data["initial"]["mapId"] != data["mapId"]:
             raise TraceError("plan belongs to another world map")
-        data["model"] = rehearse_bytes(raw, scenario=scenario, attack_at=attack_at)
-    elif guide is not None:
-        data["model"] = rehearse_bytes(dumps_plan(data["example"]).encode("utf-8"))
+    if plan is not None or guide is not None:
+        if plan is None:
+            raw = dumps_plan(data["example"]).encode("utf-8")
+        if options and (data.get("initial") or data["example"])["mapSha256"] != data["mapSha256"]:
+            raise TraceError("plan does not match the terrain map digest")
+        data["model"] = rehearse_bytes(raw, scenario=scenario, attack_at=attack_at, **options)
+        data["model"]["surfaceModel"] = bool(options)
+    data.pop("bridgeMesh", None)
     base = Path(__file__).with_name("planner")
     # Nothing from an imported map is interpreted as markup, CSS or script.
     # Escaping '<' also prevents a feature name from ending the JSON element.

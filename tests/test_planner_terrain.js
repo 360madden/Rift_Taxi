@@ -56,6 +56,14 @@ test("a blank plan and a coincident drag have no measurable span", () => {
   assert.equal(same.maxGrade, null);
 });
 
+test("short approaches leave enough samples for a full bridge crossing", () => {
+  const points=Array.from({length:51},(_,i)=>point(i));
+  points.push(point(180));
+  const result=review(points,()=>1);
+  assert.deepEqual(result.legs,[]);
+  assert.equal(result.knownXZ,180);
+});
+
 test("500 giant legs share a finite budget, without bridging skipped stretches", () => {
   const points = Array.from({length: 501}, (_, i) => point(i * 1000));
   let calls = 0;

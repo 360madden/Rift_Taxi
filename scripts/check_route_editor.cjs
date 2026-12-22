@@ -117,6 +117,14 @@ async function check(page,file){
     await page.mouse.move(...xy(.5,.5));
     await page.waitForFunction(()=>document.getElementById("deck-measure").textContent.includes("876."));
     assert.match(await text("coords"),/Y —/);await click("deck-close");
+    if(!await el("load-crossing").evaluate(node=>node.hidden)){
+      await click("layers");await click("load-crossing");
+      assert.match(await text("model-status"),/arrived/);
+      assert.doesNotMatch(await text("check-label"),/to review/);
+      await click("checks");assert.match(await text("items"),/deck triangles/);
+      await press("Escape");await click("undo");
+      assert.deepEqual(await download(),extended);
+    }
     await click("new");await click("apply");
     await add(7155,"",3066);await add(7165,"",3066,"fight");
     await click("suggest");await click("accept-detour");

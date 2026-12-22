@@ -18,7 +18,17 @@
     // Split work fairly across the planner's bounded route. Each selected
     // interval costs at most two ground calls. Even a short leg gets a midpoint.
     const count = Math.min(500, Math.max(0, points.length - 1));
-    const limit = Math.floor(INTERVAL_BUDGET / Math.max(1, count));
+    // Reassign unused intervals from short legs before thinning long ones.
+    const requests = Array.from({length:count}, (_,i)=>{
+      const a=points[i].xyz, b=points[i+1].xyz;
+      return 2*Math.ceil(Math.hypot(b[0]-a[0],b[2]-a[2])) || 0;
+    }).sort((a,b)=>a-b);
+    let remaining=INTERVAL_BUDGET, limit=remaining;
+    for(const [i,needed] of requests.entries()){
+      limit=Math.floor(remaining/(count-i));
+      if(needed>=limit)break;
+      remaining-=needed;
+    }
     for (let index = 0; index < count; index++) {
       const a = points[index].xyz, b = points[index + 1].xyz;
       const dx = b[0] - a[0], dz = b[2] - a[2];

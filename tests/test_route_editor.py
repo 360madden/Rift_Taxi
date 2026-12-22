@@ -79,6 +79,11 @@ class EditorBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(TraceError, "bridge overlay"):
             build(layers=self.root)
 
+    def test_untrusted_structural_pack_cannot_enable_crossing(self):
+        self.layer("bridge-mesh.json", dict(schema="taxi.bridge-mesh/1", bodies=[]))
+        with self.assertRaisesRegex(TraceError, "bridge mesh"):
+            build(layers=self.root)
+
     def test_refuse_malformed_grid_masks_and_heights(self):
         base = dict(rows=2, cols=2, xMin=12., zMin=-3., step=1, heights=[1, 2, 3, 4])
         for invalid in (dict(invalidCells=[1]), dict(invalidCells=[True]), dict(step=0), dict(rows=1),

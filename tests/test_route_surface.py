@@ -21,6 +21,7 @@ class SurfaceTests(unittest.TestCase):
         s = RouteSurface(data)
         self.assertEqual(s.terrain(2, 2), 0)
         self.assertEqual(s.height_at(2, 2), 4)
+        self.assertIsNone(s.height_at(2, 2.25))
         with self.assertRaisesRegex(TraceError, "wrong-surface"):
             s.profile([(0, 0, 2), (4, 4, 2)])
         data["bridgeMesh"]["bodies"][0]["faces"].pop()
