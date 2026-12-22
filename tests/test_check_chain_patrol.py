@@ -33,6 +33,19 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(len(chain.BLOCKERS), 181)
         self.assertTrue(all(radius == .7 for _, _, radius in chain.BLOCKERS))
 
+    def test_tree_variant_preserves_endpoints_stop_and_original_blockage(self):
+        # The protected post and all 16 shoulders are unchanged. The extra
+        # guide is only on the last leg after combat, even after rounding.
+        data = dict(mapId="test", mapSha256=None, treeMesh={"bodies":[]})
+        adjusted = chain.plan(data, self.surface)
+        original = self.plan["points"]
+        routed = adjusted["points"]
+        self.assertEqual(routed[:-2], original[:-1])
+        self.assertEqual(routed[-1], original[-1])
+        self.assertEqual(routed[-2]["xyz"], [7117,10,3048])
+        self.assertEqual(chain.rounded(adjusted, self.surface)["points"][-3:],routed[-3:])
+        chain._verify(self.run_plan(adjusted),chain.FOUR,self.surface,stops=(17,19))
+
     def test_rounded_trial_preserves_each_measured_turn_through_mixed_ambushes(self):
         document, case = chain.rounded_trial(self.plan, self.surface)
         self.assertEqual(len(case["blockers"]), 184)

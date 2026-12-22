@@ -59,6 +59,8 @@ test("a bounding box hit alone cannot flag an open notch", () => {
 test("canopies and props are excluded, mapped fences remain relevant", () => {
   const props = [box("Silverwood", "tree", 2, 4), box("Underwater Plant", "other", 5, 7)];
   assert.deepEqual(review(line, props).legs, []);
+  const trunk = box("Low limb", "trunk", 2, 3);
+  assert.equal(review(line, [...props, trunk]).legs[0].id, trunk.id);
   const fence = box("Fence Silverwood Curved 01", "other", 4, 5);
   assert.equal(review(line, [...props, fence]).legs[0].id, fence.id);
 });

@@ -156,6 +156,7 @@
   function issueText(issue,brief=false){
     const name="#"+(issue.pointIndex+1)+" · "+plan.points[issue.pointIndex].name;
     const leg="Leg "+(issue.from+1)+" → "+(issue.to+1);
+    if(issue.kind==="tree")return leg+" · "+(brief?"Tree":issue.name+" blocks the route");
     if(issue.kind==="height")return brief?"#"+(issue.pointIndex+1)+" · Height mismatch":
       name+" · Saved Y "+fmt(issue.savedY)+" · Surface Y "+fmt(issue.surfaceY);
     if(issue.kind==="steep")return leg+" · "+fmt(issue.grade*100)+"% slope"+(brief?"":" exceeds 50%");
@@ -175,7 +176,7 @@
       const y=atlas.ground(...plane(plan.points[issue.pointIndex]));
       if(y!==null&&Math.abs(y-issue.surfaceY)<.001)return "Use terrain height";
     }
-    if(issue.kind==="steep"&&span(a,b)>=1&&span(a,b)<=64&&
+    if(["steep","tree"].includes(issue.kind)&&span(a,b)>=1&&span(a,b)<=64&&
        !review.legs.some(w=>w.index===issue.from&&w.kind==="bridge"))return "Find detour";
     return "Edit leg";
   }
@@ -195,6 +196,10 @@
   };
   function stopExplanation(trace) {
     if(trace.routeIssue)return issueText(trace.routeIssue);
+    if(trace.reason.startsWith("mapped obstacle tree ")){
+      const tree=data.features.find(f=>f.id===trace.reason.slice("mapped obstacle tree ".length));
+      return (tree?.name||"Tree")+" blocks the route. Move a guide or choose Find detour.";
+    }
     const decision=trace.reserveRefusal;
     if(decision){
       // Use the actual rejected estimate, never the previous admission.
@@ -748,6 +753,8 @@
     const trace=result?.model;
     if(!trace?.releasedAtEnd||trace.executionEligible!==false||trace.gameInputSent!==false)
       throw Error("Invalid offline result.");
+    if((trace.treeSha256??null)!==(data.treeSha256??null))
+      throw Error("The tree map changed. Reopen the planner before running.");
     return trace;
   }
   function detourShape(i,points){
@@ -808,7 +815,7 @@
       const {routeIssue:issue,reason,status}=primary.trace,i=pending.i;
       if(status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
         ["outside-ground-support","excessive-sweep-grade","predicted-corridor-exit",
-         "mapped obstacle rehearsal barrier","unsupported movement sweep"].includes(reason))){
+         "unsupported movement sweep"].includes(reason)||reason.startsWith("mapped obstacle "))){
         const variants=alternateDetours(plan.points[i-1].xyz,plan.points[i].xyz,data.features,atlas.ground,
           pending.guides.map(p=>p.xyz));
         for(const points of variants){
@@ -956,6 +963,18 @@
     currentKey=pts.length>1?TaxiPlan.stringify(exported(plan)):null;
     model=currentKey?models.get(currentKey):null;
     review=routeReview(pts,data.features);
+    // A sweep can hit a trunk even if the authored centerline misses it.
+    // Only jump to a specific leg when that same body intersects exactly
+    // one guide interval on the blocked span. Never guess at a loop.
+    if(model?.status==="blocked"&&!model.routeIssue&&model.reason.startsWith("mapped obstacle tree ")){
+      const id=model.reason.slice("mapped obstacle tree ".length),start=model.settledStops.at(-1)??0;
+      const end=model.requiredStops[model.settledStops.length];
+      const matches=review.legs.filter(w=>w.index>=start&&w.index<end&&w.id.startsWith(id+"#trunk-"));
+      if(matches.length===1){
+        const {name,index:from}=matches[0];
+        model.routeIssue={kind:"tree",pointIndex:from+1,from,to:from+1,name};
+      }
+    }
     deckReview=!!model?.surfaceModel&&model.status==="arrived"&&review.legs.some(w=>w.kind==="bridge");
     if(deckReview)review.legs=review.legs.filter(w=>w.kind!=="bridge");
     terrain=terrainReview(pts,profileHeight);
@@ -1217,7 +1236,8 @@
     else{
       const [x,z]=atlas.world(mouse);
       const f=atlas.scale()>.7&&atlas.feature(x,z);
-      if(f)text=f.name+(f.kind==="bridge"?" · Walking height unknown":"");
+      if(f)text=f.name+(f.kind==="bridge"?" · Check deck height":f.kind==="trunk"?" · Near ground":
+        f.kind==="tree"?" · Full tree outline":"");
     }
     if(grip)map.style.cursor=grip.cursor;else cursor(near);
     if(!text)return;

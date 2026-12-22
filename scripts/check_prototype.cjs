@@ -219,7 +219,8 @@ async function check(python){
     const plan=JSON.parse(raw);
     assert.equal(plan.name,"Two mountain posts");
     assert.equal(plan.executionEligible,false);
-    assert.equal(plan.points.length,36);
+    // The near-ground tree mesh adds an optional guide after the post.
+    assert.equal(plan.points.length,plan.points.at(-2).name==="North of the tree"?37:36);
     await checkLegs(page);
     assert.deepEqual(errors,[]);
     console.log("Offline window passed waypoint editing, rerouting, combat, replay switching and route export.");
@@ -294,6 +295,14 @@ async function checkLegs(page){
   await buttons.last().click();assert.match(await text("trial-result"),/blocked/);
   await buttons.first().click();assert.match(await text("trial-result"),/arrived/);
   await click("close");
+  // Direct travel cuts into a measured low tree surface. Its crown is
+  // wider than the near-ground blocker. A single guide clears the trunk.
+  await leg([7423,2978],[7423,3002]);await click("run-offline");await done();
+  assert.match(await text("model-status"),/Leg 1 → 2 · Tree/);
+  assert.equal(await text("fix-issue"),"Find detour");
+  await click("fix-issue");await checkPreview("pass");
+  await click("accept-detour");assert.equal(await text("count"),"3");
+  await click("run-offline");await done();assert.match(await text("model-status"),/arrived/);
 }
 
 // Exercise real persistence in three different, empty browser profiles.

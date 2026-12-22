@@ -29,6 +29,12 @@ def plan(data, surface):
         kind = "hard_stop" if i == 17 else "destination" if i == 18 else "guide"
         points.append(dict(name=name, xyz=[x, surface.height_at(x, z), z], kind=kind,
                            action="fight" if i == 17 else "travel", radius=4 if i == 17 else None))
+    # The last six units run into an exposed tree just short of the
+    # destination. Keep the original endpoints, fight and blocked road.
+    # Historical flat fixtures have no trees and keep their original counts.
+    if data.get("treeMesh"):
+        points.insert(-1, dict(name="North of the tree", kind="guide", action="travel", radius=None,
+                               xyz=[7117, surface.height_at(7117, 3048), 3048]))
     return route_plan.validate_plan(dict(
         schema="taxi.route-plan/1", name=NAME, zone="Silverwood",
         mapId=data["mapId"], mapSha256=data["mapSha256"], intent="travel_and_defend",
@@ -47,14 +53,16 @@ def rounded(document, surface, *, narrow=False):
             z = source[i]["xyz"][2]
             source[i] = dict(source[i], xyz=[x, surface.height_at(x, z), z])
     points = [source[0]]
-    for a, point, b in zip(source, source[1:-2], source[2:]):
+    # Only the eight switchbacks before the Western post are rounded.
+    post = next(i for i,p in enumerate(source) if p["kind"] == "hard_stop")
+    for a, point, b in zip(source, source[1:post], source[2:]):
         x, _, z = point["xyz"]
         for end in (a, b):
             u, _, v = end["xyz"]
             ratio = 1.5/math.hypot(u-x, v-z)
             s, t = x+(u-x)*ratio, z+(v-z)*ratio
             points.append(dict(point, name=f"Corner {len(points)}", xyz=[s, surface.height_at(s, t), t]))
-    return route_plan.validate_plan(dict(document, name="Rounded switchbacks", points=points+source[-2:]))
+    return route_plan.validate_plan(dict(document, name="Rounded switchbacks", points=points+source[post:]))
 
 
 def rounded_trial(document, surface, *, mode="mixed", narrow=False):
@@ -266,9 +274,10 @@ def check(folder):
 
     require(run({})["status"] == "arrived", "plain patrol failed")
     four = run(FOUR)
-    results = dict(failed=_verify(run(FAILED), FAILED, surface),
-                   expired=_verify(run(EXPIRED), EXPIRED, surface),
-                   four=_verify(four, FOUR, surface))
+    stops = (17, len(document["points"])-1)
+    results = dict(failed=_verify(run(FAILED), FAILED, surface, stops=stops),
+                   expired=_verify(run(EXPIRED), EXPIRED, surface, stops=stops),
+                   four=_verify(four, FOUR, surface, stops=stops))
     # The same mapped road with extra guides must reach every exit at
     # the same time. Keep the dense version in memory for this comparison.
     sampled = dense(document, surface)
@@ -292,7 +301,7 @@ def check(folder):
                     "entered a collapsed shoulder")
             results["narrow"] = report["reason"]
         else:
-            results["rounded"] = _verify(report, case, surface, stops=(33, 34), clipped=True)
+            results["rounded"] = _verify(report, case, surface, stops=(33, len(clipped["points"])-1), clipped=True)
     for key, case, count, reason in (
             ("withoutRepeat", dict(FOUR, repeated=False), 1, "last-stand-reinforced"),
             ("overCapacity", dict(FOUR, late_delays=FOUR["late_delays"]+(4.25,)), 4, "last-stand-reinforced"),
@@ -308,7 +317,7 @@ def check(folder):
     require(sealed["status"] == "blocked" and sealed["reason"] == "mapped obstacle rehearsal barrier"
             and not sealed["rejoins"] and not sealed["settledStops"] and not sealed["resumes"]
             and not sealed["samples"][-1]["movement"], "entered a sealed detour")
-    target = folder / (NAME + ".route.json")
+    target = folder / (NAME + (" - tree bypass" if data.get("treeMesh") else "") + ".route.json")
     if target.exists():
         require(target.read_bytes() == raw, f"preserving existing edit at {target}")
     else:

@@ -20,12 +20,14 @@ _HUBS = (
 )
 
 # The direct line to the Watch climbs a cliff. Follow the lower shore
-# east, climb north, then pass west of a mapped boulder. The first stop
-# gives the controller room to turn beside the house. The quarter-unit
-# offset also keeps the return turn on supported terrain when reversed.
+# east, keep to the south of the fallen tree, climb north, then pass
+# west of a mapped boulder. Check both directions. Steering back from
+# a last-second detour at the log can otherwise leave supported ground.
 _APPROACH = (
     ("Landing bend", 6976, 3274.25),
-    ("East turn", 6994, 3274),
+    ("Beside the house", 6989, 3274.5),
+    ("Fallen tree", 6991, 3276),
+    ("East turn", 6995, 3276),
     ("Lower shore", 7030, 3254),
     ("Shore bend", 7062, 3218),
     ("Foot of the climb", 7080, 3207),

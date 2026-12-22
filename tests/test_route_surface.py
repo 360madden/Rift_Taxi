@@ -21,6 +21,35 @@ def scene():
 
 
 class SurfaceTests(unittest.TestCase):
+    def test_tree_finds_a_low_limb_between_steps_but_clears_the_crown(self):
+        # Two disconnected triangles have a large combined outline. Only
+        # the independently measured low face can impede ground movement.
+        canopy = [[0,4,0], [4,4,0], [2,6,4]]
+        branch = [[2,1,0],[2,1,1],[2,2,.5]]
+        body = dict(id="sapling", vertices=canopy+branch, faces=[[0,1,2],[3,4,5]])
+        data = dict(terrain=scene()["terrain"], treeMesh=dict(bodies=[body]))
+        surface = RouteSurface(data)
+        a,b = (1.55,0,.5),(2.45,0,.5)
+        surface.validate_sweep(a,a)
+        surface.validate_sweep(b,b)
+        surface.validate_sweep((1.55,0,1.6),(2.45,0,1.6))
+        for start,end in ((a,b),(b,a)):
+            with self.assertRaisesRegex(TraceError, "mapped obstacle tree sapling"):
+                surface.validate_sweep(start,end)
+        self.assertEqual(len(surface.tree_faces),1)
+
+    def test_raised_roots_respect_head_height_and_cross_tile_edges(self):
+        # The midpoint and tree lie on opposite sides of an 8-unit index
+        # boundary. The ground query must still find the touching triangle.
+        grid = dict(xMin=6,zMin=0,rows=5,cols=5,step=1,heights=[0]*25)
+        def tree(y):
+            body = dict(id="root", vertices=[[8.1,y,1],[8.1,y,3],[8.1,y+1,2]], faces=[[0,1,2]])
+            return RouteSurface(dict(terrain=[grid],treeMesh=dict(bodies=[body])))
+        a,b = (7.3,0,2),(8.2,0,2)
+        tree(2.01).validate_sweep(a,b)
+        with self.assertRaisesRegex(TraceError, "mapped obstacle tree root"):
+            tree(2.).validate_sweep(a,b)
+
     def test_support_requires_matching_structure(self):
         data = scene()
         s = RouteSurface(data)

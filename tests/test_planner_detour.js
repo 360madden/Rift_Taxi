@@ -29,7 +29,7 @@ function check(start, end, shapes, ground) {
 }
 
 test("avoid closed footprints including bridges and named fences, in either direction", () => {
-  for (const shape of [rock, box("building"), box("bridge"), box("other", "Fence Silverwood")]) {
+  for (const shape of [rock, box("building"), box("bridge"), box("trunk"), box("other", "Fence Silverwood")]) {
     check(a, b, [shape], flat);
     check(b, a, [shape], flat);
   }

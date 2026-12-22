@@ -15,10 +15,11 @@
       const feature = features[i];
       if (!feature || typeof feature.name !== "string" || typeof feature.id !== "string") continue;
       // Some Silverwood fences are tagged "other" alongside decorative
-      // plants, props and effects. Tree envelopes include the whole canopy.
+      // plants, props and effects. Only the separate walk-height tree parts
+      // are blockers. The full-height envelope may include a broad canopy.
       const {kind, name} = feature;
       if (kind === "bridge") bridges.push(feature);
-      else if (kind === "building" || kind === "rock" ||
+      else if (kind === "building" || kind === "rock" || kind === "trunk" ||
                (kind === "other" && /^fence\b/i.test(name))) structures.push(feature);
     }
     // Separate budgets prevent structures earlier in the layer from

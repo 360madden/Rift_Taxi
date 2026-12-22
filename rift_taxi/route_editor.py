@@ -63,6 +63,7 @@ _TRIANGLE_PACKS = frozenset({
 })
 _DECK_PACK = "2c5f404a127c5a85646f1085138021dbf3aef08003b61397d1a2bf53b98c4519"
 _BRIDGE_MESH = "e8e3a30cbe887146b399f53faf38c8bd7ac9628c9d243b163b160dea7421f72e"
+_TREE_MESH = "91b6bb22fc9010ea6d950e0b24593d23a1a2804c04d3731b5815cc85cb906ccc"
 
 
 def _map(folder):
@@ -77,9 +78,16 @@ def _map(folder):
         raise TraceError("bridge mesh requires the verified deck and structure")
     if deck_sha and (deck_sha != _DECK_PACK or h1 not in _TRIANGLE_PACKS):
         raise TraceError("bridge overlay does not match the verified geometry")
+    # Keep old plan digests stable, but bind the optional tree layer to
+    # its exact source geometry. The desktop checks this separate digest
+    # on every response, avoiding stale previews after a layer change.
+    trees, tree_sha = _layer(folder, "tree-mesh.json", "taxi.tree-mesh/1")
+    if tree_sha and (tree_sha != _TREE_MESH or trees.get("geometrySha256") != h1):
+        raise TraceError("tree overlay does not match the verified geometry")
     name = next((n for n in _IMAGERY if folder and (folder / n).is_file()), "tiles.json")
     imagery, h2 = _layer(folder, name, "taxi.planner-tiles/1")
     grids, features, tiles = terrain.get("terrain", []), terrain.get("features", []), imagery.get("tiles", [])
+    features = features + trees.get("footprints", [])
     for grid in grids:
         rows, cols = grid["rows"], grid["cols"]
         if (not all(type(x) is int and 2 <= x <= 2049 for x in (rows, cols))
@@ -105,6 +113,7 @@ def _map(folder):
     pin = hashlib.sha256(f"{h1}/{h2}".encode()).hexdigest() if h1 or h2 else None
     return dict(terrain=grids, features=features, tiles=tiles, overview=overview, bridgeMesh=mesh,
                 places=_places(folder), deck=deck or None, mapId="telara-world", mapSha256=pin,
+                treeMesh=trees, treeSha256=tree_sha,
                 provenance=terrain.get("provenance"), alternatingTriangles=h1 in _TRIANGLE_PACKS)
 
 
@@ -211,6 +220,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
             data["singlePairModel"] = rehearse_bytes(raw, repeated=False, **settings)
             data["singlePairModel"]["surfaceModel"] = bool(options)
     data.pop("bridgeMesh", None)
+    data.pop("treeMesh", None)  # Only walk-height projections are needed for drawing.
     base = Path(__file__).with_name("planner")
     # Nothing from an imported map is interpreted as markup, CSS or script.
     # Escaping '<' also prevents a feature name from ending the JSON element.

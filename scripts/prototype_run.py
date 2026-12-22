@@ -171,6 +171,9 @@ def run(raw, data=None, *, allow_tight=True):
         if tighter:
             result["standardModel"] = result["model"]
             result["model"] = tighter
+    if data.get("treeSha256"):
+        for model in result.values():
+            model["treeSha256"] = data["treeSha256"]
     return result
 
 

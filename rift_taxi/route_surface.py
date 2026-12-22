@@ -93,6 +93,42 @@ class RouteSurface:
             if surface:
                 raise TraceError("deck selection does not match structural mesh")
 
+        # A projected tree outline can include branches well above the
+        # actor's head. Index the *body* bounds first, then fetch individual
+        # triangles only on a near approach. Repeated steps in the same
+        # trail share that work. A UI trunk outline is never a solid here.
+        self.trees = defaultdict(list)
+        self.tree_faces = {}
+        for body in (data.get("treeMesh") or {}).get("bodies", ()):
+            bounds = _bounds(body["vertices"])
+            # A sweep travels at most 1.01 units. From its midpoint the
+            # 0.35-unit envelope therefore fits within a one-unit halo.
+            for i in range(math.floor((bounds[0][0]-1)/8), math.floor((bounds[0][1]+1)/8)+1):
+                for j in range(math.floor((bounds[2][0]-1)/8), math.floor((bounds[2][1]+1)/8)+1):
+                    self.trees[i,j].append((bounds, body))
+
+    def _tree_contact(self, x, z, box):
+        """Find a tree face touching the swept XYZ volume, including low limbs.
+
+        Use the same conservative rectangular sweep and foot allowance
+        as the bridge. Source meshes can be open. Never fill the volume
+        between disconnected faces, or assume the full crown is a trunk.
+        """
+        def overlaps(bounds):
+            return all(lo <= b and hi >= a for (lo,hi),(a,b) in zip(bounds, box))
+
+        for bounds, body in self.trees.get((math.floor(x/8),math.floor(z/8)), ()):
+            if not overlaps(bounds):
+                continue
+            key = body["id"]
+            if key not in self.tree_faces:
+                triangles = (tuple(body["vertices"][i] for i in indices) for indices in body["faces"])
+                self.tree_faces[key] = [(_bounds(face), face) for face in triangles]
+            if any(overlaps(bb) and _intersects(face, box) for bb, face in self.tree_faces[key]):
+                # The recovery planner recognizes this prefix and can
+                # search for a supported way around the obstruction.
+                raise TraceError("mapped obstacle tree " + key)
+
     @property
     def bridge_bounds(self):
         """Projected bridge footprints excluded from forward shortcuts."""
@@ -251,6 +287,8 @@ class RouteSurface:
                 raise TraceError("mapped obstacle "+f["name"])
         box = [(min(a[k],b[k])-.35,max(a[k],b[k])+.35) for k in (0,2)]
         box.insert(1,(low,high))
+        if self.trees:
+            self._tree_contact(x,z,box)
         for bounds,face,body,index in self.structures[math.floor(x)]:
             if any(c>v or d<u for (c,d),(u,v) in zip(bounds,box)):
                 continue

@@ -43,6 +43,11 @@ class EditorBuildTests(unittest.TestCase):
         for token in ("__CSS__", "__JS__", "__LOCAL_MAP__"):
             self.assertNotIn(token, html)
 
+    def test_tree_parts_cannot_be_supplied_by_an_unverified_map(self):
+        self.layer("tree-mesh.json",dict(schema="taxi.tree-mesh/1", bodies=[], footprints=[]))
+        with self.assertRaisesRegex(TraceError,"tree overlay"):
+            build(layers=self.root)
+
     def test_untrusted_layer_name_cannot_escape_json(self):
         name = "</script><img src=x onerror=alert(1)>"
         self.layer("places.json", [dict(name=name, x=1, z=2, kind="questhub", zone="Zone")])

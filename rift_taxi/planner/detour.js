@@ -23,7 +23,7 @@
     let remaining = 24000;
     for (const f of features) {
       if (!f) return null;
-      if (!(f.kind === "rock" || f.kind === "building" || f.kind === "bridge" ||
+      if (!(f.kind === "rock" || f.kind === "building" || f.kind === "bridge" || f.kind === "trunk" ||
             (f.kind === "other" && typeof f.name === "string" && /^fence\b/i.test(f.name)))) continue;
       const poly = f.polygon;
       if (!Array.isArray(poly) || poly.length < 3 || (remaining -= poly.length) < 0) return null;
