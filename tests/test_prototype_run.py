@@ -1,9 +1,11 @@
 """Inert prototype adapter checks on a synthetic surface."""
 import hashlib
 import json
+import math
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from rift_taxi.contracts import TraceError
 from rift_taxi.route_plan import dumps_plan
@@ -66,6 +68,56 @@ class PrototypeRunTests(unittest.TestCase):
         return dict(self.plan, points=[
             dict(self.plan["points"][-1 if i == len(xs) - 1 else 0], xyz=[x, 10, 3040])
             for i, x in enumerate(xs)])
+
+    def _hillside(self):
+        # The two authored arms stay level. Cutting inside this 45° bend
+        # leaves the 0.10-unit band on a perfectly known triangulated bank.
+        plan = self._road([7120, 7120, 7126])
+        plan["points"][0]["xyz"][2] = 3034
+        plan["points"][2]["xyz"][2] = 3046
+        self.data["terrain"][0]["heights"] = [
+            10 + min(abs(x), abs(z-x)/math.sqrt(2))
+            for z in range(-10, 31, 2) for x in range(-10, 109, 2)]
+        return encode(plan)
+
+    def test_tighter_arrival_keeps_the_original_blocked_run(self):
+        raw = self._hillside()
+        baseline = adapter.run(raw, self.data, allow_tight=False)["model"]
+        self.assertEqual(baseline["reason"], "outside-ground-support")
+        result = adapter.run(raw, self.data)
+        self.assertEqual(result["standardModel"], baseline)
+        model = result["model"]
+        self.assertEqual((model["status"], model["tightBends"]), ("arrived", [1]))
+        self.assertEqual(model["planSha256"], baseline["planSha256"])
+        self.assertEqual(model["settledStops"], baseline["requiredStops"])
+        self.assertTrue(model["releasedAtEnd"] and model["surfaceModel"])
+        self.assertFalse(model["executionEligible"] or model["gameInputSent"])
+
+    def test_wrong_height_and_timed_trials_do_not_use_the_turn_retry(self):
+        plan = self._road([7120, 7124, 7130])
+        plan["points"][1]["xyz"][1] += 2
+        with patch.object(adapter, "rehearse_bytes", wraps=adapter.rehearse_bytes) as simulate:
+            result = adapter.run(encode(plan), self.data)
+            self.assertEqual(simulate.call_count, 1)
+            self.assertEqual(result["model"]["routeIssue"]["pointIndex"], 1)
+        with patch.object(adapter, "_try_turns", side_effect=AssertionError("trial retried")):
+            self.assertEqual(adapter.run(encode(self.trial), self.data)["model"]["status"], "arrived")
+
+    def test_failed_or_incomplete_turn_retry_keeps_the_first_refusal(self):
+        # An 'arrived' label cannot override a missed stop, wrong plan
+        # digest or a trace ending with movement still held.
+        raw = self._hillside()
+        baseline = adapter.run(raw, self.data, allow_tight=False)["model"]
+        original = adapter.rehearse_bytes
+        for change in (dict(settledStops=[]), dict(planSha256="b"*64), dict(releasedAtEnd=False),
+                       dict(status="blocked"), dict(tightBends=[])):
+            def simulate(payload, **opts):
+                model = original(payload, **opts)
+                if opts.get("tight_bends"):
+                    model.update(change)
+                return model
+            with self.subTest(change=change), patch.object(adapter, "rehearse_bytes", simulate):
+                self.assertEqual(adapter.run(raw, self.data), {"model": baseline})
 
     def test_wrong_saved_height_focuses_exact_waypoint_across_a_fight(self):
         for index in (0, 1, 4):

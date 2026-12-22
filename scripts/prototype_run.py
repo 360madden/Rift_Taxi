@@ -1,7 +1,9 @@
 """Read one offline plan or blocked trial on stdin and emit rehearsal JSON.
 
 The desktop editor calls this local process with the private map installed.
-Only its terminal report is annotated. No decision, route or map is changed.
+Each run is independent. A terrain refusal on a plain plan can lead to
+one fresh tighter-turn simulation, retaining the original blocked report.
+Route files and map data are read-only. No live client is involved.
 """
 from itertools import pairwise
 import json
@@ -103,7 +105,33 @@ def _route_issue(model, plan, surface):
     return None
 
 
-def run(raw, data=None):
+def _try_turns(first, raw, settings):
+    """Try a tighter turn only after a lateral terrain failure.
+
+    Keep the blocked result intact. Never retry wrong authoring heights,
+    encounters or an obstacle correction, and never merge observations
+    from different attempts. Both passes use the same checked map and
+    controller limits. A failed second simulation earns no progress.
+    """
+    if (first["status"] != "blocked" or first["reason"] not in
+            {"outside-ground-support", "excessive-sweep-grade"}
+            or first.get("routeIssue") or first["rejoins"] or not first["releasedAtEnd"]):
+        return None
+    try:
+        second = rehearse_bytes(raw, tight_bends=True, **settings)
+    except TraceError:
+        return None
+    if (second["status"] != "arrived" or not second.get("tightBends")
+            or second["planSha256"] != first["planSha256"]
+            or second["requiredStops"] != first["requiredStops"]
+            or second["settledStops"] != first["requiredStops"]
+            or not second["releasedAtEnd"] or second["gameInputSent"] or second["executionEligible"]):
+        return None
+    second["surfaceModel"] = True
+    return second
+
+
+def run(raw, data=None, *, allow_tight=True):
     """Use only validated settings and the editor's pinned local terrain."""
     if type(raw) is not bytes or len(raw) > MAX_BYTES:
         raise TraceError("expected at most 2 MiB of UTF-8 JSON")
@@ -112,6 +140,9 @@ def run(raw, data=None):
     except TraceError:
         plan, settings = loads_trial(raw)
         raw = dumps_plan(plan).encode("utf-8")
+        # Timed trials compare the same obstacle and combat schedule.
+        # A different steering timeline would change that experiment.
+        allow_tight = False
     else:
         settings = dict(scenario="recovered")
 
@@ -135,6 +166,11 @@ def run(raw, data=None):
         issue = _route_issue(model, plan, surface)
         if issue:
             model["routeIssue"] = issue
+    if allow_tight and len(plan["points"]) >= 3:
+        tighter = _try_turns(result["model"], raw, settings)
+        if tighter:
+            result["standardModel"] = result["model"]
+            result["model"] = tighter
     return result
 
 

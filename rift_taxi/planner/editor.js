@@ -142,7 +142,12 @@
   let model=data.model, deckReview=false;
   let comparison=data.singlePairModel?[data.model,data.singlePairModel]:[];
   const comparable=()=>comparison.includes(model);
-  const defenseName=trace=>trace.repeated?"Repeated pairs":"One pair";
+  const runName=trace=>comparison.some(run=>run.tightBends?.length)?
+    (trace.tightBends?.length?"Tighter turns":"Standard turns"):(trace.repeated?"Repeated pairs":"One pair");
+  function compareRuns(result){
+    const other=result.standardModel||result.singlePairModel;
+    comparison=other?[result.model,other]:[];
+  }
   // Arrival and exhausting an encounter schedule are separate results.
   const incomplete=trace=>trace.status==="arrived" && trace.lateTrialIncomplete;
   const outcome=trace=>incomplete(trace)?"arrived · incomplete trial":trace.status;
@@ -254,7 +259,7 @@
     }
     if(useModel){
       status.textContent=issue?"Blocked · "+issueText(issue,true)+" · View events":
-        (comparable()?defenseName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
+        (comparable()?runName(model):"Simulation")+" · "+outcome(model)+" · "+model.settledStops.length+" / "+
         model.requiredStops.length+" stops · "+plural(model.simulatedActions.length,"strike")+" · View events";
       status.classList.toggle("warn",model.status!=="arrived"||incomplete(model));
     }
@@ -279,7 +284,7 @@
       for(const trace of comparison){
         const button=document.createElement("button");button.type="button";
         button.setAttribute("aria-pressed",String(trace===model));
-        button.textContent=defenseName(trace)+" · "+outcome(trace);
+        button.textContent=runName(trace)+" · "+outcome(trace);
         button.onclick=()=>{
           if(model===trace)return;
           modal.close();models.set(currentKey,trace);
@@ -302,6 +307,8 @@
     $("trial-reason").textContent=explanation.join(" · ");
     $("trial-reason").title=model.reason;
     $("trial-stats").textContent=[
+      model.tightBends?.length?"Tighter approach at "+model.tightBends.slice(0,6).map(i=>"#"+(i+1)).join(", ")+
+        (model.tightBends.length>6?" and "+(model.tightBends.length-6)+" more":""):"",
       model.lastStands?.length?model.lastStands.filter(s=>s.clearedAt!==undefined).length+
         "/"+model.lastStands.length+" fights cleared after shield loss":"",
       model.reinforcements?.length?plural(model.reinforcements.length,"late group engaged","late groups engaged"):"",
@@ -743,33 +750,85 @@
       throw Error("Invalid offline result.");
     return trace;
   }
+  function detourShape(i,points){
+    if(!points.length||plan.points.length+points.length>500)return null;
+    const guides=points.map((xyz,j)=>({name:"Detour "+i+"."+(j+1),xyz,autoY:true,
+      kind:"guide",action:"travel",radius:null}));
+    const via=[plan.points[i-1],...guides,plan.points[i]],line=via.map(plane);
+    if(routeReview(via,data.features).legs.length||terrainReview(via,atlas.ground).legs.length)return null;
+    const added=line.slice(1).reduce((sum,p,j)=>sum+span(line[j],p),0)-span(line[0],line.at(-1));
+    return {i,guides,line,added};
+  }
+  function describeDetour({guides,added}){
+    $("detour-summary").textContent=plural(guides.length,"guide")+" · +"+fmt(added)+" units"+(desktop?"":" · Map estimate");
+  }
+  function frameProposal(){
+    if(!proposal)return;
+    const view=()=>[...atlas.location(),atlas.scale()];
+    // Refit a changed candidate into the free part of the canvas. A pan
+    // or zoom while the worker is checking it belongs to the user.
+    if(proposal.view?.some((n,i)=>view()[i]!==n))return;
+    const top=$("tools").offsetTop+$("tools").offsetHeight+23,bottom=$("proposal").offsetTop-23;
+    const z=proposal.line.map(p=>p[1]);
+    atlas.fit(proposal.line);
+    const height=atlas.scale()*(Math.max(...z)-Math.min(...z));
+    atlas.zoom(Math.min(.82,Math.max(24,bottom-top)/Math.max(1,height)));
+    atlas.pan(0,(top+bottom-map.clientHeight)/2);
+    proposal.view=view();
+  }
   // Rehearse the exact tentative route, including stops and fights, before
   // adding anything to the user's plan or undo history. A clear polyline
   // can still produce a blocked steering step at a sloped bend.
   async function checkDetour(pending){
     const check=$("detour-check"),accept=$("accept-detour");
     const version=editVersion,typing=inputVersion;
-    const candidate=structuredClone(plan);
-    candidate.points.splice(pending.i,0,...pending.guides);
-    labelNewPoints(candidate);
+    const current=()=>proposal===pending&&version===editVersion&&typing===inputVersion&&!drag;
+    const simulate=async shape=>{
+      const candidate=structuredClone(plan);
+      candidate.points.splice(shape.i,0,...shape.guides);
+      labelNewPoints(candidate);
+      if(candidate.mapSha256!==data.mapSha256||candidate.points.some(p=>p.xyz[1]===null))
+        throw Error("Finish mapping the route first.");
+      const key=TaxiPlan.stringify(exported(candidate));
+      const result=await window.taxiRunOffline(key),trace=checkedTrace(result);
+      const complete=trace.status==="arrived"&&!incomplete(trace)&&
+        trace.requiredStops.length===trace.settledStops.length&&
+        trace.requiredStops.every((stop,i)=>stop===trace.settledStops[i]);
+      return {key,result,trace,complete};
+    };
     check.dataset.state="pending";check.textContent="Checking the route…";accept.disabled=true;
     let passed=false;
     try{
       running=true;updateModel();
-      if(candidate.mapSha256!==data.mapSha256||candidate.points.some(p=>p.xyz[1]===null))
-        throw Error("Finish mapping the route first.");
-      const key=TaxiPlan.stringify(exported(candidate));
-      const trace=checkedTrace(await window.taxiRunOffline(key));
-      if(proposal!==pending)return;
-      if(version!==editVersion||typing!==inputVersion||drag){
-        clearProposal();return;
+      const primary=await simulate(pending);
+      if(!current())return;
+      let winner=primary;
+      // Only retry a motion refusal or a slope in the inserted section.
+      // An unrelated bad height or a combat stop needs a different remedy.
+      const {routeIssue:issue,reason,status}=primary.trace,i=pending.i;
+      if(status==="blocked"&&(issue?issue.kind==="steep"&&issue.from>=i-1&&issue.to<=i+pending.guides.length:
+        ["outside-ground-support","excessive-sweep-grade","predicted-corridor-exit",
+         "mapped obstacle rehearsal barrier","unsupported movement sweep"].includes(reason))){
+        const variants=alternateDetours(plan.points[i-1].xyz,plan.points[i].xyz,data.features,atlas.ground,
+          pending.guides.map(p=>p.xyz));
+        for(const points of variants){
+          const shape=detourShape(i,points);
+          if(!shape)continue;
+          check.textContent="Checking another path…";
+          const alternative=await simulate(shape);
+          if(!current())return;
+          if(alternative.complete){
+            winner=alternative;Object.assign(pending,shape);describeDetour(pending);break;
+          }
+        }
       }
-      passed=trace.status==="arrived"&&trace.requiredStops.length===trace.settledStops.length;
+      const {key,result,trace}=winner;
+      passed=winner.complete;
       if(passed){
-        pending.checked={key,trace};
-        check.textContent="Simulation arrived · "+fmt(trace.elapsedSeconds)+" s";
+        pending.checked={key,result};
+        check.textContent=(winner!==primary?"Alternate path · arrived":trace.tightBends?.length?
+          "Tighter turns · arrived":"Simulation arrived")+" · "+fmt(trace.elapsedSeconds)+" s";
       }else{
-        const issue=trace.routeIssue;
         check.textContent=issue?"Blocked near #"+(issue.pointIndex+1)+" on the proposed route":
           "Route still blocked · "+stopExplanation(trace);
       }
@@ -777,10 +836,11 @@
       if(proposal===pending)check.textContent="Simulation unavailable · Map estimate only";
     }finally{
       running=false;updateModel();
+      if(proposal===pending&&!current())clearProposal();
       if(proposal===pending){
         check.dataset.state=passed?"pass":"warn";
         accept.textContent=passed?"Use detour":"Keep as draft";
-        accept.disabled=false;
+        accept.disabled=false;frameProposal();requestDraw();
       }
     }
   }
@@ -799,19 +859,16 @@
     const result=suggestDetour(a.xyz,b.xyz,data.features,atlas.ground);
     if(!result.points.length){notice(result.reason);return}
     if(plan.points.length+result.points.length>500){notice("Detour exceeds the 500-point limit.");return}
-    const guides=result.points.map((xyz,j)=>({name:"Detour "+i+"."+(j+1),xyz,autoY:true,
-      kind:"guide",action:"travel",radius:null}));
-    const via=[a,...guides,b],line=via.map(plane);
-    if(routeReview(via,data.features).legs.length||terrainReview(via,atlas.ground).legs.length){
+    proposal=detourShape(i,result.points);
+    if(!proposal){
       notice("No detour passed the available terrain and footprint checks.");return;
     }
-    const added=line.slice(1).reduce((sum,p,j)=>sum+span(line[j],p),0)-span(line[0],line.at(-1));
-    proposal={i,guides,line};
-    $("detour-summary").textContent=plural(guides.length,"guide")+" · +"+fmt(added)+" units"+(desktop?"":" · Map estimate");
+    describeDetour(proposal);
     $("accept-detour").textContent="Use detour";$("accept-detour").disabled=false;
     $("detour-check").textContent="";
-    $("proposal").hidden=false;atlas.fit(line);atlas.zoom(.82);
+    $("proposal").hidden=false;
     if(desktop)checkDetour(proposal);
+    frameProposal();
   }
   $("decline-detour").onclick=clearProposal;
   $("accept-detour").onclick=()=>{
@@ -821,7 +878,8 @@
     // Offer Show run immediately, without interrupting continued editing
     // or replaying a trace that belongs to another route or stress test.
     if(checked&&checked.key===currentKey&&!lastTrial){
-      clearRun();lastResultKey=currentKey;models.set(currentKey,checked.trace);render();
+      clearRun();lastResultKey=currentKey;models.set(currentKey,checked.result.model);
+      compareRuns(checked.result);render();
     }
   };
   function drawNotes(){
@@ -1473,7 +1531,7 @@
       clearRun();
       lastResultKey=currentKey;lastTrial=trial;
       models.set(currentKey,trace);
-      comparison=result.singlePairModel?[trace,result.singlePairModel]:[];
+      compareRuns(result);
       setMode("select");useModel=true;render();fit();
       if(trace.status==="arrived"&&trace.elapsedSeconds>0)$("play").click();
       else{
@@ -1745,7 +1803,7 @@
   function releasePan(){space=false;cursor();hint();requestDraw()}
   document.addEventListener("keyup",e=>{if(e.key===" ")releasePan()});
   window.addEventListener("blur",()=>{cancelDrag();releasePan();stopPlaying()});
-  new ResizeObserver(()=>{atlas.resize();profile();highlight();requestDraw()}).observe(map);
+  new ResizeObserver(()=>{atlas.resize();frameProposal();profile();highlight();requestDraw()}).observe(map);
   list.role="listbox";list.setAttribute("aria-label","Route points");
   async function start(){
     let recovered=true;
