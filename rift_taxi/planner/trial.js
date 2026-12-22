@@ -52,24 +52,38 @@ function blockedTrialRanges(points) {
     return indices;
   }
   const starts=path.map((_,i)=>i).filter(i=>safe[i]);
+  // Keep the picker near the selected waypoint. Prefer the next guide on a tie.
+  function nearest(i){
+    return starts.reduce((best,k)=>Math.abs(k-i)<=Math.abs(best-i)?k:best,starts[0]);
+  }
+  // Mark the actual guides rather than the extended ends of the barrier.
+  // Merge overlapping labels at overview scale.
+  function markers(a,b,xy){
+    const [x,y]=xy(path[a]), [u,v]=xy(path[b]);
+    if(a===b)return [[String(a+1),x,y]];
+    if(Math.abs(x-u)<80 && Math.abs(y-v)<54)return [[(a+1)+"–"+(b+1),(x+u)/2,(y+v)/2]];
+    return [[String(a+1),x,y],[String(b+1),u,v]];
+  }
   function next(ranges){
     const after=ranges.length?ranges.at(-1).b:0;
     const budget=512-ranges.reduce((n,r)=>n+r.disks,0);
     const choices=ranges.length>=8 || budget<=0?[]:starts.filter(i=>i>after && section(i,i).disks<=budget);
     return {budget,choices};
   }
-  return {path,interior,starts,ends,section,next};
+  return {path,interior,starts,ends,section,next,nearest,markers};
 }
 
 function showBlockedTrial(plan, selected, dialog, download, notice, run, previous) {
   "use strict";
   const points = plan.points, end = points.length - 1;
-  const {path,interior,starts,ends,section,next}=blockedTrialRanges(points);
+  const {path,interior,starts,ends,section,next,nearest,markers}=blockedTrialRanges(points);
+  const label=i=>(i+1)+" · "+points[i].name;
+  const brief=i=>label(i).replace(/^(.{22}).+$/u,"$1…");
   if (!starts.length) return notice("Choose a guide at least 3 units from the start and every required stop.");
-  if (points.some(p => p.xyz[1] === null))
-    return notice("Set all waypoint heights before testing a blocked section.");
+  const missing=points.findIndex(p => p.xyz[1] === null);
+  if (missing>=0) return notice("Set the height of "+brief(missing)+" before testing.");
   const defending = plan.intent === "travel_and_defend";
-  const first = starts.includes(selected) ? selected : starts[0];
+  const first = nearest(selected);
   const saved=[];
   const $ = id => document.getElementById(id);
   function documentForTest(){
@@ -83,7 +97,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice, run, previou
     return trial;
   }
   dialog("Test a blocked section",
-    '<p>Choose where the blockage starts and ends. The orange line shows the section Taxi must avoid.</p>'+
+    '<p id="trial-help">Orange marks the blockage. Mint dots mark the start and required stops.</p>'+
     '<div class="trial-range"><label>First guide<select id="trial-first"></select></label>'+
     '<label>Last guide<select id="trial-last"></select></label></div>'+
     '<canvas id="trial-preview" width="880" height="310" aria-label="Selected guides in orange, planned route in blue"></canvas>'+
@@ -107,7 +121,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice, run, previou
   };
   const from=$("trial-first"), to=$("trial-last"), mode=$("trial-mode");
   const add=$("trial-add"), back=$("trial-back");
-  const label=i=>(i+1)+" · "+points[i].name;
+  const help=$("trial-help"), legend=help.textContent;
   const modes=[
     ["travel","No ambush","Keep planned stops. Check the detour without surprise attacks."],
     ["failed","Failed shield · two late pairs","Five damage per second. Two pairs arrive after shield loss."],
@@ -153,11 +167,20 @@ function showBlockedTrial(plan, selected, dialog, download, notice, run, previou
       ctx.beginPath();ctx.arc(...xy(point),size,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
     }
     stroke(path,"#74ced9",5);
-    for (const {line} of parts) {
-      stroke(line,"#ffc573",10);
-      dot(line[0],"#ffc573",12);dot(line.at(-1),"#ffc573",12);
-    }
+    const active=parts.at(-1), {a,b}=active;
+    for (const part of parts) stroke(part.line,part===active?"#ffc573":"#bf955e",10);
     for (let i=0;i<=end;i++) if(!interior(i)) dot(path[i],"#8dffe4",9);
+    ctx.font="bold 27px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+    for (const [text,x,y] of markers(a,b,xy)){
+      const width=Math.max(48,ctx.measureText(text).width+20);
+      const cx=Math.max(width/2+4,Math.min(cv.width-width/2-4,x));
+      ctx.beginPath();ctx.roundRect(cx-width/2,y-24,width,48,24);
+      ctx.fillStyle="#ffc573";ctx.fill();
+      ctx.lineWidth=4;ctx.strokeStyle="#101a20";ctx.stroke();
+      ctx.fillStyle="#101a20";ctx.fillText(text,cx,y);
+    }
+    from.title=label(a);to.title=label(b);
+    cv.setAttribute("aria-label",a===b?"Blocked at "+label(a):"Blocked section from "+label(a)+" to "+label(b));
     const names=parts.map(({a,b})=>a===b?a+1:(a+1)+"–"+(b+1)).join(", ");
     const disks=parts.reduce((n,p)=>n+p.disks,0);
     $("trial-caption").textContent=(parts.length===1 && parts[0].a===parts[0].b?"Guide ":"Guides ")+
@@ -167,6 +190,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice, run, previou
   }
   let budget,choices;
   function populate(a,b) {
+    help.textContent=legend;
     ({budget,choices}=next(saved));
     from.replaceChildren();
     for(const i of choices) from.add(new Option(label(i),i));
@@ -186,7 +210,7 @@ function showBlockedTrial(plan, selected, dialog, download, notice, run, previou
   back.onclick=()=>{
     const {a,b}=saved.pop();populate(a,b);from.focus();
   };
-  from.onchange=()=>changeStart();
+  from.onchange=()=>{help.textContent=legend;changeStart()};
   to.onchange=preview;
   // Reopen a test exactly as run. Never carry ranges across a route edit.
   if(previous){
@@ -197,5 +221,11 @@ function showBlockedTrial(plan, selected, dialog, download, notice, run, previou
       saved.push({a,b,...section(a,b)});
     }
     populate(last.firstGuide-1,last.lastGuide-1);
-  }else populate(first);
+  }else {
+    populate(first);
+    if(selected>0 && selected<=end && selected!==first){
+      const reason=interior(selected)?"is too close to the start or a stop":"must stay clear";
+      help.textContent=brief(selected)+" "+reason+". The selection starts at guide "+(first+1)+".";
+    }
+  }
 }

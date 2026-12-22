@@ -7,6 +7,29 @@ const source=fs.readFileSync(path.join(__dirname,"../rift_taxi/planner/trial.js"
 const ranges=vm.runInNewContext(source+"\nblockedTrialRanges");
 const guide=(x,z=0,kind="guide")=>({xyz:[x,10,z],kind});
 
+test("a protected selection stays near the chosen waypoint without blocking a stop",()=>{
+  const r=ranges([guide(0),guide(10),guide(20),guide(30,0,"hard_stop"),
+    guide(40),guide(48),guide(49,0,"destination")]);
+  assert.deepEqual([0,1,2,3,4,5,6].map(i=>r.nearest(i)),[1,1,2,4,4,4,4]);
+  assert.deepEqual([...r.ends(r.nearest(3))],[4]);
+});
+
+test("preview numbers follow guide positions, merging nearby labels at overview scale",()=>{
+  const r=ranges([guide(0),guide(10),guide(20),guide(30,0,"destination")]);
+  const positions=(a,b,scale)=>Array.from(r.markers(a,b,([x,z])=>[x*scale,z]),p=>[...p]);
+  assert.deepEqual(positions(1,2,10),[["2",100,0],["3",200,0]]);
+  assert.deepEqual(positions(1,2,2),[["2–3",30,0]]);
+  assert.deepEqual(positions(2,2,10),[["3",200,0]]);
+  assert.deepEqual([...r.section(1,2).line[0]],[4,0]);
+});
+
+test("missing height identifies the waypoint without opening the test",()=>{
+  const open=vm.runInNewContext(source+"\nshowBlockedTrial");
+  const points=[guide(0),{...guide(10),name:"East bend",xyz:[10,null,0]},guide(20,0,"destination")];
+  const hint=open({points},1,assert.fail,assert.fail,text=>text);
+  assert.match(hint,/height.*2 · East bend/);
+});
+
 test("exclude guides near the start or a stop and prevent crossing the stop",()=>{
   const r=ranges([guide(0),guide(1.57),guide(10),guide(16),guide(20,0,"hard_stop"),
     guide(22),guide(30),guide(40,0,"destination")]);
