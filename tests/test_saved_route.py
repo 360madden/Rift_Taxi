@@ -66,6 +66,15 @@ class SavedRouteTests(unittest.TestCase):
                 self.assertEqual(step.motion.reason,"unsafe-sweep")
                 self.assertFalse(step.motion.forward)
 
+    def test_corner_retry_includes_the_half_pulse_but_stays_local(self):
+        for distance, reason in ((.604, "terrain-half-step"), (.76, "outside-ground-support")):
+            plan = route()
+            plan["points"].insert(1, dict(plan["points"][0], name="Corner", xyz=[0,1,distance]))
+            self.driver = SavedRoute(plan, "actor", surface_profile=list,
+                                     height_at=lambda x,z: 1.11 if x < -.025 else 1.,
+                                     validate_sweep=lambda a,b: True)
+            self.assertEqual(self.step(0, yaw=10).motion.reason, reason)
+
     def test_ambush_releases_strikes_once_then_realigns_after_uninterrupted_quiet(self):
         self.assertTrue(self.step(0).motion.forward)
         first = self.step(.3,replace(self.hit,released=False),self.hostile)

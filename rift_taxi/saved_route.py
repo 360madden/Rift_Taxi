@@ -157,7 +157,8 @@ class SavedRoute:
             f = self.follower
             travel = f.speed*motion.forward_seconds
             if (self.rejoin is None or f.active is not f or motion.forward_seconds < .049
-                    or not any(abs(s-f.progress) <= 2*travel for s in f.path.stations[1:-1])):
+                    # Include the half pulse itself in the approach window.
+                    or not any(abs(s-f.progress) <= 2.5*travel for s in f.path.stations[1:-1])):
                 raise
             turn = motion.turn_degrees/2
             motion = replace(motion, reason="terrain-half-step",
