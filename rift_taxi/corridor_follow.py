@@ -99,7 +99,12 @@ class CorridorFollower:
     The nominal interval sizes the forward sweep and the turn command.
     Elapsed observation time independently bounds acceptable displacement.
     """
-    def __init__(self, path: Corridor, identity: str, *, speed=6., yaw_rate=172., interval=.05):
+    _arrival_radius = .30
+
+    def __init__(self, path: Corridor, identity: str, *, speed=6., yaw_rate=172., interval=.05,
+                 rejoin=None):
+        self._identity, self._policy = identity, rejoin
+        self._returning = self._displaced = self._resume_arc = self._held_arc = None
         self.path = path
         self.speed = _bounded_number(speed, "speed", 1., 10.)
         self.rate = _bounded_number(yaw_rate, "yaw rate", 60., 360.)
@@ -112,6 +117,56 @@ class CorridorFollower:
         self._started = False
         self._high_water = self._driving = self._last_advance = 0.
         self.intent = Intent("ready", "initial")
+
+    @property
+    def active(self):
+        """Only the short correction owns prediction while route progress is frozen."""
+        return self._returning or self
+
+    @property
+    def rejoin_anchor(self):
+        return self._held if self._displaced is not None else None
+
+    def _recover(self, xyz, yaw, sample, action):
+        if self._settled is not None and not sample.released:
+            return self._end("stopped", "arrival-release-failed")
+        if self._returning is None:
+            try:
+                if self._displaced is None or math.dist(xyz, self._displaced) > .10:
+                    if not (sample.attacked or sample.combat):
+                        return self._end("blocked", "displaced-during-hold")
+                    if _xz_distance(self._previous[1], xyz) > 3. + 1e-9:
+                        return self._end("blocked", "rejoin-too-far")
+                    if self._held is None:
+                        self._held, self._held_arc = self._previous[1], self.progress
+                    self._policy.plan(self.path, self.progress, self._held, xyz)
+                    self._displaced = xyz
+                else:
+                    self._policy.check(self.path, self.progress, self._held, xyz)
+                self._previous = (sample.tick, xyz, yaw)
+                self._settled = self._release_at = None
+                self._started = False
+                if action == "hold":
+                    return self._wait("holding", self.safety.reason)
+                self._returning = self._policy.follower(
+                    self.path, self.progress, self._held, xyz, self._identity,
+                    speed=self.speed, yaw_rate=self.rate, interval=self.dt)
+            except TraceError as exc:
+                return self._end("blocked", str(exc) or "unsafe-rejoin")
+        move = self._returning.update(xyz, yaw, sample)
+        if move.state in ("blocked", "stopped"):
+            return self._end(move.state, move.reason)
+        if (move.state == "holding") != (action == "hold"):
+            return self._end("stopped", "safety-disagreement")
+        if move.state != "arrived":
+            self.intent = move
+            return move
+        # Completion of this short leg is not completion of the original span.
+        self._previous = (sample.tick, xyz, yaw)
+        self._resume_arc = self._held_arc
+        self._held = self._displaced = self._returning = None
+        self._aligning = self._no_turn = 0.
+        return self._wait("settling", "rejoined")
 
     def _end(self, state, reason):
         self._terminal = self.intent = Intent(state, reason)
@@ -138,7 +193,12 @@ class CorridorFollower:
         elapsed = sample.tick-last[0] if last else 0.
         if not last and math.dist(xyz, self.path.at(self.progress)) > .30:
             return self._end("blocked", "wrong-start")
-        if last and _xz_distance(last[1], xyz) > 1.35*self.speed*elapsed+.04:
+        jump = last and _xz_distance(last[1], xyz) > 1.35*self.speed*elapsed+.04
+        displaced = self._held is not None and math.dist(xyz, self._held) > .10
+        if self._policy is not None and (self._displaced is not None
+                or (sample.attacked or sample.combat) and (jump or displaced)):
+            return self._recover(xyz, yaw, sample, action)
+        if jump:
             return self._end("stopped", "pose-jump")
         if self.intent.state == "aligning":
             self._aligning += elapsed
@@ -149,7 +209,11 @@ class CorridorFollower:
             self._driving += elapsed
             self._aligning = self._no_turn = 0.
         self._previous = (sample.tick, xyz, yaw)
-        arc, self.error = self.path.project(xyz, self.progress, self.speed*elapsed)
+        if self._resume_arc is not None:
+            arc = self._resume_arc
+            self.error = _xz_distance(xyz, self.path.at(arc))
+        else:
+            arc, self.error = self.path.project(xyz, self.progress, self.speed*elapsed)
         self.peak_error = max(self.peak_error, self.error)
         if self.error > self.path.width or abs(xyz[1]-self.path.at(arc)[1]) > .10:
             return self._end("blocked", "outside-corridor")
@@ -159,10 +223,11 @@ class CorridorFollower:
         if self._settled is not None and not sample.released:
             # Combat cannot hide a failed release from the last approach.
             return self._end("stopped", "arrival-release-failed")
-        if self._held is not None and math.dist(xyz, self._held) > .10:
+        if displaced:
             return self._end("blocked", "displaced-during-hold")
         if action == "hold":
-            self._held = self._held or xyz
+            if self._held is None:
+                self._held, self._held_arc = xyz, arc
             self._settled = self._release_at = None
             # Combat can rotate the actor without changing XYZ. Require a
             # new launch heading at the observed pose on the next clear step.
@@ -180,7 +245,8 @@ class CorridorFollower:
         on_final = self.progress >= self.path.stations[-2]
         if (on_final or remaining <= .30) and self.path.end_room(xyz) < .01:
             return self._end("blocked", "past-stop-plane")
-        if remaining <= .30 and _xz_distance(xyz, end) <= .30 and abs(xyz[1]-end[1]) <= .10:
+        if (remaining <= self._arrival_radius and _xz_distance(xyz, end) <= self._arrival_radius
+                and abs(xyz[1]-end[1]) <= .10):
             # The first arrival sample may still represent the last W step.
             # Require fresh released observations spanning a quiet interval.
             if self._settled is not None:
@@ -232,6 +298,7 @@ class CorridorFollower:
         _, error = self.path.project(predicted, self.progress, step)
         if max(self.error, error)+step/2 > self.path.width:
             return self._end("blocked", "predicted-corridor-exit")
+        self._resume_arc = None
         self._started = True
         self.intent = Intent("moving", "tracking", True, turn, step/self.speed)
         return self.intent
