@@ -1,11 +1,13 @@
 /* Exercise the real offline planner window, CPU rehearsal and editor.
  * From the repository root run
  * node scripts/check_prototype.cjs (Get-Command python.exe).Source
- * after building the private page. Temporary profile, no saved files.
+ * after building the private page. Only a temporary workspace receives
+ * draft, route and trial files. The actual routes folder is untouched.
  */
 "use strict";
 const assert=require("node:assert/strict");
 const fs=require("node:fs/promises");
+const path=require("node:path");
 const {launch}=require("./prototype_host.cjs");
 
 async function check(python){
@@ -27,6 +29,7 @@ async function check(python){
       await idle();
     };
     assert.equal(await page.evaluate(()=>navigator.onLine),false);
+    assert.equal(await text("save-state"),"Example");
     await click("fit");
     assert.equal(await text("count"),"7");
     // Blurring one field must not remove the next row from under the mouse.
@@ -138,4 +141,57 @@ async function check(python){
   }finally{await close()}
 }
 
-check(process.argv[2]).catch(error=>{console.error(error);process.exitCode=1});
+// Exercise real persistence in three different, empty browser profiles.
+// A localStorage-only implementation would lose the first waypoint here.
+async function checkRecovery(python){
+  const qa=path.resolve(__dirname,"../artifacts/route-planner/qa");
+  const dir=await fs.mkdtempDisposable(path.join(qa,"save-check-"));
+  const session=async exercise=>{
+    const {page,close}=await launch(python,true,true,dir.path);
+    try{
+      page.setDefaultTimeout(10000);
+      const el=id=>page.locator("#"+id);
+      const status=text=>page.waitForFunction(value=>document.getElementById("save-state").textContent===value,text);
+      const add=async (x,y)=>{
+        const b=await el("map").boundingBox();
+        await page.mouse.click(b.x+x*b.width,b.y+y*b.height);
+      };
+      await exercise(page,el,id=>el(id).click(),status,add);
+    }finally{await close()}
+  };
+  try{
+    await session(async(page,el,click,status,add)=>{
+      await click("new");await el("draft-name").fill("North path");await add(.33,.53);
+      await status("Draft saved");assert.equal(await el("count").textContent(),"1");
+    });
+    await session(async(page,el,click,status,add)=>{
+      assert.equal(await el("title").textContent(),"North path");
+      assert.equal(await el("count").textContent(),"1");
+      await add(.66,.41);await add(.78,.57);await click("finish-drawing");await status("Draft saved");
+      await click("new");await click("open");await click("resume-draft");
+      assert.equal(await el("count").textContent(),"3");
+      await click("save");await status("Saved");
+      assert.equal(await page.evaluate(()=>window.taxiLastDraft()),null);
+      await click("test-block");await click("save-trial");
+      await page.waitForFunction(()=>document.querySelector("#save-trial").textContent.includes("Test saved"));
+    });
+    await session(async(page,el,click)=>{
+      assert.equal(await el("title").textContent(),"Silverwood patrol");
+      await click("open");
+      const rows=page.locator("#recent-list button");
+      await rows.filter({hasText:"Test with route"}).click();
+      // File reads are asynchronous. Wait for the installed test, not a
+      // spinner that may still be hidden while the file is being read.
+      await el("clear-test").waitFor({state:"visible"});
+      await click("open");await rows.filter({hasText:/North pathRoute /}).click();
+      await page.waitForFunction(()=>document.querySelector("#clear-test").hidden);
+      assert.equal(await el("count").textContent(),"3");
+      await click("run-offline");await el("running").waitFor({state:"hidden"});
+      assert.match(await el("model-status").textContent(),/arrived/);
+    });
+    console.log("Draft recovery, saved routes and blocked tests passed across three launches.");
+  }finally{await dir.remove()}
+}
+
+check(process.argv[2]).then(()=>checkRecovery(process.argv[2]))
+  .catch(error=>{console.error(error);process.exitCode=1});

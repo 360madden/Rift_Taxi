@@ -1,6 +1,6 @@
 /* Standalone offline route authoring. The builder embeds source data and
- * scripts into one file. Only user-selected JSON files, the browser's own
- * draft, and local JSON downloads cross this boundary. No live endpoints.
+ * scripts into one file. Standalone drafts use browser storage. The isolated
+ * desktop host also keeps one local recovery draft and runs offline models.
  * X and Z are the map axes. Optional Y is height in the same source frame.
  */
 (() => {
@@ -367,25 +367,53 @@
       el.onclick=()=>{modal.close();swap(item.plan,false)};
     }
   };
+  // Desktop profiles are temporary. Keep the last unfinished plan, including
+  // an isolated start, but never make switching to an example erase it.
+  const desktopDrafts=desktop&&typeof window.taxiSaveDraft==="function";
+  let ownsDraft=false;
+  function writeDraft(raw){
+    const version=editVersion;
+    ownsDraft=raw!==null;
+    window.taxiSaveDraft(raw).then(()=>{
+      if(version===editVersion&&raw&&ownsDraft)$("save-state").textContent="Draft saved";
+    }).catch(error=>{
+      if(version!==editVersion)return;
+      if(raw)$("save-state").textContent="Unsaved changes";
+      const reason=error.message?.match(/Autosave busy\..*/)?.[0]||
+        (raw?"Draft unavailable. Use Save route to keep a copy.":"Could not clear the local draft.");
+      $("save-state").title=reason;notice(reason);
+    });
+  }
   function remember(){
     const dirty=base!==JSON.stringify(plan);
-    let label=dirty?"Unsaved changes":(draft||data.initial?"Route file":"Example");
+    let label=dirty?"Unsaved changes":(draft||(!desktop&&data.initial)?"Route file":"Example");
+    if(desktopDrafts){
+      $("save-state").removeAttribute("title");
+      $("save-state").textContent=plan.points.length?label:"New route";
+      if(dirty&&plan.points.length)writeDraft(JSON.stringify(snapshot()));
+      else if(ownsDraft)writeDraft(null);
+      return;
+    }
     try{
       if(dirty||draft){
         localStorage.setItem(draftKey,JSON.stringify(snapshot()));
         if(dirty)label=desktop?"Unsaved changes":"Local draft";
       }else localStorage.removeItem(draftKey);
     }catch{if(dirty)label="Unsaved changes"}
-    if(desktop&&!dirty&&!draft&&data.examples)label="Example";
     $("save-state").textContent=plan.points.length||dirty?label:"New route";
+  }
+  function readDraft(raw){
+    if(typeof raw!=="string"||raw.length>1048576)throw Error("Invalid draft size.");
+    const s=JSON.parse(raw);verify(s.plan);
+    if(!Number.isInteger(s.selected)||s.selected< -1||s.selected>=s.plan.points.length)
+      throw Error("Invalid draft selection.");
+    return s;
   }
   function recover(){
     try{
       const raw=localStorage.getItem(draftKey);
       if(!raw)return true;
-      if(raw.length>1048576)return false;
-      const s=JSON.parse(raw);verify(s.plan);
-      if(!Number.isInteger(s.selected)||s.selected< -1||s.selected>=s.plan.points.length)return false;
+      const s=readDraft(raw);
       restore(s);draft=true;mode=plan.points.length?"select":"draw";
       return true;
     }catch{return false}
@@ -422,7 +450,7 @@
   }
   $("undo").onclick=()=>history(past,future);
   $("redo").onclick=()=>history(future,past);
-  function swap(p,isFile,example=false){
+  function swap(p,isFile,example=false,selection=p.points.length?0:-1){
     const old=snapshot();
     verify(p);
     try{archive(plan)}catch{
@@ -435,10 +463,11 @@
     // The same coordinates can belong to either a saved trial or a bare
     // route. Opening another file must not silently resurrect a blockage.
     if(desktop)clearRun();
-    plan=p;selected=p.points.length?0:-1;failedEdit=false;
+    ownsDraft=false;
+    plan=p;selected=selection;failedEdit=false;
     past.push(old);if(past.length>60)past.shift();future=[];
     base=isFile||example?JSON.stringify(plan):"";draft=isFile;
-    setMode(p.points.length?"select":"draw");render(true);
+    setMode(p.points.length>=2?"select":"draw");render(true);
     if(p.points.length)fit();
     return true;
   }
@@ -1296,10 +1325,23 @@
     $("browse").onclick=()=>{modal.close();$("file").click()};
     const box=$("recent-list");
     try{
-      const rows=await window.taxiListRoutes();
+      const [rows,rawDraft]=await Promise.all([window.taxiListRoutes(),
+        desktopDrafts?window.taxiLastDraft().catch(()=>null):null]);
       if(!box.isConnected)return;
       box.replaceChildren();
-      if(!rows.length)box.textContent="Routes you save here will appear in this list.";
+      if(rawDraft){
+        try{
+          const saved=readDraft(rawDraft);
+          if(JSON.stringify(saved.plan)!==JSON.stringify(plan)){
+            const row=document.createElement("button"),sub=document.createElement("span");
+            row.id="resume-draft";row.type="button";row.textContent=saved.plan.name;
+            sub.className="dim";sub.textContent="Resume draft · "+plural(saved.plan.points.length,"waypoint");
+            row.append(sub);box.append(row);
+            row.onclick=()=>{modal.close();swap(saved.plan,false,false,saved.selected)};
+          }
+        }catch{/* A damaged draft must not hide valid saved routes. */}
+      }
+      if(!rows.length&&!box.childElementCount)box.textContent="Routes you save here will appear in this list.";
       for(const {name,time} of rows){
         const row=document.createElement("button"),label=document.createElement("span"),sub=document.createElement("span");
         label.textContent=name.replace(/\.(?:route|trial)\.json$/i,"");
@@ -1480,11 +1522,29 @@
   window.addEventListener("blur",()=>{cancelDrag();releasePan();stopPlaying()});
   new ResizeObserver(()=>{atlas.resize();profile();highlight();requestDraw()}).observe(map);
   list.role="listbox";list.setAttribute("aria-label","Route points");
-  const recovered=recover();setMode(mode);render();
-  if(recovered)remember();else notice("Draft storage unavailable. Save routes as files to keep them.");
-  if(plan.points.length){
-    fit();
-    if(!data.initial&&!draft&&data.example)atlas.zoom(.36);
-  }else atlas.extent();
-  window.taxiReady=true;
+  async function start(){
+    let recovered=true;
+    if(desktopDrafts){
+      try{
+        const raw=await window.taxiLastDraft();
+        if(raw){
+          // Only a route is recoverable. Recompute any terrain, obstacle
+          // and combat results on demand, just like reopening a route.
+          const saved=readDraft(raw);
+          if(saved.plan.points.length){
+            restore(saved);base="";mode=plan.points.length>=2?"select":"draw";
+            notice("Draft restored · Use Save route to keep a copy");
+          }
+        }
+      }catch{recovered=false}
+    }else recovered=recover();
+    setMode(mode);render();
+    if(recovered)remember();else notice("Draft storage unavailable. Save routes as files to keep them.");
+    if(plan.points.length){
+      fit();
+      if(!data.initial&&!draft&&data.example)atlas.zoom(.36);
+    }else atlas.extent();
+    window.taxiReady=true;
+  }
+  start();
 })();
