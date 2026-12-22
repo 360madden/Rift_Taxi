@@ -5,7 +5,7 @@ import unittest
 
 from rift_taxi.contracts import TraceError
 from rift_taxi.corridor_follow import Corridor, CorridorFollower
-from rift_taxi.corridor_rejoin import RejoinPolicy
+from rift_taxi.corridor_rejoin import RejoinPolicy, _ReturnFollower
 from rift_taxi.journey_safety import HealthSample
 
 
@@ -64,6 +64,31 @@ class RejoinTests(unittest.TestCase):
         self.assertIs(self.f.active, self.f)
         self.assertEqual(self.step(xyz, yaw=yaw).state, "aligning")
         self.assertEqual(self.f.progress, 3.)
+
+    def test_detour_splits_short_turn_and_forward_remainders(self):
+        # The 18 degree rotation and 0.94 unit leg would leave just
+        # 0.8 degrees and 0.04 units after full-sized requests. Neither
+        # remainder would be a 10 ms input at the modeled rates.
+        xyz, corner, anchor = (.94,0.,2.4), (0.,0.,2.4), (0.,0.,3.)
+        driver = _ReturnFollower(Corridor([xyz,corner,anchor],1.), "actor", policy=self.policy,
+                                 original=self.path, station=3., anchor=anchor, forward=None)
+        yaw, visits, strokes = 72., [], []
+        for tick in range(55):
+            visits.append(xyz)
+            move = driver.update(xyz, yaw, replace(CLEAR, tick=tick/20))
+            if move.state in ("arrived", "blocked", "stopped"):
+                break
+            strokes.extend(d for d in (abs(move.turn_degrees)/driver.rate, move.forward_seconds) if d)
+            mid = math.radians(yaw+move.turn_degrees/2)
+            length = driver.speed*move.forward_seconds
+            xyz = (xyz[0]-length*math.sin(mid), 0., xyz[2]+length*math.cos(mid))
+            yaw += move.turn_degrees
+        self.assertEqual(move.state, "arrived")
+        self.assertLess(min(math.dist(p, corner) for p in visits), 1e-8)
+        self.assertLessEqual(math.dist(xyz, anchor), .05)
+        self.assertGreaterEqual(min(strokes), .010)
+        self.assertLessEqual(max(strokes), .05000001)
+        self.assertTrue(self.sweeps)
 
     def test_knock_on_first_attack_uses_last_verified_pose(self):
         self.tick = 0

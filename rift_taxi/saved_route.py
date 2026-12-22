@@ -10,7 +10,7 @@ import math
 from .contracts import TraceError
 from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz, bearing
 from .steering import _angle_delta, _xz_distance
-from .corridor_rejoin import RejoinPolicy, _box, _overlap
+from .corridor_rejoin import RejoinPolicy, _approach_step, _box, _overlap
 from .journey_safety import HealthSample, TravelSafety
 from .route_plan import load_plan, validate_plan
 from .simulation import _bounded_number
@@ -149,10 +149,7 @@ class _SavedFollower(CorridorFollower):
             limit = self.speed*self.dt
             # Split the last two movements instead of issuing a residual
             # pulse shorter than the controller's 10 ms minimum.
-            if tight or limit < gap < limit+minimum:
-                step = gap/math.ceil(gap/limit)
-            else:
-                step = min(gap, limit)
+            step = gap/math.ceil(gap/limit) if tight else _approach_step(gap, limit, minimum)
             return self._advance(xyz, yaw, step, 0.)
         return super()._steer(xyz, yaw, remaining, on_final)
 

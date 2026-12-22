@@ -641,6 +641,18 @@ class RejoinPolicy:
                                forward=forward)
 
 
+def _approach_step(remaining, limit, minimum, tolerance=0.):
+    """Avoid creating a tiny final correction where two steps will fit.
+
+    Keep the same number of observation intervals and never round up the
+    distance or angle. The last two steps share the remaining amount when
+    an ordinary full request would leave less than 10 ms for the next one.
+    """
+    if limit+tolerance < remaining < limit+minimum and remaining >= 2*minimum:
+        return remaining/2
+    return min(remaining, limit)
+
+
 class _ReturnFollower(CorridorFollower):
     """Keep the original stop plane in force during any correction."""
     _arrival_radius = .05
@@ -693,14 +705,19 @@ class _ReturnFollower(CorridorFollower):
         goal = guides[self._next]
         delta = _angle_delta(bearing(xyz, goal), yaw)
         if abs(delta) > 1e-6:
-            turn = min(self.rate*self.dt, max(-self.rate*self.dt, delta))
+            size = _approach_step(abs(delta), self.rate*self.dt, self.rate*.010, 1e-6)
+            turn = math.copysign(size, delta)
             self.intent = Intent("aligning", "detour-heading", False, turn)
             return self.intent
-        step = min(self.speed*self.dt, .30, _xz_distance(xyz, goal))
+        room, tolerance = _xz_distance(xyz, goal), .01
         if self._next == len(guides)-1:
-            step = min(step, self.path.end_room(xyz)-.02)
-        if step <= 0.:
+            room = min(room, self.path.end_room(xyz)-.02)
+            tolerance = self._arrival_radius-.02
+        if room <= 0.:
             return self._end("blocked", "no-terminal-room")
+        # A step that already lands inside the observed acceptance radius
+        # has no remainder to split. Preserve the timing of that arrival.
+        step = _approach_step(room, min(self.speed*self.dt, .30), self.speed*.010, tolerance)
         return self._advance(xyz, yaw, step, 0.)
 
     def update(self, xyz, yaw, sample):

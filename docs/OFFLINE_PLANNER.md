@@ -67,6 +67,8 @@ Select a warning in **Route notes** to zoom to it. For a leg between 1 and 512 u
 
 The desktop planner can check two to eight flagged legs together. Choose **Find detours** to rehearse the entire proposed route with all mandatory stops and fights preserved. **Use detours** stays disabled if the simulated character fails to arrive. Cancel to leave the plan untouched. Review bridges separately.
 
+If standard steering cuts a corner into a tree, another mapped object or a steep bank, Taxi can replay the same route with tighter turns. **View events** lets you compare both attempts. The replay starts from the beginning, keeps the original stops and checks every movement step. Only a complete arrival can replace the blocked result. A bridge in that part of the route rules out this turn adjustment. Timed blockage tests keep their original steering schedule.
+
 When a trunk blocks an endpoint, Taxi may suggest moving an automatic-height travel point up to four units. Review the displacement and choose **Move start** or **Move destination** to accept. Fixed heights, stops and fights stay put. Taxi will not relocate both ends of the same leg.
 
 ### Rehearse with Taxi
