@@ -1,5 +1,7 @@
 /* Offline desktop shell. The fixed planner page never supplies an executable,
- * a path or command-line arguments. Chrome and Python use local pipes only. */
+ * a path or command-line arguments. Chrome and Python use local pipes only.
+ * Desktop saves use the private planner workspace. Headless runs have volatile
+ * drafts unless explicitly passed a separate directory for integration tests. */
 "use strict";
 
 const {execFile} = require("node:child_process");
@@ -79,9 +81,25 @@ async function readSaved(routes, name) {
   // On Windows an alternate spelling or a short alias may open the same file.
   if (!(await fs.readdir(routes)).includes(name)) throw Error("Saved file not found.");
   const file = path.join(routes, name);
-  const before = await fs.lstat(file, {bigint:true});
-  if (!before.isFile() || before.nlink !== 1n || before.size > limit || path.relative(file, await fs.realpath(file)))
-    throw Error("Expected a regular local file of at most 2 MiB.");
+  const raw = await readLocal(file, await localFile(file,limit));
+  const doc = JSON.parse(raw), trial = /\.trial\.json$/i.test(name);
+  const plan = trial ? doc?.plan : doc;
+  if ((trial && doc?.schema !== "taxi.blocked-trial/1") || plan?.schema !== "taxi.route-plan/1"
+      || plan.executionEligible !== false || plan.requiresFreshQualification !== true)
+    throw Error("Expected an offline route or trial matching its file type.");
+  return raw;
+}
+
+async function localFile(file, max, optional=false) {
+  let stat;
+  try { stat = await fs.lstat(file, {bigint:true}); }
+  catch (e) { if (optional && e.code === "ENOENT") return null; throw e; }
+  if (!stat.isFile() || stat.nlink !== 1n || stat.size > max || path.relative(file, await fs.realpath(file)))
+    throw Error("Expected a regular local file of at most "+(max>>20)+" MiB.");
+  return stat;
+}
+
+async function readLocal(file, before) {
   const handle = await fs.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   try {
     const stat = await handle.stat({bigint:true});
@@ -95,14 +113,88 @@ async function readSaved(routes, name) {
       n += bytesRead;
     }
     if (n !== bytes.length-1) throw Error("Saved file changed while reading.");
-    const raw = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,n));
-    const doc = JSON.parse(raw), trial = /\.trial\.json$/i.test(name);
-    const plan = trial ? doc?.plan : doc;
-    if ((trial && doc?.schema !== "taxi.blocked-trial/1") || plan?.schema !== "taxi.route-plan/1"
-        || plan.executionEligible !== false || plan.requiresFreshQualification !== true)
-      throw Error("Expected an offline route or trial matching its file type.");
-    return raw;
+    return new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,n));
   } finally { await handle.close(); }
+}
+
+// The editor checks route details and map identity, including unfinished edits.
+const draftLimit = 1 << 20;
+function checkedDraft(raw) {
+  if (typeof raw !== "string" || Buffer.byteLength(raw) > draftLimit)
+    throw Error("Expected a draft of at most 1 MiB.");
+  const doc = JSON.parse(raw), plan = doc?.plan;
+  if (plan?.schema !== "taxi.route-plan/1" || plan.executionEligible !== false ||
+      plan.requiresFreshQualification !== true || !Array.isArray(plan.points) || plan.points.length > 500 ||
+      Object.keys(doc).length !== 2 || !Number.isInteger(doc.selected) ||
+      doc.selected < -1 || doc.selected >= plan.points.length)
+    throw Error("Expected an offline editor draft.");
+  return raw;
+}
+
+function draftStore(directory=null) {
+  if (directory !== null && (!path.isAbsolute(directory) || /^[\\/]{2}/.test(directory)))
+    throw Error("Expected a local draft folder.");
+  const file = directory && path.join(directory, "draft.json");
+  const temp = file + ".tmp";
+  let pending = Promise.resolve(), owned, memory=null, closed=false;
+
+  // An exclusive staging file serializes replace and clear across desktop windows.
+  // A read, or even identical bytes saved by another window, never grants ownership.
+  async function update(raw) {
+    if (raw !== null) checkedDraft(raw);
+    if (!file) { const changed = memory !== null || raw !== null; memory=raw; return changed; }
+    if (raw === null && !owned) return false;
+    await localFolder(directory);
+    let handle;
+    for (let retry=0; !handle; retry++) {
+      try { handle = await fs.open(temp,"wx",0o600); }
+      catch (e) {
+        if (e.code !== "EEXIST") throw e;
+        // Never take over a staged edit, even if the other window looks idle.
+        if (retry >= 30) throw Error("Autosave busy. Save your route, close all editor windows, then move any leftover "+temp+" aside.");
+        await new Promise(resolve => setTimeout(resolve,10));
+      }
+    }
+    let committed=false;
+    try {
+      const prior = await localFile(file, draftLimit, true);
+      if (raw === null) {
+        if (!prior || prior.ino !== owned.ino || prior.dev !== owned.dev ||
+            prior.mtimeNs !== owned.mtimeNs || prior.size !== owned.size) return false;
+        await fs.unlink(file);
+        owned = null;
+      } else {
+        await handle.writeFile(raw);
+        await handle.sync();
+        await handle.close();
+        const next = await localFile(temp, draftLimit);
+        await fs.rename(temp, file);
+        committed=true;
+        owned=next;
+      }
+      return true;
+    } finally {
+      await handle.close();
+      if (!committed) await fs.unlink(temp);
+    }
+  }
+
+  return {
+    save(raw) {
+      if (closed) return Promise.reject(Error("The planner is closed."));
+      const job = pending.then(() => update(raw));
+      pending = job.catch(() => {});
+      return job;
+    },
+    async last() {
+      await pending;
+      if (!file) return memory;
+      await localFolder(directory);
+      const before = await localFile(file, draftLimit, true);
+      return before ? checkedDraft(await readLocal(file,before)) : null;
+    },
+    close() { closed=true; return pending; }
+  };
 }
 
 async function save(download, routes) {
@@ -125,8 +217,13 @@ async function save(download, routes) {
   throw Error("Choose a new route name.");
 }
 
-async function launch(python, headless=true, persistDownloads=true) {
-  const routes = path.join(folder, "routes");
+async function launch(python, headless=true, persistDownloads=true, draftFolder=headless ? null : folder) {
+  if (headless && draftFolder && !path.relative(folder,draftFolder))
+    throw Error("Headless checks require a separate temporary draft folder.");
+  const drafts = draftStore(draftFolder);
+  const workspace = headless && draftFolder ? draftFolder : folder;
+  if (headless && draftFolder) await localFolder(workspace);
+  const routes = path.join(workspace, "routes");
   const engine = worker(python);
   if (!existsSync(python)) throw Error("Cannot find python.exe.");
   const executablePath = browsers.find(existsSync);
@@ -155,7 +252,7 @@ async function launch(python, headless=true, persistDownloads=true) {
   const saves = new Set();
   async function close() {
     engine.stop();
-    await Promise.allSettled([...saves]);
+    await Promise.allSettled([...saves, drafts.close()]);
     await context.close();
   }
   try {
@@ -175,6 +272,8 @@ async function launch(python, headless=true, persistDownloads=true) {
       if (action === "run") return engine.run(value);
       if (action === "list") return listRoutes(routes);
       if (action === "read") return readSaved(routes, value);
+      if (action === "saveDraft") return drafts.save(value);
+      if (action === "lastDraft") return drafts.last();
       throw Error("Unknown offline command.");
     });
     await page.addInitScript(url => {
@@ -182,7 +281,9 @@ async function launch(python, headless=true, persistDownloads=true) {
       Object.defineProperties(window, {
         taxiRunOffline:{value:text => window.__taxiInvoke("run", text)},
         taxiListRoutes:{value:() => window.__taxiInvoke("list")},
-        taxiReadSaved:{value:name => window.__taxiInvoke("read", name)}
+        taxiReadSaved:{value:name => window.__taxiInvoke("read", name)},
+        taxiSaveDraft:{value:raw => window.__taxiInvoke("saveDraft", raw)},
+        taxiLastDraft:{value:() => window.__taxiInvoke("lastDraft")}
       });
     }, trusted);
     page.on("download", download => {
@@ -227,7 +328,7 @@ async function main([python, flag, ...rest]) {
   } finally { await close(); }
 }
 
-module.exports = {launch, worker, save, listRoutes, readSaved};
+module.exports = {launch, worker, save, listRoutes, readSaved, draftStore};
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error(error.message);
   process.exitCode = 1;
