@@ -2,6 +2,8 @@
 
 Run `python -B -m scripts.adventure_hubs`, optionally with `--zone Silverwood`.
 Use `--passages` to check the selected longer links on their own survey.
+Repeating a survey rechecks existing proposals before searching. Use
+`--refresh` to replace even a zone or passage with accepted pairs.
 Requires the private hub survey installed beside the earlier planner layers.
 Writes only generated proposals under artifacts/route-planner/adventure/trails/hubs.
 The editor calls plans(data, surface) to recheck those proposals. No game,
@@ -133,9 +135,33 @@ def _partners(rows, pending):
     return [(i, j) for _, i, j in sorted(pairs)]
 
 
-def _write(data, surface, rows, pending, folder=CACHE, *, footprints=False):
+def _retained(data, surface, rows, pending, folder, *, passage, footprints):
+    """Count only selected hubs reached by freshly confirmed reversible trips.
+
+    A longer individually authored path can be difficult to recover with
+    the bounded CLI search. Protect that file if any of its trips still
+    works. A corrupt or entirely rejected survey can be rebuilt directly.
+    """
+    if not surface.matches(data):
+        return 0
+    covered = set()
+    try:
+        _read(data, surface, rows, pending, folder, passage=passage,
+              footprints=footprints, covered=covered)
+    except (TraceError, KeyError, IndexError, TypeError, OverflowError):
+        return 0
+    return len(covered.intersection(pending))
+
+
+def _write(data, surface, rows, pending, folder=CACHE, *, footprints=False, refresh=False):
     """Visit nearby candidates by distance, then uncovered pins individually."""
     key = _key(data, rows, pending)
+    if not refresh:
+        kept = _retained(data, surface, rows, pending, folder, passage=False, footprints=footprints)
+        if kept:
+            print(f"{rows[0]['zone']} | kept {kept}/{len(pending)} areas | use --refresh to replace",
+                  flush=True)
+            return kept
     before = time.perf_counter()
     checked, covered, near = [], set(), set()
 
@@ -176,7 +202,7 @@ def _write(data, surface, rows, pending, folder=CACHE, *, footprints=False):
     return count
 
 
-def _read(data, surface, rows, pending, folder, *, passage=False, footprints=False):
+def _read(data, surface, rows, pending, folder, *, passage=False, footprints=False, covered=None):
     """Regenerate all names, heights and outcomes from the current map."""
     key = _key(data, rows, pending, passage=passage)
     raw = _read_bounded(folder / (key+".json"), 256 << 10, "hub trails")
@@ -184,6 +210,8 @@ def _read(data, surface, rows, pending, folder, *, passage=False, footprints=Fal
     memo = _RECHECKED.setdefault(surface, {})
     identity = key, trails._validator(surface, footprints)
     if identity in memo and memo[identity][0] == digest:
+        if covered is not None:
+            covered.update(memo[identity][2])
         return deepcopy(memo[identity][1])
     report = _strict_json(raw, "hub trails")
     allowed = {(0, 1)} if passage else set(_partners(rows, pending)) | {(i, i) for i in pending}
@@ -192,16 +220,25 @@ def _read(data, surface, rows, pending, folder, *, passage=False, footprints=Fal
             or passage and report.get("passageSha256") != data["passageSha256"]
             or type(report.get("proposals")) is not list or len(report["proposals"]) > len(allowed)):
         raise TraceError("unexpected hub proposal set")
-    output, seen = [], set()
+    output, seen, accepted = [], set(), set()
     for result in report["proposals"]:
         i, j = result["origin"], result["goal"]
         if type(i) is not int or type(j) is not int or (i, j) not in allowed or (i, j) in seen:
             raise TraceError("unexpected hub endpoints")
         seen.add((i, j))
-        docs, _ = trails._check(data, surface, [rows[i], rows[j]], 0, int(i != j),
-                                result["path"], wide=result.get("wide", False), footprints=footprints)
+        try:
+            docs, _ = trails._check(data, surface, [rows[i], rows[j]], 0, int(i != j),
+                                    result["path"], wide=result.get("wide", False), footprints=footprints)
+        except TraceError:
+            # A local guide can lose its ground without invalidating a
+            # separately authored pair in this same source-bound file.
+            continue
         output.extend(docs)
-    memo[identity] = digest, deepcopy(output)
+        if docs:
+            accepted.update((i, j))
+    memo[identity] = digest, deepcopy(output), frozenset(accepted)
+    if covered is not None:
+        covered.update(accepted)
     return output
 
 
@@ -241,9 +278,13 @@ def _passage_pairs(data):
     return pairs
 
 
-def _write_passage(data, surface, rows, folder=CACHE, *, footprints=False):
+def _write_passage(data, surface, rows, folder=CACHE, *, footprints=False, refresh=False):
     """Keep the whole leg continuous. No substitute local trail or loading step."""
     key = _key(data, rows, [0], passage=True)
+    if not refresh and _retained(data, surface, rows, [0], folder, passage=True, footprints=footprints):
+        print(f"{rows[0]['zone']} | kept {rows[0]['name']} to {rows[1]['name']} | use --refresh to replace",
+              flush=True)
+        return 1
     before = time.perf_counter()
     result, attempts = None, []
     for wide in (False, True):
@@ -289,6 +330,8 @@ def main():
     parser.add_argument("--zone", action="append", help="installed zone name, repeatable")
     parser.add_argument("--passages", action="store_true", help="only the longer passage survey")
     parser.add_argument("--footprints", action="store_true", help="require full dry-ground clearance")
+    parser.add_argument("--refresh", action="store_true",
+                        help="replace selected survey files even when checked pairs remain")
     args = parser.parse_args()
     data = trails.route_editor._map(trails.LAYERS)
     if args.passages:
@@ -298,7 +341,8 @@ def main():
             parser.error("Install the passage survey and choose a start zone from " + ", ".join(sorted(zones)))
         surface = trails.RouteSurface(data)
         selected = [rows for rows in pairs if not args.zone or rows[0]["zone"] in args.zone]
-        count = sum(_write_passage(data, surface, rows, footprints=args.footprints) for rows in selected)
+        count = sum(_write_passage(data, surface, rows, footprints=args.footprints, refresh=args.refresh)
+                    for rows in selected)
         print(f"{count}/{len(selected)} passage pairs with reversible offline examples")
         return 0 if count else 1
     groups = _groups(data)
@@ -309,7 +353,7 @@ def main():
     for zone, (rows, pending) in groups.items():
         if not args.zone or zone in args.zone:
             total += len(pending)
-            found += _write(data, surface, rows, pending, footprints=args.footprints)
+            found += _write(data, surface, rows, pending, footprints=args.footprints, refresh=args.refresh)
     print(f"{found}/{total} additional quest hub areas with reversible offline examples")
     return 0 if found == total else 1
 

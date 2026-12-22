@@ -65,6 +65,42 @@ class AdventureHubTests(unittest.TestCase):
         docs = hubs.plans(self.data, surface, folder=self.folder)
         self.assertEqual([d["name"] for d in docs], ["West to East", "East to West"])
 
+    def test_repeat_retains_only_areas_covered_by_passing_replays(self):
+        self.generate()
+        # Remove the isolated hill without touching either old endpoint.
+        # Partial success protects the original file. The returned coverage
+        # still counts only currently supported pins, including on memo hits.
+        file, = self.folder.glob("*.json")
+        original = file.read_bytes()
+        self.data["terrain"].pop()
+        surface = RouteSurface(self.data)
+        rows, pending = hubs._groups(self.data)["Meadow"]
+        with redirect_stdout(StringIO()):
+            with patch.object(hubs, "_try", side_effect=AssertionError):
+                for _ in range(2):
+                    self.assertEqual(hubs._write(self.data, surface, rows, pending, self.folder), 2)
+            self.assertEqual(file.read_bytes(), original)
+            self.assertEqual(hubs._write(self.data, surface, rows, pending, self.folder, refresh=True), 2)
+        self.assertNotEqual(file.read_bytes(), original)
+
+    def test_passage_rechecks_both_directions_and_refresh_is_explicit(self):
+        self.data.update(passageSha256="d"*64)
+        pair = self.rows[1:3]
+        surface = RouteSurface(self.data)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(hubs._write_passage(self.data, surface, pair, self.folder), 1)
+            file, = self.folder.glob("*.json")
+            original = file.read_bytes()
+            with patch.object(hubs, "_try", side_effect=AssertionError):
+                self.assertEqual(hubs._write_passage(
+                    self.data, surface, pair, self.folder, footprints=True), 1)
+            self.assertEqual(file.read_bytes(), original)
+            with patch.object(hubs, "_try", return_value=(None, "no lattice connection")):
+                self.assertEqual(hubs._write_passage(
+                    self.data, surface, pair, self.folder, refresh=True), 0)
+            # A previous failure may be retried without forcing refresh.
+            self.assertEqual(hubs._write_passage(self.data, surface, pair, self.folder), 1)
+
     def test_source_changes_and_forged_pairs_cannot_reuse_old_checks(self):
         _, surface = self.generate()
         for key, value in (("hubSha256", None), ("hubSha256", "d"*64), ("mapSha256", "e"*64)):

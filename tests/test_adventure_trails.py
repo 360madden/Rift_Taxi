@@ -47,6 +47,31 @@ class AdventureTrailTests(unittest.TestCase):
         with redirect_stdout(StringIO()):
             return trails._attempt(self.data, RouteSurface(self.data), self.rows, first, last)
 
+    def test_repeat_checks_an_authored_detour_and_explicit_refresh_replaces_it(self):
+        # A successful search on this flat surface would remove the bend.
+        # Keep the authored file byte-for-byte until an explicit refresh.
+        with TemporaryDirectory() as tmp, redirect_stdout(StringIO()):
+            folder = Path(tmp)
+            surface = RouteSurface(self.data)
+            self.assertEqual(trails._write(self.data, surface, self.rows, folder), 2)
+            file, = folder.glob("*.json")
+            report = json.loads(file.read_bytes())
+            report["checks"][0]["result"]["path"].insert(1, [70, 66])
+            file.write_text(json.dumps(report), encoding="utf-8")
+            original = file.read_bytes()
+            with patch.object(trails, "_connection", side_effect=AssertionError):
+                self.assertEqual(trails._write(
+                    self.data, surface, self.rows, folder, footprints=True), 2)
+            self.assertEqual(file.read_bytes(), original)
+            self.assertEqual(trails._write(self.data, surface, self.rows, folder, refresh=True), 2)
+            self.assertNotEqual(file.read_bytes(), original)
+            # A stale binding must not skip the next search even when
+            # the previously reported success still looks plausible.
+            report["binding"] = "f"*64
+            file.write_text(json.dumps(report), encoding="utf-8")
+            self.assertEqual(trails._write(self.data, surface, self.rows, folder), 2)
+            self.assertNotEqual(json.loads(file.read_bytes())["binding"], "f"*64)
+
     def test_rock_bypass_rehearses_both_directions_and_preserves_off_grid_pin(self):
         self.data["features"].append(barrier(68, 78))
         check = self.attempt()

@@ -5,8 +5,9 @@ with `--zone Freemarch`. Pass `--connections` for additional pin pairs in
 the third survey. Existing pairs such as Fortune's Shore to Nomad's Furnace
 use the regular search with the new terrain. Reads the private layers, writes
 only generated search results under artifacts/route-planner/adventure/trails,
-and prints one timing/result per attempted connection. A repeat replaces
-the generated cache for that same map and zone. No user routes are read.
+and prints one timing/result per attempted connection. A repeat rechecks
+each selected zone and keeps its existing file when it still offers checked
+trips. Pass --refresh to replace those proposals. No user routes are read.
 
 The editor calls plans(data, surface) to recheck cached XZ proposals with
 the current Python desktop follower. Heights, labels and outcomes are
@@ -433,10 +434,20 @@ def _connection(data, surface, rows, first, *, footprints=False):
     return check
 
 
-def _write(data, surface, rows, folder, *, connections_only=False, footprints=False):
-    """Write one atomic, map-bound analysis per zone. Reuse no failed routes."""
+def _write(data, surface, rows, folder, *, connections_only=False, footprints=False, refresh=False):
+    """Prefer a replayed zone over replacing carefully tuned guides by default."""
     linked = connections_only or bool(data.get("linkSha256"))
     key = _binding(data, rows, linked=linked)
+    if not refresh and (folder / (key+".json")).is_file():
+        # A broad search may find only a local walk where more detailed
+        # authoring connected two hubs. Reuse never trusts yesterday's
+        # outcome. The current validator must accept both directions.
+        verified = _load(data, surface, folder, connections_only=connections_only,
+                         footprints=footprints, selected_rows=rows)
+        if verified:
+            count = len(verified)//2
+            print(f"{rows[0]['zone']} | kept {count} rechecked pairs | use --refresh to replace", flush=True)
+            return count
     checks = []
     for i in range(len(rows)-1):
         if any(p["kind"] != "questhub" for p in rows[i:i+2]):
@@ -483,11 +494,12 @@ def connections(data, surface, *, folder=CACHE, footprints=False):
     return _load(data, surface, folder, connections_only=True, footprints=footprints)
 
 
-def _load(data, surface, folder, *, connections_only, footprints):
+def _load(data, surface, folder, *, connections_only, footprints, selected_rows=None):
     if not data.get("adventureSha256") or not surface.matches(data):
         return []
     try:
-        zones = _additional(data) if connections_only else _targets(data)
+        zones = ({selected_rows[0]["zone"]: selected_rows} if selected_rows is not None
+                 else _additional(data) if connections_only else _targets(data))
     except (ValueError, KeyError, TypeError):
         return []
     output = []
@@ -525,8 +537,13 @@ def _load(data, surface, folder, *, connections_only, footprints):
                 if pair in seen or connections_only and pair[0] == pair[1]:
                     raise TraceError("unexpected adventure trail")
                 seen.add(pair)
-                docs, _ = _check(data, surface, rows, *pair, result["path"],
-                                 wide=result["wide"], footprints=footprints)
+                try:
+                    docs, _ = _check(data, surface, rows, *pair, result["path"],
+                                     wide=result["wide"], footprints=footprints)
+                except TraceError:
+                    # A terrain change may invalidate a single proposal.
+                    # Keep checking independent legs against this surface.
+                    continue
                 zone_plans.extend(docs)
             memo[identity] = digest, deepcopy(zone_plans)
             output.extend(zone_plans)
@@ -541,6 +558,8 @@ def main():
     parser.add_argument("--zone", action="append", help="installed zone name, repeatable")
     parser.add_argument("--connections", action="store_true", help="only new connecting survey pairs")
     parser.add_argument("--footprints", action="store_true", help="require full dry-ground clearance")
+    parser.add_argument("--refresh", action="store_true",
+                        help="replace selected survey files even when checked pairs remain")
     args = parser.parse_args()
     data = route_editor._map(LAYERS)
     if not data.get("adventureSha256"):
@@ -552,7 +571,7 @@ def main():
     if set(args.zone or []) - zones.keys():
         parser.error("Choose an installed zone from " + ", ".join(zones))
     counts = {zone: _write(data, surface, rows, CACHE, connections_only=args.connections,
-                           footprints=args.footprints)
+                           footprints=args.footprints, refresh=args.refresh)
               for zone, rows in zones.items()
               if not args.zone or zone in args.zone}
     print(f"{sum(counts.values())} reversible offline trips in {sum(bool(n) for n in counts.values())}"
