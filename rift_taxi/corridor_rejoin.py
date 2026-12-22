@@ -1,4 +1,4 @@
-"""Offline combat returns and obstacle bypasses on a checked straight leg.
+"""Offline combat returns and obstacle bypasses within a checked route span.
 
 Never change the mandatory stop. Both the complete correction and each
 requested step require independent support and swept-clearance callbacks.
@@ -53,33 +53,69 @@ def _bridge_bounds(boxes):
         raise TraceError("invalid-bridge-bounds") from exc
 
 
+def _direction(a,b):
+    distance = _xz_distance(a,b)
+    if distance < .01:
+        raise TraceError("short-bypass-leg")
+    return (b[0]-a[0])/distance, (b[2]-a[2])/distance
+
+
+def _parallel(points, offset):
+    """Intersect adjacent parallel lines, retaining one target per ordinary bend."""
+    directions = [_direction(a,b) for a,b in pairwise(points)]
+    hx,hz = _direction(points[0],points[-1])
+    result = []
+    for i,p in enumerate(points):
+        dx,dz = directions[max(i-1,0)]
+        ex,ez = directions[min(i,len(directions)-1)]
+        dot = dx*ex+dz*ez
+        # Exclude sharp turns and routes that double back across this span.
+        if dot < .15 or dx*hx+dz*hz < .25:
+            raise TraceError("sharp-bypass-bend")
+        x = p[0]-(dz+ez)*offset/(1.+dot)
+        z = p[2]+(dx+ex)*offset/(1.+dot)
+        if result and (x-result[-1][0])*dx+(z-result[-1][1])*dz < .30:
+            raise TraceError("collapsed-bypass-bend")
+        result.append((x,z))
+    return result
+
+
+def _leg_distance(a,b,p):
+    dx,dz = b[0]-a[0], b[2]-a[2]
+    t = min(1.,max(0.,((p[0]-a[0])*dx+(p[2]-a[2])*dz)/(dx*dx+dz*dz)))
+    return math.hypot(p[0]-a[0]-t*dx,p[2]-a[2]-t*dz)
+
+
 class _ForwardSpan:
-    """A bounded lane on one uninterrupted straight guide chord only."""
+    """Bound each correction to a contiguous sequence of ordinary guides."""
     def __init__(self, path, index, base, advance, anchor, guides, bridges, *, bypass=False):
         self.bypass = bypass
         self.max_travel = 34. if bypass else 8.
         self.goal, self.advance = base+advance, advance
         self.start, self.end = path.at(base), path.at(self.goal)
+        last = bisect_right(path.stations, self.goal)-1
+        self.bends = last-index
+        if self.bends > (3 if bypass else 0):
+            raise TraceError("too-many-bypass-bends")
+        self.center = [self.start, *path.guides[index+1:last+1], self.end]
         # Allow .05 observation error within the checked envelope and
         # reserve another .35 for the actor at every point, including turns.
-        points = [anchor, self.start, *guides]
+        points = [anchor, *self.center, *guides]
         self.bounds = _box(points, .05)
         clearance = _box(points, .40)
         if any(_overlap(clearance, box) for box in bridges):
             raise TraceError("bridge-near-rejoin")
         for i, segment in enumerate(pairwise(path.guides)):
-            if i != index and _overlap(clearance, _box(segment)):
+            if not index <= i <= last and _overlap(clearance, _box(segment)):
                 raise TraceError("another-guide-near-rejoin")
 
     def check(self, xyz):
         # The initial knock still has a three-unit radius. Once advancing,
         # keep the same lateral limit along this selected portion only.
-        fraction = sum((xyz[k]-self.start[k])*(self.end[k]-self.start[k])
-                       for k in (0, 2)) / self.advance**2
-        nearest = tuple(a+min(1., max(0., fraction))*(b-a)
-                        for a,b in zip(self.start, self.end))
-        if (_xz_distance(xyz, nearest) > 3.+1e-9 or not _overlap(self.bounds, _box([xyz]))
-                or fraction > 1.+1e-7):
+        distance = min(_leg_distance(a,b,xyz) for a,b in pairwise(self.center))
+        dx,dz = _direction(self.center[-2],self.end)
+        if (distance > 3.+1e-9 or not _overlap(self.bounds, _box([xyz]))
+                or (xyz[0]-self.end[0])*dx+(xyz[2]-self.end[2])*dz > 1e-7):
             raise TraceError("outside-forward-rejoin")
 
 
@@ -230,12 +266,17 @@ class RejoinPolicy:
                     continue
         return None
 
-    def _openings(self, path, base, limit, origin):
+    def _openings(self, path, base, limit, origin, minimum=0.):
         """Survey the authored chord only. Never authorize travel through a veto."""
         start = origin
         last_block, retry_after, attempts = None, 0., 0
-        for i in range(1, 88):  # At most 26 horizontal units in .30 sweeps.
-            advance = min(i*.30, limit)
+        if limit < 1.5:
+            return
+        # Split at every crossed guide too. A sweep between two legs
+        # would survey a diagonal that the authored path never takes.
+        cuts = {i*.30 for i in range(1,87) if i*.30 < limit}
+        cuts.update(s-base for s in path.stations if 0. < s-base < limit)
+        for advance in sorted(cuts | {limit}):
             end = self.ground(path.at(base+advance))
             try:
                 self.sweep(start, end)
@@ -247,7 +288,7 @@ class RejoinPolicy:
             # entire entrance, side and exit still independently swept.
             needed = .60 if advance >= limit else 1.20
             if (last_block is not None and advance-last_block >= needed-1e-9
-                    and advance >= retry_after):
+                    and advance >= max(minimum, retry_after)):
                 yield advance, end
                 attempts += 1
                 if attempts == 3:
@@ -257,23 +298,31 @@ class RejoinPolicy:
                 return
             start = end
 
-    def _bypass(self, path, progress, anchor, xyz, base):
-        """Walk around an obstructed straight chord, with an optional short retreat."""
+    def _bypass(self, path, progress, anchor, xyz, base, *, bends=False):
+        """Try the original straight leg first, then at most three ordinary bends."""
         base = _bounded_number(base, "held arc", 0., path.length)
         measured = entry_station(path, anchor, 0., max_lateral=path.width, max_elevation=.10)
         if abs(measured-base) > .05 or base < progress-.05 or base >= path.length-1.:
             return None
         index = bisect_right(path.stations, base)-1
-        limit = min(26., path.length-1.-base, path.stations[index+1]-.40-base)
-        if limit < 1.5:
+        boundary = min(index+(4 if bends else 1), len(path.stations)-1)
+        limit = min(26., path.length-1.-base, path.stations[boundary]-.40-base)
+        minimum = path.stations[index+1]-base+1. if bends else 0.
+        if bends and limit < minimum:
             return None
         origin = self.ground(path.at(base))
         start = self.check(path, progress, anchor, xyz)
         self.sweep(xyz, xyz)
-        for advance, end in self._openings(path, base, limit, origin):
-            # The authored ground must still be connected beneath the obstacle.
-            self._profile(path, [origin, end])
-            dx, dz = ((end[k]-origin[k])/advance for k in (0, 2))
+        for advance, end in self._openings(path, base, limit, origin, minimum):
+            last = bisect_right(path.stations, base+advance)-1
+            if (base+advance-path.stations[last] < .8 or
+                    path.stations[last+1]-base-advance < .40):
+                continue
+            interior = path.guides[index+1:last+1]
+            # Recheck the original profile around each corner, never across
+            # the chord joining the endpoints of the entire route portion.
+            self._profile(path, [origin, *interior, end])
+            dx, dz = _direction(origin, end)
             if (end[0]-start[0])*dx+(end[2]-start[2])*dz < .30:
                 continue
             for back in (0., .60):
@@ -285,8 +334,7 @@ class RejoinPolicy:
                 for offset in (1., -1., 1.5, -1.5, 2., -2., 2.5, -2.5, 3., -3.):
                     try:
                         guides = [start, corner] if back else [start]
-                        for p in (corner, end):
-                            x, z = p[0]-dz*offset, p[2]+dx*offset
+                        for x,z in _parallel([corner, *interior, end], offset):
                             if math.hypot(guides[-1][0]-x, guides[-1][2]-z) >= .01:
                                 guides.append((x, self._height(x,z), z))
                         guides.append(end)
@@ -296,6 +344,8 @@ class RejoinPolicy:
                         return self._checked(path, progress, anchor, xyz, guides, span), span
                     except TraceError:
                         continue
+        if not bends and index+2 < len(path.stations):
+            return self._bypass(path, progress, anchor, xyz, base, bends=True)
         return None
 
     def follower(self, path, progress, anchor, xyz, identity, *, speed=6., yaw_rate=172.,
@@ -352,6 +402,10 @@ class _ReturnFollower(CorridorFollower):
     @property
     def rejoin_bypass(self):
         return self.forward is not None and self.forward.bypass
+
+    @property
+    def rejoin_bends(self):
+        return self.forward.bends if self.forward else 0
 
     def _steer(self, xyz, yaw, remaining, on_final):
         if len(self.path.guides) == 2 and not self.forward:
