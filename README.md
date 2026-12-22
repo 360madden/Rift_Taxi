@@ -13,6 +13,8 @@
 
 *A standalone, destination-driven navigation project for the RIFT MMORPG.*
 
+[**Design and preview a route offline**](docs/OFFLINE_PLANNER.md) · Draw travel legs, required stops and fight areas on a local map, then save a portable route file.
+
 [**Explore the roadmap**](docs/ROADMAP.md) · [**Current M1 handoff**](docs/HANDOFF_CURRENT.md) · [**See what works**](#-current-state) · [**AI-first development policy**](docs/AUTONOMY_POLICY.md) · [**Run the offline tools**](#-try-the-offline-tools) · [**Documentation**](#-documentation)
 
 </div>

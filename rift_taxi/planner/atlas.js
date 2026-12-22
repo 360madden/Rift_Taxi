@@ -1,0 +1,319 @@
+/* Canvas map, Y-up source coordinates. A map pixel is not ground evidence.
+   Imagery and conservative body footprints are independent layers. */
+function createAtlas(canvas, data, requestDraw) {
+  "use strict";
+  const c = canvas.getContext("2d", {alpha:false});
+  const layers = {imagery:true, terrain:true, features:true, contours:false, grid:true, labels:true, reference:false};
+  let x=7200,z=3050,scale=3, width=1,height=1,ratio=1;
+  const clamp=(a,l,h)=>Math.max(l,Math.min(h,a));
+  const screen=([a,b])=>[(a-x)*scale+width/2,(b-z)*scale+height/2];
+  const world=([s,t])=>[x+(s-width/2)/scale,z+(t-height/2)/scale];
+  const plane=p=>[p.xyz[0],p.xyz[2]];
+  const images=new Map(), relief=new Map();
+  for(const g of data.terrain)g.holes=new Set(g.invalidCells||[]);
+  const features=data.features.map(f=>{
+    const u=f.polygon.map(q=>q[0]),v=f.polygon.map(q=>q[1]);
+    return {...f,xMin:Math.min(...u),xMax:Math.max(...u),zMin:Math.min(...v),zMax:Math.max(...v)};
+  });
+  const bridge=features.filter(f=>f.kind==="bridge");
+  function inside(poly,a,b){
+    let hit=false;
+    for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+      const [u,v]=poly[i],[s,t]=poly[j];
+      if(a>=Math.min(u,s)&&a<=Math.max(u,s)&&b>=Math.min(v,t)&&b<=Math.max(v,t)&&
+         Math.abs((s-u)*(b-v)-(t-v)*(a-u))<=1e-8)return true;
+      if((v>b)!==(t>b) && a<(s-u)*(b-v)/(t-v)+u) hit=!hit;
+    }
+    return hit;
+  }
+  const contains=(f,a,b)=>a>=f.xMin&&a<=f.xMax&&b>=f.zMin&&b<=f.zMax&&inside(f.polygon,a,b);
+  const isBridge=(a,b)=>bridge.some(f=>contains(f,a,b));
+  function ground(a,b){
+    // The terrain under a multi-level bridge is not its walking surface.
+    if(isBridge(a,b)) return null;
+    for(const g of data.terrain){
+      const u=(a-g.xMin)/g.step,v=(b-g.zMin)/g.step;
+      if(u<0||v<0||u>g.cols-1||v>g.rows-1)continue;
+      const i=Math.min(Math.floor(u),g.cols-2),j=Math.min(Math.floor(v),g.rows-2);
+      // Missing triangles stay unknown even when all four vertices exist.
+      if(g.holes.has(j*(g.cols-1)+i))continue;
+      const k=j*g.cols+i,du=u-i,dv=v-j,h=g.heights;
+      const [l,r,m,n]=[h[k],h[k+1],h[k+g.cols],h[k+g.cols+1]];
+      if(![l,r,m,n].every(Number.isFinite))continue;
+      return +(((1-du)*l+du*r)*(1-dv)+((1-du)*m+du*n)*dv).toFixed(4);
+    }
+    return null;
+  }
+  function resize(){
+    const box=canvas.getBoundingClientRect();
+    width=box.width; height=box.height; ratio=clamp(window.devicePixelRatio||1,1,2.5);
+    canvas.width=Math.max(1,Math.round(width*ratio));
+    canvas.height=Math.max(1,Math.round(height*ratio));
+  }
+  function center(a,b,s=scale){x=a;z=b;scale=clamp(s,.012,38);requestDraw()}
+  function fit(points){
+    if(!points.length)return;
+    const u=points.map(p=>p[0]), v=points.map(p=>p[1]);
+    const a=Math.min(...u),b=Math.max(...u),d=Math.min(...v),e=Math.max(...v);
+    center((a+b)/2,(d+e)/2,Math.min(15,width*.73/Math.max(b-a,8),height*.63/Math.max(e-d,8)));
+  }
+  function extent(){
+    const items=data.tiles.length?data.tiles:data.terrain.map(t=>({...t,xMax:t.xMin+(t.cols-1)*t.step,zMax:t.zMin+(t.rows-1)*t.step}));
+    if(!items.length){center(7190,3050,2);return}
+    const a=Math.min(...items.map(t=>t.xMin)),b=Math.max(...items.map(t=>t.xMax));
+    const d=Math.min(...items.map(t=>t.zMin)),e=Math.max(...items.map(t=>t.zMax));
+    center((a+b)/2,(d+e)/2,Math.min((width-70)/(b-a),(height-86)/(e-d)));
+  }
+  function zoom(factor,anchor=[width/2,height/2]){
+    const [a,b]=world(anchor);
+    const s=clamp(scale*factor,.012,38);
+    center(a-(anchor[0]-width/2)/s,b-(anchor[1]-height/2)/s,s);
+  }
+  function pan(dx,dy){center(x-dx/scale,z-dy/scale)}
+  function path(nodes,closed=false){
+    c.beginPath();
+    nodes.forEach(([u,v],i)=>i?c.lineTo(u,v):c.moveTo(u,v));
+    if(closed)c.closePath();
+  }
+  function stroke(color,w=1){c.strokeStyle=color;c.lineWidth=w;c.stroke()}
+  function fill(color){c.fillStyle=color;c.fill()}
+  function dot(u,v,r){c.beginPath();c.arc(u,v,r,0,Math.PI*2)}
+  function visible(box){
+    return box.xMax>=x-width/scale/2&&box.xMin<=x+width/scale/2&&
+           box.zMax>=z-height/scale/2&&box.zMin<=z+height/scale/2;
+  }
+  function raster(t){
+    if(!visible(t))return;
+    let im=images.get(t);
+    if(!im){
+      im=new Image();images.set(t,im);im.onload=requestDraw;im.src=t.src;
+    }
+    if(!im.complete||!im.naturalWidth)return;
+    const [u,v]=screen([t.xMin,t.zMin]),[s,h]=screen([t.xMax,t.zMax]);
+    c.save();
+    if(layers.crisp&&scale>2)c.imageSmoothingEnabled=false;
+    if(t.top==="maxZ"){c.translate(0,v+h);c.scale(1,-1)}
+    // Extend by one device pixel to close subpixel seams between tiles.
+    c.drawImage(im,u,v,s-u+.7/ratio,h-v+.7/ratio);
+    c.restore();
+  }
+  function surface(g){
+    // Derive directional shading and contours once from the measured grid.
+    // Missing neighbors leave a transparent cell. No extrapolation at edges.
+    if(relief.has(g))return relief.get(g);
+    const img=document.createElement("canvas"); img.width=g.cols; img.height=g.rows;
+    const ctx=img.getContext("2d"), pixels=ctx.createImageData(g.cols,g.rows);
+    const lines=[], h=g.heights, col=g.cols;
+    for(let j=1;j<g.rows-1;j++)for(let i=1;i<col-1;i++){
+      if(g.holes.has(j*(g.cols-1)+i))continue;
+      const k=i+j*col;
+      const vs=[h[k],h[k+1],h[k+col+1],h[k+col]];
+      if(![...vs,h[k-col],h[k-1]].every(Number.isFinite))continue;
+      const dx=(h[k+1]-h[k-1])/(2*g.step), dz=(h[k+col]-h[k-col])/(2*g.step);
+      const light=(dx+dz+.85)/Math.hypot(1,dx,dz)-.85;
+      pixels.data.set(light>0?[255,246,197,Math.min(118,light*180)]:[2,19,24,Math.min(170,-light*165)],4*k);
+      const base=Math.ceil(Math.min(...vs)/2)*2, end=Math.max(...vs);
+      if(end-base>120)continue;
+      for(let t=base;t<=end;t+=2){
+        const cuts=[],kx=[0,1,1,0],kz=[0,0,1,1];
+        for(let a=0;a<4;a++){
+          const b=(a+1)%4;
+          if((vs[a]>t)===(vs[b]>t)) continue;
+          const part=(t-vs[a])/(vs[b]-vs[a]);
+          cuts.push([g.xMin+(i+kx[a]+part*(kx[b]-kx[a]))*g.step,
+                     g.zMin+(j+kz[a]+part*(kz[b]-kz[a]))*g.step]);
+        }
+        for(let a=0;a+1<cuts.length;a+=2)lines.push([cuts[a],cuts[a+1],t]);
+      }
+    }
+    ctx.putImageData(pixels,0,0);
+    const layer={img,lines};relief.set(g,layer);return layer;
+  }
+  function terrain(){
+    for(const g of data.terrain){
+      if(!visible({...g,xMax:g.xMin+g.cols*g.step,zMax:g.zMin+g.rows*g.step}))continue;
+      const {img,lines}=surface(g);
+      const [a,b]=screen([g.xMin-g.step/2,g.zMin-g.step/2]);
+      if(layers.terrain){
+        c.save();
+        if(layers.imagery&&data.tiles.length)c.globalAlpha=scale>2?.32:.56;
+        c.drawImage(img,a,b,g.cols*g.step*scale,g.rows*g.step*scale);
+        c.restore();
+      }
+      if(!layers.contours||scale<.3)continue;
+      c.beginPath();
+      for(const [start,end,level] of lines){
+        if(scale<1.5&&level%10)continue;
+        const [u,v]=screen(start);
+        if(u<-8*scale||u>width+8*scale||v<-8*scale||v>height+8*scale)continue;
+        c.moveTo(u,v);c.lineTo(...screen(end));
+      }
+      stroke("#f8e5b54a",1);
+    }
+  }
+  function spacing(){
+    const base=Math.pow(10,Math.floor(Math.log10(94/scale)));
+    return [1,2,5,10].map(n=>n*base).find(d=>d*scale>=68)||10*base;
+  }
+  function grid(){
+    const step=spacing(),[a,b]=world([0,0]),[r,h]=world([width,height]);
+    c.font='10px Consolas,monospace';c.fillStyle="#fffc";
+    c.beginPath();
+    for(let u=Math.ceil(a/step)*step;u<r;u+=step){
+      const [px]=screen([u,0]);c.moveTo(px,0);c.lineTo(px,height);
+      if(px>142&&px<width-145)c.fillText(String(+u.toFixed(2)),px+4,height-12);
+    }
+    for(let v=Math.ceil(b/step)*step;v<h;v+=step){
+      const py=screen([0,v])[1];c.moveTo(0,py);c.lineTo(width,py);
+      if(py>90&&py<height-66)c.fillText(String(+v.toFixed(2)),8,py-6);
+    }
+    stroke("#edfffa1a",1);
+  }
+  function outlines(){
+    if(scale<.72)return;
+    for(const f of features){
+      if(!visible(f))continue;
+      const size=Math.max(f.xMax-f.xMin,f.zMax-f.zMin)*scale;
+      if(size<4)continue;
+      const color={bridge:["#eab56a0d","#edc48988"],rock:["#bfc3bc36","#eee7cf75"],
+                   tree:["#62ac820e","#91d3a063"],building:["#c9985821","#e4c48c88"]}[f.kind];
+      if(!color)continue;
+      path(f.polygon.map(screen),true);fill(color[0]);stroke(color[1],1);
+    }
+  }
+  function label(name,a,b,size){
+    const [u,v]=screen([a,b]);
+    if(v<65||v>height-64||u<0||u>width)return;
+    c.save();c.textAlign="center";c.font="600 "+size+"px Georgia,serif";c.letterSpacing=size>14?"3px":"1.1px";
+    c.shadowColor="#0b0c0a";c.shadowBlur=5;c.lineWidth=3;c.strokeStyle="#0c140cb0";c.strokeText(name,u,v);
+    c.fillStyle="#ffefcc";c.fillText(name,u,v);c.restore();
+  }
+  function names(){
+    // Zone names are approximate area captions. Ignore overlaps at low zoom
+    // and preserve the full list in Find, even if labels are hidden.
+    const used=[];
+    for(const p of data.places){
+      const zone=p.kind==="zone";
+      if(zone?scale>.52:scale<.22||(scale<.6&&p.kind!=="questhub"))continue;
+      const [u,v]=screen([p.x,p.z]),r=(zone?5:4)*p.name.length+12;
+      if(u<0||v<60||u>width||v>height-45)continue;
+      if(used.some(q=>Math.abs(q[0]-u)<q[2]+r&&Math.abs(q[1]-v)<25))continue;
+      used.push([u,v,r]);
+      if(!zone){
+        dot(u,v,3.8);fill(p.kind.includes("portal")?"#9dd8ff":"#ffdd98");stroke("#1f2828",1.6);
+      }
+      label(zone?p.name.toUpperCase():p.name,p.x,p.z-(zone?0:9/scale),zone?14:13);
+    }
+    if(bridge.length&&scale>1.25)label("Guardian Bridge",7280,3042,12);
+  }
+  function background(){
+    c.fillStyle="#263838";c.fillRect(0,0,width,height);
+    if(layers.imagery){
+      // Choose an overview on very large screens too. Never evict a visible
+      // image while waiting for its onload to schedule the next paint.
+      const visibleTiles=data.overview&&scale<.65?null:data.tiles.filter(visible);
+      const overview=data.overview&&(!visibleTiles||visibleTiles.length>380);
+      if(overview)raster(data.overview);
+      else for(const t of visibleTiles)raster(t);
+      if(images.size>400)for(const t of images.keys()){
+        if(t!==data.overview&&(overview||!visible(t)))images.delete(t);
+      }
+      c.fillStyle=scale>2?"rgba(15,34,36,.1)":"rgba(15,34,36,.17)";c.fillRect(0,0,width,height);
+    }
+    if(layers.terrain||layers.contours)terrain();
+    if(layers.features)outlines();
+    if(layers.grid)grid();
+    if(layers.labels)names();
+    if(layers.reference && data.reference){
+      path(data.reference.map(([a,,b])=>screen([a,b])));
+      stroke("#f8e1a290",Math.max(3,2*scale));stroke("#ffe7ab",1);
+    }
+  }
+  function arrow(u,v,angle,color,player=false){
+    c.save();c.translate(u,v);c.rotate(angle);const r=player?14:6;
+    path([[r,0],[-r*.73,-r*.75],[-r*.45,0],[-r*.73,r*.75]],true);
+    stroke("#0b2224",player?5:2);fill(color);c.restore();
+  }
+  function flag(u,v,start){
+    if(u<0||u>width||v<0||v>height)return;
+    const name=start?"Start":"End",w=start?57:54;
+    const left=clamp(u-w/2,4,width-w-4),top=v<109||(start&&v<height-59)?v+21:v-45;
+    c.beginPath();c.roundRect(left,top,w,23,6);fill("#101c22ed");stroke(start?"#7beac5":"#f5c071",1);
+    c.textAlign="center";c.textBaseline="middle";c.fillStyle="#fff";c.font='600 12px "Segoe UI",sans-serif';
+    c.fillText(name,left+w/2,top+11.5);
+  }
+  function draw({points,selected,hover,drag,mode,mouse,player,warnings}){
+    c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
+    background();
+    const pts=points.map(p=>screen(plane(p)));
+    for(let i=0;i<points.length;i++){
+      if(points[i].action!=="fight")continue;
+      const [u,v]=pts[i];
+      dot(u,v,points[i].radius*scale);fill("#ff67522b");
+      c.setLineDash([6,5]);stroke("#ff957c",2);c.setLineDash([]);
+    }
+    if(pts.length>1){
+      path(pts);stroke("#0c2329dd",9);stroke("#28ae97",5);stroke("#8cffdb",3);
+      for(let i=1;i<pts.length;i++){
+        const [a,b]=pts[i-1],[u,v]=pts[i],dx=u-a,dy=v-b;
+        if(warnings?.has(i-1)){
+          path([[a,b],[u,v]]);c.setLineDash([8,6]);stroke("#ffb264",4);c.setLineDash([]);
+        }
+        const len=Math.hypot(dx,dy),n=Math.floor(len/87);
+        if(!n)continue;
+        // Only visit arrows inside the viewport. Imported plans may span
+        // millions of units even when zoomed all the way in on one bend.
+        let lo=0,hi=1;
+        for(const [origin,delta,extent] of [[a,dx,width],[b,dy,height]]){
+          if(!delta){if(origin<0||origin>extent)hi=-1;continue}
+          const a1=-origin/delta,a2=(extent-origin)/delta;
+          lo=Math.max(lo,Math.min(a1,a2));hi=Math.min(hi,Math.max(a1,a2));
+        }
+        for(let j=Math.ceil(lo*n-.5);j+.5<=hi*n;j++)
+          arrow(a+dx*(j+.5)/n,b+dy*(j+.5)/n,Math.atan2(dy,dx),"#e9fff1");
+      }
+    }
+    if(mouse&&pts.length&&["draw","stop","fight"].includes(mode)&&!drag&&hover<0){
+      const from=pts[pts.length-1];
+      path([from,mouse]);c.setLineDash([5,6]);stroke("#ffe6aa",2);c.setLineDash([]);
+    }
+    const crowded=pts.length>40||scale<1;
+    const order=points.map((_,i)=>i).filter(i=>i!==selected);if(points[selected])order.push(selected);
+    for(const i of order){
+      const [u,v]=pts[i];if(u<-40||v<-40||u>width+40||v>height+40)continue;
+      const active=i===selected||i===hover,start=!i,end=i&&i===pts.length-1;
+      const fight=points[i].action==="fight",stop=points[i].kind==="hard_stop",mark=start||end||fight||stop;
+      const color=fight?"#ff907d":start?"#72edc9":end||stop?"#ffca7e":"#e5fff8";
+      const r=active?11:mark?10:crowded?3.5:8;
+      if(active){dot(u,v,r+6);fill("#f8c87844");stroke("#ffe3a9",2)}
+      dot(u,v,r);stroke("#0e2529",5);fill(color);
+      if(start){dot(u,v,4);fill("#154339")}
+      else if(fight){
+        path([[u-4,v-4],[u+4,v+4]]);stroke("#61221d",2.5);
+        path([[u+4,v-4],[u-4,v+4]]);stroke("#61221d",2.5);
+      }else if(end){
+        path([[u-3,v+5],[u-3,v-5],[u+5,v-3],[u-3,v]],true);fill("#3d2a15");stroke("#3d2a15",1.4);
+      }else if(stop){c.fillStyle="#3d2a15";c.fillRect(u-4,v-4,8,8)}
+      else if(r>=8){
+        c.textAlign="center";c.textBaseline="middle";c.fillStyle="#13302d";c.font='bold '+(i>98?8:10)+'px "Segoe UI",sans-serif';
+        c.fillText(String(i+1),u,v+.5);
+      }
+    }
+    if(pts.length){flag(...pts[0],true);if(pts.length>1&&Math.hypot(pts.at(-1)[0]-pts[0][0],pts.at(-1)[1]-pts[0][1])>65)flag(...pts.at(-1),false)}
+    if(player){
+      const [a,b]=screen(player.xy);dot(a,b,21);fill("#ffcd7666");arrow(a,b,player.angle,"#ffcc70",true);
+    }
+    const bar=document.getElementById("scale"), step=spacing();
+    bar.textContent=+(step.toFixed(2))+" u";bar.style.width=step*scale+"px";
+  }
+  function hit(xy,points,selected){
+    const distances=points.map(p=>{const [a,b]=screen(plane(p));return Math.hypot(xy[0]-a,xy[1]-b)});
+    const best=Math.min(...distances);
+    if(best>14)return -1;
+    return distances[selected]===best?selected:distances.indexOf(best);
+  }
+  resize();
+  return {layers,world,screen,zoom,pan,fit,extent,center,draw,resize,hit,ground,isBridge,
+          location:()=>[x,z],scale:()=>scale,
+          feature:(a,b)=>features.find(f=>layers.features&&f.kind!=="other"&&contains(f,a,b))};
+}

@@ -1,0 +1,162 @@
+"""Build a private, standalone offline RiftTaxi map and route editor.
+
+Use `python -m rift_taxi.route_editor --layers DIR --guide GUIDE --out FILE`.
+All map data and code are embedded locally. Opening the result needs only
+a modern browser. There is no server, online dependency or input endpoint.
+The map file can contain private game imagery and belongs outside Git.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import tempfile
+
+from .contracts import TraceError, _read_bounded
+from .route_plan import validate_plan
+from .watch_guide import load_watch_guide
+from .watch_journey import GUIDE_SHA256
+
+
+def _finite(values):
+    return all(type(v) in (int, float) and math.isfinite(v) and abs(v) <= 1e6 for v in values)
+
+
+def _layer(folder, name, schema):
+    """Read only named local files. Embedded URLs and third-party code are forbidden."""
+    if folder is None or not (folder / name).exists():
+        return {}, None
+    raw = _read_bounded(folder / name, 256 << 20, name)
+    layer = json.loads(raw)
+    if type(layer) is not dict or layer.get("schema") != schema:
+        raise TraceError(f"unsupported map layer {name}")
+    return layer, hashlib.sha256(raw).hexdigest()
+
+
+def _places(folder):
+    """Named points are for browsing. Approximate zone centers are never stops."""
+    if folder is None or not (folder / "places.json").is_file():
+        return []
+    rows = json.loads(_read_bounded(folder / "places.json", 2 << 20, "places.json"))
+    if not isinstance(rows, list) or len(rows) > 5000:
+        raise TraceError("invalid place list")
+    for row in rows:
+        if (not isinstance(row, dict) or not _finite((row["x"], row["z"]))
+                or any(type(row[k]) is not str or not 0 < len(row[k]) <= 200
+                       for k in ("name", "zone", "kind"))):
+            raise TraceError("invalid place")
+    return rows
+
+
+_IMAGERY = ("tiles-world.json", "tiles-silverwood.json", "tiles.json")
+
+
+def _map(folder):
+    """Select a single main-world coverage. Other worlds can share its XZ."""
+    geometry = "geometry-extended.json" if folder and (folder / "geometry-extended.json").is_file() else "geometry.json"
+    terrain, h1 = _layer(folder, geometry, "taxi.planner-geometry/1")
+    name = next((n for n in _IMAGERY if folder and (folder / n).is_file()), "tiles.json")
+    imagery, h2 = _layer(folder, name, "taxi.planner-tiles/1")
+    grids, features, tiles = terrain.get("terrain", []), terrain.get("features", []), imagery.get("tiles", [])
+    for grid in grids:
+        rows, cols = grid["rows"], grid["cols"]
+        if (not all(type(x) is int and 2 <= x <= 2049 for x in (rows, cols))
+                or not _finite((grid["xMin"], grid["zMin"], grid["step"])) or grid["step"] <= 0
+                or len(grid["heights"]) != rows*cols or not _finite(x for x in grid["heights"] if x is not None)):
+            raise TraceError("invalid elevation grid")
+        if any(type(c) is not int or not 0 <= c < (rows-1)*(cols-1) for c in grid.get("invalidCells", [])):
+            raise TraceError("invalid terrain cell mask")
+    for feature in features:
+        polygon = feature["polygon"]
+        if not 3 <= len(polygon) <= 10000 or any(len(p) != 2 or not _finite(p) for p in polygon):
+            raise TraceError("invalid map footprint")
+    overview = imagery.get("overview")
+    for tile in tiles + ([overview] if overview is not None else []):
+        if (tile["top"] not in ("minZ", "maxZ") or not _finite(tile[k] for k in ("xMin","xMax","zMin","zMax"))
+                or tile["xMin"] >= tile["xMax"] or tile["zMin"] >= tile["zMax"]):
+            raise TraceError("invalid raster coordinates")
+        prefix, _, data = tile["src"].partition(",")
+        headers = {"data:image/png;base64": b"\x89PNG\r\n\x1a\n", "data:image/jpeg;base64": b"\xff\xd8\xff",
+                   "data:image/webp;base64": b"RIFF"}
+        if prefix not in headers or not base64.b64decode(data, validate=True).startswith(headers[prefix]):
+            raise TraceError("expected embedded PNG, JPEG or WebP")
+    pin = hashlib.sha256(f"{h1}/{h2}".encode()).hexdigest() if h1 or h2 else None
+    return dict(terrain=grids, features=features, tiles=tiles, overview=overview,
+                places=_places(folder), mapId="telara-world", mapSha256=pin,
+                provenance=terrain.get("provenance"))
+
+
+def _example(guide, data):
+    """Keep the full reference overlay and give the user an editable bend list."""
+    points = []
+    for i, p in enumerate(guide.points):
+        if 0 < i < len(guide.points)-1:
+            a, b = guide.points[i-1], guide.points[i+1]
+            before = math.atan2(p[2]-a[2], p[0]-a[0])
+            after = math.atan2(b[2]-p[2], b[0]-p[0])
+            if abs(math.remainder(after-before, 2*math.pi)) < math.radians(1.):
+                continue
+        last = i == len(guide.points)-1
+        name = "Western approach" if not i else "Bridge approach" if last else f"Guide {len(points)}"
+        points.append(dict(name=name, kind="destination" if last else "guide",
+                           xyz=list(p), action="travel", radius=None))
+    return validate_plan(dict(schema="taxi.route-plan/1", name="Watch to the bridge", zone="Sanctum Watch",
+                              mapId=data["mapId"], mapSha256=data["mapSha256"], axisOrder=["x","y","z"],
+                              upAxis="y", intent="travel", points=points,
+                              requiresFreshQualification=True, executionEligible=False))
+
+
+def build(*, layers=None, guide=None):
+    """Return HTML text. A plain coordinate grid is available without private files."""
+    data = _map(Path(layers) if layers is not None else None)
+    if guide is not None:
+        watch = load_watch_guide(guide, expected_sha256=GUIDE_SHA256)
+        data.update(example=_example(watch, data), reference=watch.profile, guideSha256=watch.sha256)
+    base = Path(__file__).with_name("planner")
+    # Nothing from an imported map is interpreted as markup, CSS or script.
+    # Escaping '<' also prevents a feature name from ending the JSON element.
+    packed = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
+    read = lambda name: (base / name).read_text(encoding="utf-8")
+    js = "\n".join(read(name) for name in ("plan.js", "review.js", "atlas.js", "editor.js"))
+    return (read("editor.html").replace("/*__CSS__*/", read("editor.css"))
+            .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--layers", type=Path, help="private directory with geometry, tiles and optional places")
+    parser.add_argument("--guide", type=Path, help="pinned watch-guide-1182-v1.json for the starter route")
+    parser.add_argument("--out", type=Path, required=True, help="new local HTML file")
+    parser.add_argument("--replace", action="store_true", help="replace an earlier generated HTML file")
+    args = parser.parse_args(argv)
+    try:
+        if args.out.suffix.lower() != ".html":
+            raise TraceError("output must be an HTML file")
+        layer_names = (*_IMAGERY, "geometry.json", "geometry-extended.json")
+        if args.layers and not any((args.layers/name).is_file() for name in layer_names):
+            raise TraceError("no local map layers found")
+        page = build(layers=args.layers, guide=args.guide)
+        temp = tempfile.NamedTemporaryFile(mode="w", delete=False, dir=args.out.parent,
+                                           encoding="utf-8", suffix=".tmp")
+        tmp = Path(temp.name)
+        try:
+            with temp:
+                temp.write(page)
+            if args.replace:
+                os.replace(tmp, args.out)
+            else:
+                os.link(tmp, args.out)
+        finally:
+            tmp.unlink(missing_ok=True)
+        print(args.out.resolve())
+        return 0
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+        parser.exit(2, f"Cannot build the local planner: {error}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

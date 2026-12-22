@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>RiftTaxi · Route planner</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+      <path d="m20 2 16 9v18l-16 9-16-9V11Z" fill="#f1be72"/>
+      <path d="m11 29 8-20h4l-2 8 8 11-9-4Z" fill="#171c21"/>
+      <path d="m18 21 2-4 3 4" fill="none" stroke="#f1be72" stroke-width="1.6"/>
+    </svg>
+    <b>Rift<span>Taxi</span></b>
+    <i></i><strong>Route planner</strong>
+  </div>
+  <span class="offline"><i></i>Offline</span>
+  <div class="spacer"></div>
+  <span id="save-state" role="status"></span>
+  <button id="help" class="quiet icon" data-icon="help" title="Planner help (?)"></button>
+  <i class="divider"></i>
+  <button id="new" data-icon="plus" class="quiet">New</button>
+  <button id="recent" data-icon="recent" class="quiet icon" title="Recent routes"></button>
+  <button id="open" data-icon="folder">Open</button>
+  <button id="save" data-icon="download" class="primary">Save route</button>
+  <input type="file" accept=".json,application/json" id="file" hidden>
+</header>
+<main>
+  <aside id="side">
+    <section class="summary">
+      <div class="subtitle"><span data-icon="pin"></span><button id="zone" class="text" title="Edit route details">Sanctum Watch</button></div>
+      <div class="route-heading"><h1 id="title"></h1><button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button></div>
+      <div class="stats">
+        <div><b id="distance"></b><span>XZ units</span></div>
+        <div><b id="duration"></b><span>Travel time</span></div>
+        <div><b id="fights"></b><span>Fight areas</span></div>
+      </div>
+    </section>
+    <div class="rowtop">
+      <h2>Waypoints <span id="count"></span></h2>
+      <div class="spacer"></div>
+      <button id="undo" class="icon quiet small" data-icon="undo" title="Undo (Ctrl+Z)"></button>
+      <button id="redo" class="icon quiet small" data-icon="redo" title="Redo (Ctrl+Y)"></button>
+      <button id="add-coord" data-icon="plus" class="icon small" title="Add a point by coordinates"></button>
+    </div>
+    <div id="points"></div>
+    <div id="detail"></div>
+    <button id="checks" class="healthbar"><span data-icon="shield"></span><span id="check-label">Route notes</span><span class="spacer"></span><span data-icon="chevron"></span></button>
+  </aside>
+  <article>
+    <div id="mapwrap">
+      <canvas id="map" tabindex="0" aria-label="Map of Telara. Select Draw and click to place points. Drag existing markers to move them."></canvas>
+      <div class="lefttools floating">
+        <button id="layers" data-icon="layers" title="Map layers">Layers</button>
+        <button id="find" data-icon="search" title="Search places or coordinates">Find</button>
+      </div>
+      <div id="layerpanel" class="panel" hidden>
+        <h3>Map layers</h3>
+        <label><input type="checkbox" data-layer="imagery" checked>World map</label>
+        <label><input type="checkbox" data-layer="crisp">Sharp pixels at high zoom</label>
+        <label><input type="checkbox" data-layer="terrain" checked>Terrain shading</label>
+        <label><input type="checkbox" data-layer="contours">Elevation contours</label>
+        <label><input type="checkbox" data-layer="features" checked>Object footprints</label>
+        <label><input type="checkbox" data-layer="grid" checked>Coordinate grid</label>
+        <label><input type="checkbox" data-layer="reference">Watch reference path</label>
+        <label><input type="checkbox" data-layer="labels" checked>Map labels</label>
+        <hr>
+        <button id="atlas-extent" data-icon="expand">View whole map</button>
+        <button id="example" data-icon="route">Load Watch example</button>
+      </div>
+      <nav id="tools" class="floating" aria-label="Editing tools">
+        <button data-mode="select" data-icon="cursor" title="Select or move points (V)">Edit</button>
+        <button data-mode="draw" data-icon="route" title="Draw travel points (D)">Draw</button>
+        <button data-mode="stop" data-icon="stop" title="Add a required stop (S)">Stop</button>
+        <button data-mode="fight" data-icon="fight" title="Add a fight area (F)">Fight</button>
+        <i class="divider"></i>
+        <button data-mode="pan" data-icon="pan" title="Pan (H or hold Space)" class="icon"></button>
+      </nav>
+      <div id="compass" title="North · Z decreases"><b>N</b><svg width="22" height="28" viewBox="0 0 24 30" aria-hidden="true"><path d="M12 0 22 28 12 21 2 28Z" fill="#f6ecd2"/><path d="M12 0 12 21 2 28Z" fill="#c6924f"/></svg></div>
+      <div id="view-tools" class="floating">
+        <button class="icon" data-icon="plus" id="zoom-in" title="Zoom in (+)"></button>
+        <button class="icon" data-icon="minus" id="zoom-out" title="Zoom out (−)"></button>
+        <button class="icon" data-icon="fit" id="fit" title="Fit route to view (0)"></button>
+      </div>
+      <div id="cursor-data"><span data-icon="crosshair"></span><span id="coords"></span></div>
+      <div id="scale"></div>
+      <div id="hint"></div><div id="tooltip" hidden></div><div id="notice" role="status" hidden></div>
+    </div>
+    <footer>
+      <div class="playrow">
+        <button id="play" class="primary" data-icon="play">Preview</button>
+        <button id="rewind" class="icon quiet" data-icon="restart" title="Restart preview"></button>
+        <span id="timer"></span>
+        <div id="timeline">
+          <canvas id="elevation" aria-hidden="true"></canvas>
+          <input id="scrub" type="range" min="0" max="10000" value="0" aria-label="Preview progress">
+        </div>
+        <select id="speed" aria-label="Preview speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+      </div>
+      <div class="footnote"><span id="play-info"></span><span id="elev-info"></span></div>
+    </footer>
+  </article>
+</main>
+<dialog id="modal">
+  <div class="modal-head"><h2></h2><button class="icon quiet" data-icon="x" title="Close dialog" id="close"></button></div>
+  <form id="entry"><div id="modal-content"></div><p id="problem" role="alert"></p>
+    <div class="modal-buttons"><button type="button" id="cancel">Cancel</button><button id="apply" class="primary">Apply</button></div>
+  </form>
+</dialog>
+<script type="application/json" id="local-data">__LOCAL_MAP__</script>
+<script>/*__JS__*/</script>
+</body>
+</html>

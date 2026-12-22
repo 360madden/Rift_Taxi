@@ -1,0 +1,98 @@
+"""Build the offline editor without game data and check local packaging.
+
+These tests create only disposable synthetic layers and output. The map
+and all imported text must remain data, even when opening via file URLs.
+"""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import unittest
+
+from rift_taxi.contracts import TraceError
+from rift_taxi.route_editor import build, main
+
+
+def unpack(page):
+    """Extract only the builder's inert, unexecuted JSON element."""
+    return json.loads(re.search(r'id="local-data">(.*?)</script>', page, re.S)[1])
+
+
+class EditorBuildTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def layer(self, name, value):
+        (self.root / name).write_text(json.dumps(value), encoding="utf-8")
+
+    def test_no_data_or_network_required(self):
+        html = build()
+        self.assertEqual(unpack(html)["tiles"], [])
+        self.assertEqual(unpack(html)["places"], [])
+        self.assertIsNone(unpack(html)["mapSha256"])
+        self.assertIn("connect-src 'none'", html)
+        self.assertNotRegex(html, r'<(?:script|img|link)\b[^>]+\b(?:href|src)=')
+        for needed in ("globalThis.TaxiPlan", "globalThis.routeReview", "function createAtlas",
+                       "function waypoints", "textContent", "function sampleElevations", "function change"):
+            self.assertIn(needed, html)
+        for token in ("__CSS__", "__JS__", "__LOCAL_MAP__"):
+            self.assertNotIn(token, html)
+
+    def test_untrusted_layer_name_cannot_escape_json(self):
+        name = "</script><img src=x onerror=alert(1)>"
+        self.layer("places.json", [dict(name=name, x=1, z=2, kind="questhub", zone="Zone")])
+        layer = dict(xMin=0, zMin=0, rows=2, cols=2, step=1,
+                     heights=[1., 2., 3., None], invalidCells=[0])
+        self.layer("geometry.json", dict(schema="taxi.planner-geometry/1", terrain=[layer]))
+        html = build(layers=self.root)
+        self.assertNotIn(name, html)
+        data = unpack(html)
+        self.assertEqual(data["places"][0]["name"], name)
+        self.assertIsNone(data["terrain"][0]["heights"][-1])
+        self.assertEqual(data["terrain"][0]["invalidCells"], [0])
+        self.assertEqual(len(data["mapSha256"]), 64)
+        self.assertEqual(html, build(layers=self.root))
+
+    def test_world_pack_is_selected_once_including_overview(self):
+        # PNG signature is sufficient for this transport-only test.
+        tile = dict(xMin=0, xMax=2, zMin=0, zMax=2, top="minZ", src="data:image/png;base64,iVBORw0KGgo=")
+        self.layer("tiles.json", dict(schema="unrelated"))
+        self.layer("tiles-world.json", dict(schema="taxi.planner-tiles/1", tiles=[tile], overview=tile))
+        data = unpack(build(layers=self.root))
+        self.assertEqual(data["tiles"], [tile])
+        self.assertEqual(data["overview"], tile)
+        for src in ("https://example.invalid", "data:image/svg+xml;base64,AAAA", "data:image/png;base64,AA=="):
+            with self.subTest(src=src), self.assertRaises(TraceError):
+                self.layer("tiles-world.json", dict(schema="taxi.planner-tiles/1", tiles=[tile],
+                                                     overview=dict(tile, src=src)))
+                build(layers=self.root)
+
+    def test_refuse_malformed_grid_masks_and_heights(self):
+        base = dict(rows=2, cols=2, xMin=12., zMin=-3., step=1, heights=[1, 2, 3, 4])
+        for invalid in (dict(invalidCells=[1]), dict(invalidCells=[True]), dict(step=0), dict(rows=1),
+                        dict(heights=[1, 2, False, None]), dict(heights=[1, 2, 3])):
+            self.layer("geometry.json", dict(schema="taxi.planner-geometry/1", terrain=[dict(base, **invalid)]))
+            with self.subTest(invalid=invalid), self.assertRaises(TraceError):
+                build(layers=self.root)
+
+    def test_only_html_can_be_created_and_no_implicit_overwrite(self):
+        html = self.root / "route.html"
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["--out", str(html)]), 0)
+            html.write_text("original", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                main(["--out", str(html)])
+            self.assertEqual(html.read_text(encoding="utf-8"), "original")
+            with self.assertRaises(SystemExit):
+                main(["--out", str(self.root / "input.json"), "--replace"])
+            self.assertEqual(main(["--out", str(html), "--replace"]), 0)
+        self.assertEqual(html.read_text(encoding="utf-8"), build())
+        self.assertEqual(list(self.root.iterdir()), [html])
+
+
+if __name__ == "__main__":
+    unittest.main()

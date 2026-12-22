@@ -1,0 +1,748 @@
+/* Standalone offline route authoring. The builder embeds source data and
+ * scripts into one file. Only user-selected JSON files, the browser's own
+ * draft, and local JSON downloads cross this boundary. No live endpoints.
+ * X and Z are the map axes. Optional Y is height in the same source frame.
+ */
+(() => {
+  "use strict";
+  const $=id=>document.getElementById(id);
+  const each=(selector,fn)=>document.querySelectorAll(selector).forEach(fn);
+  const data=JSON.parse($("local-data").textContent);
+  $("local-data").remove();
+  const map=$("map"), modal=$("modal"), list=$("points");
+  const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+  const plane=p=>[p.xyz[0],p.xyz[2]];
+  const span=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const round=x=>+x.toFixed(4);
+  const fmt=n=>n==null?"—":String(+n.toFixed(2));
+  const display=n=>n>=10000?Math.round(n).toLocaleString("en-US"):n.toFixed(1);
+  const number=(el,name)=>{
+    const v=el.valueAsNumber;
+    if(!Number.isFinite(v)||Math.abs(v)>1e6)throw Error("Enter a valid "+name+" coordinate.");
+    return v;
+  };
+  const plural=(n,one,many=one+"s")=>n+" "+(n===1?one:many);
+  const paths={
+    recent:"M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l4 3",
+    help:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2 M12 17h.01",
+    plus:"M5 12h14M12 5v14",minus:"M5 12h14",x:"M6 6l12 12M18 6 6 18",
+    folder:"M2 19V5h7l3 3h9v3M2 19l3-8h17l-3 9H2Z",
+    download:"M12 3v12M7 10l5 5 5-5M4 15v5h16v-5",
+    pin:"M12 22S4 14 4 9a8 8 0 1 1 16 0c0 5-8 13-8 13ZM15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    pencil:"M4 16 17 3l4 4L8 20l-5 1ZM14 6l4 4", undo:"M9 5l-6 6 6 6M3 11h10q8 0 8 8",
+    redo:"M15 5l6 6-6 6m6-6H11q-8 0-8 8",shield:"M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8 12l3 3 5-6",
+    chevron:"M9 5l7 7-7 7",layers:"M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5",
+    expand:"M3 10V3h7M14 3h7v7M21 14v7h-7M10 21H3v-7",
+    route:"M8 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M22 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 18h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8",
+    cursor:"M4 3l16 9-7 1 4 7-3 2-4-8-4 5Z",stop:"M5 5h14v14H5Z",
+    fight:"M3 3l4 1 12 13-2 2L4 7ZM15 20l5-5M18 18l4 4M14 8l3-4 4-1-1 4-4 4M9 15l-4 4M4 15l5 5M6 18l-4 4",
+    pan:"M7 12V5a2 2 0 0 1 4 0v6-8a2 2 0 0 1 4 0v8-5a2 2 0 0 1 4 0v6-2a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-7 7h-3q-4 0-6-4l-4-6q1-3 5 0Z",
+    fit:"M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+    search:"M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6",
+    crosshair:"M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M1 12h6m10 0h6M12 1v6m0 10v6",
+    play:"M6 3l14 9-14 9Z",pause:"M7 4v16M17 4v16",restart:"M4 5v6h6M4 11a8 8 0 1 1 2 7",
+    trash:"M3 6h18M9 6V3h6v3M5 6l2 15h10l2-15M10 10v7M14 10v7",
+    up:"M5 14l7-7 7 7",down:"M5 10l7 7 7-7",flag:"M6 22V3h13l-3 5 3 5H6",start:"M7 4l12 8-12 8Z"
+  };
+  const icon=name=>'<svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[name]+'"/></svg>';
+  each("[data-icon]",el=>{
+    el.insertAdjacentHTML("afterbegin",icon(el.dataset.icon));
+    if(!el.textContent.trim()&&el.title)el.setAttribute("aria-label",el.title);
+  });
+  function button(name,title,id){
+    return '<button class="icon quiet small" id="'+id+'" title="'+title+'" aria-label="'+title+'">'+icon(name)+'</button>';
+  }
+  let toast;
+  function notice(message){
+    const box=$("notice");box.textContent=message;box.hidden=false;
+    clearTimeout(toast);toast=setTimeout(()=>box.hidden=true,4200);
+  }
+  // Modal markup consists exclusively of fixed UI strings. Assign all plan
+  // names, error messages and optional asset labels through text/value APIs.
+  function dialog(title,html,submit,verb="Apply"){
+    stopPlaying();
+    modal.querySelector("h2").textContent=title;
+    $("modal-content").innerHTML=html;
+    $("problem").textContent="";
+    $("cancel").hidden=!submit;
+    $("apply").textContent=submit?verb:"Done";
+    $("entry").onsubmit=e=>{
+      e.preventDefault();
+      try{if(submit)submit();modal.close()}
+      catch(error){$("problem").textContent=error.message}
+    };
+    modal.showModal();
+    const first=$("modal-content").querySelector("input,select");
+    if(first){first.focus();if(first.type==="text")first.select()}
+    else $("apply").focus();
+  }
+  $("close").onclick=$("cancel").onclick=()=>modal.close();
+  const atlas=createAtlas(map,data,requestDraw);
+  const draftKey="riftTaxi.draft.1."+data.mapId;
+  function blank(name="New route",zone="Telara",intent="travel"){
+    return {schema:"taxi.route-plan/1",name,zone,intent,mapId:data.mapId,mapSha256:data.mapSha256,
+      axisOrder:["x","y","z"],upAxis:"y",requiresFreshQualification:true,executionEligible:false,points:[]};
+  }
+  // In the editor the last guide/stop is also the current destination. Keep
+  // its stop intention across appends. Files have one explicit destination.
+  function imported(p,example=false){
+    const copy=TaxiPlan.validate(p);
+    if(copy.mapId!==data.mapId)throw Error("This route belongs to a different world map.");
+    const end=copy.points.at(-1);
+    // The file schema requires arrival at the final point. Preserve that
+    // obligation if the file is extended, including an explicit Stop saved
+    // as its destination. The user can change it to Travel in the sidebar.
+    end.kind="hard_stop";
+    for(const q of copy.points)q.autoY=example||q.xyz[1]===null;
+    return copy;
+  }
+  function exported(p){
+    // autoY is solely an editor control. A saved height is a fixed value.
+    const points=p.points.map(({autoY,...row})=>row);
+    if(points.length>1)points[points.length-1]={...points.at(-1),kind:"destination"};
+    return {...p,points};
+  }
+  function verify(p){
+    // Drafts may still lack a start or a destination. Pad a detached copy
+    // so all real fields still pass through the same route schema checks.
+    const test=exported(p);
+    if(!test.points.length)test.points.push({name:"Start",kind:"guide",xyz:[0,null,0],action:"travel",radius:null});
+    if(test.points.length===1){
+      const x=test.points[0].xyz[0];
+      test.points.push({name:"End",kind:"destination",xyz:[x<0?1:-1,null,0],action:"travel",radius:null});
+    }
+    TaxiPlan.validate(test);
+    if(p.mapId!==data.mapId)throw Error("Route belongs to another map.");
+    if(p.points.some(q=>("autoY" in q&&typeof q.autoY!=="boolean")||!["guide","hard_stop"].includes(q.kind)||
+        (q.action==="fight"&&q.kind!=="hard_stop")))throw Error("Invalid waypoint type.");
+    if(p.points[0]?.kind==="hard_stop")throw Error("Start with a travel point before a stop or fight.");
+  }
+  let plan=data.example?imported(data.example,true):blank(), selected=plan.points.length?0:-1;
+  let mode=plan.points.length?"select":"draw",past=[],future=[],base=JSON.stringify(plan),draft=false;
+  let review={legs:[],missingHeight:0}, warnings=new Set(), distances=[],length=0,altitudes=[];
+  let hover=-1,mouse,drag,space=false,frame,player,playing=false,progress=0,hold=-1,lastTick;
+  function snapshot(){return {plan:structuredClone(plan),selected}}
+  function restore(s){plan=s.plan;selected=s.selected}
+  const shelfKey=draftKey+".history";
+  function savedDrafts(){
+    try{
+      const saved=JSON.parse(localStorage.getItem(shelfKey)||"[]");
+      if(!Array.isArray(saved))return [];
+      return saved.slice(0,12).filter(row=>{
+        try{verify(row.plan);return Number.isFinite(row.time)}catch{return false}
+      });
+    }catch{return []}
+  }
+  function archive(p){
+    if(!p.points.length)return;
+    const key=JSON.stringify(p);
+    const next=savedDrafts().filter(row=>JSON.stringify(row.plan)!==key);
+    next.unshift({time:Date.now(),plan:p});
+    localStorage.setItem(shelfKey,JSON.stringify(next.slice(0,12)));
+  }
+  $("recent").onclick=()=>{
+    const rows=savedDrafts();
+    dialog("Recent routes",'<p>Recent drafts on this browser. Save route downloads a separate file you can keep.</p><div id="recent-list"></div>');
+    const container=$("recent-list");
+    if(!rows.length)container.textContent="Your last 12 plans will appear here when you save or switch routes, if local storage is available.";
+    for(const item of rows){
+      const el=document.createElement("button"),name=document.createElement("span"),sub=document.createElement("span");
+      el.type="button";name.textContent=item.plan.name;sub.className="dim";
+      sub.textContent=item.plan.zone+" · "+plural(item.plan.points.length,"point")+" · "+new Date(item.time).toLocaleString();
+      el.append(name,sub);container.append(el);
+      el.onclick=()=>{modal.close();swap(item.plan,false)};
+    }
+  };
+  function remember(){
+    const dirty=base!==JSON.stringify(plan);
+    let label=dirty?"Unsaved changes":(draft?"Route file":"Example");
+    try{
+      if(dirty||draft){
+        localStorage.setItem(draftKey,JSON.stringify(snapshot()));
+        if(dirty)label="Local draft";
+      }else localStorage.removeItem(draftKey);
+    }catch{if(dirty)label="Unsaved changes"}
+    $("save-state").textContent=plan.points.length||dirty?label:"New route";
+  }
+  function recover(){
+    try{
+      const raw=localStorage.getItem(draftKey);
+      if(!raw)return true;
+      if(raw.length>1048576)return false;
+      const s=JSON.parse(raw);verify(s.plan);
+      if(!Number.isInteger(s.selected)||s.selected< -1||s.selected>=s.plan.points.length)return false;
+      restore(s);draft=true;mode=plan.points.length?"select":"draw";
+      return true;
+    }catch{return false}
+  }
+  let failedEdit=false;
+  function change(fn,previous=snapshot(),raise=false){
+    failedEdit=false;
+    try{
+      fn();
+      verify(plan);
+      if(JSON.stringify(previous.plan)===JSON.stringify(plan)){requestDraw();return}
+      past.push(previous);if(past.length>60)past.shift();future=[];
+      render(true);
+    }catch(error){
+      failedEdit=true;restore(previous);render();
+      if(raise)throw error;
+      notice(error.message);
+    }
+  }
+  function history(from,to){
+    if(!from.length||drag)return;
+    to.push(snapshot());restore(from.pop());render(true);bringIntoView();
+  }
+  $("undo").onclick=()=>history(past,future);
+  $("redo").onclick=()=>history(future,past);
+  function swap(p,isFile){
+    const old=snapshot();
+    verify(p);
+    try{archive(plan)}catch{
+      if(plan.points.length&&JSON.stringify(plan)!==base&&
+          !confirm("This browser cannot keep the previous draft. Switch routes anyway? Undo is available until you close the planner."))return false;
+    }
+    plan=p;selected=p.points.length?0:-1;failedEdit=false;
+    past.push(old);if(past.length>60)past.shift();future=[];
+    base=isFile?JSON.stringify(plan):"";draft=isFile;
+    setMode(p.points.length?"select":"draw");render(true);
+    if(p.points.length)fit();
+    return true;
+  }
+  function bringIntoView(close=false){
+    const point=plan.points[selected];if(!point)return;
+    const [u,v]=atlas.screen(plane(point));
+    if(close||u<35||v<75||u>map.clientWidth-70||v>map.clientHeight-50)
+      atlas.center(...plane(point),close?Math.max(4,atlas.scale()):atlas.scale());
+  }
+  function choose(index,close=false){
+    if(index<0||!plan.points[index])return;
+    selected=index;stopPlaying();highlight();detail();bringIntoView(close);requestDraw();
+  }
+  function selectType(p){return p.action==="fight"?"fight":p.kind==="hard_stop"?"stop":"draw"}
+  function typePoint(p,type){
+    p.kind=type==="draw"?"guide":"hard_stop";
+    p.action=type==="fight"?"fight":"travel";
+    p.radius=type==="fight"?(p.radius??8):null;
+  }
+  function add([x,z],type,at=plan.points.length,y, name="",raise=false){
+    if(plan.points.length>=500)throw Error("This route already has 500 points.");
+    const p={name:name.trim()||(!at?"Start":({fight:"Fight",stop:"Stop",draw:"Guide"})[type]+" "+(at+1)),
+      xyz:[x,y===undefined?atlas.ground(x,z):y,z],autoY:y===undefined};
+    typePoint(p,type);
+    change(()=>{plan.points.splice(at,0,p);selected=at},snapshot(),raise);
+  }
+  function remove(){
+    if(!plan.points[selected])return;
+    change(()=>{plan.points.splice(selected,1);selected=Math.min(selected,plan.points.length-1)});
+  }
+  function move(i,to){
+    if(i===to||!plan.points[to])return;
+    change(()=>{const p=plan.points.splice(i,1)[0];plan.points.splice(to,0,p);selected=to});
+  }
+  function highlight(){
+    [...list.children].forEach((row,i)=>{
+      row.classList.toggle("chosen",i===selected);
+      row.setAttribute("aria-selected",i===selected);
+    });
+    const row=list.children[selected];
+    if(row)row.scrollIntoView({block:"nearest"});
+  }
+  function waypoints(){
+    const pts=plan.points;
+    list.replaceChildren();
+    if(!pts.length){
+      list.innerHTML='<div class="empty"><b>Place your start</b>Click Draw and choose a spot on the map. Use + to enter exact coordinates.</div>';
+      return;
+    }
+    let from=-1;
+    pts.forEach((p,i)=>{
+      const row=document.createElement("div");
+      const symbol=!i?"start":p.action==="fight"?"fight":i===pts.length-1?"end":p.kind==="hard_stop"?"stop":"";
+      row.className="way";row.tabIndex=0;row.role="option";
+      row.innerHTML='<span class="grip" title="Drag to reorder">⋮⋮</span><span class="symbol '+symbol+'">'+
+        (symbol?icon(symbol==="end"?"flag":symbol):String(i+1))+
+        '</span><span class="point-name"></span><span class="dist"></span>';
+      row.querySelector(".point-name").textContent=p.name;
+      row.querySelector(".dist").textContent=i?display(distances[i])+" u":"Start";
+      row.title=p.name+" · X "+fmt(p.xyz[0])+" · Y "+fmt(p.xyz[1])+" · Z "+fmt(p.xyz[2])+
+        (i?"\n"+fmt(distances[i]-distances[i-1])+" units from previous point":"")+"\nDouble-click to zoom here.";
+      row.onclick=()=>choose(i);row.ondblclick=()=>choose(i,true);
+      row.onkeydown=e=>{
+        if(e.key==="Enter"){choose(i,true);e.preventDefault()}
+        if(e.key==="ArrowUp"||e.key==="ArrowDown"){
+          e.preventDefault();const next=clamp(i+(e.key==="ArrowUp"?-1:1),0,pts.length-1);
+          list.children[next].focus();choose(next);
+        }
+      };
+      row.draggable=true;
+      row.ondragstart=e=>{from=i;e.dataTransfer.setData("text/plain",i);e.dataTransfer.effectAllowed="move"};
+      row.ondragover=e=>{if(from>=0){e.preventDefault();row.classList.add("drop")}};
+      row.ondragleave=()=>row.classList.remove("drop");
+      row.ondrop=e=>{if(from>=0){e.preventDefault();row.classList.remove("drop");move(from,i)}};
+      row.ondragend=()=>{from=-1;each(".drop",r=>r.classList.remove("drop"))};
+      list.append(row);
+    });
+    highlight();
+  }
+  const numField=(id,label,required=true)=>'<label>'+label+'<input type="number" step="any" min="-1000000" max="1000000" id="'+id+'"'+(required?" required":"")+'></label>';
+  const textField=(id,label)=>'<label>'+label+'<input id="'+id+'" type="text" maxlength="100" autocomplete="off"></label>';
+  const coords=prefix=>'<div class="field-row">'+numField(prefix+"x","X")+numField(prefix+"y","Y · height",false)+numField(prefix+"z","Z")+'</div>';
+  const types=id=>'<label>Action<select id="'+id+'"><option value="draw">Travel</option><option value="stop">Stop</option><option value="fight">Fight</option></select></label>';
+  function detail(){
+    const box=$("detail"),p=plan.points[selected];if(!p){box.replaceChildren();return}
+    const role=!selected?"Start":selected===plan.points.length-1?"Destination":"Point "+(selected+1);
+    const fight=p.action==="fight";
+    // Keep the controls alive while tabbing or clicking between coordinates.
+    // Replacing the DOM on blur otherwise drops the pending focus or click.
+    const layout=role+"-"+fight;
+    if(!box.childElementCount||box.dataset.layout!==layout)box.innerHTML='<div class="editorhead"><h3>'+role+'</h3><div class="spacer"></div>'+
+      button("crosshair","Center on point","center")+button("up","Move earlier","earlier")+
+      button("down","Move later","later")+button("trash","Delete point","remove")+'</div>'+
+      '<div class="field-row"><div style="flex:1.55">'+textField("point-name","Name")+'</div>'+types("action")+'</div>'+
+      coords("p")+'<label class="auto-height"><input type="checkbox" id="auto-y"><span></span></label>'+
+      (fight?'<div class="field-row"><label>Radius (units)<input type="number" step="any" min="1" max="50" id="radius"></label><span class="hint-text">Preview pauses for combat.</span></div>':'');
+    box.dataset.layout=layout;
+    $("auto-y").checked=p.autoY??p.xyz[1]===null;
+    $("auto-y").nextElementSibling.textContent=$("auto-y").checked?"Update Y from terrain when moved":"Update Y from terrain · currently fixed";
+    $("auto-y").onchange=e=>change(()=>{
+      p.autoY=e.target.checked;
+      if(p.autoY)p.xyz[1]=atlas.ground(...plane(p));
+    });
+    $("point-name").value=p.name;
+    $("action").value=selectType(p);$("action").disabled=!selected;
+    $("earlier").disabled=!selected;$("later").disabled=selected===plan.points.length-1;
+    $("center").onclick=()=>bringIntoView(true);
+    $("remove").onclick=remove;
+    $("earlier").onclick=()=>move(selected,selected-1);$("later").onclick=()=>move(selected,selected+1);
+    $("action").onchange=e=>change(()=>typePoint(p,e.target.value));
+    if(fight){
+      $("radius").value=p.radius;
+      $("radius").onchange=e=>change(()=>p.radius=e.target.valueAsNumber);
+    }
+    $("point-name").onchange=e=>change(()=>p.name=e.target.value.trim());
+    ["px","py","pz"].forEach((id,j)=>{
+      const el=$(id);
+      el.value=p.xyz[j]===null?"":round(p.xyz[j]);
+      el.title=p.xyz[j]==null?"Height unknown. Enter a measured height if available.":String(p.xyz[j]);
+      if(j===1)el.placeholder="Unknown";
+      el.onchange=()=>change(()=>{
+        p.xyz[j]=j===1&&!el.value?null:number(el,"XYZ"[j]);
+        if(j===1)p.autoY=false;
+        else if(p.autoY)p.xyz[1]=atlas.ground(...plane(p));
+      });
+    });
+    box.onkeydown=e=>{if(e.key==="Enter")e.target.blur()};
+  }
+  function drawNotes(){
+    const problems=review.legs.length+review.missingHeight;
+    $("checks").classList.toggle("warn",!!problems||plan.mapSha256!==data.mapSha256);
+    $("check-label").textContent=plan.mapSha256!==data.mapSha256?"Map revision differs":
+      !plan.points.length?"Route notes":problems?plural(problems,"item")+" to review":
+      "Route notes · "+plural(plan.points.filter(p=>p.kind==="hard_stop").length,"planned stop");
+  }
+  $("checks").onclick=()=>{
+    dialog("Route notes",'<div id="items"></div><p>Dashed amber legs meet selected mapped footprints in XZ. Their height and open space can differ. Terrain measurements and footprints cover only part of the map.</p>'+
+      '<p>Travel time assumes 6 units per second and excludes stops. Each fight is a planned pause with a radius. Online use needs fresh position, clearance, and combat checks.</p>');
+    const parent=$("items");
+    function item(text,fn){
+      const el=document.createElement(fn?"button":"p");el.textContent=text;
+      if(fn){el.type="button";el.onclick=()=>{modal.close();fn()}}
+      parent.append(el);
+    }
+    item((plan.intent==="travel_and_defend"?"Travel and defend":"Travel")+" · "+plural(plan.points.length,"point")+
+        " · "+plural(plan.points.filter(p=>p.kind==="hard_stop").length,"planned stop"));
+    if(plan.mapSha256!==data.mapSha256)item("This file references different map data. Compare positions before reuse.");
+    if(review.missingHeight)item(plural(review.missingHeight,"point")+" with unknown height. On a bridge, ground height can be far below the deck.");
+    if(!review.legs.length)item(plan.points.length<2?"Add at least two points to save a route.":"No marked footprint crossings found. Unmapped hazards may remain.");
+    for(const w of review.legs){
+      item("Leg "+(w.index+1)+" → "+(w.index+2)+" · "+(w.name||w.kind)+(w.kind==="bridge"?" · check deck height":""),()=>{
+        choose(w.index+1);atlas.fit(plan.points.slice(w.index,w.index+2).map(plane));
+      });
+    }
+  };
+  function render(changed=false){
+    reset();
+    const pts=plan.points;
+    $("title").textContent=$("title").title=plan.name;
+    $("zone").textContent=plan.zone;$("zone").title="Edit route · "+(plan.intent==="travel"?"Travel":"Travel and defend");
+    document.title=plan.name+" · RiftTaxi";
+    $("undo").disabled=!past.length;$("redo").disabled=!future.length;
+    $("count").textContent=pts.length;
+    $("save").disabled=$("play").disabled=$("scrub").disabled=pts.length<2;
+    $("fit").disabled=!pts.length;
+    $("add-coord").disabled=pts.length>=500;
+    distances=[];length=0;
+    pts.forEach((p,i)=>{if(i)length+=span(plane(pts[i-1]),plane(p));distances.push(length)});
+    $("distance").textContent=display(length);$("duration").textContent=clock(length);
+    $("fights").textContent=pts.filter(p=>p.action==="fight").length;
+    review=routeReview(pts,data.features);warnings=new Set(review.legs.map(w=>w.index));
+    waypoints();detail();drawNotes();sampleElevations();profile();updatePlayer();requestDraw();hint();
+    if(changed)remember();
+  }
+  // Simulate distance along the drawn polyline only. Heights are annotations
+  // and never steer an actor. A long animation frame cannot skip a hard stop.
+  const pace=6;
+  function clock(d){
+    const t=Math.round(d/pace);
+    return (t>=3600?Math.floor(t/3600)+":":"")+String(Math.floor(t/60)%60).padStart(2,"0")+":"+String(t%60).padStart(2,"0");
+  }
+  function at(d){
+    let i=1;
+    while(i<distances.length-1&&distances[i]<d)i++;
+    const [x,z]=plane(plan.points[i-1]),[u,v]=plane(plan.points[i]);
+    const f=clamp((d-distances[i-1])/(distances[i]-distances[i-1]),0,1);
+    return {xy:[x+(u-x)*f,z+(v-z)*f],angle:Math.atan2(v-z,u-x),i};
+  }
+  function sampleElevations(){
+    altitudes=[];
+    if(!length)return;
+    const count=clamp(Math.ceil(length*2),50,1100);
+    for(let k=0;k<=count;k++){
+      const [a,b]=at(length*k/count).xy;
+      altitudes.push(atlas.ground(a,b));
+    }
+  }
+  function profile(){
+    const el=$("elevation"),w=el.clientWidth,h=el.clientHeight,ratio=clamp(devicePixelRatio,1,2);
+    el.width=w*ratio;el.height=h*ratio;
+    const ctx=el.getContext("2d");ctx.scale(ratio,ratio);
+    const values=altitudes.filter(Number.isFinite);
+    const low=Math.min(...values),high=Math.max(...values);
+    $("elev-info").textContent=values.length?
+      (values.length<altitudes.length?"Partial terrain":"Terrain")+" · Y "+fmt(low)+"–"+fmt(high):"No terrain samples";
+    ctx.fillStyle="#405159";ctx.fillRect(0,h-4,w,1);
+    let previous=null;
+    altitudes.forEach((a,i)=>{
+      const u=i*w/(altitudes.length-1),v=h-5-(a-low)/Math.max(1,high-low)*(h-12);
+      if(a===null){previous=null;return}
+      if(previous){
+        ctx.beginPath();ctx.moveTo(...previous);ctx.lineTo(u,v);
+        ctx.strokeStyle="#74cdb6";ctx.lineWidth=1.6;ctx.stroke();
+        ctx.lineTo(u,h-4);ctx.lineTo(previous[0],h-4);ctx.closePath();ctx.fillStyle="#4ebda65c";ctx.fill();
+      }
+      previous=[u,v];
+    });
+    if(length)distances.forEach((d,i)=>{
+      const p=plan.points[i],stop=p.kind==="hard_stop";
+      ctx.fillStyle=stop?(p.action==="fight"?"#ff8e7b":"#ffcb78"):"#c5ded79c";
+      ctx.fillRect(d/length*(w-3),stop?1:h-10,stop?3:2,stop?h-1:9);
+    });
+  }
+  function updatePlayer(){
+    $("timer").textContent=clock(progress)+" / "+clock(length);
+    $("scrub").value=length?Math.round(progress/length*10000):0;
+    const atEnd=length&&progress>=length;
+    const position=length&&(progress>0||playing||hold>=0)?at(progress):null;
+    player=position||null;
+    const caption=playing?"Pause":hold>=0&&!atEnd?"Continue":atEnd?"Replay":progress?"Resume":"Preview";
+    if($("play").textContent!==caption)$("play").innerHTML=icon(playing?"pause":"play")+caption;
+    $("rewind").disabled=!progress&&!playing;
+    const p=plan.points[hold];
+    $("play-info").textContent=p?(p.action==="fight"?"Fight area · "+p.radius+" u · ":"Required stop · ")+p.name+(atEnd?" · Arrived":""):
+      atEnd?"Arrived · "+plan.points.at(-1).name:
+      position?(playing?"Moving to ":"Paused before ")+plan.points[position.i].name+" · "+fmt(progress)+" u":
+      "Offline preview · 6 units/s · Stops excluded from time";
+    if(position){
+      const [u,v]=atlas.screen(position.xy);
+      if(u<26||v<75||u>map.clientWidth-66||v>map.clientHeight-40)atlas.center(...position.xy);
+    }
+    requestDraw();
+  }
+  function stopPlaying(){if(playing){playing=false;updatePlayer()}}
+  function reset(){playing=false;hold=-1;progress=0;player=null}
+  function tick(timestamp){
+    if(!playing)return;
+    const next=Math.min(length,progress+Math.min(.25,(timestamp-lastTick)/1000)*pace*Number($("speed").value));
+    lastTick=timestamp;
+    hold=distances.findIndex((d,i)=>d>progress&&d<=next&&plan.points[i].kind==="hard_stop");
+    progress=hold>=0?distances[hold]:next;
+    if(hold>=0||progress>=length)playing=false;
+    updatePlayer();
+  }
+  $("play").onclick=()=>{
+    if(playing){stopPlaying();return}
+    if(progress>=length)reset();
+    playing=true;hold=-1;lastTick=performance.now();updatePlayer();
+  };
+  $("rewind").onclick=()=>{reset();updatePlayer();fit()};
+  $("scrub").oninput=e=>{
+    playing=false;hold=-1;progress=length*(+e.target.value/10000);updatePlayer();
+  };
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)stopPlaying()});
+  // Canvas interactions are transactions. A cancelled drag restores the
+  // original geometry and a completed drag creates exactly one undo step.
+  function requestDraw(){
+    if(frame)return;
+    frame=requestAnimationFrame(t=>{
+      frame=null;
+      if(playing)tick(t);
+      atlas.draw({points:plan.points,selected,hover,drag,mode:space?"pan":mode,mouse,player,warnings});
+      pointerText();
+    });
+  }
+  function pointerText(){
+    const [x,z]=mouse?atlas.world(mouse):atlas.location();
+    $("coords").textContent="X "+fmt(x)+"   Z "+fmt(z)+"   Y "+fmt(atlas.ground(x,z));
+  }
+  function fit(){atlas.fit(plan.points.map(plane))}
+  function hint(){
+    $("hint").textContent=space?"Drag to pan":!plan.points.length&&mode!=="pan"?"Click to place your start":
+      ({select:"",draw:"Click to add a point · Esc to finish",fight:"Click to add a fight area · Edit its radius below the list",
+        stop:"Click to add a required stop",pan:"Drag the map · Scroll to zoom"})[mode];
+  }
+  function setMode(next){
+    stopPlaying();mode=next;
+    each("[data-mode]",el=>el.setAttribute("aria-pressed",String(el.dataset.mode===mode)));
+    hint();cursor();requestDraw();
+  }
+  function cursor(near=false){
+    map.style.cursor=space||mode==="pan"?(drag?"grabbing":"grab"):hover>=0?"move":mode==="select"?(near?"copy":"grab"):"crosshair";
+  }
+  function pixel(e){
+    const box=map.getBoundingClientRect();return [e.clientX-box.left,e.clientY-box.top];
+  }
+  function segment(pos){
+    let best=9,result=null;
+    for(let i=1;i<plan.points.length;i++){
+      const a=atlas.screen(plane(plan.points[i-1])),b=atlas.screen(plane(plan.points[i]));
+      const dx=b[0]-a[0],dz=b[1]-a[1],t=((pos[0]-a[0])*dx+(pos[1]-a[1])*dz)/(dx*dx+dz*dz);
+      if(!(t>0&&t<1))continue;
+      const projected=[a[0]+t*dx,a[1]+t*dz],gap=span(projected,pos);
+      if(gap<best){best=gap;result={i,projected}}
+    }
+    return result;
+  }
+  function tooltip(){
+    const el=$("tooltip");el.hidden=true;
+    if(!mouse||drag||space||mode==="pan")return;
+    const p=plan.points[hover],near=!p&&segment(mouse);
+    let text="";
+    if(p)text=p.name+(p.action==="fight"?" · Fight within "+p.radius+" u":"")+"\nX "+fmt(p.xyz[0])+"   Y "+fmt(p.xyz[1])+"   Z "+fmt(p.xyz[2]);
+    else if(near)text="Click to insert "+(mode==="fight"?"a fight":mode==="stop"?"a stop":"a point")+" on leg "+near.i;
+    else{
+      const [x,z]=atlas.world(mouse);
+      const f=atlas.scale()>.7&&atlas.feature(x,z);
+      if(f)text=f.name+(f.kind==="bridge"?" · Deck height unknown":"");
+    }
+    cursor(near);
+    if(!text)return;
+    el.textContent=text;el.hidden=false;
+    el.style.left=clamp(mouse[0]+18,5,map.clientWidth-el.offsetWidth-6)+"px";
+    el.style.top=clamp(mouse[1]-el.offsetHeight-12,5,map.clientHeight-el.offsetHeight-6)+"px";
+  }
+  map.onpointerdown=e=>{
+    if(drag||e.button>1)return;
+    e.preventDefault();map.focus({preventScroll:true});stopPlaying();
+    const pos=pixel(e),pan=space||mode==="pan"||e.button===1;
+    const i=pan?-1:atlas.hit(pos,plan.points,selected);
+    drag={id:e.pointerId,origin:pos,last:pos,i,pan,previous:snapshot(),moved:false};
+    map.setPointerCapture(e.pointerId);$("tooltip").hidden=true;
+    if(i>=0){selected=i;highlight();detail()}
+    hover=i;cursor();requestDraw();
+  };
+  map.onpointermove=e=>{
+    mouse=pixel(e);
+    if(drag){
+      if(drag.id!==e.pointerId)return;
+      if(span(mouse,drag.origin)>3)drag.moved=true;
+      if(!drag.moved)return;
+      if(drag.i>=0){
+        const [x,z]=atlas.world(mouse).map(round);
+        const p=plan.points[drag.i];
+        p.xyz=[x,p.autoY?atlas.ground(x,z):p.xyz[1],z];
+      }else{
+        atlas.pan(mouse[0]-drag.last[0],mouse[1]-drag.last[1]);
+        map.style.cursor="grabbing";
+      }
+      drag.last=mouse;
+    }else{
+      hover=atlas.hit(mouse,plan.points,selected);tooltip();
+    }
+    requestDraw();
+  };
+  function cancelDrag(){
+    if(!drag)return;
+    const saved=drag;drag=null;
+    if(map.hasPointerCapture(saved.id))map.releasePointerCapture(saved.id);
+    restore(saved.previous);hover=-1;render();cursor();
+  }
+  map.onpointercancel=map.onlostpointercapture=cancelDrag;
+  map.onpointerup=e=>{
+    if(!drag||e.pointerId!==drag.id)return;
+    const d=drag;drag=null;
+    map.releasePointerCapture(e.pointerId);
+    mouse=pixel(e);cursor();
+    if(d.moved){
+      if(d.i>=0)change(()=>{},d.previous);
+    }else if(!d.pan){
+      if(d.i>=0){
+        if(d.i>0&&(mode==="fight"||mode==="stop"))change(()=>typePoint(plan.points[d.i],mode));
+        else choose(d.i);
+      }else{
+        const near=segment(mouse);
+        if(mode!=="select"||near){
+          const [x,z]=atlas.world(near?near.projected:mouse).map(round);
+          try{add([x,z],!plan.points.length||mode==="select"?"draw":mode,near?.i)}
+          catch(error){notice(error.message)}
+        }
+      }
+    }
+    hover=atlas.hit(mouse,plan.points,selected);requestDraw();
+  };
+  map.onpointerleave=()=>{if(!drag){mouse=null;hover=-1;$("tooltip").hidden=true;requestDraw()}};
+  map.oncontextmenu=e=>{e.preventDefault();cancelDrag();setMode("select")};
+  map.addEventListener("wheel",e=>{
+    e.preventDefault();
+    if(drag)return;
+    mouse=pixel(e);$("tooltip").hidden=true;
+    atlas.zoom(Math.exp(-clamp(e.deltaY*(e.deltaMode===1?18:1),-350,350)*.0022),mouse);
+    hover=atlas.hit(mouse,plan.points,selected);
+  },{passive:false});
+  each("[data-mode]",el=>el.onclick=()=>setMode(el.dataset.mode));
+  $("zoom-in").onclick=()=>atlas.zoom(1.5);$("zoom-out").onclick=()=>atlas.zoom(1/1.5);
+  $("fit").onclick=fit;
+  $("layers").onclick=()=>{
+    $("layerpanel").hidden=!$("layerpanel").hidden;
+    $("layers").classList.toggle("active",!$("layerpanel").hidden);
+  };
+  function closeLayers(){$("layerpanel").hidden=true;$("layers").classList.remove("active")}
+  document.addEventListener("pointerdown",e=>{if(!e.target.closest("#layers,#layerpanel"))closeLayers()});
+  each("[data-layer]",el=>{
+    const key=el.dataset.layer;
+    const available={imagery:data.tiles.length,crisp:data.tiles.length,terrain:data.terrain.length,contours:data.terrain.length,
+      reference:data.reference,features:data.features.length,grid:true,labels:data.places.length||data.reference}[key];
+    if(!available){el.checked=false;atlas.layers[key]=false;el.disabled=true;el.parentElement.classList.add("unavailable")}
+    el.onchange=()=>{atlas.layers[key]=el.checked;requestDraw()};
+  });
+  $("atlas-extent").onclick=()=>{closeLayers();atlas.extent()};
+  $("example").hidden=!data.example;
+  $("example").onclick=()=>{closeLayers();if(swap(imported(data.example,true),false))notice("Watch example loaded · Undo restores the previous route")};
+  $("add-coord").onclick=()=>{
+    dialog("Add a waypoint",textField("add-name","Name (optional)")+types("add-type")+coords("add-")+
+      '<p>With Y blank, the planner uses local terrain where available. Check heights manually on elevated structures.</p>',()=>{
+      const x=number($("add-x"),"X"),z=number($("add-z"),"Z");
+      const y=$("add-y").value?number($("add-y"),"Y"):undefined;
+      add([x,z],$("add-type").value,plan.points.length,y,$("add-name").value,true);bringIntoView();
+    },"Add point");
+    const [x,z]=atlas.location();$("add-x").value=round(x);$("add-z").value=round(z);
+    $("add-type").disabled=!plan.points.length;
+    if(plan.points.length&&["stop","fight"].includes(mode))$("add-type").value=mode;
+  };
+  function settings(create){
+    dialog(create?"New route":"Route details",textField("route-name","Route name")+textField("route-zone","Area or zone")+
+      '<label>Travel intent<select id="intent"><option value="travel">Travel</option><option value="travel_and_defend">Travel and defend</option></select></label>'+
+      '<p>Use Fight to mark planned encounters. Defensive intent is saved for later use. Preview only moves a marker.</p>'+
+      (create&&plan.points.length?'<p>Save a route file to keep your current plan. Undo also restores it during this session.</p>':''),()=>{
+      const name=$("route-name").value.trim(),zone=$("route-zone").value.trim(),intent=$("intent").value;
+      if(create)swap(blank(name,zone,intent),false);
+      else change(()=>{Object.assign(plan,{name,zone,intent})},snapshot(),true);
+    },create?"Start drawing":"Apply");
+    $("route-name").value=create?"New route":plan.name;$("route-zone").value=plan.zone;
+    $("intent").value=create?"travel":plan.intent;
+    $("route-name").select();
+  }
+  $("new").onclick=()=>settings(true);
+  $("rename").onclick=$("zone").onclick=()=>settings(false);
+  $("open").onclick=()=>$("file").click();
+  $("file").onchange=async e=>{
+    const f=e.target.files[0];e.target.value="";if(!f)return;
+    try{
+      if(f.size>1048576)throw Error("Route plan exceeds 1 MiB.");
+      const raw=new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer());
+      const p=imported(TaxiPlan.parse(raw));
+      if(!swap(p,true))return;
+      notice(p.mapSha256===data.mapSha256?"Route opened · Saved heights stay fixed. The destination stays a stop if extended.":"Map revision differs · Check the route notes");
+    }catch(error){notice("Could not open file. "+error.message)}
+  };
+  $("save").onclick=()=>{
+    if(failedEdit){failedEdit=false;notice("Edit rejected. Check the restored point before saving again.");return}
+    try{
+      const text=TaxiPlan.stringify(exported(plan));
+      const link=document.createElement("a");
+      link.download=plan.name.replace(/[^\p{L}\p{N} ._-]/gu,"_").slice(0,90)+".route.json";
+      link.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));
+      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      try{archive(plan)}catch{/* File downloads work without draft storage. */}
+      draft=true;base=JSON.stringify(plan);remember();notice("Route download requested · "+link.download);
+    }catch(error){notice(error.message)}
+  };
+  $("find").title="Search places or coordinates (Ctrl+F)";
+  $("find").setAttribute("aria-label",$("find").title);
+  $("find").onclick=()=>{
+    const pins=plan.points.map((p,i)=>({name:p.name,x:p.xyz[0],z:p.xyz[2],zone:"Point "+(i+1),kind:"point"}));
+    const zones=data.places.filter(p=>p.kind==="zone");
+    const places=data.places.filter(p=>p.kind!=="zone");
+    const all=[...zones,...places,...pins];
+    function locate(p){
+      atlas.center(p.x,p.z,p.kind==="zone"?.48:p.kind==="point"?6:2.3);
+      notice(p.name+(p.approximate?" · Approximate area":" · X "+fmt(p.x)+"   Z "+fmt(p.z)));
+    }
+    let match;
+    dialog("Find a place",'<input type="text" id="query" aria-label="Place name or coordinates" autocomplete="off" placeholder="Search places or enter X, Z">'+
+      '<div id="matches"></div><p>Choose a result to center the map. Zone centers are approximate.</p>',()=>{
+        if(!match)throw Error("Enter a place name or two coordinates.");
+        locate(match);
+      },"Go to");
+    function search(){
+      const text=$("query").value.trim().toLowerCase(),tokens=text.split(/[\s,]+/);
+      let found;
+      if(tokens.length===2&&tokens.every(s=>s&&Number.isFinite(+s)&&Math.abs(+s)<=1e6))
+        found=[{name:"Coordinates",zone:"X "+tokens[0]+"    Z "+tokens[1],x:+tokens[0],z:+tokens[1],kind:"point"}];
+      else if(!text)found=[...zones,...pins];
+      else found=all.filter(p=>tokens.every(t=>(p.name+" "+p.zone+" "+p.kind).toLowerCase().includes(t)))
+        .sort((a,b)=>score(b)-score(a));
+      function score(p){const n=p.name.toLowerCase();return n===text?3:n.startsWith(text)?2:n.includes(text)?1:0}
+      match=found[0];
+      const results=$("matches");results.replaceChildren();
+      if(!found.length)results.textContent="No matching places";
+      for(const p of found.slice(0,60)){
+        const el=document.createElement("button"),name=document.createElement("span"),desc=document.createElement("span");
+        el.type="button";name.textContent=p.name;desc.className="dim";
+        desc.textContent=p.kind==="zone"?"Zone":p.zone+(p.kind==="point"?"":" · "+p.kind);
+        el.append(name,desc);el.onclick=()=>{modal.close();locate(p)};
+        results.append(el);
+      }
+    }
+    $("query").oninput=search;search();
+  };
+  $("help").onclick=()=>dialog("Plan a journey",
+    '<ul><li><b>Find</b> a place or type an X, Z pair with Ctrl+F. Layers shows the whole map and any local terrain.</li>'+
+    '<li><b>Draw</b> a start and more waypoints. Click a line to insert a point. Use <b>Edit</b> to drag markers. Drag empty map space to pan and scroll to zoom.</li>'+
+    '<li>Use <b>Stop</b> or <b>Fight</b> on the map or a marker. Select a fight to set its radius. Set defensive intent under route details.</li>'+
+    '<li>Select a row to edit its name or coordinates. Double-click to zoom. Reorder by dragging rows or using the arrows.</li>'+
+    '<li><b>Preview</b> follows straight legs and pauses at stops. Amber dashes mark potential footprint crossings. A blank Y means height is unknown.</li>'+
+    '<li><b>Save route</b> downloads a portable JSON file. Use Open to edit it again. Browser drafts may be cleared by your browser.</li></ul>'+
+    '<p>V Edit · D Draw · S Stop · F Fight · H Pan · 0 Fit · Delete removes a point · Ctrl+Z Undo · Ctrl+S Save</p>');
+  document.addEventListener("keydown",e=>{
+    if(modal.open)return;
+    const k=e.key.toLowerCase(),ctrl=e.ctrlKey||e.metaKey;
+    if(e.target.matches("input,select,textarea")&&!(ctrl&&k==="s"))return;
+    if(k==="escape"){cancelDrag();closeLayers();setMode("select");return}
+    if(drag||e.altKey)return;
+    if(k===" "&&!e.target.closest("button")){e.preventDefault();space=true;cursor();hint();requestDraw();return}
+    const action=ctrl?({z:e.shiftKey?"redo":"undo",y:"redo",s:"save",o:"open",f:"find"})[k]:
+      ({"?":"help","0":"fit","+":"zoom-in","=":"zoom-in","-":"zoom-out",delete:"remove"})[k];
+    if(action&&$(action)){
+      e.preventDefault();
+      if(k==="s"&&ctrl&&e.target.matches("input"))e.target.blur();
+      $(action).click();return;
+    }
+    if(!ctrl){
+      const next=({v:"select",d:"draw",s:"stop",f:"fight",h:"pan"})[k];
+      if(next)setMode(next);
+    }
+  });
+  function releasePan(){space=false;cursor();hint();requestDraw()}
+  document.addEventListener("keyup",e=>{if(e.key===" ")releasePan()});
+  window.addEventListener("blur",()=>{cancelDrag();releasePan();stopPlaying()});
+  new ResizeObserver(()=>{atlas.resize();profile();requestDraw()}).observe(map);
+  list.role="listbox";list.setAttribute("aria-label","Route points");
+  const recovered=recover();setMode(mode);render();
+  if(recovered)remember();else notice("Draft storage unavailable. Save routes as files to keep them.");
+  if(plan.points.length){
+    fit();
+    if(!draft&&data.example)atlas.zoom(.36);
+  }else atlas.extent();
+})();
