@@ -1,5 +1,20 @@
 # Current RIFT Taxi handoff
 
+## LEGION offline route planner and repeated reinforcements
+
+Open **RiftTaxi Planner** in `artifacts/route-planner`. The [planner guide](OFFLINE_PLANNER.md) covers map editing, coordinate entry, recovery drafts, blocked sections and the private build. The shortcut opened a responsive **Silverwood patrol** window on LEGION. The editor runs the local Python rehearsal in an isolated desktop browser and saves offline JSON. The map layers, local shortcut, generated pages and routes stay outside Git. No RIFT session, game input, live clearance or combat qualification was involved.
+
+The mapped scenarios below used simulated enemies and obstructions. All completed patrols cleared every mandatory stop and recorded no motion during combat or below full health. Each late pair arrived after shield loss. Reassessment uses fresh target progress, a shared strike cooldown, projected health and a fixed hold deadline.
+
+| Desktop example or variant | Measured offline result |
+| --- | --- |
+| Continuous switchbacks | One 183-unit return past eight reversals, four detour ambushes and one planned fight. Accepted 20 late pairs across five encounters. Arrived at 128.05 s with 55 strikes and a minimum of 33/100 HP. |
+| Two mountain posts | Two four-turn returns separated by a required fight. With extra damage enabled, 18 late pairs across six encounters, 60 strikes and all three stops reached in 139.25 s. |
+| Four late pairs with extra damage | Stopped at 35 HP before resuming. Three projected losses of four left 23 HP against a minimum of 26. |
+| Collapsed shoulder or sealed return | Refused the bypass and held movement released. |
+
+Repeat with `python -B -m scripts.check_chain_patrol` and the desktop workflow checks in the guide. The mapped check also covers dense, rounded and expired-shield runs. The local regression passed 1,280 Python and 69 JavaScript tests. Headless checks exercised direct waypoint placement and bending, grouped XYZ edits, repeated coordinate entry, draft recovery, saved tests and route reopening across three clean profiles. The published starting head was `fcc4e27`. Subsequent offline commits still need a push and hosted CI before acceptance.
+
 ## LEGION late reinforcements and consecutive switchbacks
 
 The [planner guide](OFFLINE_PLANNER.md#rehearse-with-taxi) covers the three private LinkedFailed.html, LinkedExpired.html and LinkedDouble.html replays in `artifacts/route-planner`. Each traverses four U-turns on mapped terrain. The first two runs include four fights each with two late arrivals per fight. The third uses two continuous barriers. Damage, hostiles, defensive effects and obstacle disks are simulated. No live character control or new ability binding was used.

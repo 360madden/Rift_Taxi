@@ -1,11 +1,35 @@
 # Offline route planner
 
-Open `artifacts/route-planner/RiftTaxi.html` on LEGION in a current desktop browser. The generated page contains the map and tools. It needs no server, account or game session. Keep that page and the map layers private. A route JSON contains only your plan and the map reference.
+On LEGION, double-click **RiftTaxi Planner** in `C:\work\Rift_Taxi\artifacts\route-planner`. The shortcut opens the editor and offline simulation together. No account, internet connection or game session is needed. Private map data and saved files stay on LEGION.
 
-## Draw a route
+## First route
+
+1. Choose **New route**. The name at the top left is optional. Click the map once for the start and again for the destination. Keep clicking to extend the route, then choose **Done**.
+2. Drag a marker to move it. Click a line to insert a waypoint or pull the line sideways to add a bend. **Ctrl+Z** reverses one edit. Escape or dropping outside the map cancels a marker move.
+3. Select a waypoint on the map or in the list. Choose **Travel**, **Stop** or **Fight**. Drag the radius slider to change the fight area. Enable **Auto-defend** if you want to test surprise attacks during travel.
+4. Choose **Run route** for a fresh terrain and combat simulation. **Preview** simply moves a marker along the plan. **Show plan** and **Show run** switch views. Use the timeline or **View events** to inspect a particular moment.
+5. Use **Save route** for a permanent copy. **Open** lists the newest 100 local routes and tests. Choose **Browse files…** for other files or drop a single JSON file on the map.
+
+For precise entry choose **+ Coordinates**. Paste an X, Z pair into X, or enter the coordinates individually. **Add & next** or Shift+Enter keeps the form open. Leave Y blank for sampled terrain. Use a measured height for an elevated structure. In the sidebar, Tab between X, Y and Z, then press Enter to commit them together. Escape cancels the edit. New points follow terrain where available. Reopened numeric heights stay fixed unless you select **Terrain height**.
+
+The desktop editor saves one recovery draft, even if you only placed the start. Look for **Draft saved**. A fresh launch restores it. If you switched to an example, use **Open → Resume draft** before editing another route. Saving a route writes a separate `.route.json` file in `artifacts/route-planner/routes`. Existing files are preserved with numbered copies. Use **Save test with route** to keep blocked sections and ambush settings in a self-contained `.trial.json`. Drafts and plain routes contain no test settings.
+
+## Test a blocked road
+
+Select a travel waypoint between the start and destination, then choose **Test blockage**. The numbered markers identify the first and last blocked guides. The orange stroke includes the whole obstruction. Required stops and fights must stay clear. Add separate sections for a road with clear gaps. Choose an encounter under **During the detour** and press **Run test**. **Edit blockage** changes the test. **Clear test** returns to the original route.
+
+- **Examples → Continuous switchbacks** runs eight successive reversals under one obstruction. Open **View events → Turns** for measured progress or **Late pairs** for the four reinforcement groups after each shield loss. Switch defenses in the event window to compare the same encounter schedule.
+- **Examples → Two mountain posts** runs two separate detours with a mandatory fight in between. Three late pairs also inflict extra damage while alive. Change the encounter to four pairs to see the projected health stop.
+- **Examples → Guardian Bridge** loads a surveyed crossing with explicit deck heights. Use **Layers → Inspect bridge deck** to compare the deck with the ground below it.
+
+These are offline checks against local terrain with simulated encounters and obstacles. A result marked **incomplete trial** means arrival did not exercise the whole reinforcement schedule.
+
+## Browser-only editor
+
+Open `artifacts/route-planner/RiftTaxi.html` in a current desktop browser for a standalone map and preview. This version saves downloads and uses browser draft storage. To run a blocked test, choose **Route tools (…) → Test a blocked section**, download the trial, then open it with **Rehearse a route** in the same folder. Keep generated pages and map layers private.
 
 1. Use **Find** to search for a place or enter X and Z separated by a comma. **Layers** offers the whole map, contours and the reference path where available. Scroll to zoom around the pointer. Drag empty space to pan.
-2. Choose **New**, name the route and set the area and travel intent. Use **Draw** to place points or **Trace** to drag along a road freehand. Each stroke creates travel guides and takes one Undo to remove. Zoom in for finer bends. Use **+** beside Waypoints for exact coordinates.
+2. Choose **New route**, name the route and set the area and travel intent. Use **Add points** to place waypoints or **Trace** to drag along a road freehand. Each stroke creates travel guides and takes one Undo to remove. Zoom in for finer bends. Use **+ Coordinates** beside Waypoints for exact coordinates.
 3. Click a line to insert a waypoint. Drag a marker to move it. Select its row to edit name, action or XYZ. Double-click the row to zoom in. Reorder with the arrows or by dragging rows. **Undo** restores the last edit.
 4. Use **Stop** for a required halt or **Fight** for a planned encounter. Select the marker to set its radius in source units. Defensive travel intent and deliberate fight stops are independent.
 5. **Preview** moves a marker at an assumed six horizontal units per second. Choose **Continue** after each planned stop. Drag the timeline to inspect a particular stretch. The displayed travel time excludes waiting and combat.
@@ -21,11 +45,17 @@ Select a warning in **Route notes** to zoom to it. **Find detour** on the arriva
 
 ### Rehearse with Taxi
 
+**Repeated arrivals after shield loss.** In **Rehearse a route**, enter `2x7 @ 5!! +2x4` to model a missed heal, a failed shield and four late pairs. The CLI uses `--repeated --reinforce --last-stand --emergency --no-heal-response --no-emergency-response --hostiles 2 --waves-per-fight 7 --prolonged --damage-per-second 5 --late-hostiles 2 --late-delay .25 --late-delay 1.25 --late-delay 2.25 --late-delay 3.25 --scenario recovered` with a saved fight route. For mixed groups replace `--late-hostiles 2` with one `--late-count 1` or `--late-count 2` per delay. Add `--late-dps 1` for one extra HP per second per surviving reinforcement.
+
+Each arrival needs a fresh reduction in the previous roster. The controller allows up to four new groups of one or two, at most four active targets and at most two outstanding strikes. It rechecks reach, damage, cooldown and a projected reserve strictly above 25% on every sample. The 5.5-second finishing window stays within the original hold. A new group never resets the timer. A rising loss rate, missing evidence or insufficient reserve halts the simulation.
+
+For three to eight linked reversals under a continuous obstruction, the search spans up to 28 route units and 33 units of actual travel per reversal. It checks the original waypoints, swept terrain, branch separation and protected stops. Ambushes in a saved detour trial depend on measured motion. Stationary combat time cannot advance the turn count. Run `python -B -m scripts.check_chain_patrol` on LEGION to verify the mapped chain, denser guides, rounded corners, failed and expired shields and refusal cases.
+
 **Late reinforcements and linked switchbacks.** On LEGION open **LinkedFailed.html** for a missed shield or **LinkedExpired.html** for an expired shield. Both use the private **Linked switchbacks.route.json** plan with one continuous barrier over the first pair of U-turns and a gap between the last two. **LinkedDouble.html** blocks both pairs continuously. Use **View events → Recovery → Reroute · 2 switchbacks** to frame the complete path. **Waves** shows when the late pair arrived and the revised HP reserve. **Health** shows the subsequent clear or stop.
 
-In **Rehearse a route**, enter `4x3 @ 7!! +2` or `4x4 @ 7! +2`. The CLI accepts `--reinforce --late-hostiles 2 --late-delay 0.4` in addition to the shield-loss options below. Delay is measured from the last stand in 0.05-second steps. Group sizes 3–6 exercise refusal. Without `--reinforce` the injected pair also causes a stop. The damage rate is the total for the encounter, including reinforcements.
+In **Rehearse a route**, enter `4x3 @ 7!! +2` or `4x4 @ 7! +2`. The CLI accepts `--reinforce --late-hostiles 2 --late-delay 0.4` in addition to the shield-loss options below. Delay is measured from the last stand in 0.05-second steps. Group sizes 3–6 exercise refusal. Without `--reinforce` the injected pair also causes a stop. The default damage rate covers the whole encounter unless you add `--late-dps`.
 
-Taxi can accept one intact pair before clear, with at most four hostiles and two strikes remaining in total. It rechecks the original deadline and the projected reserve immediately. It grants no new protection or cooldown reset. A group arriving during postcombat rest interrupts recovery. In the missed-shield fixture a pair arriving after 0.25 seconds hits the 25% cutoff and stops the run. At 0.40 seconds the estimated reserve is 29% and the fight clears at 35% HP.
+Without `--repeated`, Taxi can accept one intact pair before clear, with at most four hostiles and two strikes remaining in total. It rechecks the original deadline and the projected reserve immediately. It grants no new protection or cooldown reset. A group arriving during postcombat rest interrupts recovery. In the missed-shield fixture a pair arriving after 0.25 seconds hits the 25% cutoff and stops the run. At 0.40 seconds the estimated reserve is 29% and the fight clears at 35% HP.
 
 If shorter bypasses fail, two opposing switchbacks under one continuous obstruction permit a search up to 48 units ahead and 60 units of actual travel. This exception covers four bends. The three-unit lateral limit and stop, branch, terrain and bridge checks remain in force. A clear gap calls for separate returns. Run `python -B -m scripts.check_linked_patrol` to reproduce the mapped tests. The synthetic obstacle radii include 0.10 extra units over the 0.60 test radius.
 
@@ -110,7 +140,7 @@ An attack suspends steering. A strike requires released movement, a selected att
 
 On LEGION the **Rehearse a route** shortcut lives next to the planner HTML. Pick a saved route with fight stops and enter 1–6 attackers per encounter, or leave 0 to pause at the first fight.
 
-On LEGION, open `WatchPatrol.html` in the same folder to see two example fight areas and a simulated recovery. For your own plan, double-click `scripts/rehearse_editor_route.pyw` with a Windows Python installation including Tk, then choose a saved JSON file. The default pauses at the first planned fight. Choosing recovery tests the controller against synthetic combat and health events. No ability is cast. Each run opens a separate, private HTML page under `artifacts/route-planner/replays`.
+On LEGION, open `WatchPatrol.html` in the same folder to see two example fight areas and a simulated recovery. For your own plan, double-click **Rehearse a route** in the planner folder, then choose a saved JSON file. You can also run `pythonw scripts/rehearse_editor_route.pyw` with Windows Python and Tk. The default pauses at the first planned fight. Choosing recovery tests the controller against synthetic combat and health events. No ability is cast. Each run opens a separate, private HTML page under `artifacts/route-planner/replays`.
 
 **Taxi model** toggles between the simple preview and the prerecorded controller path. **Play trace** follows the amber line. Red intervals show simulated holds. Select **View events** to jump to a turn, stop or recovery. Model time includes those holds. Changing the route hides the old trace. Save and rehearse again to update it.
 
@@ -130,12 +160,25 @@ The saved `taxi.route-plan/1` schema carries a route name, zone, map ID and hash
 
 ## Build and inspect
 
-Run from the Taxi root. Omit both optional inputs to create a coordinate grid without private data.
+Run from the Taxi root on LEGION. The desktop build needs the verified map layers, Python, Node.js, local `artifacts/route-planner/qa/node_modules/playwright-core` and Chrome or Edge. Verification used Python 3.14, Node 24 and Playwright Core 1.58.2. The shortcut targets the local `pythonw.exe` with `-I -B "C:\work\Rift_Taxi\scripts\start_planner.pyw"`. This avoids depending on Windows file associations. The hidden host uses local pipes and an isolated browser profile. The desktop page alone, opened as a regular HTML file, cannot request a new simulation.
+
+After changing the editor, rebuild the private page. The next two commands check the startup route and the full workflow in separate temporary profiles. A browser check uses a separate folder for draft and save tests.
+
+```powershell
+python -I -B scripts/start_planner.pyw --build
+python -I -B scripts/start_planner.pyw --check
+node scripts/check_prototype.cjs (Get-Command python.exe | Select-Object -First 1).Source
+```
+
+The desktop host writes `draft.json` through an exclusive temporary file. If a forced shutdown leaves an autosave busy warning, use **Save route**, close all planner windows and move the leftover `artifacts/route-planner/draft.json.tmp` aside. Keep the previous draft and the saved routes.
+
+For a standalone page, omit both optional map inputs to create a coordinate grid without private data.
 
 ```powershell
 python -B -m rift_taxi.route_editor --layers artifacts/route-planner --guide artifacts/watch-guide-1182-v1.json --out artifacts/route-planner/RiftTaxi.html --replace
 python -B -m rift_taxi.plan_itinerary "path/to/my.route.json"
 python -B -m rift_taxi.route_editor --layers artifacts/route-planner --plan "path/to/my.route.json" --scenario recovered --out artifacts/route-planner/Replay.html
+python -B -m rift_taxi.route_editor --layers artifacts/route-planner --trial "path/to/my.trial.json" --out artifacts/route-planner/Trial.html
 python -B -m rift_taxi.plan_rehearsal "path/to/my.route.json" --scenario persistent --out artifacts/route-planner/trace.json
 ```
 
@@ -145,6 +188,7 @@ Run the Python regression suite and the JavaScript checks with Node. The optiona
 
 ```powershell
 python -B -m unittest discover -s tests -v
-node --test tests/test_route_plan.js tests/test_route_review.js tests/test_planner_atlas.js tests/test_planner_terrain.js tests/test_planner_detour.js tests/test_planner_trace.js
+node --test tests/test_planner*.js tests/test_route*.js
+$env:NODE_PATH = (Resolve-Path artifacts/route-planner/qa/node_modules).Path
 node scripts/check_route_editor.cjs artifacts/route-planner/RiftTaxi.html "C:/Program Files/Google/Chrome/Application/chrome.exe"
 ```

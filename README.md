@@ -41,6 +41,12 @@ RIFT Taxi is being built to treat the **destination** as the objective—not eac
 
 **Development workflow:** [AI-first autonomous execution](docs/AUTONOMY_POLICY.md) is the default. The AI should carry out coding, investigation, Windows/game inspection, evidence collection, testing and GitHub synchronization with minimal user intervention while preserving accurate live-game qualification.
 
+## Plot and test a route on LEGION
+
+Open `artifacts/route-planner/RiftTaxi Planner.lnk`. Select **New route**, click the map to place points, then choose **Done**. Drag the line to add a bend. Choose **Fight** on a waypoint and **Run route** to see a simulated encounter. **Examples → Continuous switchbacks** runs a longer patrol with four ambushes and a blocked road.
+
+See the [offline planner guide](docs/OFFLINE_PLANNER.md) for saving, recovery, map requirements and the browser-only editor. The map packs, launcher shortcut and saved routes stay local to LEGION. The planner does not control the game.
+
 ## Try the standalone local Taxi prototype
 
 From `C:\work\Rift_Taxi` on Windows, with Python 3.11 or later:
