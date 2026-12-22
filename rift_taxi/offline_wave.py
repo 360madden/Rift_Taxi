@@ -26,6 +26,7 @@ class _Finish:
     deadline: float
     roster: frozenset
     clear: bool = False
+    reinforced: bool = False
 
 
 class _Recovery:
@@ -118,7 +119,7 @@ class WaveRoute(SavedRoute):
     """Each active roster has its own policy. All share a single cooldown."""
 
     def __init__(self, *args, prolonged=False, recovery=False, emergency=False,
-                 last_stand=False, **kwargs):
+                 last_stand=False, reinforce=False, **kwargs):
         if type(prolonged) is not bool:
             raise TraceError("invalid-prolonged-mode")
         if type(recovery) is not bool:
@@ -127,8 +128,12 @@ class WaveRoute(SavedRoute):
             raise TraceError("emergency-requires-recovery")
         if type(last_stand) is not bool or last_stand and not emergency:
             raise TraceError("last-stand-requires-emergency")
+        if type(reinforce) is not bool or reinforce and not last_stand:
+            raise TraceError("reinforcement-requires-last-stand")
         super().__init__(*args, **kwargs)
         self._last_stand = last_stand
+        self._reinforce = reinforce
+        self.reinforcement_admitted = None
         self.last_stand_request = None
         self._recovery = _Recovery(emergency) if recovery else None
         self.emergency_request = None
@@ -200,6 +205,7 @@ class WaveRoute(SavedRoute):
         self.hit = None
         self.emergency_request = None
         self.last_stand_request = None
+        self.reinforcement_admitted = None
         self.recovery_request = None
         self.recovery_confirmed = False
         previous_hp = self._recovery.previous if self._recovery else None
@@ -207,6 +213,7 @@ class WaveRoute(SavedRoute):
             result = super().update(xyz, yaw, sample, combat)
         except TraceError as exc:
             self.last_stand_request = None
+            self.reinforcement_admitted = None
             return self._end("stopped", str(exc))
         if (result.motion.state not in ("stopped","blocked") and self._waves
                 and not sample.combat):
@@ -233,8 +240,18 @@ class WaveRoute(SavedRoute):
             raise TraceError("last-stand-no-progress")
         if opening:
             policy.finish = _Finish(min(now+2.5, self.guard.hold_deadline), frozenset(members))
-        if not policy.finish.roster.issuperset(members):
-            raise TraceError("last-stand-reinforced")
+        # A late pair must be one intact, never-targeted wave. Recheck the
+        # entire combined roster before recording the admission. No waiting
+        # for a better HP estimate and no new clock, shield or strike slot.
+        new = members.keys() - policy.finish.roster
+        if new:
+            if (not self._reinforce or policy.finish.reinforced or len(new) != 2
+                    or len(policy.finish.roster)+len(new) > 4):
+                raise TraceError("last-stand-reinforced")
+            token = next((key for key,wave in self._waves.items()
+                          if wave.members.keys() == new and wave.policy.strikes == 0), None)
+            if token is None or now+.05 > policy.reduced_at+1.+1e-9:
+                raise TraceError("last-stand-reinforced")
         if members and (not sample.target or not combat.in_reach):
             raise TraceError("last-stand-target")
         for xyz in members.values():
@@ -254,7 +271,7 @@ class WaveRoute(SavedRoute):
         # cooldown and reserve the model's full .8s residual combat interval.
         last = self.last_cast
         if casts:
-            last = max(now+(.05 if opening else 0.),last+1.) + casts-1
+            last = max(now+(.05 if opening or new else 0.),last+1.) + casts-1
         if (casts > 2 or now >= policy.finish.deadline or last+.8 > policy.finish.deadline
                 or now > last+.8+1e-9):
             raise TraceError("last-stand-expired")
@@ -264,6 +281,12 @@ class WaveRoute(SavedRoute):
         reserve = sample.current-loss*(1+math.ceil(max(0.,last+.8-now)*2))
         if 4*reserve <= sample.maximum:
             raise TraceError("last-stand-health")
+        if new:
+            policy.finish.roster = policy.finish.roster.union(new)
+            policy.finish.reinforced = True
+            self.reinforcement_admitted = dict(time=now, encounter=token, count=len(new),
+                remaining=len(members), before=sample.current, maximum=sample.maximum,
+                deadline=policy.finish.deadline, reserve=reserve)
         return reserve
 
     def _strike(self, sample, combat, planned):
@@ -287,7 +310,7 @@ class WaveRoute(SavedRoute):
         if not eligible:
             return None
         stop = self.points[self.target] if planned else None
-        ready = (emergency is None and self.last_stand_request is None
+        ready = (emergency is None and self.last_stand_request is None and self.reinforcement_admitted is None
                  and not self._unconfirmed and combat.ready and combat.in_reach
                  and (self._recovery is None or self._recovery.pending is None)
                  and (self.last_cast is None or sample.tick >= self.last_cast+1.))

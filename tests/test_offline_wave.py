@@ -28,14 +28,86 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
-    def _missed_shield(self, *counts):
-        route = make_wave(recovery=True,emergency=True,last_stand=True)
+    def _missed_shield(self, *counts, reinforce=False, hp=60):
+        route = make_wave(recovery=True,emergency=True,last_stand=True,reinforce=reinforce)
         for i,count in enumerate(counts):
             route.observe_wave(str(i),ORIGIN,count,True)
         for n in range(30):
-            step(route,n,current=max(60,62-n))
+            step(route,n,current=max(hp,hp+2-n))
         self.assertTrue(route.emergency_active or not route.survivors)
         return route
+
+    def test_late_pair_must_fit_original_deadline_and_existing_strikes(self):
+        route = self._missed_shield(6,reinforce=True)
+        step(route,30,current=57)
+        deadline = route.last_stand_request["deadline"]
+        casts = []
+        for n in range(31,79):
+            if n in (35,36):
+                route.observe_wave("pair", ORIGIN,2,True)
+            result = step(route,n,current=57)
+            self.assertEqual(result.motion.state,"holding")
+            self.assertIsNone(route.emergency_request)
+            self.assertIsNone(route.last_stand_request)
+            if result.ability:
+                casts.append((n,route.hit["encounter"]))
+            if n==35:
+                event = route.reinforcement_admitted
+                self.assertEqual(event["encounter"],"pair")
+                self.assertEqual((event["count"],event["remaining"]),(2,4))
+                self.assertEqual(event["deadline"],deadline)
+                self.assertGreater(event["reserve"],25)
+                self.assertIsNone(result.ability)
+            else:
+                self.assertIsNone(route.reinforcement_admitted)
+        self.assertEqual(casts,[(43,"0"),(63,"pair")])
+        self.assertEqual(route.survivors,0)
+        self.assertEqual(route.guard.hold_deadline,12.)
+        self.assertEqual(step(route,79,fighting=False,current=57).motion.state,"holding")
+        self.assertFalse(route.last_stand_active)
+
+    def test_equal_projected_floor_is_rejected_immediately(self):
+        route = self._missed_shield(6,reinforce=True,hp=52)
+        for n in range(30,35):
+            step(route,n,current=49)
+        route.observe_wave("pair",ORIGIN,2,True)
+        result = step(route,35,current=49)
+        self.assertEqual(result.motion.reason,"last-stand-health")
+        self.assertIsNone(route.reinforcement_admitted)
+        self.assertIsNone(result.ability)
+        self.assertIs(step(route,36,current=100),result)
+
+    def test_late_wave_cannot_spend_stale_or_unreleased_observations(self):
+        for fault,reason in ((dict(fresh=False),"stale-feed"),(dict(stop=True),"stop-requested"),
+                             (dict(released=False),"release-failed"),(dict(target=False),"last-stand-target")):
+            route = self._missed_shield(6,reinforce=True)
+            step(route,30,current=57)
+            route.observe_wave("new",ORIGIN,2,True)
+            result = step(route,31,current=57,**fault)
+            self.assertEqual(result.motion.reason,reason)
+            self.assertIsNone(route.reinforcement_admitted)
+            self.assertIsNone(result.ability)
+            self.assertEqual(route.survivors,4)
+
+    def test_reinforcement_only_once_and_never_out_of_range_or_oversized(self):
+        with self.assertRaises(TraceError):
+            make_wave(reinforce=True)
+        for case in ("distant","oversized","simultaneous","second","late"):
+            route = self._missed_shield(6,reinforce=True)
+            for n in range(30,43 if case=="late" else 35):
+                step(route,n,current=57)
+            route.observe_wave("new",(6,1,0) if case=="distant" else ORIGIN,
+                               3 if case=="oversized" else 2,True)
+            if case=="second":
+                step(route,35,current=57)
+                self.assertTrue(route.reinforcement_admitted)
+            if case in ("simultaneous","second"):
+                route.observe_wave("excess",ORIGIN,2,True)
+            n = 43 if case=="late" else 36 if case=="second" else 35
+            result = step(route,n,current=57)
+            self.assertEqual(result.motion.state,"stopped",case)
+            self.assertIsNone(route.reinforcement_admitted)
+            self.assertIsNone(result.ability)
 
     def test_last_stand_uses_only_ordinary_strikes_and_waits_for_observed_clear(self):
         route = self._missed_shield(6,2)
