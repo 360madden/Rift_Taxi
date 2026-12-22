@@ -67,6 +67,8 @@
     stopPlaying();
     modal.querySelector("h2").textContent=title;
     $("modal-content").innerHTML=html;
+    $("modal-content").onkeydown=null;
+    $("add-next").hidden=true;
     $("problem").textContent="";
     $("cancel").hidden=!submit;
     $("apply").textContent=submit?verb:"Done";
@@ -1174,15 +1176,46 @@
   $("example").hidden=!data.example;
   $("example").onclick=()=>{closeLayers();if(swap(imported(data.example,true),false,true))notice("Watch example loaded · Undo restores the previous route")};
   $("add-coord").onclick=()=>{
-    dialog("Add a waypoint",textField("add-name","Name (optional)")+types("add-type")+coords("add-")+
-      '<p>With Y blank, the planner uses local terrain where available. Check heights manually on elevated structures.</p>',()=>{
+    const append=()=>{
       const x=number($("add-x"),"X"),z=number($("add-z"),"Z");
       const y=$("add-y").value?number($("add-y"),"Y"):undefined;
       add([x,z],$("add-type").value,plan.points.length,y,$("add-name").value,true);bringIntoView();
-    },"Add point");
+    };
+    dialog("Add a waypoint",coords("add-")+
+      '<p>Paste an X, Z pair into X. Leave Y blank for terrain height or enter it for a bridge.</p>'+
+      textField("add-name","Name (optional)")+types("add-type"),append,"Add point");
     const [x,z]=atlas.location();$("add-x").value=round(x);$("add-z").value=round(z);
-    $("add-type").disabled=!plan.points.length;
-    if(plan.points.length&&["stop","fight"].includes(mode))$("add-type").value=mode;
+    $("add-x").select();
+    $("add-x").onpaste=e=>{
+      // Only intercept a full horizontal pair, leaving single numbers
+      // and regular keyboard editing to the browser.
+      const parts=e.clipboardData?.getData("text/plain").trim().split(/\s*,\s*|\s+/);
+      if(parts?.length!==2||!parts.every(n=>/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(n)))return;
+      e.preventDefault();
+      $("add-x").value=parts[0];$("add-z").value=parts[1];
+    };
+    const next=$("add-next"),action=$("add-type");
+    function prepare(){
+      action.disabled=!plan.points.length;
+      action.value=plan.points.length&&["stop","fight"].includes(mode)?mode:"draw";
+      next.hidden=plan.points.length>=499;
+    }
+    prepare();
+    next.onclick=()=>{
+      if(!$("entry").reportValidity())return;
+      try{append()}catch(error){$("problem").textContent=error.message;return}
+      // One undo entry per waypoint. Explicit heights, names and combat
+      // actions must not leak into the next entry by accident.
+      for(const id of ["add-name","add-x","add-y","add-z"])$(id).value="";
+      $("problem").textContent="";prepare();
+      modal.querySelector("h2").textContent="Add waypoint "+(plan.points.length+1);
+      $("add-x").focus();
+    };
+    $("modal-content").onkeydown=e=>{
+      if(e.shiftKey&&e.key==="Enter"&&!next.hidden){
+        e.preventDefault();next.click();
+      }
+    };
   };
   function settings(create){
     dialog(create?"New route":"Route details",textField("route-name","Route name")+textField("route-zone","Area or zone")+

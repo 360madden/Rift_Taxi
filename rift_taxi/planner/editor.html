@@ -140,7 +140,9 @@
 <dialog id="modal">
   <div class="modal-head"><h2></h2><button class="icon quiet" data-icon="x" title="Close dialog" id="close"></button></div>
   <form id="entry"><div id="modal-content"></div><p id="problem" role="alert"></p>
-    <div class="modal-buttons"><button type="button" id="cancel">Cancel</button><button id="apply" class="primary">Apply</button></div>
+    <div class="modal-buttons"><button type="button" id="cancel">Cancel</button>
+      <button type="button" id="add-next" title="Add this waypoint and enter another (Shift+Enter)" hidden>Add &amp; next</button>
+      <button id="apply" class="primary">Apply</button></div>
   </form>
 </dialog>
 <script type="application/json" id="local-data">__LOCAL_MAP__</script>

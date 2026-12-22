@@ -84,9 +84,20 @@ async function check(python){
     // Moving B across the diagonal of a rectangle is valid, even though
     // changing only X would hit A and changing only Z would hit C.
     await click("new");
-    for (const [x,z] of [[7170,3045],[7180,3045],[7180,3050]]){
-      await click("add-coord");await el("add-x").fill(String(x));
-      await el("add-z").fill(String(z));await el("add-y").fill("871.7");await click("apply");
+    await click("add-coord");
+    const paste=pair=>el("add-x").evaluate((field,pair)=>{
+      // Local clipboard event only. Never read or replace the user's clipboard.
+      const clipboardData=new DataTransfer();clipboardData.setData("text/plain",pair);
+      field.dispatchEvent(new ClipboardEvent("paste",{clipboardData,cancelable:true}));
+    },pair);
+    for(const [i,pair] of ["7170, 3045","7180 3045","7180,3050"].entries()){
+      assert.equal(await page.evaluate(()=>document.activeElement.id),"add-x");
+      assert.equal(await el("add-y").inputValue(),"");
+      await paste(pair);await el("add-y").fill("871.7");
+      if(i===0)await click("add-next");
+      else if(i===1)await page.keyboard.press("Shift+Enter");
+      else await click("apply");
+      assert.equal(await text("count"),String(i+1));
     }
     await row(1).click();await el("px").fill("7170");await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");await page.keyboard.press("Control+a");
@@ -101,6 +112,7 @@ async function check(python){
     assert.equal(await el("py").inputValue(),"871.7");
     assert.match(await text("notice"),/valid Y/);
     await el("remove").press("Enter");assert.equal(await text("count"),"2");
+    await click("rename");assert.ok(await el("add-next").isHidden());await click("cancel");
 
     // Same route, different settings. A test must never attach to an
     // independently opened bare route just because the points match.
