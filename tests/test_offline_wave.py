@@ -11,13 +11,13 @@ from rift_taxi.saved_route import CombatFrame
 ORIGIN = (0., 1., 0.)
 
 
-def make_wave():
+def make_wave(**kwargs):
     start = dict(name="Origin", xyz=list(ORIGIN), action="travel", radius=None, kind="guide")
     end = dict(start, name="End", xyz=[0.,1.,12.], kind="destination")
     return WaveRoute(dict(schema="taxi.route-plan/1", name="Group route", zone="Field", mapId="test",
                           mapSha256=None, intent="travel_and_defend", axisOrder=["x","y","z"],
                           upAxis="y", requiresFreshQualification=True, executionEligible=False,
-                          points=[start,end]), "actor")
+                          points=[start,end]), "actor", **kwargs)
 
 
 def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
@@ -28,6 +28,96 @@ def step(route, n, *, fighting=True, xyz=ORIGIN, **flags):
 
 
 class WaveRouteTests(unittest.TestCase):
+    def test_long_fight_while_returning_keeps_all_active_followers_in_sync(self):
+        for at_stop in (False,True):
+            route = make_wave(prolonged=True, surface_profile=lambda g:g,
+                              height_at=lambda x,z:1., validate_sweep=lambda a,b:None)
+            # Interrupt either a moving span or its settled destination.
+            for n in range(46):
+                z = min(.3*n,11.9)
+                result = step(route,n,xyz=(0.,1.,z),fighting=False)
+                if not at_stop or result.motion.state == "settled":
+                    break
+            start = n+1
+            origin = (0.,1.,z if at_stop else .3)
+            landed = (1.,1.,origin[2])
+            route.observe_wave("first",origin,2,True)
+            for n in range(start,start+45):
+                step(route,n,xyz=origin if n < start+2 else landed,fighting=n < start+3)
+            self.assertEqual(route.rejoin_anchor,origin)
+            for i in range(5):
+                route.observe_wave(str(i),landed,6,True)
+            for n in range(start+45,start+335):
+                self.assertEqual(step(route,n,xyz=landed).motion.state,"holding")
+            self.assertEqual(route.survivors,0)
+            self.assertEqual(route.rejoin_anchor,origin)
+            active = route.station_return if at_stop else route.follower.active
+            self.assertIsNot(active,route.follower)
+            self.assertEqual(active.safety.hold_deadline,route.guard.hold_deadline)
+            if not at_stop:
+                self.assertEqual(route.follower.safety.hold_deadline,route.guard.hold_deadline)
+
+    def test_only_opted_in_progress_can_extend_the_original_hold(self):
+        for prolonged in (False,True):
+            route = make_wave(prolonged=prolonged)
+            for i in range(5):
+                route.observe_wave(str(i),ORIGIN,6,True)
+            for n in range(281):
+                result = step(route,n)
+                if result.motion.state == "stopped":
+                    break
+                if n==220 and prolonged:
+                    self.assertEqual(route.guard.hold_deadline,16.)
+                    self.assertEqual(route.follower.safety.hold_deadline,16.)
+                    for w in route._waves.values():
+                        self.assertEqual(w.policy._guard.hold_deadline,16.)
+            if not prolonged:
+                self.assertEqual((n,result.motion.reason,route.extensions),(240,"recovery-timeout",0))
+                continue
+            self.assertEqual(route.survivors,0)
+            self.assertEqual(route.extensions,7)
+            for n in range(281,321):
+                self.assertEqual(step(route,n,fighting=False).motion.state,"holding")
+            self.assertTrue(step(route,321,fighting=False).motion.forward)
+            self.assertIsNone(route.guard.hold_deadline)
+            route.observe_wave("next",ORIGIN,2,True)
+            step(route,322)
+            self.assertAlmostEqual(route.guard.hold_deadline,322/20+12)
+
+    def test_no_extensions_for_low_or_deteriorating_health(self):
+        for initial, later in ((50,50),(85,84)):
+            route = make_wave(prolonged=True)
+            for i in range(5):
+                route.observe_wave(str(i),ORIGIN,6,True)
+            for n in range(241):
+                result = step(route,n,current=initial if n==0 else later)
+            self.assertEqual(result.motion.reason,"recovery-timeout")
+            self.assertEqual(route.extensions,0)
+
+    def test_unacknowledged_stall_and_new_arrivals_cannot_keep_hold_alive(self):
+        route = make_wave(prolonged=True)
+        for i in range(3):
+            route.observe_wave(str(i),ORIGIN,6,True)
+        route.observe_wave("stalled",ORIGIN,6,False)
+        for n in range(261):
+            if n in (225,255):
+                route.observe_wave(str(n),ORIGIN,6,True)
+            result = step(route,n)
+        self.assertEqual(result.motion.reason,"recovery-timeout")
+        self.assertEqual(route.extensions,1)
+        self.assertEqual(route.survivors,18)
+        self.assertIs(step(route,261),result)
+
+    def test_absolute_ceiling_applies_even_with_uninterrupted_progress(self):
+        route = make_wave(prolonged=True)
+        for i in range(11):
+            route.observe_wave(str(i),ORIGIN,6,True)
+        for n in range(600):
+            self.assertEqual(step(route,n).motion.state,"holding")
+        self.assertEqual(route.guard.hold_deadline,30.)
+        self.assertEqual(step(route,600).motion.reason,"recovery-timeout")
+        self.assertEqual(route.survivors,6)
+
     def test_three_overlapping_groups_keep_every_survivor_and_share_one_clock(self):
         for count in (4,6):
             with self.subTest(count=count):

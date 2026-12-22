@@ -65,10 +65,42 @@ class TravelSafety:
         self._maximum: int | None = None
         self._previous: float | None = None
         self._held_since: float | None = None
+        self._deadline: float | None = None
+        self._hold_peak = 0
+        self._sample: HealthSample | None = None
         self._quiet_since: float | None = None
         self._stopped = False
         self.reason = "awaiting-sample"
         self.resumes = 0
+
+    @property
+    def hold_deadline(self) -> float | None:
+        """Elapsed seconds on the sample clock at which this hold must stop."""
+        return self._deadline
+
+    def _credit_reduction(self, sample, before, remaining, peers) -> bool:
+        """Extend one modeled hold only after a confirmed reduction of 1–2.
+
+        The route supplies every active observer. Validate the full set before
+        changing any deadline. A newly arrived group's younger clock can never
+        move the absolute ceiling set by the original interruption.
+        """
+        if (type(sample) is not HealthSample or not sample.combat or not sample.released
+                or not sample.target or type(before) is not int or type(remaining) is not int
+                or remaining < 0 or not 1 <= before-remaining <= 2):
+            return False
+        guards = (self, *peers)
+        for gate in guards:
+            if (gate._sample is not sample or gate._stopped or gate._held_since is None
+                    or sample.tick >= gate._deadline or sample.current < gate._hold_peak
+                    or 2*sample.current <= sample.maximum):
+                return False
+        deadline = min(sample.tick+5., min(gate._held_since for gate in guards)+30.)
+        if deadline <= self._deadline:
+            return False
+        for gate in guards:
+            gate._deadline = deadline
+        return True
 
     def _stop(self, reason: str) -> Literal["stop"]:
         self._stopped = True
@@ -106,11 +138,16 @@ class TravelSafety:
         if (self._previous is None or self._held_since is not None) and not sample.released:
             return self._stop("release-failed")
         self._previous = now
-        if self._held_since is not None and now >= self._held_since + self._wait:
+        self._sample = sample
+        if self._deadline is not None and now >= self._deadline:
             return self._stop("recovery-timeout")
+        if self._held_since is not None:
+            self._hold_peak = max(self._hold_peak, sample.current)
         if sample.attacked or sample.combat or sample.target or sample.current < sample.maximum:
             if self._held_since is None:
                 self._held_since = now
+                self._deadline = now+self._wait
+                self._hold_peak = sample.current
             self._quiet_since = None
             self.reason = ("attacked" if sample.attacked else "combat" if sample.combat
                            else "hostile-target" if sample.target else "injured")
@@ -123,7 +160,7 @@ class TravelSafety:
             if now < self._quiet_since + self._quiet:
                 self.reason = "awaiting-quiet"
                 return "hold"
-            self._held_since = self._quiet_since = None
+            self._held_since = self._quiet_since = self._deadline = None
             self.resumes += 1
         self.reason = "clear"
         return "move"

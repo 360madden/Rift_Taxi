@@ -66,6 +66,39 @@ class JourneySafetyTests(unittest.TestCase):
             self.step(i / 2, "stop")
         self.assertEqual(self.gate.resumes, 0)
 
+    def test_reduction_credit_is_atomic_and_bound_to_the_admitted_frame(self):
+        peer = TravelSafety(IDENTITY)
+        for i in range(1,18):
+            sample = replace(CLEAR,tick=i/2,combat=True,target=True,current=95)
+            self.assertEqual(self.gate.update(sample), "hold")
+            if i < 17:
+                peer.update(sample)
+        self.assertFalse(self.gate._credit_reduction(sample,4,2,[peer]))
+        self.assertEqual(self.gate.hold_deadline,12.5)
+        self.assertEqual(peer.hold_deadline,12.5)
+        peer.update(sample)
+        self.assertFalse(self.gate._credit_reduction(replace(sample),4,2,[peer]))
+        for before, remaining in ((2,2),(2,4),(True,0),(4,1),(1,-1)):
+            self.assertFalse(self.gate._credit_reduction(sample,before,remaining,[peer]))
+        self.assertTrue(self.gate._credit_reduction(sample,4,2,[peer]))
+        self.assertFalse(self.gate._credit_reduction(sample,4,2,[peer]))
+        self.assertEqual(self.gate.hold_deadline,13.5)
+        self.assertEqual(peer.hold_deadline,13.5)
+
+    def test_extensions_do_not_suppress_terminal_faults_or_credit_stale_progress(self):
+        for fault,reason in ((dict(stop=True),"stop-requested"),(dict(dead=True),"dead"),
+                             (dict(released=False),"release-failed"),(dict(fresh=False),"stale-feed"),
+                             (dict(identity="other"),"identity-changed")):
+            gate = TravelSafety(IDENTITY)
+            for n in range(17):
+                sample = replace(CLEAR,tick=n/2,combat=True,target=True,current=91)
+                gate.update(sample)
+            self.assertTrue(gate._credit_reduction(sample,3,1,[]))
+            self.assertEqual(gate.update(replace(sample,tick=8.5,**fault)), "stop")
+            self.assertFalse(gate._credit_reduction(sample,3,1,[]))
+            self.assertEqual(gate.update(replace(sample,tick=9)), "stop")
+            self.assertEqual(gate.reason,reason)
+
     def test_missing_release_latches_at_start_after_hold_or_during_quiet(self):
         for stage in ("start", "after-hazard", "during-quiet"):
             with self.subTest(stage=stage):

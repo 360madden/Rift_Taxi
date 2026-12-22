@@ -23,8 +23,12 @@ class _Wave:
 class WaveRoute(SavedRoute):
     """Each active roster has its own policy. All share a single cooldown."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, prolonged=False, **kwargs):
+        if type(prolonged) is not bool:
+            raise TraceError("invalid-prolonged-mode")
         super().__init__(*args, **kwargs)
+        self.prolonged = prolonged
+        self.extensions = 0
         self._waves = {}
         self._observed = {}
         self._unconfirmed = False
@@ -37,6 +41,18 @@ class WaveRoute(SavedRoute):
     @property
     def members(self):
         return {key: xyz for wave in self._waves.values() for key,xyz in wave.members.items()}
+
+    def _active_guards(self):
+        # A settled span's follower is terminal. During a return the original
+        # corridor and its short correction may both be consuming the frame.
+        follower = self.station_return if self.station is not None else self.follower
+        while follower is not None:
+            yield follower.safety
+            if follower.active is follower:
+                break
+            follower = follower.active
+        for wave in self._waves.values():
+            yield wave.policy._guard
 
     def observe_wave(self, token, xyz, count, recovered):
         """Add one fixed roster. Re-observing a token cannot reset its state."""
@@ -101,6 +117,9 @@ class WaveRoute(SavedRoute):
                 del wave.members[key]
             if not wave.members:
                 del self._waves[token]
+            if self.prolonged and self.guard._credit_reduction(
+                    sample, before, self.survivors, self._active_guards()):
+                self.extensions += 1
         self.hit = dict(attackers=before, remaining=self.survivors, waveRemaining=len(wave.members),
                         targets=list(selected), encounter=token)
         return "sweeping-strike"
