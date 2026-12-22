@@ -1,0 +1,94 @@
+"""Inert observation sequences for continuous route and combat decisions."""
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from rift_taxi.journey_safety import HealthSample
+from rift_taxi.route_plan import save_plan
+from rift_taxi.saved_route import CombatFrame, SavedRoute
+
+
+def route():
+    def point(z, kind, fight=False):
+        return dict(name=str(z), kind=kind, action="fight" if fight else "travel",
+                    xyz=[0, 1, z], radius=3 if fight else None)
+    return dict(schema="taxi.route-plan/1", name="Demo", zone="Practice", mapId="test",
+                mapSha256=None, intent="travel_and_defend", axisOrder=["x", "y", "z"],
+                upAxis="y", requiresFreshQualification=True, executionEligible=False,
+                points=[point(0,"guide"), point(4,"hard_stop",True), point(8,"destination")])
+
+
+class SavedRouteTests(unittest.TestCase):
+    def setUp(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "example.route.json"
+        save_plan(path, route())
+        self.driver = SavedRoute.from_file(path, "actor")
+        self.now = 0
+        self.hostile = CombatFrame((0,1,2), True, True)
+        self.clean = HealthSample(0,"actor",100,100,False,False,False,True,False,False,True)
+        self.hit = replace(self.clean, combat=True, attacked=True, target=True, current=90)
+
+    def step(self, z, health=None, evidence=CombatFrame(), yaw=0):
+        self.now += 1
+        return self.driver.update((0,1,z),yaw,replace(health or self.clean,tick=self.now*.05),evidence)
+
+    def settle(self):
+        for i in range(14):
+            self.step(.3*i)
+        for _ in range(6):
+            if self.step(3.9).motion.state=="settled":
+                return
+        self.fail("did not reach fight area")
+
+    def test_ambush_releases_strikes_once_then_realigns_after_uninterrupted_quiet(self):
+        self.assertTrue(self.step(0).motion.forward)
+        first = self.step(.3,replace(self.hit,released=False),self.hostile)
+        self.assertFalse(first.motion.forward)
+        self.assertIsNone(first.ability)
+        self.assertEqual(self.step(.3,self.hit,self.hostile).ability,"sweeping-strike")
+        self.assertIsNone(self.step(.3,self.hit,self.hostile).ability)
+        for _ in range(35):
+            self.assertEqual(self.step(.3).motion.state,"holding")
+        self.assertIsNone(self.step(.3,self.hit,self.hostile).ability)
+        for _ in range(40):
+            self.assertEqual(self.step(.3,yaw=90).motion.state,"holding")
+        result = self.step(.3,yaw=90)
+        if result.motion.state == "holding":  # rounded tick just short of two seconds
+            result = self.step(.3,yaw=90)
+        self.assertEqual(result.motion.state,"aligning")
+        self.assertTrue(self.step(.3).motion.forward)
+        self.assertEqual(self.driver.target,1)
+
+    def test_fight_needs_verified_hostile_within_radius_and_ready(self):
+        self.settle()
+        for bad in (replace(self.hostile,ready=False),replace(self.hostile,in_reach=False),
+                    replace(self.hostile,hostile_xyz=(4,1,4)),CombatFrame()):
+            self.assertIsNone(self.step(3.9,self.hit,bad).ability)
+        self.assertEqual(self.step(3.9,self.hit,self.hostile).ability,"sweeping-strike")
+        for _ in range(41):
+            result = self.step(3.9)
+        self.assertEqual(result.motion.state,"quiet")
+        self.assertEqual(self.step(3.9).target,2)
+
+    def test_empty_area_requires_observation_and_injury_alone_cannot_cast(self):
+        self.settle()
+        self.assertEqual(self.step(3.9).motion.reason,"checking-area")
+        self.assertEqual(self.step(3.9,evidence=CombatFrame(area_clear=True)).motion.state,"quiet")
+        self.assertIsNone(self.step(3.9,replace(self.clean,current=90),self.hostile).ability)
+
+    def test_displaced_actor_and_stale_feed_latch(self):
+        self.step(0,self.hit,self.hostile)
+        result=self.step(.15)
+        self.assertEqual(result.motion.state,"blocked")
+        self.assertIs(self.step(0),result)
+        self.driver=SavedRoute(route(),"actor")
+        self.assertEqual(self.step(0,replace(self.hit,fresh=False),self.hostile).motion.reason,"stale-feed")
+        self.assertIsNone(self.step(0,self.hit,self.hostile).ability)
+
+    def test_travel_only_never_engages_unplanned_fight(self):
+        self.driver=SavedRoute(dict(route(),intent="travel"),"actor")
+        for _ in range(3):
+            result=self.step(0,self.hit,self.hostile)
+            self.assertEqual(result.motion.state,"holding")
+            self.assertIsNone(result.ability)

@@ -1,0 +1,154 @@
+"""Stateful saved-route decisions from successive pose and combat frames.
+
+SavedRoute.update returns one motion intent and at most one defensive action.
+The caller must supply same-frame observations, release on silence, and own
+actuation. This module opens no device and cannot authorize physical input.
+"""
+from dataclasses import dataclass
+import math
+
+from .contracts import TraceError
+from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz
+from .journey_safety import HealthSample, TravelSafety
+from .route_plan import load_plan, validate_plan
+from .simulation import _bounded_number
+
+
+@dataclass(frozen=True)
+class CombatFrame:
+    """Optional evidence from the same observation as the health sample.
+
+    hostile_xyz is a verified attacking hostile. Reach and ability readiness
+    are independent of the user's planned area radius. An empty search needs
+    explicit confirmation before a planned encounter can be skipped.
+    """
+    hostile_xyz: tuple | None = None
+    in_reach: bool = False
+    ready: bool = False
+    area_clear: bool = False
+
+
+@dataclass(frozen=True)
+class Decision:
+    motion: Intent
+    target: int
+    ability: str | None = None
+
+
+class SavedRoute:
+    """Follow mandatory spans in order, retaining feedback across interruptions."""
+
+    @classmethod
+    def from_file(cls, path, identity, **kwargs):
+        return cls(load_plan(path), identity, **kwargs)
+
+    def __init__(self, plan, identity, *, half_width=1.):
+        document = validate_plan(plan)
+        self.points = document["points"]
+        self.defend = document["intent"] == "travel_and_defend"
+        self.width = _bounded_number(half_width, "half width", .25, 4.)
+        self.identity = identity
+        self.targets = [i for i, p in enumerate(self.points) if p["kind"] != "guide"]
+        self.settled = []
+        self.target = self.targets[0]
+        self.guard = TravelSafety(identity, max_gap_seconds=.1)
+        self.follower = self.terminal = self.station = None
+        self.waiting = self.engaged = self.spent = False
+        self.previous = 0
+        self.was_moving = False
+
+    def _end(self, state, reason):
+        self.terminal = Decision(Intent(state, reason), self.target)
+        return self.terminal
+
+    def _strike(self, sample, combat, planned):
+        """Require a confirmed release frame before issuing the one-shot intent."""
+        if (self.spent or self.was_moving or not (planned or self.defend) or not sample.released
+                or not (sample.combat or sample.attacked) or not sample.target
+                or not combat.in_reach or not combat.ready or combat.hostile_xyz is None):
+            return None
+        if planned:
+            point = self.points[self.target]
+            if math.dist(combat.hostile_xyz[::2], point["xyz"][::2]) > point["radius"]:
+                return None
+        self.spent = True
+        return "sweeping-strike"
+
+    def update(self, xyz, yaw, sample: HealthSample, combat=CombatFrame()):
+        """Consume one 50 ms frame. No terminal outcome can be rearmed."""
+        if self.terminal:
+            return self.terminal
+        gate = self.guard.update(sample)
+        if gate == "stop":
+            return self._end("stopped", self.guard.reason)
+        try:
+            xyz = _xyz(xyz)
+            yaw = _bounded_number(yaw, "yaw", -360., 360.)
+            if type(combat) is not CombatFrame or any(type(v) is not bool for v in
+                    (combat.ready, combat.in_reach, combat.area_clear)):
+                raise TraceError("invalid-combat-frame")
+            if combat.hostile_xyz is not None:
+                _xyz(combat.hostile_xyz)
+            if combat.area_clear and (combat.hostile_xyz is not None or sample.combat
+                                      or sample.attacked or sample.target):
+                raise TraceError("contradictory-combat-frame")
+        except TraceError:
+            return self._end("stopped", "invalid-observation")
+
+        if self.station is not None:
+            if not sample.released:
+                return self._end("stopped", "release-failed")
+            if math.dist(xyz, self.station) > .10:
+                return self._end("blocked", "displaced-at-stop")
+            if self.waiting:
+                self.engaged |= sample.combat or sample.attacked
+                if gate == "hold":
+                    return Decision(Intent("holding", self.guard.reason), self.target,
+                                    self._strike(sample, combat, True))
+                if not self.engaged and not combat.area_clear:
+                    if sample.tick-self.arrival_tick >= 12:
+                        return self._end("stopped", "area-unconfirmed")
+                    return Decision(Intent("holding", "checking-area"), self.target)
+                self.waiting = self.spent = False
+                return Decision(Intent("quiet", "encounter-clear"), self.target)
+            # Another attack between settlement and departure must still
+            # suppress the next span and any final arrival declaration.
+            if gate == "hold":
+                return Decision(Intent("holding", self.guard.reason), self.target,
+                                self._strike(sample, combat, False))
+            if self.target == self.targets[-1]:
+                return self._end("arrived", "settled-destination")
+            self.previous = self.target
+            self.target = self.targets[len(self.settled)]
+            self.station = self.follower = None
+
+        if self.follower is None:
+            # The initial start must agree with the file. Later spans use
+            # the actual settled pose, never a teleport to a nominal stop.
+            start = xyz if self.previous else self.points[0]["xyz"]
+            guides = [start, *(p["xyz"] for p in self.points[self.previous+1:self.target+1])]
+            if any(p[1] is None for p in guides):
+                return self._end("blocked", "unknown-height")
+            try:
+                self.follower = CorridorFollower(Corridor(guides, self.width), self.identity)
+            except TraceError as exc:
+                return self._end("blocked", str(exc))
+
+        motion = self.follower.update(xyz, yaw, sample)
+        if motion.state in ("stopped", "blocked"):
+            return self._end(motion.state, motion.reason)
+        if motion.state == "holding":
+            ability = self._strike(sample, combat, False)
+            self.was_moving = False
+            return Decision(motion, self.target, ability)
+        if gate != "move":
+            return self._end("stopped", "safety-disagreement")
+        self.spent = False
+        self.was_moving = bool(motion.forward or motion.turn_degrees)
+        if motion.state == "arrived":
+            self.station, self.arrival_tick = xyz, sample.tick
+            self.settled.append(self.target)
+            self.waiting = self.points[self.target]["action"] == "fight"
+            self.engaged = False
+            return Decision(Intent("settled", "settled-stop"), self.target)
+        return Decision(motion, self.target)
