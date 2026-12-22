@@ -220,9 +220,58 @@ async function check(python){
     assert.equal(plan.name,"Two mountain posts");
     assert.equal(plan.executionEligible,false);
     assert.equal(plan.points.length,36);
+    await checkLegs(page);
     assert.deepEqual(errors,[]);
     console.log("Offline window passed waypoint editing, rerouting, combat, replay switching and route export.");
   }finally{await close()}
+}
+
+// Use the two mapped kiosks where a straight stroke and a steered journey
+// have different outcomes. The worker only sees a proposed copy until the
+// user accepts it. Test cancellation both before and after its reply.
+async function checkLegs(page){
+  const el=id=>page.locator("#"+id),click=id=>el(id).click();
+  const text=id=>el(id).textContent();
+  const leg=async(a,b)=>{
+    await click("new");await click("add-coord");
+    for(const [i,[x,z]] of [a,b].entries()){
+      await el("add-x").fill(String(x));await el("add-z").fill(String(z));
+      await click(i?"apply":"add-next");
+    }
+    await click("finish-drawing");
+  };
+  const done=async()=>page.waitForFunction(()=>!document.getElementById("run-offline").disabled);
+  const checkPreview=async state=>{
+    await el("proposal").waitFor({state:"visible"});await done();
+    assert.equal(await text("count"),"2");
+    assert.equal(await el("detour-check").getAttribute("data-state"),state);
+  };
+  // A verified bridge interior cannot be inferred from the bank heights.
+  await leg([7215,3051],[7350,3051]);await click("run-offline");await done();
+  assert.match(await text("model-status"),/Surface unknown/);
+  assert.equal(await text("fix-issue"),"Edit leg");
+  await click("fix-issue");assert.ok(await el("model-status").isHidden());
+  await leg([7394,3021],[7394,3045]);
+  await click("suggest");await click("decline-detour");await done();
+  assert.equal(await text("count"),"2");assert.ok(await el("proposal").isHidden());
+  await click("suggest");await checkPreview("pass");
+  assert.match(await text("detour-check"),/Simulation arrived/);
+  await click("accept-detour");assert.equal(await text("count"),"4");
+  await click("model");assert.match(await text("model-status"),/arrived/);
+  await click("undo");assert.equal(await text("count"),"2");
+  // The suggested centerline crosses acceptable triangle edges here,
+  // but the actual turn can cross a grade above 50%. Never call it clear.
+  await leg([7392,2990],[7392,3014]);await click("run-offline");await done();
+  assert.match(await text("model-status"),/Leg 1 → 2.*slope/);
+  await click("fix-issue");await checkPreview("warn");
+  assert.match(await text("detour-check"),/steeper than 50%/);
+  assert.equal(await text("accept-detour"),"Keep as draft");
+  await click("decline-detour");assert.equal(await text("count"),"2");
+  await leg([7096,3020],[7098,3020]);await click("run-offline");await done();
+  assert.match(await text("model-status"),/80\.47% slope/);
+  await click("fix-issue");await checkPreview("pass");
+  await click("accept-detour");await click("run-offline");await done();
+  assert.match(await text("model-status"),/arrived/);
 }
 
 // Exercise real persistence in three different, empty browser profiles.

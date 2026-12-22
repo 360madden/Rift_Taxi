@@ -208,6 +208,7 @@
       "missing-ground":"Ground height is unknown here. Move the route onto mapped terrain.",
       "unsupported-surface":"The route crosses ground with no verified walking surface.",
       "unsupported movement sweep":"A movement step crossed unsupported terrain.",
+      "excessive-sweep-grade":"The simulated path crossed a slope steeper than 50%. Widen the turn.",
       "disconnected or excessively steep elevation profile":"Check for a steep slope or a gap in the route.",
       "predicted-corridor-exit":"The turn would leave the route. Widen the bend.",
       "mapped obstacle rehearsal barrier":"No safe detour around the blocked section"
@@ -485,11 +486,11 @@
   let failedEdit=false;
   // Only renumber names the editor assigned. An imported or typed name
   // stays exactly as authored, even if it resembles a default label.
-  function labelNewPoints(){
-    plan.points.forEach((p,i)=>{
+  function labelNewPoints(route=plan){
+    route.points.forEach((p,i)=>{
       if(!p.autoName)return;
       p.name=i===0?"Start":p.action==="fight"?"Fight "+(i+1):p.kind==="hard_stop"?"Stop "+(i+1):
-        i===plan.points.length-1?"Destination":"Waypoint "+(i+1);
+        i===route.points.length-1?"Destination":"Waypoint "+(i+1);
     });
   }
   function change(fn,previous=snapshot(),raise=false){
@@ -736,6 +737,53 @@
   function clearProposal(){
     proposal=null;$("proposal").hidden=true;requestDraw();
   }
+  function checkedTrace(result){
+    const trace=result?.model;
+    if(!trace?.releasedAtEnd||trace.executionEligible!==false||trace.gameInputSent!==false)
+      throw Error("Invalid offline result.");
+    return trace;
+  }
+  // Rehearse the exact tentative route, including stops and fights, before
+  // adding anything to the user's plan or undo history. A clear polyline
+  // can still produce a blocked steering step at a sloped bend.
+  async function checkDetour(pending){
+    const check=$("detour-check"),accept=$("accept-detour");
+    const version=editVersion,typing=inputVersion;
+    const candidate=structuredClone(plan);
+    candidate.points.splice(pending.i,0,...pending.guides);
+    labelNewPoints(candidate);
+    check.dataset.state="pending";check.textContent="Checking the route…";accept.disabled=true;
+    let passed=false;
+    try{
+      running=true;updateModel();
+      if(candidate.mapSha256!==data.mapSha256||candidate.points.some(p=>p.xyz[1]===null))
+        throw Error("Finish mapping the route first.");
+      const key=TaxiPlan.stringify(exported(candidate));
+      const trace=checkedTrace(await window.taxiRunOffline(key));
+      if(proposal!==pending)return;
+      if(version!==editVersion||typing!==inputVersion||drag){
+        clearProposal();return;
+      }
+      passed=trace.status==="arrived"&&trace.requiredStops.length===trace.settledStops.length;
+      if(passed){
+        pending.checked={key,trace};
+        check.textContent="Simulation arrived · "+fmt(trace.elapsedSeconds)+" s";
+      }else{
+        const issue=trace.routeIssue;
+        check.textContent=issue?"Blocked near #"+(issue.pointIndex+1)+" on the proposed route":
+          "Route still blocked · "+stopExplanation(trace);
+      }
+    }catch{
+      if(proposal===pending)check.textContent="Simulation unavailable · Map estimate only";
+    }finally{
+      running=false;updateModel();
+      if(proposal===pending){
+        check.dataset.state=passed?"pass":"warn";
+        accept.textContent=passed?"Use detour":"Keep as draft";
+        accept.disabled=false;
+      }
+    }
+  }
   function propose(){
     if(running)return;
     $("notice").hidden=true;
@@ -759,14 +807,22 @@
     }
     const added=line.slice(1).reduce((sum,p,j)=>sum+span(line[j],p),0)-span(line[0],line.at(-1));
     proposal={i,guides,line};
-    $("detour-summary").textContent=plural(guides.length,"guide")+" · +"+fmt(added)+" units · Map estimate";
+    $("detour-summary").textContent=plural(guides.length,"guide")+" · +"+fmt(added)+" units"+(desktop?"":" · Map estimate");
+    $("accept-detour").textContent="Use detour";$("accept-detour").disabled=false;
+    $("detour-check").textContent="";
     $("proposal").hidden=false;atlas.fit(line);atlas.zoom(.82);
+    if(desktop)checkDetour(proposal);
   }
   $("decline-detour").onclick=clearProposal;
   $("accept-detour").onclick=()=>{
-    if(!proposal)return;
-    const {i,guides}=proposal;
+    if(!proposal||running)return;
+    const {i,guides,checked}=proposal;
     change(()=>{plan.points.splice(i,0,...guides);selected=i+guides.length});
+    // Offer Show run immediately, without interrupting continued editing
+    // or replaying a trace that belongs to another route or stress test.
+    if(checked&&checked.key===currentKey&&!lastTrial){
+      clearRun();lastResultKey=currentKey;models.set(currentKey,checked.trace);render();
+    }
   };
   function drawNotes(){
     const problems=new Set([...warnings,...terrain.legs.map(w=>w.index)]).size;
@@ -1412,9 +1468,7 @@
       if(version!==editVersion||inputAtStart!==inputVersion||drag||modal.open){
         notice("The route changed. Run again to use your latest edits.");return;
       }
-      const trace=result.model;
-      if(!trace?.releasedAtEnd||trace.executionEligible!==false||trace.gameInputSent!==false)
-        throw Error("Invalid offline result.");
+      const trace=checkedTrace(result);
       if(open&&!swap(imported(route,!raw),!!raw,!raw))return;
       clearRun();
       lastResultKey=currentKey;lastTrial=trial;

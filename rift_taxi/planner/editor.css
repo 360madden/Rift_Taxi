@@ -37,6 +37,11 @@ dialog:has(#query){--offset:max(12px,50vh - 302px);width:min(480px,94vw);inset-b
 #model-status.warn{color:var(--gold)}
 #proposal{display:flex;gap:10px;align-items:center;bottom:57px;left:50%;transform:translateX(-50%);max-width:95%;padding:9px 11px;z-index:4;font-size:13px}
 #detour-summary{width:max-content;color:#addefc}#suggest{height:28px;font-size:12px;color:#c5e3f2}
+#detour-check:not(:empty){display:block;max-width:255px;color:var(--muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
+#detour-check[data-state=pass]{color:var(--mint)}
+#detour-check[data-state=warn]{color:var(--gold)}
+#proposal>div{min-width:0}
+#proposal:has(#detour-check:not(:empty)){background:#121d25fa}
 .auto-row{display:flex;gap:6px;align-items:center;justify-content:space-between}
 .auto-row button{padding:0 7px;flex-shrink:0}
 #deck-info{bottom:53px;left:18px;width:278px;max-width:80%;padding:10px 14px;border-color:#6c99af}
