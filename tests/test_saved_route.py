@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from rift_taxi.contracts import TraceError
 from rift_taxi.journey_safety import HealthSample
 from rift_taxi.route_plan import save_plan
 from rift_taxi.saved_route import CombatFrame, SavedRoute
@@ -59,6 +60,56 @@ class SavedRouteTests(unittest.TestCase):
         self.assertEqual(result.motion.state,"aligning")
         self.assertTrue(self.step(.3).motion.forward)
         self.assertEqual(self.driver.target,1)
+
+    def test_invalid_surface_never_falls_back_to_the_authored_chord(self):
+        def missing(_):
+            raise TraceError("missing-terrain")
+
+        for profile in (missing, lambda g: None, lambda g: [],
+                        lambda g: [(0,1.11,0), g[1]], lambda g: [g[0], (0,1,5)],
+                        lambda g: [g[0], (0,3,1), g[1]]):
+            with self.subTest(profile=profile):
+                self.driver = SavedRoute(route(), "actor", surface_profile=profile)
+                failed = self.step(0)
+                self.assertEqual(failed.motion.state, "blocked")
+                self.assertFalse(failed.motion.forward)
+                self.assertIsNone(failed.ability)
+                self.assertIs(self.step(0, self.hit, self.hostile), failed)
+
+    def test_new_span_accepts_small_height_residual_without_repositioning(self):
+        origins, sweeps = [], []
+
+        def terrain(guides):
+            origins.append(guides[0])
+            if len(origins) == 1:
+                return guides
+            # 5 cm is within observation error. Replacing this first profile
+            # knot with actor XYZ would invent a cliff to the second knot.
+            return [(0,1.05,3.9), (0,1.05,3.91), guides[-1]]
+
+        self.driver = SavedRoute(route(), "actor", surface_profile=terrain,
+                                 validate_sweep=lambda a,b: sweeps.append((a,b)))
+        self.settle()
+        self.step(3.9, evidence=CombatFrame(area_clear=True))
+        result = self.step(3.9)
+        self.assertTrue(result.motion.forward)
+        self.assertEqual(origins, [(0,1,0), (0,1,3.9)])
+        self.assertEqual(sweeps[-1][0], origins[1])
+        self.assertGreater(sweeps[-1][1][1], 1.04)
+
+    def test_missing_current_ground_precedes_defense_and_failed_sweep_precedes_motion(self):
+        def veto(a, b):
+            raise TraceError("unsafe-span")
+
+        self.driver = SavedRoute(route(), "actor", height_at=lambda x,z: None)
+        decision = self.step(0, self.hit, self.hostile)
+        self.assertEqual(decision.motion.state, "blocked")
+        self.assertIsNone(decision.ability)
+        self.driver = SavedRoute(route(), "actor", validate_sweep=veto)
+        failed = self.step(0)
+        self.assertEqual(failed.motion.reason, "unsafe-span")
+        self.assertFalse(failed.motion.forward)
+        self.assertIs(self.step(0), failed)
 
     def test_fight_needs_verified_hostile_within_radius_and_ready(self):
         self.settle()

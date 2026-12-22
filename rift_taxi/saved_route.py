@@ -34,17 +34,31 @@ class Decision:
     motion: Intent
     target: int
     ability: str | None = None
+    # Midpoint prediction for a single forward step. It is never an observation.
+    next_xyz: tuple | None = None
 
 
 class SavedRoute:
-    """Follow mandatory spans in order, retaining feedback across interruptions."""
+    """Follow mandatory spans in order, retaining feedback across interruptions.
+
+    Optional local callbacks supply a terrain profile per span, ground height
+    at XZ and an additional check on each predicted forward sweep. Validators
+    raise TraceError on refusal. Missing support never falls back to a chord.
+    """
 
     @classmethod
     def from_file(cls, path, identity, **kwargs):
         return cls(load_plan(path), identity, **kwargs)
 
-    def __init__(self, plan, identity, *, half_width=1.):
+    def __init__(self, plan, identity, *, half_width=1., surface_profile=None,
+                 height_at=None, validate_sweep=None):
         document = validate_plan(plan)
+        for callback in (surface_profile, height_at, validate_sweep):
+            if callback is not None and not callable(callback):
+                raise TraceError("invalid surface callback")
+        self.surface_profile = surface_profile
+        self.height_at = height_at
+        self.validate_sweep = validate_sweep
         self.points = document["points"]
         self.defend = document["intent"] == "travel_and_defend"
         self.width = _bounded_number(half_width, "half width", .25, 4.)
@@ -63,6 +77,48 @@ class SavedRoute:
     def _end(self, state, reason):
         self.terminal = Decision(Intent(state, reason), self.target)
         return self.terminal
+
+    def _corridor(self, guides):
+        if self.surface_profile is None:
+            return Corridor(guides, self.width)
+        # Keep the authored guide constraints independent of callback changes.
+        guides = [tuple(p) for p in guides]
+        profile = self.surface_profile(guides.copy())
+        if type(profile) not in (list, tuple) or not 2 <= len(profile) <= 4096:
+            raise TraceError("invalid-surface-profile")
+        # A measured start can be slightly above or below the surface knot.
+        # Anchor the reference profile at ground level without moving the
+        # actor, altering a later guide or inventing a near-vertical segment.
+        x, y, z = guides[0]
+        level = _xyz(profile[0])[1]
+        if abs(level-y) > .10:
+            raise TraceError("unsupported-start-height")
+        guides[0] = (x, level, z)
+        return Corridor(guides, self.width, profile=profile)
+
+    def _ground(self, x, y, z):
+        if self.height_at is None:
+            return y
+        height = self.height_at(x, z)
+        if height is None:
+            raise TraceError("missing-ground")
+        height = _bounded_number(height, "ground height", -1e6, 1e6)
+        if abs(height-y) > .10:
+            raise TraceError("outside-ground-support")
+        return height
+
+    def _forward(self, xyz, yaw, motion):
+        travel = self.follower.speed*motion.forward_seconds
+        mid = math.radians(yaw+motion.turn_degrees/2)
+        x, z = xyz[0]-travel*math.sin(mid), xyz[2]+travel*math.cos(mid)
+        path = self.follower.path
+        arc, _ = path.project((x,xyz[1],z), self.follower.progress, travel)
+        end = (x, self._ground(x, path.at(arc)[1], z), z)
+        if self.validate_sweep is not None:
+            result = self.validate_sweep(xyz, end)
+            if result is not None and result is not True:
+                raise TraceError("unsafe-sweep")
+        return end
 
     def _strike(self, sample, combat, planned):
         """Require a confirmed release frame before issuing the one-shot intent."""
@@ -109,6 +165,10 @@ class SavedRoute:
                 raise TraceError("contradictory-combat-frame")
         except TraceError:
             return self._end("stopped", "invalid-observation")
+        try:
+            self._ground(*xyz)
+        except TraceError as exc:
+            return self._end("blocked", str(exc).strip() or "unsupported-ground")
         if self.spent and combat.area_clear:
             self.cleared = True
 
@@ -152,10 +212,12 @@ class SavedRoute:
             guides = [start, *(p["xyz"] for p in self.points[self.previous+1:self.target+1])]
             if any(p[1] is None for p in guides):
                 return self._end("blocked", "unknown-height")
+            if not self.previous and math.dist(xyz, start) > .30:
+                return self._end("blocked", "wrong-start")
             try:
-                self.follower = CorridorFollower(Corridor(guides, self.width), self.identity)
+                self.follower = CorridorFollower(self._corridor(guides), self.identity)
             except TraceError as exc:
-                return self._end("blocked", str(exc))
+                return self._end("blocked", str(exc).strip() or "invalid-surface-profile")
 
         motion = self.follower.update(xyz, yaw, sample)
         if motion.state in ("stopped", "blocked"):
@@ -174,4 +236,9 @@ class SavedRoute:
             self.waiting = self.points[self.target]["action"] == "fight"
             self.engaged = False
             return Decision(Intent("settled", "settled-stop"), self.target)
+        if motion.forward:
+            try:
+                return Decision(motion, self.target, next_xyz=self._forward(xyz, yaw, motion))
+            except TraceError as exc:
+                return self._end("blocked", str(exc).strip() or "unsafe-sweep")
         return Decision(motion, self.target)

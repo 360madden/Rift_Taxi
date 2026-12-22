@@ -58,6 +58,39 @@ class PlanRehearsalTests(unittest.TestCase):
             with self.assertRaises(model.TraceError):
                 model.rehearse_bytes(bad)
 
+    def test_profile_and_actual_ground_drive_the_same_snapshot_and_file_rehearsal(self):
+        start, end = self.plan["points"][0], self.plan["points"][-1]
+        end["xyz"] = [0,10,12]
+        save_plan(self.path, dict(self.plan, points=[start,end]), overwrite=True)
+        def terrain(guides):
+            return [guides[0], (0,12,6), guides[1]]
+
+        def height(x,z):
+            return 10 + min(z,12-z)/3 + .04*math.sin(z*math.pi/12)
+
+        observed = []
+        kwargs = dict(surface_profile=terrain, height_at=height,
+                      validate_sweep=lambda a,b: observed.append((a,b)))
+        result = model.rehearse_plan(self.path, **kwargs)
+        self.assertEqual(result["status"], "arrived")
+        pairs = [(tuple(a["xyz"]),tuple(b["xyz"])) for a,b in
+                 zip(result["samples"],result["samples"][1:]) if "W" in a["movement"]]
+        self.assertEqual(observed, pairs)
+        self.assertAlmostEqual(max(b[1] for _,b in observed),12.04)
+        self.assertEqual(model.rehearse_bytes(self.path.read_bytes(),**kwargs),result)
+        self.assertFalse(result["worldCollisionVerified"])
+
+    def test_ground_gap_blocks_before_the_bad_step_and_releases_held_keys(self):
+        for bad in (None, False, math.nan, 10.11):
+            with self.subTest(bad=bad):
+                result = model.rehearse_plan(self.path,
+                    height_at=lambda x,z: 10 if z < .8 else bad)
+                self.assertEqual(result["status"], "blocked")
+                self.assertTrue(result["releasedAtEnd"])
+                self.assertEqual(result["movementEdges"],2)
+                self.assertAlmostEqual(result["samples"][-1]["xyz"][2],.6)
+                self.assertFalse(result["samples"][-1]["movement"])
+
     def test_recovery_preserves_pose_and_yaw_across_both_obligations(self):
         report = model.rehearse_plan(self.path, scenario="recovered")
         self.assertEqual(report["status"], "arrived")

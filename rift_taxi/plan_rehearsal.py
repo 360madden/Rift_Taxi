@@ -1,8 +1,8 @@
 """Rehearse an exported Taxi plan offline with the existing corridor model.
 
 Run python -m rift_taxi.plan_rehearsal PLAN.json --out TRACE.json.
-Only the plan file is read. Heights between points are interpolated, never
-surveyed. An explicit encounter scenario supplies synthetic health, without
+The CLI interpolates authored heights. Python callers can supply an offline
+surface model. An explicit encounter scenario supplies synthetic health, without
 issuing commands or claiming combat success. No physical controls are used.
 """
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 from dataclasses import replace
 from pathlib import Path
 
@@ -40,13 +39,16 @@ class _MemoryKeys:
         return True
 
 
-def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0, attack_at=()) -> dict:
+def rehearse_plan(path: str | Path, *, scenario="pause", half_width=1.0, attack_at=(),
+                  surface_profile=None, height_at=None, validate_sweep=None) -> dict:
     """Read one bounded snapshot for both the rehearsal and the plan digest."""
     raw = _read_bounded(Path(path), MAX_BYTES, "route plan")
-    return rehearse_bytes(raw, scenario=scenario, half_width=half_width, attack_at=attack_at)
+    return rehearse_bytes(raw, scenario=scenario, half_width=half_width, attack_at=attack_at,
+                          surface_profile=surface_profile, height_at=height_at, validate_sweep=validate_sweep)
 
 
-def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()) -> dict:
+def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=(),
+                   surface_profile=None, height_at=None, validate_sweep=None) -> dict:
     """Return a bounded model trace with seconds and zero-based target point indices."""
     if type(raw) is not bytes:
         raise TraceError("expected the original route plan bytes")
@@ -54,7 +56,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
         raise TraceError("unknown encounter scenario")
     width = _bounded_number(half_width, "half width", .25, 4.)
     plan = loads_plan(raw)
-    route = SavedRoute(plan, ACTOR, half_width=width)
+    route = SavedRoute(plan, ACTOR, half_width=width, surface_profile=surface_profile,
+                       height_at=height_at, validate_sweep=validate_sweep)
     points = route.points
     missing = [i for i, p in enumerate(points) if p["xyz"][1] is None]
     samples, events, actions = [], [], []
@@ -151,8 +154,8 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 break
             if start is not None and state != "holding":
                 start = strike_tick = None
-            # Integrate only admitted motion. Project height locally, keeping
-            # lateral tracking error and the measured yaw between spans.
+            # Integrate only admitted motion, using the same XYZ prediction
+            # checked by the corridor and any optional ground/sweep callbacks.
             # Release each partial command at its own deadline. Otherwise
             # W would outlive the modeled braking step or a small final turn
             # would be applied for an entire observation interval.
@@ -162,12 +165,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                     tick = row["time"]+duration
                     controller.apply([k for k in keys if deadlines[k] > duration], pose)
             if "W" in keys:
-                follower = route.follower
-                travel = follower.speed*motion.forward_seconds
-                mid = math.radians(yaw+motion.turn_degrees/2)
-                nxt = (xyz[0]-travel*math.sin(mid), xyz[1], xyz[2]+travel*math.cos(mid))
-                arc, _ = follower.path.project(nxt, follower.progress, travel)
-                xyz = (nxt[0], follower.path.at(arc)[1], nxt[2])
+                xyz = d.next_xyz
             yaw = _angle_delta(yaw+motion.turn_degrees, 0.)
 
     elapsed = samples[-1]["time"] if samples else 0.
