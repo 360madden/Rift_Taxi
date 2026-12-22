@@ -1,0 +1,389 @@
+"""Build or verify private object tiles for the offline adventure editor.
+
+Run python -B -m scripts.pack_adventure_objects from the Taxi checkout.
+Add --verify to replay the same inputs without writing. Requires the retained
+build-1182 source inventory under artifacts/route-planner/adventure/objects/source-v2
+and the matching terrain/terrain.json. Writes only new X_Z.json tile files.
+
+RiftWorld produced the typed placement associations, posed inspection meshes
+and analytic bounds. This build-time adapter does no CDR/HKX decoding, runs
+no sibling tools, and never opens a game installation or sends input. It
+preserves unknowns. Shapes are partial source evidence for offline review.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from functools import lru_cache
+import gzip
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import re
+
+from scripts.pack_planner_geometry import hull
+from scripts.pack_planner_trees import FOOT, HALF_WIDTH, HEIGHT, groups
+
+ROOT = Path(__file__).resolve().parents[1] / "artifacts/route-planner/adventure"
+OBJECTS = ROOT / "objects"
+SOURCE = OBJECTS / "source-v2"
+# Local source and output bytes stay outside Git. The source index includes
+# RiftWorld reader hashes, the isolated producer digest, and one entry per
+# archive. The output digest covers ordered [xMin, zMin, tileSha256] rows.
+INDEX_SHA256 = "3fabf35f30afaa7d4c5bdcf7cdcffa0909f436c5ccc04fee0ba032ae6ebea59f"
+TERRAIN_SHA256 = "34159426b286e62a92bd0d9900dc5d79768a777f322f520f9f94abc86c1b955f"
+GRIDS_SHA256 = "85359751e34a4818443848e4b014aff227a40c3e874c7587914c1e5664f7dde7"
+TILES_SHA256 = "d0339e2efb4caf5a50f63b90645ae71a3a53f5e1fece59427807ed6c8214f1a0"
+LAMP_CONTROL = "54e341f6f0b5688bb10edb49adc030386c29cf3e5a60952cddf0a51b637c2176"
+BUILD = "STABLE-1-1182-a-1256710"
+MANIFEST = "972b5765ec2228a1040ff06001b81d8f2be5577319c9c0ace481f4e629f6e66a"
+DATABASE = "3c51b48c7b058551a9832f5e7ecd80ed728b82bd6b1598d455b2b0e75717ffec"
+PLACES = "d71079292f6fc58534cf4de331971b74f04dac620a6ae5f25c6044b95c97d21a"
+OFFLINE = dict(STOP=True, offlineOnly=True, worldCollisionVerified=False,
+               navigationQualified=False, executionEligible=False)
+MATCHED = "manifest-matched-hkx"
+MESHES = {"strict-shape", "triangle-surface-inspection", "raw-record-inspection"}
+MIB = 1024 * 1024
+
+
+def encode(value):
+    """Preserve the source array order and rounding for stable SHA-256 pins."""
+    return json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def read(path, limit, expected=None):
+    """Bound the actual read, even if a file grows after it was selected."""
+    if path.resolve() != path.absolute() or path.is_symlink():
+        raise ValueError(f"redirected layer {path.name}")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit or (expected and sha(raw) != expected):
+        raise ValueError(f"oversize or changed layer {path.name}")
+    return raw
+
+
+def inventory(path, record):
+    """Pin the archived bytes before decompression and the source JSON after."""
+    packed = read(path, 4*MIB, record["sha256"])
+    size = record["size"]
+    if type(size) is not int or not 0 < size <= 8*MIB:
+        raise ValueError("invalid source inventory size")
+    with gzip.GzipFile(fileobj=io.BytesIO(packed)) as stream:
+        raw = stream.read(size + 1)
+    if len(raw) != size or sha(raw) != record["rawSha256"]:
+        raise ValueError("changed object inventory")
+    return json.loads(raw)
+
+
+def _point(p):
+    return (len(p) == 3 and all(type(v) in (int, float) and math.isfinite(v)
+                                and abs(v) <= 1e6 for v in p))
+
+
+def _kind(name):
+    """Classify source *names* only for presentation and review policy.
+
+    Compounds such as Freemarchlargetree and pinetree lack a separate tree
+    token. Require a natural object prefix to avoid treating fallen fences
+    as trees. A tree bridge is still an unqualified crossing, never a deck.
+    """
+    label = name.lower()
+    words = set(label.split("_"))
+    if "bridge" in label:
+        return "bridge"
+    if label.startswith("n_") and ("tree" in label or "stump" in label
+            or words & {"palm", "log", "fallen", "root", "rootcrawl", "rootground",
+                        "sapling", "canopy", "stunted", "chopped"}):
+        return "tree"
+    if any(v in label for v in ("boulder", "rock", "granite", "outcrop")):
+        return "rock"
+    if "road" in words or "spiceroad" in words or "floor" in words:
+        # The projected extent of a road is not itself a vertical obstacle.
+        # Keep this visible, without authorizing the road as floor support.
+        return "other"
+    return "building" if label.startswith("a_") else "bound"
+
+
+def _geometry(body, ident, label, category):
+    """Preserve world-space tree triangles and project each other body once.
+
+    World vertices already contain the asset and CDR transforms. Never
+    transform them twice. Analytic shapes get their measured core envelope
+    only. A tree cylinder lacks a source triangle mesh, so it must remain
+    a checked bound and cannot be discarded as an advisory crown.
+    """
+    lo, hi = body["bounds"]
+    if (not _point(lo) or not _point(hi) or any(a > b for a, b in zip(lo, hi))
+            or any(b-a > 512 for a, b in zip(lo, hi))):
+        raise ValueError("invalid world body bounds")
+    mesh = None
+    if body["kind"] in MESHES:
+        points, faces = body["vertices"], body["faces"]
+        if (not 3 <= len(points) <= 8192 or not 1 <= len(faces) <= 16384
+                or any(not _point(v) for v in points)
+                or any(len(f) != 3 or len(set(f)) != 3 or any(
+                    type(i) is not int or not 0 <= i < len(points) for i in f) for f in faces)):
+            raise ValueError("invalid inspection mesh")
+        if any((min(axis), max(axis)) != (a, b)
+               for axis, a, b in zip(zip(*points), lo, hi)):
+            raise ValueError("source mesh disagrees with bounds")
+        polygon = hull((x, z) for x, _, z in points)
+        if category == "tree":
+            mesh = dict(id=ident, name=label, sha256=sha(encode([points, faces])),
+                        vertices=points, faces=faces)
+    elif body["kind"] in {"cylinder", "sphere-candidate", "proxy-bound", "list-bound"}:
+        polygon = [(lo[0], lo[2]), (hi[0], lo[2]), (hi[0], hi[2]), (lo[0], hi[2])]
+        if category != "bridge":
+            category = "bound"
+    else:
+        raise ValueError("unknown source body type")
+    if len(set(polygon)) < 3:
+        return None, None
+    return dict(id=ident, name=label, kind=category, polygon=polygon,
+                ymin=lo[1], ymax=hi[1]), mesh
+
+
+def _bands(grids):
+    """Cache one-unit walking bands within a two-unit terrain cell.
+
+    Look up a square by its interior, then use its owning cell for all
+    four corners. Adjacent masked cells cannot supply heights, even at
+    shared grid edges. A crown can extend into any neighboring tile.
+    """
+    owners = {}
+    for g in grids:
+        origin = g["xMin"], g["zMin"]
+        if (origin in owners or any(v % 256 for v in origin) or g["step"] != 2
+                or (g["cols"], g["rows"]) != (129, 129) or len(g["heights"]) != 129**2):
+            raise ValueError("expected unique aligned 256-unit grids")
+        owners[origin] = g["heights"], set(g["invalidCells"])
+
+    @lru_cache(maxsize=65536)
+    def band(x, z):
+        u, v = x % 256, z % 256
+        pair = owners.get((x-u, z-v))
+        if pair is None:
+            return None
+        heights, holes = pair
+        i, j = u//2, v//2
+        if i + 128*j in holes:
+            return None
+        k = i + 129*j
+        a, b, c, d = (heights[k+t] for t in (0, 1, 129, 130))
+        if None in (a, b, c, d):
+            raise ValueError("missing corner on a complete terrain cell")
+
+        # The two alternating triangle diagonals fall along sub-square
+        # edges or a diagonal. All extrema are at the four corners.
+        def sample(dx, dz):
+            share = max(0., dx+dz-1) if (i+j) & 1 else min(dx, dz)
+            return a+(b-a)*dx+(c-a)*dz+(a-b-c+d)*share
+
+        s, t = .5*(u % 2), .5*(v % 2)
+        levels = [sample(dx, dz) for dx in (s, s+.5) for dz in (t, t+.5)]
+        return min(levels)+FOOT, max(levels)+HEIGHT
+    return band
+
+
+def _trunks(mesh, band):
+    """Show disconnected low branches separately from the projected crown.
+
+    Reuse the editor's one-unit ground bands and connected triangle clipping.
+    A point or a line cannot become an area. The precise face stays in the
+    mesh for swept tests, even when there is no displayable polygon.
+    """
+    for n, low in enumerate(groups(mesh["vertices"], mesh["faces"], band), 1):
+        polygon = hull((x, z) for x, _, z in low)
+        if len(polygon) >= 3:
+            ys = [y for _, y, _ in low]
+            yield dict(id=f"{mesh['id']}#trunk-{n}", bodyId=mesh["id"], name=mesh["name"],
+                       kind="trunk", polygon=polygon, ymin=min(ys), ymax=max(ys))
+
+
+def project(source, tile, band, *, source_sha, terrain_sha):
+    """Convert one immutable source tile. Keep all omissions auditable by ID."""
+    if (source["schema"] != "taxi.adventure-source/1" or source["tileXZ"] != list(tile)
+            or source["frame"] != "rift-source-xyz" or source["build"] != BUILD
+            or source["manifestSha256"] != MANIFEST or source["databaseSha256"] != DATABASE
+            or source.get("offlineOnly", True) is not True
+            or any(source[k] is not value for k, value in OFFLINE.items() if k != "offlineOnly")):
+        raise ValueError("expected offline build-1182 source tile")
+    placements = source["placements"]
+    if not 1 <= len(placements) <= 4096:
+        raise ValueError("invalid placement count")
+    categories, statuses, shapes, omitted = Counter(), Counter(), Counter(), Counter()
+    unknowns, water, lava, features, meshes, outlines = [], [], [], [], [], []
+    represented, ids = set(), set()
+    proxies, excluded = [], 0
+    cdr = f"world_{tile[0]}_{tile[1]}.cdr"
+    for ordinal, row in enumerate(placements):
+        name, xyz, status = row["name"], row["xyz"], row["status"]
+        if (type(row["ordinal"]) is not int or ordinal != row["ordinal"]
+                or not isinstance(name, str) or not name or len(name) > 256
+                or (xyz is not None and not _point(xyz))):
+            raise ValueError("invalid source placement")
+        statuses[status] += 1
+        anchor = dict(ordinal=ordinal, name=name, xyz=xyz)
+        if name.lower() == "water_chunk_test" or name.lower().startswith("n_w_"):
+            (lava if "lava" in name.lower() else water).append(anchor)
+        if status == "corroborated-lamp":
+            # A separate unknown component in these records is unrelated
+            # to the verified template key and pose. Require the independent
+            # ordinary placements and keep the affected IDs identifiable.
+            control = [row["controlCount"], row["templateKey"], source["assets"][row["asset"]]["idPrefix"]]
+            if (sha(encode(control)) != LAMP_CONTROL
+                    or any(b["kind"] != "proxy-bound" for b in row["bodies"])):
+                raise ValueError("uncorroborated lamp bounds")
+            proxies.append(dict(anchor, reason=row["reason"]))
+        elif status != MATCHED:
+            if row.get("bodies") or status not in {"empty-7318", "no-7318",
+                    "placement-unresolved", "template-or-resource-unresolved", "opaque-field"}:
+                raise ValueError("unmatched placement has an invalid status or bodies")
+            unknowns.append(dict(anchor, status=status, reason=row.get("reason", status)))
+            continue
+        if (xyz is None or row["asset"] not in source["assets"]
+                or not 1 <= len(row["bodies"]) <= 256):
+            raise ValueError("missing matched asset or source pose")
+        # Compare the stored origin with the translation columns, without
+        # reapplying this source matrix to already world-space coordinates.
+        matrix = row["matrix"]
+        if (len(matrix) != 16 or matrix[12:] != [0, 0, 0, 1] or matrix[3:12:4] != xyz
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in matrix)):
+            raise ValueError("invalid placement transform")
+        category = _kind(name)
+        label = re.sub(r"^[A-Z]_[A-Z]+_", "", name).replace("_", " ").title()
+        for body in row["bodies"]:
+            offset, shape = body["offset"], body["shape"]
+            ident = f"{cdr}|{ordinal}@{offset}"
+            if type(offset) is not int or offset < 0 or ident in ids or len(ids) >= 8192:
+                raise ValueError("invalid or duplicate source body")
+            ids.add(ident)
+            categories[body["kind"]] += 1
+            shapes[shape] += 1
+            if body["kind"] == "raw-record-inspection":
+                # RiftWorld validates raw arrays against stored bounds and
+                # Trimesh. The surface excludes only zero-area source records.
+                inspected = body["inspection"]
+                skip = inspected["zeroAreaOrdinals"]
+                count = inspected["totalRecords"]
+                if (type(count) is not int or len(body["faces"])+len(skip) != count
+                        or sorted(set(skip)) != skip
+                        or any(type(i) is not int or not 0 <= i < count for i in skip)):
+                    raise ValueError("incomplete raw record audit")
+                excluded += len(skip)
+            if body["kind"] == "unsupported":
+                feature = None
+            else:
+                feature, mesh = _geometry(body, ident, label, category)
+            if not feature:
+                omitted[shape] += 1
+                unknowns.append(dict(anchor, id=ident, status="unsupported-body",
+                                     reason=body.get("reason", "degenerate projection")))
+                continue
+            represented.add(ordinal)
+            features.append(feature)
+            if mesh:
+                meshes.append(mesh)
+                outlines.extend(_trunks(mesh, band))
+
+    evidence = dict(source="RiftWorld", frame="rift-source-xyz", tileXZ=list(tile), tileSize=256,
+                    build=BUILD, yUp=True, zFlipped=False, placesSha256=PLACES,
+                    manifestSha256=MANIFEST, databaseSha256=DATABASE, sourceCdr=cdr,
+                    sourceCdrSha256=source["sourceCdr"]["sha256"], censusSha256=source["censusSha256"],
+                    sourceIndexSha256=INDEX_SHA256, sourceSha256=source_sha, terrainSha256=terrain_sha,
+                    gridSha256=terrain_sha, terrainArraySha256=GRIDS_SHA256, coverage="partial",
+                    placementCount=len(placements), representedPlacementCount=len(represented),
+                    placementStatusCounts=statuses, bodyCount=len(ids), shapeCounts=shapes,
+                    unsupportedShapeCounts=omitted, bodyKindCounts=categories,
+                    featureCounts=Counter(f["kind"] for f in features),
+                    treeBodyCount=len(meshes), treeTriangleCount=sum(len(m["faces"]) for m in meshes),
+                    trunkCount=len(outlines), waterReferences=water, lavaReferences=lava,
+                    unknowns=unknowns, corroboratedBounds=proxies, zeroAreaRecordsExcluded=excluded,
+                    projection=dict(halfWidth=HALF_WIDTH, foot=FOOT, height=HEIGHT, squareSize=1),
+                    marginPolicy="Core shapes except list bounds including child margins",
+                    **OFFLINE)
+    return dict(schema="taxi.adventure-objects/1", tileXZ=list(tile), features=features,
+                bodies=meshes, footprints=outlines, provenance=evidence)
+
+
+def packed_tiles():
+    """Yield ((x, z), serialized bytes) in the same hub-first order as terrain.
+
+    The inventory index pins both the archived and decoded bytes for every
+    tile. The full grid set is pinned as well because trees span tile edges.
+    """
+    index = json.loads(read(SOURCE / "index.json", MIB, INDEX_SHA256))
+    terrain = json.loads(read(ROOT / "terrain/terrain.json", 8*MIB, TERRAIN_SHA256))
+    grids = terrain["terrain"]
+    pins = index["files"]
+    keys = [(g["xMin"], g["zMin"]) for g in grids]
+    if (index["schema"] != "taxi.adventure-source-index/1"
+            or index["databaseSha256"] != DATABASE or index["manifestSha256"] != MANIFEST
+            or index["placesSha256"] != PLACES or len(grids) != len(pins)
+            or {f"{x}_{z}" for x, z in keys} != set(pins)
+            or sha(encode(grids)) != GRIDS_SHA256):
+        raise ValueError("inconsistent source and terrain selection")
+    band = _bands(grids)
+    for tile, grid in zip(keys, grids):
+        key = f"{tile[0]}_{tile[1]}"
+        record = pins[key]
+        source = inventory(SOURCE / (key+".json.gz"), record)
+        data = project(source, tile, band, source_sha=record["rawSha256"],
+                       terrain_sha=sha(encode(grid)))
+        raw = encode(data)
+        if len(raw) > 16*MIB:
+            raise ValueError("object layer exceeds tile budget")
+        yield tile, raw
+
+
+def publish(folder, products, expected, *, verify):
+    """Preflight the entire batch before any write. Never replace a tile.
+
+    Keep the small reviewed set in memory so a late source mismatch cannot
+    install a partial survey. Verification replays the full calculation and
+    compares each output byte for byte without creating anything.
+    """
+    if folder.resolve() != folder.absolute() or folder.is_symlink():
+        raise ValueError("redirected object directory")
+    pending, rows, total = {}, [], 0
+    for (x, z), raw in products:
+        if any(type(v) is not int or not 0 <= v < 16384 or v % 256 for v in (x, z)):
+            raise ValueError("invalid tile origin")
+        path = folder / f"{x}_{z}.json"
+        total += len(raw)
+        if (not 0 < len(raw) <= 16*MIB or total > 128*MIB or path in pending
+                or len(rows) >= 128 or path.is_symlink() or path.exists() != verify):
+            raise ValueError(f"invalid size, duplicate or unexpected output state for {path.name}")
+        pending[path] = raw
+        rows.append([x, z, sha(raw)])
+    if not rows or sha(encode(rows)) != expected:
+        raise ValueError("inconsistent object tile set or digest")
+    for path, raw in pending.items():
+        if verify:
+            if read(path, 16*MIB) != raw:
+                raise ValueError(f"changed object tile {path.name}")
+        else:
+            with path.open("xb") as stream:
+                stream.write(raw)
+    return len(rows), total
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify", action="store_true", help="compare an installed object set")
+    args = parser.parse_args()
+    try:
+        count, total = publish(OBJECTS, packed_tiles(), TILES_SHA256, verify=args.verify)
+    except (OSError, EOFError, ValueError, KeyError, TypeError, IndexError) as exc:
+        parser.exit(2, f"Adventure objects refused. {exc}\n")
+    print(OBJECTS, count, total, TILES_SHA256)
+
+
+if __name__ == "__main__":
+    main()
