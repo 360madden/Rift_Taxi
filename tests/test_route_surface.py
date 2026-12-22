@@ -21,6 +21,20 @@ def scene():
 
 
 class SurfaceTests(unittest.TestCase):
+    def test_unknown_bridge_cannot_inherit_the_watch_bank_exceptions(self):
+        # Same centerline much further east, directly over measured land.
+        # Catch even a narrow slice across a bucket edge on a short step.
+        data = scene()
+        data["terrain"].append(dict(xMin=31,zMin=1,step=1,cols=3,rows=3,heights=[0]*9))
+        data["features"].append(dict(kind="bridge", outlineOnly=True,
+            polygon=[[32.02,1],[32.04,1],[32.04,3],[32.02,3]]))
+        s = RouteSurface(data)
+        self.assertIsNone(s.height_at(32.03,2))
+        self.assertEqual(s.height_at(2,2),4)
+        self.assertEqual(s.height_at(32.2,2),0)
+        with self.assertRaisesRegex(TraceError, "unsupported"):
+            s.validate_sweep((31.5,0,2),(32.2,0,2))
+
     def test_local_lake_cutoff_does_not_flood_the_adjacent_grid(self):
         # The same low ground may be dry in the neighboring region. Be
         # conservative at the exact divide regardless of source order.

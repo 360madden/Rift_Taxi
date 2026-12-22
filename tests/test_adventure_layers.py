@@ -1,0 +1,140 @@
+"""Offline integration checks for the optional zone atlas.
+
+Run python -B -m unittest discover -s tests -p test_adventure_layers.py.
+All trusted digests and geometry are temporary synthetic fixtures. Test
+regional streaming against the full map, including an overhanging tree
+whose center is in a tile deliberately *outside* the worker's region.
+"""
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from rift_taxi import adventure_layers as atlas
+from rift_taxi.contracts import TraceError
+from rift_taxi.route_editor import build
+from rift_taxi.route_surface import RouteSurface
+from scripts import build_adventure_atlas as author
+
+
+def _raw(value):
+    return json.dumps(value, separators=(",", ":")).encode()
+
+
+def _sha(value):
+    return sha256(_raw(value)).hexdigest()
+
+
+def _grid(x):
+    return dict(xMin=x, zMin=0, cols=129, rows=2, heights=[850.]*258, step=2)
+
+
+def _tree(x):
+    key = f"world_{x}_0.cdr|1@1"
+    polygon = [[x-.3,.5], [x+.3,.5], [x-.3,1.5]]
+    points = [[a,851.,b] for a,b in polygon]
+    faces = [[0,1,2]]
+    shell = dict(id=key, kind="tree", name="Tree", polygon=polygon, ymin=851., ymax=851.)
+    body = dict(id=key, vertices=points, faces=faces, sha256=_sha([points,faces]))
+    return dict(schema="taxi.adventure-objects/1", tileXZ=[x,0], bodies=[body],
+                features=[shell], footprints=[dict(shell, kind="trunk", id=key+"#trunk-1", bodyId=key)],
+                provenance=dict(terrainSha256=_sha(_grid(x))))
+
+
+def _base():
+    return dict(terrain=[_grid(2048)], features=[], alternatingTriangles=True,
+                treeMesh=dict(bodies=[]), provenance=dict(bodyTilesXZ=[[2048,0]]),
+                treeSha256="trees", boundsSha256="boxes", waterReviewY=820.)
+
+
+class ZoneLayerTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.layers = Path(temp.name).resolve()
+        self.root = self.layers / "adventure"
+        for name in ("terrain", "objects"):
+            (self.root / name).mkdir(parents=True)
+        self.grids = [_grid(x) for x in (0,256,1024)]
+        terrain = dict(schema="taxi.adventure-terrain/1", terrain=self.grids)
+        (self.root / "terrain/terrain.json").write_bytes(_raw(terrain))
+        rows = []
+        for g in self.grids:
+            x = g["xMin"]
+            item = _tree(x)
+            (self.root / f"objects/{x}_0.json").write_bytes(_raw(item))
+            rows.append(dict(tileXZ=[x,0], objectsSha256=_sha(item), gridSha256=_sha(g),
+                             extent=[x-.3,0,x+256,256], waterReviewY=880. if x==1024 else None))
+        self.index = dict(schema=atlas.SCHEMA, build=atlas.BUILD, frame=atlas.FRAME,
+                          geometrySha256="geometry", placesSha256="places", terrainSha256=_sha(terrain),
+                          treeSha256="trees", boundsSha256="boxes", waterReviewY=820.,
+                          tiles=rows, summary=dict(tiles=3), **atlas.OFFLINE)
+        self.pin = patch.object(atlas, "INDEX_SHA256", _sha(self.index))
+        self.pin.start()
+        self.addCleanup(self.pin.stop)
+        (self.root / "atlas.json").write_bytes(_raw(self.index))
+
+    def load(self, region=None, places="places"):
+        snapshot = _base()
+        atlas.attach(self.layers, snapshot, geometry_sha="geometry", places_sha=places, region=region)
+        return snapshot
+
+    def test_region_retains_objects_from_adjoining_ground_without_granting_floor(self):
+        full = self.load()
+        part = self.load((2,1,10,1))
+        self.assertEqual(len(full["terrain"]),4)
+        self.assertEqual(len(part["terrain"]),2)
+        self.assertEqual(part["adventureSha256"],full["adventureSha256"])
+        self.assertEqual(part["provenance"]["partialTilesXZ"],[[0,0],[256,0]])
+        self.assertEqual(part["provenance"]["bodyTilesXZ"][0],[2048,0])
+        self.assertEqual(full["survey"]["tiles"],3)
+        for data in (full,part):
+            with self.assertRaisesRegex(TraceError,"tree world_256_0"):
+                RouteSurface(data).validate_sweep((255.8,850,1),(255.8,850,1))
+        self.assertTrue(RouteSurface(full).possible_water(1030,1))
+        self.assertIsNone(RouteSurface(part).terrain(260,1))
+        self.assertEqual(RouteSurface(full).terrain(260,1),850.)
+
+    def test_out_of_area_files_are_not_parsed_but_cannot_qualify_any_ground(self):
+        (self.root / "objects/1024_0.json").write_bytes(b"changed")
+        self.assertIsNone(RouteSurface(self.load((0,0,1,1))).height_at(1025,1))
+        for region in (None,(1025,1,1040,1)):
+            with self.assertRaisesRegex(TraceError,"zone survey digest"):
+                self.load(region)
+
+    def test_overlay_cannot_be_enabled_by_an_imported_map_or_a_stale_place_list(self):
+        with self.assertRaisesRegex(TraceError,"base map"):
+            self.load(places="old")
+        with self.assertRaisesRegex(TraceError,"base map"):
+            build(layers=self.layers)
+        self.index["executionEligible"] = True
+        (self.root / "atlas.json").write_bytes(_raw(self.index))
+        with self.assertRaisesRegex(TraceError,"digest"):
+            self.load()
+        with patch.object(atlas, "INDEX_SHA256", _sha(self.index)):
+            with self.assertRaisesRegex(TraceError,"base map"):
+                self.load()
+
+    def test_missing_overlay_preserves_earlier_installations(self):
+        (self.root / "atlas.json").unlink()
+        self.assertEqual(self.load(),_base())
+
+    def test_indexer_binds_component_geometry_and_preserves_cross_tile_limb(self):
+        obj = _tree(256)
+        digest = obj["provenance"]["terrainSha256"]
+        obj["provenance"].update(source="RiftWorld", frame=atlas.FRAME, yUp=True, zFlipped=False,
+            build=atlas.BUILD, manifestSha256=author.source.MANIFEST, placesSha256=author.source.PLACES,
+            tileSize=256, tileXZ=[256,0], gridSha256=digest, terrainArraySha256=author.source.GRIDS,
+            coverage="partial", projection=dict(halfWidth=.35,foot=.05,height=2.,squareSize=1),
+            marginPolicy="Core shapes except list bounds including child margins",
+            treeBodyCount=1, treeTriangleCount=1, trunkCount=1, featureCounts={"tree":1},
+            waterReferences=[], **atlas.OFFLINE)
+        receipt = author._inspect(obj,(256,0),digest)
+        self.assertEqual(receipt["extent"],[255.7,0,512,256])
+        with self.assertRaisesRegex(ValueError,"grid"):
+            author._inspect(obj,(256,0),"other")
+        obj["bodies"][0]["faces"][0][1] = -1
+        with self.assertRaisesRegex(ValueError,"invalid survey tree"):
+            author._inspect(obj,(256,0),digest)

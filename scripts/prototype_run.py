@@ -157,7 +157,12 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
         settings = dict(scenario="recovered")
 
     if data is None:
-        data = _map(ROOT / "artifacts" / "route-planner")
+        # Select terrain from validated, finite source XZ coordinates.
+        # The loader clips away unsupported areas and keeps all objects
+        # touching loaded ground, even from an adjoining source file.
+        xs = [p["xyz"][0] for p in plan["points"]]
+        zs = [p["xyz"][2] for p in plan["points"]]
+        data = _map(ROOT / "artifacts" / "route-planner", region=(min(xs), min(zs), max(xs), max(zs)))
     if (data.get("alternatingTriangles") is not True or not data.get("terrain")
             or plan["mapId"] != data.get("mapId") or not plan["mapSha256"]
             or plan["mapSha256"] != data.get("mapSha256")):

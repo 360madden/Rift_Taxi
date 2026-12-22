@@ -80,12 +80,19 @@ class RouteSurface:
                         g["waterReviewY"]) for g, _ in self.grids
                        if g.get("waterReviewY") is not None]
         self.bridges = []
+        self._bridge_index = defaultdict(list)
         self.objects = defaultdict(list)
         for f in data.get("features", []):
             poly = f["polygon"]
             box = _bounds(poly)
             if f["kind"] == "bridge":
-                self.bridges.append((box, poly))
+                entry = box, poly, f.get("outlineOnly", False)
+                self.bridges.append(entry)
+                # A whole world of unrelated bridges shouldn't be tested
+                # per steering sample. Include a one-unit full sweep halo.
+                for i in range(math.floor((box[0][0]-1)/32), math.floor((box[0][1]+1)/32)+1):
+                    for j in range(math.floor((box[1][0]-1)/32), math.floor((box[1][1]+1)/32)+1):
+                        self._bridge_index[i,j].append(entry)
             elif f["kind"] in ("building", "rock", "bound") or f["name"].lower().startswith("fence"):
                 for i in range(math.floor((box[0][0]-1)/8), math.floor((box[0][1]+1)/8)+1):
                     for j in range(math.floor((box[1][0]-1)/8), math.floor((box[1][1]+1)/8)+1):
@@ -180,7 +187,7 @@ class RouteSurface:
     @property
     def bridge_bounds(self):
         """Projected bridge footprints excluded from forward shortcuts."""
-        return tuple(bounds for bounds,_ in self.bridges)
+        return tuple(bounds for bounds,_,_ in self.bridges)
 
     def terrain(self, x, z):
         """Exact source triangle height, retaining missing cells."""
@@ -239,7 +246,13 @@ class RouteSurface:
 
     def _floor(self, x, z):
         ground = self.terrain(x,z)
-        if not any(_inside(x,z,b) and _near_polygon(x,z,p,1e-8) for b,p in self.bridges):
+        crossing = False
+        for box, poly, outline_only in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
+            if _inside(x,z,box) and _near_polygon(x,z,poly,1e-8):
+                if outline_only:
+                    return None
+                crossing = True
+        if not crossing:
             return ground
         if not self.deck or ground is None:
             return None
@@ -270,11 +283,15 @@ class RouteSurface:
                 lo,hi = sorted((start,start+delta))
                 for k in range(math.floor(lo/h)+1, math.ceil(hi/h)):
                     cuts.add((k*h-start)/delta)
-        near = any(_inside(x+dx/2,z+dz/2,box,math.hypot(dx,dz)/2)
-                   for box,_ in self.bridges)
+        mx, mz, reach = x+dx/2, z+dz/2, math.hypot(dx,dz)/2
+        sources = (self._bridge_index.get((math.floor(mx/32),math.floor(mz/32)), ())
+                   if reach <= 1 else self.bridges)
+        near = [(poly, only) for box, poly, only in sources if _inside(mx,mz,box,reach)]
         if not near:
             return sorted(t for t in cuts if 0<=t<=1)
-        for face in [f for _,f in self.faces]+[[(x,0,z) for x,z in p] for _,p in self.bridges]:
+        deck_near = any(not only for _, only in near)
+        faces = [f for _,f in self.faces] if deck_near else []
+        for face in faces+[[(x,0,z) for x,z in p] for p,_ in near]:
             for p,q in pairwise([*face,face[0]]):
                 u,v = q[0]-p[0],q[2]-p[2]
                 det = dx*v-dz*u
@@ -284,6 +301,8 @@ class RouteSurface:
                 s = ((p[0]-x)*dz-(p[2]-z)*dx)/det
                 if 0<t<1 and 0<=s<=1:
                     cuts.add(t)
+        if not deck_near:
+            return sorted(cuts)
         # Both planes are linear between edge cuts. Their intersection
         # is the actual bank/deck handover, slightly inside each tip.
         previous = None

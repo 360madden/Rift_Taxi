@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from . import adventure_layers
 from .contracts import TraceError, _read_bounded
 from .route_plan import MAX_BYTES, dumps_plan, loads_plan, validate_plan
 from .plan_rehearsal import SCENARIOS, rehearse_bytes
@@ -42,8 +43,9 @@ def _layer(folder, name, schema):
 def _places(folder):
     """Named points are for browsing. Approximate zone centers are never stops."""
     if folder is None or not (folder / "places.json").is_file():
-        return []
-    rows = json.loads(_read_bounded(folder / "places.json", 2 << 20, "places.json"))
+        return [], None
+    raw = _read_bounded(folder / "places.json", 2 << 20, "places.json")
+    rows = json.loads(raw)
     if not isinstance(rows, list) or len(rows) > 5000:
         raise TraceError("invalid place list")
     for row in rows:
@@ -51,7 +53,7 @@ def _places(folder):
                 or any(type(row[k]) is not str or not 0 < len(row[k]) <= 200
                        for k in ("name", "zone", "kind"))):
             raise TraceError("invalid place")
-    return rows
+    return rows, hashlib.sha256(raw).hexdigest()
 
 
 _IMAGERY = ("tiles-world.json", "tiles-silverwood.json", "tiles.json")
@@ -91,8 +93,12 @@ def _static_props(features):
             and f.get("name") in _FIXED_PROPS else f for f in features]
 
 
-def _map(folder):
-    """Select a single main-world coverage. Other worlds can share its XZ."""
+def _map(folder, *, region=None):
+    """Load one world, optionally for a worker restricted to an XZ region.
+
+    A rehearsal still hashes the identical imagery bytes for map binding,
+    but it neither renders nor decodes 40+ MiB of embedded pictures.
+    """
     geometry = "geometry-extended.json" if folder and (folder / "geometry-extended.json").is_file() else "geometry.json"
     terrain, h1 = _layer(folder, geometry, "taxi.planner-geometry/1")
     deck, deck_sha = _layer(folder, "deck.json", "taxi.planner-deck/1")
@@ -113,7 +119,11 @@ def _map(folder):
     if bounds_sha and (bounds_sha != _EAST_BOUNDS or bounds.get("geometrySha256") != h1):
         raise TraceError("object bounds do not match the verified geometry")
     name = next((n for n in _IMAGERY if folder and (folder / n).is_file()), "tiles.json")
-    imagery, h2 = _layer(folder, name, "taxi.planner-tiles/1")
+    if region is not None and folder and (folder / name).is_file():
+        imagery = {}
+        h2 = hashlib.sha256(_read_bounded(folder / name, 256 << 20, name)).hexdigest()
+    else:
+        imagery, h2 = _layer(folder, name, "taxi.planner-tiles/1")
     grids, features, tiles = terrain.get("terrain", []), terrain.get("features", []), imagery.get("tiles", [])
     provenance = terrain.get("provenance")
     if h1 in _WATCH_PACKS:
@@ -126,6 +136,15 @@ def _map(folder):
                           boundsOnlyTilesXZ=[tile])
         features += bounds["features"]
     features = features + trees.get("footprints", [])
+    overview = imagery.get("overview")
+    pin = hashlib.sha256(f"{h1}/{h2}".encode()).hexdigest() if h1 or h2 else None
+    places, place_sha = _places(folder)
+    snapshot = dict(terrain=grids, features=features, tiles=tiles, overview=overview, bridgeMesh=mesh,
+                    places=places, deck=deck or None, mapId="telara-world", mapSha256=pin,
+                    treeMesh=trees, treeSha256=tree_sha, boundsSha256=bounds_sha, provenance=provenance,
+                    alternatingTriangles=h1 in _TRIANGLE_PACKS,
+                    waterReviewY=_WATER_REVIEW_Y if h1 in _WATCH_PACKS else None)
+    adventure_layers.attach(folder, snapshot, geometry_sha=h1, places_sha=place_sha, region=region)
     for grid in grids:
         rows, cols = grid["rows"], grid["cols"]
         if (not all(type(x) is int and 2 <= x <= 2049 for x in (rows, cols))
@@ -138,7 +157,6 @@ def _map(folder):
         polygon = feature["polygon"]
         if not 3 <= len(polygon) <= 10000 or any(len(p) != 2 or not _finite(p) for p in polygon):
             raise TraceError("invalid map footprint")
-    overview = imagery.get("overview")
     for tile in tiles + ([overview] if overview is not None else []):
         if (tile["top"] not in ("minZ", "maxZ") or not _finite(tile[k] for k in ("xMin","xMax","zMin","zMax"))
                 or tile["xMin"] >= tile["xMax"] or tile["zMin"] >= tile["zMax"]):
@@ -148,12 +166,7 @@ def _map(folder):
                    "data:image/webp;base64": b"RIFF"}
         if prefix not in headers or not base64.b64decode(data, validate=True).startswith(headers[prefix]):
             raise TraceError("expected embedded PNG, JPEG or WebP")
-    pin = hashlib.sha256(f"{h1}/{h2}".encode()).hexdigest() if h1 or h2 else None
-    return dict(terrain=grids, features=features, tiles=tiles, overview=overview, bridgeMesh=mesh,
-                places=_places(folder), deck=deck or None, mapId="telara-world", mapSha256=pin,
-                treeMesh=trees, treeSha256=tree_sha,
-                boundsSha256=bounds_sha, provenance=provenance, alternatingTriangles=h1 in _TRIANGLE_PACKS,
-                waterReviewY=_WATER_REVIEW_Y if h1 in _WATCH_PACKS else None)
+    return snapshot
 
 
 def _example(guide, data):

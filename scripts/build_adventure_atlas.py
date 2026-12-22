@@ -1,0 +1,184 @@
+"""Assemble a private, offline map survey from the two static exporters.
+
+Run python -B -m scripts.build_adventure_atlas to inspect the deterministic
+index. --install creates a new, pinned index in the ignored layers folder.
+--verify checks the installed bytes without writing. Only the complete set
+of reviewed geometry, objects and named pins can become a survey.
+No game or sibling repository access, no imported routes or player input.
+"""
+import argparse
+from collections import Counter
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+
+from rift_taxi import adventure_layers as atlas, route_editor
+from rift_taxi.contracts import _read_bounded, _strict_json
+from scripts import adventure_targets, pack_adventure_terrain as source
+
+
+LAYERS = Path(__file__).resolve().parents[1] / "artifacts" / "route-planner"
+GEOMETRY = "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e"
+OBJECTS = "d0339e2efb4caf5a50f63b90645ae71a3a53f5e1fece59427807ed6c8214f1a0"
+
+
+def _digest(raw):
+    return sha256(raw).hexdigest()
+
+
+def _encode(row):
+    return json.dumps(row, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _read(path, limit, sha=None):
+    if path.is_symlink() or path.resolve() != path.absolute():
+        raise ValueError("redirected survey input")
+    raw = _read_bounded(path, limit, path.name)
+    if sha and _digest(raw) != sha:
+        raise ValueError(f"changed survey source {path.name}")
+    return raw
+
+
+def _check(layer, schema):
+    """Require the same upright coordinate system and offline evidence."""
+    p = layer["provenance"]
+    if (layer["schema"] != schema or p["source"] != "RiftWorld" or p["build"] != atlas.BUILD
+            or p["frame"] != atlas.FRAME or p["yUp"] is not True or p["zFlipped"] is not False
+            or p["tileSize"] != 256 or p["manifestSha256"] != source.MANIFEST
+            or p["placesSha256"] != source.PLACES
+            or any(p[k] is not expected for k, expected in atlas.OFFLINE.items())):
+        raise ValueError("wrong survey source or qualification")
+    return p
+
+
+def _point(point, length):
+    return (len(point) == length and all(type(v) in (int, float)
+            and math.isfinite(v) and abs(v) <= 1e6 for v in point))
+
+
+def _inspect(objects, tile, grid_sha):
+    """Bind every visible outline and physical tree to one grid and owner.
+
+    Keep actual XZ extents, including overhanging limbs and cross-tile
+    structures, so a regional worker cannot miss a neighboring body.
+    """
+    p = _check(objects, "taxi.adventure-objects/1")
+    x, z = tile
+    if (objects["tileXZ"] != [x, z] or p["tileXZ"] != [x, z]
+            or p["terrainSha256"] != grid_sha or p["gridSha256"] != grid_sha
+            or p["terrainArraySha256"] != source.GRIDS or p["coverage"] != "partial"
+            or p["projection"] != dict(halfWidth=.35, foot=.05, height=2., squareSize=1)
+            or p["marginPolicy"] != "Core shapes except list bounds including child margins"):
+        raise ValueError("objects do not match grid or walking envelope")
+    features, bodies, footprints = objects["features"], objects["bodies"], objects["footprints"]
+    if (len(bodies) != p["treeBodyCount"] or len(footprints) != p["trunkCount"]
+            or sum(len(b["faces"]) for b in bodies) != p["treeTriangleCount"]
+            or Counter(f["kind"] for f in features) != p["featureCounts"]):
+        raise ValueError("incomplete object inventory")
+    names, meshes = set(), set()
+    lo, top, hi, bottom = x, z, x+256, z+256
+    for b in bodies:
+        points, faces = b["vertices"], b["faces"]
+        if (b["id"] in meshes or not 3 <= len(points) <= 8192 or not 1 <= len(faces) <= 16384
+                or any(not _point(v, 3) for v in points)
+                or any(len(f) != 3 or len(set(f)) != 3 or any(type(i) is not int
+                       or not 0 <= i < len(points) for i in f) for f in faces)
+                or b["sha256"] != _digest(_encode([points, faces]))):
+            raise ValueError("invalid survey tree")
+        meshes.add(b["id"])
+        for a, _, c in points:
+            lo, hi, top, bottom = min(lo, a), max(hi, a), min(top, c), max(bottom, c)
+    if meshes != {f["id"] for f in features if f["kind"] == "tree"}:
+        raise ValueError("tree body lacks its outline")
+    prefix = f"world_{x}_{z}.cdr|"
+    for f in features+footprints:
+        poly = f["polygon"]
+        if (not f["id"].startswith(prefix) or f["id"] in names or not f["name"]
+                or f["kind"] not in {"tree","trunk","bound","rock","building","bridge","other"}
+                or (f["kind"] == "trunk" and f.get("bodyId") not in meshes)
+                or not _point([f["ymin"], f["ymax"]], 2) or f["ymin"] > f["ymax"]
+                or not 3 <= len(poly) <= 10000 or any(not _point(v, 2) for v in poly)):
+            raise ValueError("invalid or duplicate zone footprint")
+        names.add(f["id"])
+        for a, c in poly:
+            lo, hi, top, bottom = min(lo, a), max(hi, a), min(top, c), max(bottom, c)
+    # A located pool or decorative water object does not cover a whole
+    # tile. Only the two identified Great Lake *chunks* raise its cutoff.
+    lake = any(w["name"] == "N_W_great_lake_water_chunk_01" and w["xyz"][1] == 880
+               for w in p["waterReferences"])
+    if lake != (tile in {(6400,6912), (6656,6912)}):
+        raise ValueError("unexpected Great Lake reference")
+    return dict(tileXZ=[x,z], extent=[lo,top,hi,bottom], gridSha256=grid_sha,
+                waterReviewY=880. if lake else None)
+
+
+def assemble(layers=LAYERS):
+    """Produce only a compact digest inventory. Never duplicate the meshes."""
+    folder = layers / "adventure"
+    places = _strict_json(_read(layers / "places.json", 2 << 20, source.PLACES), "places")
+    targets = adventure_targets.hubs(places)
+    for name, pin in (("geometry-extended.json",GEOMETRY), ("tree-mesh.json",route_editor._TREE_MESH),
+                      ("east-bounds.json",route_editor._EAST_BOUNDS)):
+        _read(layers / name, 16 << 20, pin)
+    terrain = _read(folder / "terrain/terrain.json", 48 << 20)
+    doc = _strict_json(terrain, "zone terrain")
+    p = _check(doc, "taxi.adventure-terrain/1")
+    if (p["gridsSha256"] != source.GRIDS or _digest(_encode(doc["terrain"])) != source.GRIDS
+            or p["payloadsSha256"] != source.PAYLOADS
+            or p["zones"] != {zone: rows[0]["zoneId"] for zone,rows in targets.items()}):
+        raise ValueError("changed terrain sources or survey targets")
+    entries, counts = [], Counter()
+    for tile, g, receipt in zip(adventure_targets.tiles(places), doc["terrain"], p["tiles"], strict=True):
+        x,z = tile
+        digest = _digest(_encode(g))
+        if ((g["xMin"],g["zMin"]) != tile or (receipt["xMin"],receipt["zMin"]) != tile
+                or receipt["gridSha256"] != digest):
+            raise ValueError("mismatched terrain receipt")
+        raw = _read(folder / f"objects/{x}_{z}.json", 32 << 20)
+        objects = _strict_json(raw, "zone objects")
+        entry = _inspect(objects, tile, digest)
+        entries.append(dict(entry, objectsSha256=_digest(raw)))
+        refs = objects["provenance"]
+        counts.update(dict(tiles=1, triangles=receipt["triangles"], masked=len(g.get("invalidCells", [])),
+                           treePlacements=len({b["id"].split("@", 1)[0] for b in objects["bodies"]}),
+                           features=len(objects["features"]), trees=len(objects["bodies"]),
+                           treeTriangles=refs["treeTriangleCount"], trunkParts=refs["trunkCount"],
+                           unsupportedBodies=sum(refs["unsupportedShapeCounts"].values()),
+                           unknowns=len(refs["unknowns"])))
+    if _digest(_encode([[*row["tileXZ"],row["objectsSha256"]] for row in entries])) != OBJECTS:
+        raise ValueError("changed object sources")
+    return _encode(dict(schema=atlas.SCHEMA, build=atlas.BUILD, frame=atlas.FRAME,
+                        geometrySha256=GEOMETRY, placesSha256=source.PLACES,
+                        treeSha256=route_editor._TREE_MESH, boundsSha256=route_editor._EAST_BOUNDS,
+                        waterReviewY=route_editor._WATER_REVIEW_Y, terrainSha256=_digest(terrain),
+                        manifestSha256=source.MANIFEST, tiles=entries,
+                        summary=dict(zones=p["zones"], hubs=sum(map(len, targets.values())), **counts),
+                        **atlas.OFFLINE))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--install", action="store_true")
+    mode.add_argument("--verify", action="store_true")
+    args = parser.parse_args()
+    try:
+        raw = assemble()
+        print(_digest(raw), json.loads(raw)["summary"])
+        if not (args.install or args.verify):
+            return
+        if _digest(raw) != atlas.INDEX_SHA256:
+            raise ValueError("unreviewed survey digest")
+        path = LAYERS / "adventure/atlas.json"
+        if args.verify:
+            _read(path, 1 << 20, atlas.INDEX_SHA256)
+        else:
+            with path.open("xb") as target:
+                target.write(raw)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.exit(2, f"Zone atlas refused: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()
