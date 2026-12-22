@@ -108,6 +108,16 @@ class LaunchTests(unittest.TestCase):
         self.assertFalse(report["healResponse"])
         self.assertEqual([e["reason"] for e in report["emergencies"]], ["recovery-unconfirmed"])
 
+    def test_shield_failure_and_expiry_in_picker(self):
+        path = self.plan(fight=True)
+        for choice, reason in (("4x3 @ 7!!", "emergency-health-loss"), ("4x4 @ 7!", "emergency-expired")):
+            with self.subTest(choice=choice):
+                self.ui.simpledialog.askstring.return_value = choice
+                self.assertEqual(launcher.main([str(path)]), 0)
+                report = self.replay()
+                self.assertEqual(report["status"], "arrived")
+                self.assertEqual(report["lastStands"][0]["reason"], reason)
+
     def test_six_waves_enable_prolonged_rehearsal(self):
         self.ui.simpledialog.askstring.return_value = "4x6"
         self.assertEqual(launcher.main([str(self.plan(fight=True))]),0)

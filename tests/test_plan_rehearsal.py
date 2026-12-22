@@ -135,8 +135,59 @@ class PlanRehearsalTests(unittest.TestCase):
         self.assertEqual(rest[-1]["health"], 100)
         self.assertTrue(any(e["reason"] == "rest-only" for e in report["events"]))
 
+    def test_shield_loss_keeps_damage_and_cooldowns_until_confirmed_clear(self):
+        for waves, shield, reason, hp in ((3, False, "emergency-health-loss", 42),
+                                         (4, True, "emergency-expired", 46)):
+            with self.subTest(reason=reason):
+                report = self.terrain_run(scenario="recovered", hostiles=4, waves_per_fight=waves,
+                                          damage_per_second=7, prolonged=True, emergency=True,
+                                          heal_response=False, emergency_response=shield, last_stand=True)
+                self.assertEqual(report["status"], "arrived")
+                attempt, = report["lastStands"]
+                self.assertEqual((attempt["reason"], attempt["remaining"]), (reason, 2))
+                self.assertLess(attempt["clearedAt"], attempt["deadline"])
+                self.assertGreater(attempt["reserve"], 25)
+                self.assertEqual(attempt["healthAtClear"], hp)
+                self.assertLess(hp, attempt["health"])
+                self.assertGreaterEqual(hp, attempt["reserve"])
+                strikes = report["simulatedActions"]
+                self.assertEqual(len(strikes), 2*waves)
+                self.assertTrue(all(b["time"]-a["time"] >= .99999 for a,b in zip(strikes,strikes[1:])))
+                self.assertEqual(strikes[-1]["remaining"], 0)
+                self.assertGreater(strikes[-1]["time"], attempt["time"])
+                for row in report["samples"]:
+                    if row["movement"]:
+                        self.assertEqual(row["health"], 100)
+                    if row.get("lastStand"):
+                        self.assertTrue(row["released"])
+                        self.assertNotIn("emergency", row)
+
+    def test_no_last_stand_for_heavy_damage_or_large_remaining_group(self):
+        for rate, waves, reason in ((9, 3, "last-stand-health"), (7, 5, "last-stand-no-progress")):
+            result = self.terrain_run(scenario="recovered", hostiles=4, waves_per_fight=waves,
+                                      damage_per_second=rate, prolonged=True, emergency=True,
+                                      heal_response=False, emergency_response=False, last_stand=True)
+            self.assertEqual((result["status"], result["reason"]), ("stopped", reason))
+            self.assertFalse(result["lastStands"])
+            self.assertTrue(result["releasedAtEnd"])
+
+    def test_sharp_unblocked_bend_reaches_apex_before_turning_back(self):
+        start, corner, end = self.plan["points"][0], self.plan["points"][1], self.plan["points"][-1]
+        corner["xyz"] = [0, 10, 10]
+        for angle in (-160, -135, 110, 135, 160):
+            with self.subTest(angle=angle):
+                a = math.radians(angle)
+                end["xyz"] = [10*math.sin(a), 10, 10+10*math.cos(a)]
+                save_plan(self.path, dict(self.plan, points=[start,corner,end]), overwrite=True)
+                report = self.terrain_run()
+                self.assertEqual(report["status"], "arrived")
+                self.assertEqual(report["settledStops"], [2])
+                self.assertTrue(any(s["state"] == "aligning" and math.dist(s["xyz"], corner["xyz"]) <= .05
+                                    for s in report["samples"]))
+
     def test_invalid_backup_settings(self):
-        for options in (dict(emergency=True), dict(emergency_response=False),
+        for options in (dict(last_stand=True), dict(last_stand=1),
+                        dict(emergency=True), dict(emergency_response=False),
                         dict(emergency=1, damage_per_second=7), dict(emergency_response=0)):
             with self.assertRaises(TraceError):
                 self.terrain_run(scenario="recovered", hostiles=4, **options)

@@ -160,6 +160,8 @@
         model.defenses.filter(d=>d.confirmedAt!==undefined).length+"/"+model.defenses.length+" simulated heals confirmed":"")+
       (model.prolonged?" · Longest hold "+fmt(Math.max(0,...model.holds.map(h=>h.seconds)))+" s":"")+
       (model.emergencies?.length?" · "+plural(model.emergencies.length,"backup shield request"):"")+
+      (model.lastStands?.length?" · "+model.lastStands.filter(s=>s.clearedAt!==undefined).length+
+        "/"+model.lastStands.length+" fights cleared after shield loss":"")+
       (model.rejoins.some(r=>r.reroute)?" · "+plural(model.rejoins.filter(r=>r.reroute).length,"reroute"):"")+
       (model.rejoins.some(r=>r.advanceXZ>0&&!r.reroute)?" · "+plural(model.rejoins.filter(r=>r.advanceXZ>0&&!r.reroute).length,"forward rejoin"):"")+
       (model.unusedWaves.length?" · "+plural(model.unusedWaves.length,"unreached wave"):"")+
@@ -180,10 +182,14 @@
         event.state==="emergency"?"Backup shield · "+({"recovery-unconfirmed":"heal failed",
           "recovery-depleted":"heals exhausted","recovery-cooldown":"heal on cooldown"}[event.reason]||event.reason)+" · "+event.hp+"% HP":
         event.state==="stopped"?"Stopped · "+event.reason:
+        event.state==="last-stand"?(event.reason==="emergency-expired"?"Shield expired":"Shield failed")+
+          " · "+event.remaining+" left · "+event.hp+"% HP · "+event.reserve+"% projected reserve":
+        event.state==="stand-clear"?"Clear after shield loss · "+event.hp+"% HP":
         event.state==="resting"?"Fight cleared · resting at "+event.hp+"% HP":
         event.state==="extended"?(event.restOnly?"Hold extended · rest only":"Hold extended · confirmed progress"):
         event.state==="displaced"?"Knocked off course":
-        event.state==="rejoining"&&event.reroute?"Reroute · "+(event.bends?plural(event.bends,"bend")+" · ":"")+"rejoin "+fmt(event.advanceXZ)+" units ahead":
+        event.state==="rejoining"&&event.reroute?"Reroute · "+(event.tight?"tight turn · ":"")+
+          (event.bends?plural(event.bends,"bend")+" · ":"")+"rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"&&event.advanceXZ>0?"Rejoin "+fmt(event.advanceXZ)+" units ahead":
         event.state==="rejoining"?(event.detour?"Detour around obstacle":"Returning to the interrupted route"):
         event.state==="rejoined"?"Back on route":
@@ -198,8 +204,11 @@
         modal.close();progress=event.time*pace;updatePlayer();
         if(event.advanceXZ>0){
           const leg=model.rejoins.find(r=>r.time===event.time);
-          const [x,z]=plane(event),[u,,v]=leg.anchor;
-          atlas.center((x+u)/2,(z+v)/2,Math.min(zoom,440/Math.max(1,Math.hypot(u-x,v-z))));
+          if(leg.tight)atlas.fit(leg.guides.map(([x,,z])=>[x,z]));
+          else{
+            const [x,z]=plane(event),[u,,v]=leg.anchor;
+            atlas.center((x+u)/2,(z+v)/2,Math.min(zoom,440/Math.max(1,Math.hypot(u-x,v-z))));
+          }
         }else atlas.center(...plane(event),Math.max(zoom,atlas.scale()));
       };
       $("events").append(entry);
@@ -209,7 +218,7 @@
     const events=$("events"),filters=$("event-filters");
     if(model.events.length>12){
       for(const [name,states] of [["All",null],["Waves",["wave"]],["Strikes",["sweeping-strike"]],
-          ["Health",["recovery-request","recovery-confirmed","emergency","resting","stopped"]],
+          ["Health",["recovery-request","recovery-confirmed","emergency","last-stand","stand-clear","resting","stopped"]],
           ["Long holds",["extended"]],["Recovery",["displaced","rejoining","rejoined","blocked","stopped"]]]){
         if(states&&!model.events.some(e=>states.includes(e.state)))continue;
         const button=document.createElement("button");
@@ -574,7 +583,7 @@
     const hit=model.simulatedActions.some(a=>a.time<=seconds+1e-8&&seconds-a.time<.75);
     return {xy:plane(s),angle:Math.PI/2+s.yaw*Math.PI/180,i:s.pointIndex,state:s.state,
       health:s.health,hit,combat:s.combat,remaining:s.hostilesLeft,held:s.heldSeconds,
-      defense:s.defense,emergency:s.emergency,restOnly:s.restOnly,showHealth:model.damagePerSecond>0,
+      defense:s.defense,emergency:s.emergency,lastStand:s.lastStand,restOnly:s.restOnly,showHealth:model.damagePerSecond>0,
       anchor:s.returnTo?[s.returnTo[0],s.returnTo[2]]:null,
       correction:model.rejoins[s.returnIndex]};
   }
@@ -661,7 +670,7 @@
     const p=plan.points[hold];
     $("play-info").textContent=useModel?(!position||atEnd?model.status+" · "+model.reason:
       (position.defense==="requested"?"Simulated heal requested":position.defense==="confirmed"?"Health restored":
-        position.restOnly?"Resting after combat":position.emergency?"Backup shield test":position.hit?"Sweeping Strike [4]":
+        position.restOnly?"Resting after combat":position.lastStand?"Shield down":position.emergency?"Backup shield test":position.hit?"Sweeping Strike [4]":
         position.combat?"Combat":position.correction?.reroute?"Rerouting":
         position.anchor?"Rejoining route":position.state==="holding"?"Recovering":"Taxi · "+position.state)+
       (position.remaining===undefined?"":" · "+position.remaining+" left")+

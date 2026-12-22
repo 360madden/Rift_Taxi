@@ -413,12 +413,13 @@ function createAtlas(canvas, data, requestDraw) {
       if(player.emergency){
         c.strokeStyle="#79caff";c.lineWidth=3;c.beginPath();c.arc(a,b,31,0,Math.PI*2);c.stroke();
       }
-      if(player.defense||player.emergency){
+      if(player.defense||player.emergency||player.lastStand){
         dot(a,b,27);stroke("#85ffd1",3);
         c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';
         c.beginPath();c.roundRect(a-78,b+34,156,25,6);fill("#102826ed");stroke("#85ffd1");
-        c.fillStyle=player.emergency?"#79caff":"#85ffd1";
-        c.fillText(player.emergency?"Shield test · "+player.health+"%":player.defense==="confirmed"?"HP now "+player.health+"%":"Heal test · "+player.health+"% HP",a,b+46);
+        c.fillStyle=player.lastStand?"#ffb290":player.emergency?"#79caff":"#85ffd1";
+        c.fillText(player.lastStand?"Shield down · "+player.health+"%":player.emergency?"Shield test · "+player.health+"%":
+          player.defense==="confirmed"?"HP now "+player.health+"%":"Heal test · "+player.health+"% HP",a,b+46);
       }else if(player.hit){
         dot(a,b,29);stroke("#ffab79",3);
         c.textAlign="center";c.textBaseline="middle";c.font='600 13px "Segoe UI",sans-serif';

@@ -8,7 +8,8 @@ from dataclasses import dataclass, replace
 import math
 
 from .contracts import TraceError
-from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz
+from .corridor_follow import Corridor, CorridorFollower, Intent, _xyz, bearing
+from .steering import _angle_delta, _xz_distance
 from .corridor_rejoin import RejoinPolicy
 from .journey_safety import HealthSample, TravelSafety
 from .route_plan import load_plan, validate_plan
@@ -41,6 +42,37 @@ class Decision:
     ability: str | None = None
     # Midpoint prediction for a single forward step. It is never an observation.
     next_xyz: tuple | None = None
+
+
+class _SavedFollower(CorridorFollower):
+    """Keep the approach to a sharp reversal on its own leg."""
+
+    def __init__(self, path, identity, **options):
+        super().__init__(path, identity, **options)
+        self._sharp = [(path.stations[i], b, c)
+                       for i, (a, b, c) in enumerate(zip(path.guides, path.guides[1:], path.guides[2:]), 1)
+                       if abs(_angle_delta(bearing(b, c), bearing(a, b))) >= 100.]
+
+    def _steer(self, xyz, yaw, remaining, on_final):
+        # Normal lookahead can aim back down the returning arm before
+        # reaching the apex. Approach it on foot, then rotate in place.
+        for station, bend, after in self._sharp:
+            distance = station-self.progress
+            if distance < -.05:
+                continue
+            if distance > 1.08*self.speed/math.radians(self.rate):
+                break
+            gap = _xz_distance(xyz, bend)
+            at_bend = gap <= .05
+            delta = _angle_delta(bearing(xyz, after if at_bend else bend), yaw)
+            if abs(delta) > 2.:
+                turn = min(self.rate*self.dt, max(-self.rate*self.dt, delta))
+                self.intent = Intent("aligning", "sharp-turn", False, turn)
+                return self.intent
+            if at_bend:
+                break
+            return self._advance(xyz, yaw, min(gap, self.speed*self.dt), 0.)
+        return super()._steer(xyz, yaw, remaining, on_final)
 
 
 class SavedRoute:
@@ -311,8 +343,8 @@ class SavedRoute:
             if not self.previous and math.dist(xyz, start) > .30:
                 return self._end("blocked", "wrong-start")
             try:
-                self.follower = CorridorFollower(self._corridor(guides), self.identity,
-                                                 rejoin=self.rejoin)
+                self.follower = _SavedFollower(self._corridor(guides), self.identity,
+                                               rejoin=self.rejoin)
             except TraceError as exc:
                 return self._end("blocked", str(exc).strip() or "invalid-surface-profile")
 
