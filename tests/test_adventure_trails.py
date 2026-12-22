@@ -234,9 +234,14 @@ class AdventureTrailTests(unittest.TestCase):
         with TemporaryDirectory() as directory, redirect_stdout(StringIO()):
             folder = Path(directory)
             trails._write(self.data, surface, self.rows, folder)
-            self.assertEqual(len(trails.plans(self.data, surface, folder=folder)), 4)
+            ordinary = trails.plans(self.data, surface, folder=folder)
+            self.assertEqual(len(ordinary), 4)
+            # The editor now checks the width of actual motion even on
+            # ordinary proposals. It therefore takes a visible detour.
+            self.assertGreater(len(ordinary[0]["points"]), 2)
+            self.assertTrue(any(p["xyz"][2] != 64 for p in ordinary[0]["points"]))
             checked = trails.plans(self.data, surface, folder=folder, footprints=True)
-            self.assertEqual(len(checked), 2)
+            self.assertEqual(checked, ordinary)
             with patch.object(surface, "validate_footprint", side_effect=TraceError("dry guard")):
                 self.assertEqual(trails.plans(self.data, surface, folder=folder, footprints=True), [])
             self.assertEqual(len(trails.plans(self.data, surface, folder=folder)), 4)

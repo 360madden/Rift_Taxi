@@ -113,7 +113,7 @@ def _binding(data, rows, *, linked=False):
     return hashlib.sha256(json.dumps(sources, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def _documents(data, surface, rows, first, last, path, *, wide=False):
+def _documents(data, surface, rows, first, last, path, *, wide=False, exterior=False):
     """Derive both editable travel plans from bounded ordered XZ pairs.
 
     Refuse arbitrary hub links, far-away excursions and even a short
@@ -127,11 +127,22 @@ def _documents(data, surface, rows, first, last, path, *, wide=False):
                    for p in path)):
         raise TraceError("invalid adventure path")
     a, b = rows[first], rows[last]
+    if exterior:
+        # Only the separately surveyed quest-hub / outdoor-marker pair
+        # can request this mode. A one-site fallback remains local to the
+        # marker and never borrows the identity of its nearest quest hub.
+        if (not data.get("landmarkSha256") or wide or len(rows) != 2 or last != 1
+                or rows[0]["kind"] != "questhub" or rows[1]["kind"] != "other"
+                or any(p.get("approximate") for p in rows)
+                or rows[0]["zoneId"] != rows[1]["zoneId"] or rows[0]["zone"] != rows[1]["zone"]
+                or math.dist(path[0], _pin(a)) > APPROACH):
+            raise TraceError("invalid outdoor landmark approach")
+    elif a["kind"] != "questhub" or b["kind"] != "questhub":
+        raise TraceError("portal floor unavailable")
     # A city portal can share XZ with a much lower hillside. A successful
     # check on the hillside cannot establish the floor of an elevated plaza.
-    if (a["kind"] != "questhub" or b["kind"] != "questhub"
-            or any(_pin(p) in (tuple(path[0]), tuple(path[-1]))
-                   for p in rows if p["kind"] == "portal")):
+    stops = data["places"] if exterior else rows
+    if any(_pin(p) in (tuple(path[0]), tuple(path[-1])) for p in stops if p["kind"] == "portal"):
         raise TraceError("portal floor unavailable")
     origin, goal = _pin(a), _pin(b)
     length = sum(math.dist(p, q) for p, q in pairwise(path))
@@ -147,15 +158,26 @@ def _documents(data, surface, rows, first, last, path, *, wide=False):
                           or any(math.dist(p, origin) > LOCAL_RADIUS for p in path)))):
         raise TraceError("outside adventure trail extent")
 
+    def label(pin):
+        if not exterior or pin["kind"] != "other":
+            return pin["name"]
+        # Stillmoor has two exterior Hillcrest markers. Keep their real
+        # source coordinates visible even on a nearby approach.
+        ambiguous = any(p.get("kind") == "other" and p.get("zoneId") == pin["zoneId"]
+                        and p.get("name") == pin["name"] and _pin(p) != _pin(pin)
+                        for p in data["places"])
+        where = f" ({pin['x']}, {pin['z']})" if ambiguous else ""
+        return pin["name"] + where + " exterior"
+
     def name(pin, pos):
         distance = math.dist(_pin(pin), pos)
         if not distance:
-            return pin["name"]
+            return label(pin)
         kind = "approach" if distance <= APPROACH else "nearby trail"
-        return f"{pin['name']} {kind} ({distance:.1f} away)"
+        return f"{label(pin)} {kind} ({distance:.1f} away)"
 
     labels = [name(a, path[0]), *[f"Bend {i}" for i in range(1, len(path)-1)],
-              f"{b['name']} trailhead" if local else name(b, path[-1])]
+              f"{label(b)} trailhead" if local else name(b, path[-1])]
     points = []
     for label, (x, z) in zip(labels, path):
         y = surface.height_at(x, z)
@@ -212,7 +234,15 @@ def _footprint_failure(surface, doc, model):
     return None
 
 
-def _check(data, surface, rows, first, last, path, *, wide=False, footprints=False):
+def _survey_matches(data, model):
+    """Require the whole current survey even when reusing older XZ proposals."""
+    keys = ("adventureSha256", "regionSha256", "linkSha256", "linkOutlineSha256", "outlineSha256",
+            "hubSha256", "hubOutlineSha256", "passageSha256", "passageOutlineSha256",
+            "landmarkSha256", "landmarkOutlineSha256")
+    return bool(data.get("adventureSha256")) and all(model.get(k) == data.get(k) for k in keys)
+
+
+def _check(data, surface, rows, first, last, path, *, wide=False, footprints=False, exterior=False):
     """Exercise both directions independently. A one-way success earns no pair.
 
     Only the final destination may be a stop. Keep a concise diagnostic of
@@ -220,7 +250,9 @@ def _check(data, surface, rows, first, last, path, *, wide=False, footprints=Fal
     successful model must use the actual serialized plan and walking layer.
     """
     docs, runs = [], []
-    for doc in _documents(data, surface, rows, first, last, path, wide=wide):
+    if exterior and not footprints:
+        raise TraceError("landmarks require dry-ground clearance")
+    for doc in _documents(data, surface, rows, first, last, path, wide=wide, exterior=exterior):
         raw = route_plan.dumps_plan(doc).encode()
         model = prototype_run.run(raw, data, surface=surface)["model"]
         samples = model["samples"]
@@ -228,15 +260,7 @@ def _check(data, surface, rows, first, last, path, *, wide=False, footprints=Fal
         last_point = len(doc["points"])-1
         valid = (model["status"] == "arrived" and model["surfaceModel"] is True
                  and model["planSha256"] == hashlib.sha256(raw).hexdigest()
-                 and model.get("adventureSha256") == data["adventureSha256"]
-                 and model.get("regionSha256") == data.get("regionSha256")
-                 and model.get("linkSha256") == data.get("linkSha256")
-                 and model.get("linkOutlineSha256") == data.get("linkOutlineSha256")
-                 and model.get("outlineSha256") == data.get("outlineSha256")
-                 and model.get("hubSha256") == data.get("hubSha256")
-                 and model.get("hubOutlineSha256") == data.get("hubOutlineSha256")
-                 and model.get("passageSha256") == data.get("passageSha256")
-                 and model.get("passageOutlineSha256") == data.get("passageOutlineSha256")
+                 and _survey_matches(data, model)
                  and model["requiredStops"] == model["settledStops"] == [last_point]
                  and model["releasedAtEnd"] and model["lastObservedRelease"]
                  and not model["rejoins"] and not model["simulatedActions"]
@@ -289,7 +313,7 @@ def _local(search, center):
                     yield [start, end]
 
 
-def _repair(data, surface, rows, first, path, runs, trials, *, wide=False, footprints=False):
+def _repair(data, surface, rows, first, path, runs, trials, *, wide=False, footprints=False, exterior=False):
     """Retest a few adjustments before abandoning a near miss.
 
     Work from the failed end, while always testing the original outbound
@@ -313,7 +337,7 @@ def _repair(data, surface, rows, first, path, runs, trials, *, wide=False, footp
             candidate = detour[::-1] if reverse else detour
             try:
                 docs, new = _check(data, surface, rows, first, first+1, candidate,
-                                   wide=wide, footprints=footprints)
+                                   wide=wide, footprints=footprints, exterior=exterior)
             except TraceError as error:
                 trials.append(dict(detour=True, error=str(error)))
                 if not remaining:

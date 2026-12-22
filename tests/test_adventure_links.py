@@ -11,7 +11,7 @@ from unittest.mock import patch
 from rift_taxi.contracts import TraceError
 
 from rift_taxi.route_surface import RouteSurface
-from scripts import adventure_links, adventure_targets, adventure_trails, link_targets
+from scripts import adventure_links, adventure_targets, adventure_trails, link_targets, passage_targets
 
 
 class AdventureLinkTests(unittest.TestCase):
@@ -143,3 +143,54 @@ class AdventureLinkTests(unittest.TestCase):
                 self.data, surface, extra, 0, 1, [(112,34), (112,60)]))
             self.assertEqual(adventure_links.links(
                 self.data, surface, self.trails+gap, footprints=True), both[:2])
+
+    def test_passage_can_continue_a_checked_leg_across_a_zone_boundary(self):
+        # A reverse-oriented passage still needs both exact documents.
+        # Share the approach, not a nearby marker or inferred connector.
+        camp = self.rows[1]
+        valley = dict(camp, zone="Valley", zoneId="V", name="Lodge", x=62, z=60)
+        self.data.update(hubSha256="c"*64, passageSha256="d"*64, places=[*self.rows, valley])
+        request = (("Valley", "Lodge"), ("Meadow", "Camp"))
+        surface = RouteSurface(self.data)
+        with patch.object(passage_targets, "PASSAGES", (request,)):
+            def new_leg(x):
+                return list(adventure_trails._documents(
+                    self.data, surface, [valley, camp], 0, 1, [(62, 60), (x, 32)]))
+
+            first = self.trails[:2]
+            addition = new_leg(62)
+            both = adventure_links.links(
+                self.data, surface, first+addition, footprints=True)
+            self.assertEqual(len(both), 2)
+            self.assertEqual({doc["zone"] for doc, fight in both}, {"Meadow → Valley", "Valley → Meadow"})
+            for travel, fight in both:
+                self.assertEqual(travel["zone"], fight["zone"])
+                self.assertIn("via Camp approach (2.0 away)", fight["name"])
+                self.assertEqual([p["xyz"] for p in fight["points"] if p["action"] == "fight"],
+                                 [[62, 900., 32]])
+            for absent in (addition[:-1], addition+addition[-1:], new_leg(63)):
+                self.assertEqual(adventure_links.links(self.data, surface, first+absent), [])
+            with patch.dict(self.data, passageSha256=None):
+                self.assertEqual(adventure_links.links(
+                    self.data, RouteSurface(self.data), first+addition), [])
+
+    def test_duplicate_survey_edge_and_new_hub_continuation_are_counted_once(self):
+        # A passage may also appear in the original survey. The third arm
+        # is a same-zone, independently selected hub connection.
+        east = self.rows[2]
+        hill = dict(east, name="Hill", z=60)
+        request = (("Meadow", "Camp"), ("Meadow", "East"))
+        self.data.update(hubSha256="c"*64, passageSha256="d"*64, places=[*self.rows, hill])
+        surface = RouteSurface(self.data)
+        addition = list(adventure_trails._documents(
+            self.data, surface, [hill, east], 0, 1, [(112, 60), (112, 32)]))
+        with patch.object(passage_targets, "PASSAGES", (request,)):
+            result = adventure_links.links(self.data, surface, self.trails+addition, footprints=True)
+            self.assertEqual(len(result), 4)
+            self.assertEqual(len({travel["name"] for travel, _ in result}), 4)
+            self.assertIn("via Camp", result[0][0]["name"])
+            self.assertIn("via East", result[2][0]["name"])
+            # A missing reverse cannot be replaced by another copy of
+            # the forward document even when the first two legs pass.
+            self.assertEqual(adventure_links.links(
+                self.data, surface, self.trails+addition[:1]*2), result[:2])

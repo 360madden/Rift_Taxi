@@ -1,7 +1,7 @@
 """Join checked adjacent survey trails into offline three-hub examples.
 
 links(data, surface, trails) consumes the planner's current in-memory map
-and the results of adventure_trails.plans. Each returned tuple holds an
+and checked pairs from adventure_trails and adventure_hubs. Each tuple holds an
 editable travel plan and the same XYZ with one optional simulated fight.
 Both directions must pass both rehearsals. No file writes, game access,
 portal travel, live movement or binding to real quests is involved.
@@ -9,11 +9,12 @@ portal travel, live movement or binding to real quests is involved.
 from __future__ import annotations
 
 import hashlib
+from itertools import combinations, pairwise
 import math
 
 from rift_taxi import route_plan
 from rift_taxi.contracts import TraceError
-from scripts import adventure_trails, prototype_run
+from scripts import adventure_hubs, adventure_trails, prototype_run
 
 
 def _pair(data, surface, rows, choices, first):
@@ -31,12 +32,12 @@ def _pair(data, surface, rows, choices, first):
                 data, surface, rows, first, first+1, path, wide=True)
         except TraceError:
             continue
-        if forward == doc and reverse in choices:
+        if forward == doc and choices.count(reverse) == 1:
             matches.append((forward, reverse))
     return matches[0] if len(matches) == 1 else None
 
 
-def _variants(before, after):
+def _variants(before, after, *, zone=None):
     """Keep the shared stop exactly once, preserving every source XYZ.
 
     The ordinary trip treats the middle point as a pass-through guide.
@@ -51,7 +52,7 @@ def _variants(before, after):
         # Keep both directions distinguishable even when all three pins
         # require offsets. The individual point labels remain unchanged.
         title = title.replace(" nearby trail (", " (").replace(" approach (", " (")
-    travel = route_plan.validate_plan(dict(before, name=title, points=points))
+    travel = route_plan.validate_plan(dict(before, name=title, points=points, zone=zone or before["zone"]))
     points[middle] = dict(points[middle], kind="hard_stop", action="fight", radius=4)
     fight = route_plan.validate_plan(dict(
         travel, name=title+" (fight)", points=points, intent="travel_and_defend"))
@@ -67,15 +68,7 @@ def _passed(data, surface, doc, *, footprints=False):
     return (model["status"] == "arrived" and model["classification"] == "OFFLINE_MODEL_ONLY"
             and model["planSha256"] == hashlib.sha256(raw).hexdigest()
             and model["surfaceModel"] and model["releasedAtEnd"] and model["lastObservedRelease"]
-            and model.get("adventureSha256") == data["adventureSha256"]
-            and model.get("regionSha256") == data.get("regionSha256")
-            and model.get("linkSha256") == data.get("linkSha256")
-            and model.get("linkOutlineSha256") == data.get("linkOutlineSha256")
-            and model.get("outlineSha256") == data.get("outlineSha256")
-            and model.get("hubSha256") == data.get("hubSha256")
-            and model.get("hubOutlineSha256") == data.get("hubOutlineSha256")
-            and model.get("passageSha256") == data.get("passageSha256")
-            and model.get("passageOutlineSha256") == data.get("passageOutlineSha256")
+            and adventure_trails._survey_matches(data, model)
             and model["requiredStops"] == model["settledStops"] == [*stops, destination]
             and model["resumes"] == len(stops)
             and [a["pointIndex"] for a in model["simulatedActions"]] == stops
@@ -83,6 +76,82 @@ def _passed(data, surface, doc, *, footprints=False):
             and model["samples"] and math.dist(model["samples"][-1]["xyz"][::2],
                                                doc["points"][-1]["xyz"][::2]) <= .300001
             and (not footprints or adventure_trails._footprint_failure(surface, doc, model) is None))
+
+
+def _zone(a, b):
+    """Use ordered zone names for a continuous ground journey across a boundary."""
+    return a["zone"] if a["zone"] == b["zone"] else f"{a['zone']} → {b['zone']}"
+
+
+def _chain_key(rows):
+    """Recognize one middle and two end markers, independent of direction."""
+    a, b, c = ((p["zoneId"], p["name"]) for p in rows)
+    return b, frozenset((a, c))
+
+
+def _chain(data, surface, rows, ab, bc, footprints):
+    """Check the exact same approach and four whole-route outcomes at a join."""
+    a, b, c = rows
+    if not ab or not bc or a == c or b["zone"] not in (a["zone"], c["zone"]):
+        return []
+    # Two approaches to the same hub can be on opposite sides of a
+    # river. Never insert an unexamined chord or imply a transfer.
+    middle, continuation = ab[0]["points"][-1], bc[0]["points"][0]
+    if middle["xyz"] != continuation["xyz"] or middle["name"] != continuation["name"]:
+        return []
+    both = [_variants(ab[0], bc[0], zone=_zone(a, c)), _variants(bc[1], ab[1], zone=_zone(c, a))]
+    if all(_passed(data, surface, doc, footprints=footprints) for pair in both for doc in pair):
+        return both
+    return []
+
+
+def _network(data, surface, candidates, groups):
+    """Join ordered survey pairs, requiring a hub or passage leg in each new chain.
+
+    Reconstruct the allowed edges from the installed, source-bound lists.
+    An editable document with a plausible label alone cannot add an edge.
+    A remote trailhead or a portal has no corresponding two-hub pair.
+    """
+    if not data.get("hubSha256"):
+        return
+    hubs = adventure_hubs._groups(data)
+    pairs = [(a, b, True) for a, b in adventure_hubs._passage_pairs(data)]
+    for _, rows, linked in groups:
+        try:
+            adventure_trails._binding(data, rows, linked=linked)
+        except TraceError:
+            continue
+        pairs.extend((a, b, False) for a, b in pairwise(rows))
+    for rows, pending in hubs.values():
+        pairs.extend((rows[i], rows[j], True) for i, j in adventure_hubs._partners(rows, pending))
+
+    # Older and newer selections may share an edge. Keep its two exact
+    # orientations together and count each undirected edge only once.
+    seen, edges = set(), []
+    for a, b, fresh in pairs:
+        if a["kind"] != "questhub" or b["kind"] != "questhub":
+            continue
+        key = frozenset((row["zoneId"], row["name"]) for row in (a, b))
+        if key in seen:
+            continue
+        seen.add(key)
+        zones = {_zone(a, b), _zone(b, a)}
+        choices = [doc for doc in candidates if doc["zone"] in zones]
+        edge = _pair(data, surface, [a, b], choices, 0)
+        if edge:
+            edges.append((a, b, edge, fresh))
+
+    # Turn one edge around when needed to put the common source row in
+    # the middle. The separately checked reverse is the only reverse used.
+    for (a, b, ab, first), (c, d, cd, second) in combinations(edges, 2):
+        if not (first or second):
+            continue
+        if a in (c, d):
+            a, b, ab = b, a, ab[::-1]
+        if b == d:
+            c, d, cd = d, c, cd[::-1]
+        if b == c:
+            yield [a, b, d], ab, cd
 
 
 def links(data, surface, trails, *, footprints=False):
@@ -94,7 +163,7 @@ def links(data, surface, trails, *, footprints=False):
         candidates = [route_plan.validate_plan(doc) for doc in trails]
     except (KeyError, TypeError, ValueError):
         return []
-    result = []
+    result, offered = [], set()
     # A survey can offer a second chain in a zone. Do not merge its
     # similarly named endpoints into the original chain, or suppress
     # independent examples if the optional source is unavailable.
@@ -120,16 +189,23 @@ def links(data, surface, trails, *, footprints=False):
             choices = [doc for doc in candidates if doc["zone"] == zone]
             ab = _pair(data, surface, rows, choices, 0)
             bc = _pair(data, surface, rows, choices, 1)
-            if not ab or not bc:
-                continue
-            # Two approaches to the same hub can be on opposite sides
-            # of a river. Never insert an unexamined chord between them.
-            middle, continuation = ab[0]["points"][-1], bc[0]["points"][0]
-            if middle["xyz"] != continuation["xyz"] or middle["name"] != continuation["name"]:
-                continue
-            both = [_variants(ab[0], bc[0]), _variants(bc[1], ab[1])]
-            if all(_passed(data, surface, doc, footprints=footprints) for pair in both for doc in pair):
-                result.extend(both)
+            if _chain_key(rows) not in offered:
+                result.extend(_chain(data, surface, rows, ab, bc, footprints))
+                offered.add(_chain_key(rows))
         except TraceError:
             continue
+    try:
+        for rows, ab, bc in _network(data, surface, candidates, groups):
+            try:
+                if _chain_key(rows) not in offered:
+                    result.extend(_chain(data, surface, rows, ab, bc, footprints))
+                    offered.add(_chain_key(rows))
+            except TraceError:
+                # Two individually valid legs can exceed the combined
+                # point, text or rehearsal limit. Do not trim either.
+                continue
+    except (KeyError, TypeError, ValueError):
+        # An unavailable supplementary survey cannot invalidate the
+        # independently checked original sequences above.
+        pass
     return result
