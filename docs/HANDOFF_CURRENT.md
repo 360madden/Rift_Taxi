@@ -4,6 +4,8 @@
 
 Open `artifacts/route-planner/RiftTaxi.html` locally. See [Offline route planner](OFFLINE_PLANNER.md) for rebuilding, controls, file format and checks. The private main-world atlas and Watch geometry remain under ignored artifacts. The Watch example ends at the west approach. Deck height and live traversal remain unresolved. Saved travel intent, combat stops, and preview markers grant no input authority. Continue offline and leave RIFT untouched.
 
+The optional `WatchPatrol.html` example rehearses two stationary fight stops through the Taxi follower and a simulated recovery. The browser can preview local detours and grade warnings. The extended layer adds terrain only, retains the three-tile footprint coverage and masks 149 incomplete cells. No bridge crossing or live combat completion is established.
+
 ## December 6, 01:32 SGT — shared disk recovery on LEGION
 
 Two independently verified Update Helper inventories matched the December 5 baseline. All **266 files were unchanged**, including the RIFT build 1179 executable. RiftWorld replayed the shared cycle and found zero affected dependencies. The existing Taxi postcheck remains tied to the earlier December 5 cycle. Production navigation remains disarmed. [Recovery handoff and evidence pins](PATCH_RECOVERY_HANDOFF_2026-12-06.md).

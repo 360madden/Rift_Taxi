@@ -33,10 +33,10 @@
   <aside id="side">
     <section class="summary">
       <div class="subtitle"><span data-icon="pin"></span><button id="zone" class="text" title="Edit route details">Sanctum Watch</button></div>
-      <div class="route-heading"><h1 id="title"></h1><button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button></div>
+      <div class="route-heading"><h1 id="title"></h1><button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button><div class="spacer"></div><button id="actions" data-icon="more" title="Route tools" class="icon quiet small"></button></div>
       <div class="stats">
         <div><b id="distance"></b><span>XZ units</span></div>
-        <div><b id="duration"></b><span>Travel time</span></div>
+        <div><b id="duration"></b><span id="duration-label">Travel time</span></div>
         <div><b id="fights"></b><span>Fight areas</span></div>
       </div>
     </section>
@@ -89,11 +89,16 @@
       <div id="cursor-data"><span data-icon="crosshair"></span><span id="coords"></span></div>
       <div id="scale"></div>
       <div id="hint"></div><div id="tooltip" hidden></div><div id="notice" role="status" hidden></div>
+      <button id="model-status" class="panel" hidden title="Inspect the offline Taxi rehearsal"></button>
+      <div id="proposal" class="panel" hidden><span id="detour-summary"></span>
+        <button id="decline-detour" class="quiet">Cancel</button><button id="accept-detour" class="primary">Use detour</button>
+      </div>
     </div>
     <footer>
       <div class="playrow">
         <button id="play" class="primary" data-icon="play">Preview</button>
         <button id="rewind" class="icon quiet" data-icon="restart" title="Restart preview"></button>
+        <button id="model" title="Switch between a simple route preview and the offline Taxi steering model">Taxi model</button>
         <span id="timer"></span>
         <div id="timeline">
           <canvas id="elevation" aria-hidden="true"></canvas>

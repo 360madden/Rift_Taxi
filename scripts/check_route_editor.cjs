@@ -12,6 +12,8 @@ const fs=require("node:fs/promises");
 
 async function check(page,file){
   page.setDefaultTimeout(5000);
+  // The private world edition can be tens of MB on a cold local disk.
+  page.setDefaultNavigationTimeout(30000);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.on("console",m=>{if(m.type()==="error")errors.push(m.text())});

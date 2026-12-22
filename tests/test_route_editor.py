@@ -5,6 +5,7 @@ and all imported text must remain data, even when opening via file URLs.
 """
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -92,6 +93,34 @@ class EditorBuildTests(unittest.TestCase):
             self.assertEqual(main(["--out", str(html), "--replace"]), 0)
         self.assertEqual(html.read_text(encoding="utf-8"), build())
         self.assertEqual(list(self.root.iterdir()), [html])
+
+    def test_model_replays_the_same_saved_plan_and_stops_on_missing_height(self):
+        def point(x, kind, action="travel"):
+            return dict(name=f"At {x}", kind=kind, xyz=[x, 10, 100], action=action,
+                        radius=5 if action == "fight" else None)
+
+        source = dict(schema="taxi.route-plan/1", name="View", zone="Practice",
+                      mapId="telara-world", mapSha256=None, axisOrder=["x", "y", "z"], upAxis="y",
+                      intent="travel_and_defend", requiresFreshQualification=True, executionEligible=False,
+                      points=[point(0, "guide"), point(8, "hard_stop", "fight"), point(20, "destination")])
+        route = self.root / "test.route.json"
+        self.layer(route.name, source)
+        for scenario, status, stops in (("pause", "paused", [1]), ("recovered", "arrived", [1, 2]),
+                                        ("persistent", "stopped", [1])):
+            replay = unpack(build(plan=route, scenario=scenario))
+            self.assertEqual(replay["initial"], source)
+            model = replay["model"]
+            self.assertEqual(model["planSha256"], hashlib.sha256(route.read_bytes()).hexdigest())
+            self.assertEqual(model["status"], status)
+            self.assertEqual(model["settledStops"], stops)
+            self.assertFalse(model["gameInputSent"])
+            self.assertFalse(model["executionEligible"])
+        source["points"][1]["xyz"][1] = None
+        self.layer(route.name, source)
+        self.assertEqual(unpack(build(plan=route))["model"]["reason"], "unknown-height")
+        self.layer(route.name, dict(source, mapId="different-world"))
+        with self.assertRaises(TraceError):
+            build(plan=route)
 
 
 if __name__ == "__main__":

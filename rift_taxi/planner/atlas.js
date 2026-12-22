@@ -40,6 +40,13 @@ function createAtlas(canvas, data, requestDraw) {
       const k=j*g.cols+i,du=u-i,dv=v-j,h=g.heights;
       const [l,r,m,n]=[h[k],h[k+1],h[k+g.cols],h[k+g.cols+1]];
       if(![l,r,m,n].every(Number.isFinite))continue;
+      // The pinned exports alternate the diagonal for each two-unit cell.
+      // Interpolate on one source triangle. Generic grids retain bilinear
+      // interpolation because their triangle layout has not been measured.
+      if(data.alternatingTriangles){
+        const share=(i+j)&1?Math.max(0,du+dv-1):Math.min(du,dv);
+        return +(l+(r-l)*du+(m-l)*dv+(l-r-m+n)*share).toFixed(4);
+      }
       return +(((1-du)*l+du*r)*(1-dv)+((1-du)*m+du*n)*dv).toFixed(4);
     }
     return null;
@@ -114,10 +121,11 @@ function createAtlas(canvas, data, requestDraw) {
       pixels.data.set(light>0?[255,246,197,Math.min(118,light*180)]:[2,19,24,Math.min(170,-light*165)],4*k);
       const base=Math.ceil(Math.min(...vs)/2)*2, end=Math.max(...vs);
       if(end-base>120)continue;
-      for(let t=base;t<=end;t+=2){
+      const faces=data.alternatingTriangles?((i+j)&1?[[0,1,3],[1,2,3]]:[[0,1,2],[0,2,3]]):[[0,1,2,3]];
+      for(let t=base;t<=end;t+=2)for(const face of faces){
         const cuts=[],kx=[0,1,1,0],kz=[0,0,1,1];
-        for(let a=0;a<4;a++){
-          const b=(a+1)%4;
+        for(let k=0;k<face.length;k++){
+          const a=face[k],b=face[(k+1)%face.length];
           if((vs[a]>t)===(vs[b]>t)) continue;
           const part=(t-vs[a])/(vs[b]-vs[a]);
           cuts.push([g.xMin+(i+kx[a]+part*(kx[b]-kx[a]))*g.step,
@@ -242,7 +250,7 @@ function createAtlas(canvas, data, requestDraw) {
     c.textAlign="center";c.textBaseline="middle";c.fillStyle="#fff";c.font='600 12px "Segoe UI",sans-serif';
     c.fillText(name,left+w/2,top+11.5);
   }
-  function draw({points,selected,hover,drag,mode,mouse,player,warnings}){
+  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,suggestion}){
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
     background();
     const pts=points.map(p=>screen(plane(p)));
@@ -272,6 +280,15 @@ function createAtlas(canvas, data, requestDraw) {
         for(let j=Math.ceil(lo*n-.5);j+.5<=hi*n;j++)
           arrow(a+dx*(j+.5)/n,b+dy*(j+.5)/n,Math.atan2(dy,dx),"#e9fff1");
       }
+    }
+    if(trace?.length){
+      path(trace.map(s=>screen(plane(s))));
+      stroke("#272320b0",4);stroke("#ffcd76",2.2);
+    }
+    if(suggestion){
+      const line=suggestion.map(screen);
+      path(line);stroke("#17222cdd",8);c.setLineDash([8,5]);stroke("#9edfff",4);c.setLineDash([]);
+      for(const p of line.slice(1,-1)){dot(...p,7);fill("#9edfff");stroke("#142534",2)}
     }
     if(mouse&&pts.length&&["draw","stop","fight"].includes(mode)&&!drag&&hover<0){
       const from=pts[pts.length-1];

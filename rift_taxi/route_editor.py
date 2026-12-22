@@ -17,7 +17,8 @@ from pathlib import Path
 import tempfile
 
 from .contracts import TraceError, _read_bounded
-from .route_plan import validate_plan
+from .route_plan import MAX_BYTES, dumps_plan, loads_plan, validate_plan
+from .plan_rehearsal import SCENARIOS, rehearse_bytes
 from .watch_guide import load_watch_guide
 from .watch_journey import GUIDE_SHA256
 
@@ -53,6 +54,12 @@ def _places(folder):
 
 
 _IMAGERY = ("tiles-world.json", "tiles-silverwood.json", "tiles.json")
+# Exact retained packs whose OBJ faces were checked for alternating cell
+# diagonals. A new export must not inherit a triangulation by filename.
+_TRIANGLE_PACKS = frozenset({
+    "0d0018d9c36b21a270b385390fff9bd0fb3f2c10367e28194305daa9092c5514",
+    "40f3f2e7f96d339dc6ef4ff1551483a8121b3e214e5be3ecdd5c2faf8c75a40e",
+})
 
 
 def _map(folder):
@@ -87,7 +94,7 @@ def _map(folder):
     pin = hashlib.sha256(f"{h1}/{h2}".encode()).hexdigest() if h1 or h2 else None
     return dict(terrain=grids, features=features, tiles=tiles, overview=overview,
                 places=_places(folder), mapId="telara-world", mapSha256=pin,
-                provenance=terrain.get("provenance"))
+                provenance=terrain.get("provenance"), alternatingTriangles=h1 in _TRIANGLE_PACKS)
 
 
 def _example(guide, data):
@@ -110,18 +117,32 @@ def _example(guide, data):
                               requiresFreshQualification=True, executionEligible=False))
 
 
-def build(*, layers=None, guide=None):
-    """Return HTML text. A plain coordinate grid is available without private files."""
+def build(*, layers=None, guide=None, plan=None, scenario="pause"):
+    """Build a self-contained editor with an optional offline controller trace.
+
+    The replay and initial document always come from one byte snapshot.
+    A fresh edit invalidates the preview of that model. No external plan
+    or trace can specify scripts, authorize inputs or set controller flags.
+    """
     data = _map(Path(layers) if layers is not None else None)
     if guide is not None:
         watch = load_watch_guide(guide, expected_sha256=GUIDE_SHA256)
         data.update(example=_example(watch, data), reference=watch.profile, guideSha256=watch.sha256)
+    if plan is not None:
+        raw = _read_bounded(Path(plan), MAX_BYTES, "route plan")
+        data["initial"] = loads_plan(raw)
+        if data["initial"]["mapId"] != data["mapId"]:
+            raise TraceError("plan belongs to another world map")
+        data["model"] = rehearse_bytes(raw, scenario=scenario)
+    elif guide is not None:
+        data["model"] = rehearse_bytes(dumps_plan(data["example"]).encode("utf-8"))
     base = Path(__file__).with_name("planner")
     # Nothing from an imported map is interpreted as markup, CSS or script.
     # Escaping '<' also prevents a feature name from ending the JSON element.
     packed = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c")
     read = lambda name: (base / name).read_text(encoding="utf-8")
-    js = "\n".join(read(name) for name in ("plan.js", "review.js", "atlas.js", "editor.js"))
+    js = "\n".join(read(name) for name in (
+        "plan.js", "review.js", "terrain.js", "detour.js", "atlas.js", "editor.js"))
     return (read("editor.html").replace("/*__CSS__*/", read("editor.css"))
             .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
 
@@ -130,6 +151,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layers", type=Path, help="private directory with geometry, tiles and optional places")
     parser.add_argument("--guide", type=Path, help="pinned watch-guide-1182-v1.json for the starter route")
+    parser.add_argument("--plan", type=Path, help="saved route to rehearse and display")
+    parser.add_argument("--scenario", choices=SCENARIOS, default="pause", help="synthetic encounter outcome")
     parser.add_argument("--out", type=Path, required=True, help="new local HTML file")
     parser.add_argument("--replace", action="store_true", help="replace an earlier generated HTML file")
     args = parser.parse_args(argv)
@@ -139,7 +162,9 @@ def main(argv=None):
         layer_names = (*_IMAGERY, "geometry.json", "geometry-extended.json")
         if args.layers and not any((args.layers/name).is_file() for name in layer_names):
             raise TraceError("no local map layers found")
-        page = build(layers=args.layers, guide=args.guide)
+        if args.scenario != "pause" and not args.plan:
+            raise TraceError("select a saved plan for an encounter scenario")
+        page = build(layers=args.layers, guide=args.guide, plan=args.plan, scenario=args.scenario)
         temp = tempfile.NamedTemporaryFile(mode="w", delete=False, dir=args.out.parent,
                                            encoding="utf-8", suffix=".tmp")
         tmp = Path(temp.name)
