@@ -141,7 +141,7 @@ def _try_turns(first, raw, settings):
     return second
 
 
-def run(raw, data=None, *, allow_tight=True):
+def run(raw, data=None, *, allow_tight=True, surface=None):
     """Use only validated settings and the editor's pinned local terrain."""
     if type(raw) is not bytes or len(raw) > MAX_BYTES:
         raise TraceError("expected at most 2 MiB of UTF-8 JSON")
@@ -163,7 +163,12 @@ def run(raw, data=None, *, allow_tight=True):
             or plan["mapSha256"] != data.get("mapSha256")):
         raise TraceError("route does not match the pinned terrain")
 
-    surface = RouteSurface(data)
+    # A development batch can rehearse many plans on the same immutable
+    # source snapshot. A route file can never select or replace a surface.
+    if surface is None:
+        surface = RouteSurface(data)
+    elif type(surface) is not RouteSurface or not surface.matches(data):
+        raise TraceError("rehearsal surface does not match this map")
     settings.update(surface_profile=surface.profile, height_at=surface.height_at,
                     validate_sweep=surface.validate_sweep, bridge_bounds=surface.bridge_bounds)
     repeated = settings.pop("repeated", False)
@@ -181,7 +186,7 @@ def run(raw, data=None, *, allow_tight=True):
         if tighter:
             result["standardModel"] = result["model"]
             result["model"] = tighter
-    for layer in ("treeSha256", "boundsSha256", "waterReviewY"):
+    for layer in ("treeSha256", "boundsSha256", "waterReviewY", "adventureSha256"):
         if data.get(layer) is not None:
             for model in result.values():
                 model[layer] = data[layer]

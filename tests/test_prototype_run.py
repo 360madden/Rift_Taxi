@@ -42,6 +42,22 @@ class PrototypeRunTests(unittest.TestCase):
             self.assertFalse(model["blockers"])
             self.assertEqual([a["pointIndex"] for a in model["simulatedActions"]], [17] if fight else [])
 
+    def test_cached_surface_remains_bound_to_the_same_private_map(self):
+        # The adventure trail builder reuses one index across many pairs.
+        # Two dictionaries with equal base digests can have different
+        # object inventories, even when their terrain is identical.
+        raw = encode(self._road([7120,7123]))
+        self.data["adventureSha256"] = "c"*64
+        surface = RouteSurface(self.data)
+        result = adapter.run(raw, self.data, surface=surface)
+        self.assertEqual(result, adapter.run(raw, self.data))
+        self.assertEqual(result["model"]["adventureSha256"], "c"*64)
+        with self.assertRaises(TraceError):
+            adapter.run(raw, dict(self.data), surface=surface)
+        self.data["adventureSha256"] = "b"*64
+        with self.assertRaises(TraceError):
+            adapter.run(raw, self.data, surface=surface)
+
     def test_startup_and_gallery_examples_are_complete_editable_routes(self):
         # Ship the same starter geometry tested from a fresh window, without
         # depending on any mutable user route or private terrain pack here.

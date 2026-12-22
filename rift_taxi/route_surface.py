@@ -1,10 +1,10 @@
-"""Offline support and collision queries for the pinned Watch exports.
+"""Offline support and collision queries for pinned world survey exports.
 
 RouteSurface consumes validated source XYZ data, never a game session.
 The ground and elevated bridge share XZ. Resolve only the central crossing
 strip and fail closed outside it. Static geometry is not live clearance.
 """
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
 from itertools import pairwise
 import math
 
@@ -61,7 +61,17 @@ class RouteSurface:
     A .05 foot allowance avoids treating contact as a vertical obstruction.
     """
     def __init__(self, data):
+        self._source = data
+        self._pins = self._identity(data)
         self.grids = [(g, set(g.get("invalidCells", ()))) for g in data["terrain"]]
+        self._near = self._index_grids()
+        # Every cell edge and both diagonals occur on the same lattice
+        # in adjacent source tiles. Intersect each distinct lattice once.
+        self._lattices = {}
+        for g, _ in self.grids:
+            step = g["step"]
+            key = (step, g["xMin"] % step, g["zMin"] % step)
+            self._lattices.setdefault(key, g)
         self.water_review_y = data.get("waterReviewY")
         self.bridges = []
         self.objects = defaultdict(list)
@@ -99,7 +109,7 @@ class RouteSurface:
         # triangles only on a near approach. Repeated steps in the same
         # trail share that work. A UI trunk outline is never a solid here.
         self.trees = defaultdict(list)
-        self.tree_faces = {}
+        self.tree_faces = OrderedDict()
         for body in (data.get("treeMesh") or {}).get("bodies", ()):
             bounds = _bounds(body["vertices"])
             # A sweep travels at most 1.01 units. From its midpoint the
@@ -107,6 +117,33 @@ class RouteSurface:
             for i in range(math.floor((bounds[0][0]-1)/8), math.floor((bounds[0][1]+1)/8)+1):
                 for j in range(math.floor((bounds[2][0]-1)/8), math.floor((bounds[2][1]+1)/8)+1):
                     self.trees[i,j].append((bounds, body))
+
+    @staticmethod
+    def _identity(data):
+        return tuple(data.get(k) for k in ("mapSha256", "treeSha256", "boundsSha256",
+                                           "waterReviewY", "adventureSha256"))
+
+    def matches(self, data):
+        """Only reuse a prepared index for its original, unmodified map snapshot."""
+        return self._source is data and self._pins == self._identity(data)
+
+    def _index_grids(self):
+        # Preserve input priority on seams. Include both the minimum and
+        # maximum vertices, even when a tile ends at an exact multiple.
+        lookup = defaultdict(list)
+        budget = 4096
+        for grid, holes in self.grids:
+            x, z, step = grid["xMin"], grid["zMin"], grid["step"]
+            a, b = math.floor(x/256), math.floor(z/256)
+            c = math.floor((x+(grid["cols"]-1)*step)/256)
+            d = math.floor((z+(grid["rows"]-1)*step)/256)
+            budget -= (c-a+1)*(d-b+1)
+            if budget < 0:
+                return None  # Very coarse generic grids use the original scan.
+            for i in range(a, c+1):
+                for j in range(b, d+1):
+                    lookup[i,j].append((grid, holes))
+        return lookup
 
     def _tree_contact(self, x, z, box):
         """Find a tree face touching the swept XYZ volume, including low limbs.
@@ -125,6 +162,10 @@ class RouteSurface:
             if key not in self.tree_faces:
                 triangles = (tuple(body["vertices"][i] for i in indices) for indices in body["faces"])
                 self.tree_faces[key] = [(_bounds(face), face) for face in triangles]
+                if len(self.tree_faces) > 128:
+                    self.tree_faces.popitem(last=False)
+            else:
+                self.tree_faces.move_to_end(key)
             if any(overlaps(bb) and _intersects(face, box) for bb, face in self.tree_faces[key]):
                 # The recovery planner recognizes this prefix and can
                 # search for a supported way around the obstruction.
@@ -137,7 +178,9 @@ class RouteSurface:
 
     def terrain(self, x, z):
         """Exact source triangle height, retaining missing cells."""
-        for g, holes in self.grids:
+        candidates = self.grids if self._near is None else self._near.get(
+            (math.floor(x/256), math.floor(z/256)), ())
+        for g, holes in candidates:
             u, v = (x-g["xMin"])/g["step"], (z-g["zMin"])/g["step"]
             w, h = g["cols"], g["rows"]
             if not (0 <= u <= w-1 and 0 <= v <= h-1):
@@ -202,7 +245,7 @@ class RouteSurface:
         if math.hypot(dx,dz) > 2048:
             raise TraceError("surface leg too long")
         cuts = {0.,1.}
-        for g, _ in self.grids:
+        for g in self._lattices.values():
             h = g["step"]
             u,v = x-g["xMin"],z-g["zMin"]
             for start, delta in ((u,dx),(v,dz),(u+v,dx+dz),(u-v,dx-dz)):
@@ -301,7 +344,7 @@ class RouteSurface:
         x,z = (a[0]+b[0])/2,(a[2]+b[2])/2
         pad = .35+math.dist(a[::2],b[::2])/2
         low, high = min(heights)+.05,max(heights)+2.
-        for bounds,f in self.objects[math.floor(x/8),math.floor(z/8)]:
+        for bounds,f in self.objects.get((math.floor(x/8),math.floor(z/8)), ()):
             if (f["ymax"]>=low and f["ymin"]<=high and _inside(x,z,bounds,pad)
                     and _near_polygon(x,z,f["polygon"],pad)):
                 raise TraceError("mapped obstacle "+f["name"])
@@ -309,7 +352,7 @@ class RouteSurface:
         box.insert(1,(low,high))
         if self.trees:
             self._tree_contact(x,z,box)
-        for bounds,face,body,index in self.structures[math.floor(x)]:
+        for bounds,face,body,index in self.structures.get(math.floor(x), ()):
             if any(c>v or d<u for (c,d),(u,v) in zip(bounds,box)):
                 continue
             if _intersects(face,box):

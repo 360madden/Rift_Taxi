@@ -48,6 +48,29 @@ class SurfaceTests(unittest.TestCase):
             s.validate_sweep((.5,1.05,.5),(1.5,1.05,.5))
         self.assertEqual(RouteSurface(dict(terrain=[grid])).height_at(1, .5),1)
 
+    def test_local_grids_share_a_boundary_and_preserve_their_holes(self):
+        # Coordinates on an edge can legitimately come from the previous
+        # tile if the adjacent cell is missing. A gap must stay unknown.
+        tiles = [dict(xMin=x,zMin=254,step=2,rows=3,cols=2,heights=[h]*6)
+                 for x,h in ((254,1.),(256,2.),(1024,3.),(-2,4.))]
+        tiles[1]["invalidCells"] = [0]
+        s = RouteSurface({"terrain":tiles})
+        self.assertEqual(s.terrain(256,255),1.)
+        self.assertEqual(s.terrain(256,256),1.)
+        self.assertEqual(s.terrain(257,256),2.)
+        self.assertIsNone(s.terrain(257,255))
+        self.assertEqual(s.terrain(0,258),4.)
+        self.assertEqual(s.terrain(1025,257),3.)
+        self.assertIsNone(s.terrain(960,255))
+        self.assertEqual(s._cuts((254,1,254),(258,2,258)),[0.,.25,.5,.75,1.])
+
+    def test_sweeping_empty_ground_does_not_grow_the_object_index(self):
+        grid = dict(xMin=0,zMin=0,step=2,rows=2,cols=257,heights=[10.]*514)
+        s = RouteSurface({"terrain":[grid]})
+        for x in range(511):
+            s.validate_sweep((x,10.,0.), (x+.2,10.,0.))
+        self.assertFalse(s.objects or s.structures)
+
     def test_tree_finds_a_low_limb_between_steps_but_clears_the_crown(self):
         # Two disconnected triangles have a large combined outline. Only
         # the independently measured low face can impede ground movement.
