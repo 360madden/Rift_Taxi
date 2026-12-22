@@ -60,7 +60,11 @@ class AdventureTerrainTests(unittest.TestCase):
             params = dict(reader=reader, scratch=root, install=root, dotnet="dotnet",
                           manifest={}, table={})
             for origin, profile, mode in [((512, 256), reader.mainland, 1),
-                                          ((12288, 2816), reader.ember, 0)]:
+                                          ((12288, 2816), reader.ember, 0),
+                                          ((13312, 2560), reader.ember, 0),
+                                          ((4096, 4096), reader.ember, 0),
+                                          ((7168, 7424), reader.ember, 0)]:
+                profile.reset_mock()
                 profile.return_value = ([], [], {"grid": {"degenerateTriangleCount": 32765}})
                 reader.crop.return_value = corner(*origin)
                 grid, receipt = terrain._tile(origin, **params)

@@ -92,7 +92,7 @@ def _readers(world, scratch):
         from tools import audit_silverwood_hkx_payloads, retained_archive_asset
         from tools import probe_silverwood_terrain, retained_terrain_nif
 
-        # Ember Isle stores both streams with cloning=0. The upstream stream
+        # Some tiles store both streams with cloning=0. The upstream stream
         # reader accepts that profile explicitly. Use a second module instance
         # so mainland workers retain cloning=1. No byte edits or loose fallback.
         spec = retained_terrain_nif.__spec__
@@ -148,10 +148,12 @@ def _tile(origin, *, reader, install, manifest, table, scratch, dotnet):
         payload, source = reader.asset.read_retained_asset(
             name, manifest, table, work / "raw/extract-report.json")
         probe, _ = reader.asset.read_bound_nif_probe(probe_path, source)
-    # The two reviewed regions are disjoint on this pinned selection. The
-    # manifest payload set and the complete grid list are checked again below.
-    ember = 12288 <= x <= 13312 and 2816 <= z <= 4096
-    decode = reader.ember if ember else reader.mainland
+    # Farhall, Scarwood Lift Summit and Moonrise Hollow use the same
+    # cloning=0 descriptor as the original Ember Isle tiles. Select only
+    # reviewed origins. Do not retry failed decoding with another profile.
+    alternate = (12288 <= x <= 13312 and 2816 <= z <= 4096) or origin in (
+        (13312, 2560), (4096, 4096), (7168, 7424))
+    decode = reader.ember if alternate else reader.mainland
     local, triangles, decoded = decode(payload, probe, x, z)
     vertices, faces = reader.crop(local, triangles, x, z, x, z, 256)
     degenerate = decoded["grid"]["degenerateTriangleCount"]
@@ -160,11 +162,11 @@ def _tile(origin, *, reader, install, manifest, table, scratch, dotnet):
                    archive=source["archive"], archiveEntry=source["archiveEntry"],
                    payloadSha256=source["payloadSha256"].lower(), gridSha256=_digest(grid),
                    triangles=len(faces), degenerate=degenerate, partial=counts["partial"],
-                   empty=counts["empty"], streamCloning=0 if ember else 1)
+                   empty=counts["empty"], streamCloning=0 if alternate else 1)
     return grid, receipt
 
 
-def _package(results, zones, schema, payloads_sha, grids_sha):
+def _package(results, zones, schema, payloads_sha, grids_sha, *, omissions=None):
     """Admit only the complete reviewed survey and preserve its limits."""
     grids, receipts = zip(*results)
     sources = [[r["xMin"], r["zMin"], r["payloadSha256"]] for r in receipts]
@@ -179,17 +181,24 @@ def _package(results, zones, schema, payloads_sha, grids_sha):
                 "No water, structure floor, clearance or physical traversal qualification."],
         offlineOnly=True, worldCollisionVerified=False, navigationQualified=False,
         executionEligible=False, STOP=True)
+    if omissions:
+        if any((x, z) in omissions for x, z, _ in sources):
+            raise ValueError("omitted tile cannot supply terrain")
+        provenance["omittedTiles"] = [dict(tileXZ=list(tile), reason=reason)
+                                      for tile, reason in sorted(omissions.items())]
     return _raw(dict(schema=schema, terrain=grids, provenance=provenance))
 
 
-def pack_survey(world, install, scratch, targets, schema, payloads_sha, grids_sha):
+def pack_survey(world, install, scratch, targets, schema, payloads_sha, grids_sha, *, omissions=None):
     """Build one pinned survey in a fresh scratch directory.
 
-    The two authoring entry points supply their own place selectors, schema
-    and digests. Both must pass the same reader, build and triangle checks.
+    Each entry point supplies its own place selector, schema and digests.
+    All must pass the same reader, build and triangle checks.
     """
     places = _strict_json(_pinned(LAYERS / "places.json", PLACES), "private places")
     origins = targets.tiles(places, margin=24)
+    if omissions and sorted([*origins, *omissions]) != targets.requested_tiles(places, margin=24):
+        raise ValueError("survey exclusions differ from requested tiles")
     zones = {zone: rows[0]["zoneId"] for zone, rows in targets.hubs(places).items()}
     dotnet = shutil.which("dotnet")
     if not dotnet:
@@ -201,9 +210,10 @@ def pack_survey(world, install, scratch, targets, schema, payloads_sha, grids_sh
         load = partial(_tile, reader=reader, install=install.resolve(), manifest=manifest,
                        table=table, scratch=scratch, dotnet=dotnet)
         # Each independent worker gets a new private folder. Preserve the
-        # original hub-first selection order regardless of completion time.
+        # selector's reviewed order regardless of completion time.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            return _package(pool.map(load, origins), zones, schema, payloads_sha, grids_sha)
+            return _package(pool.map(load, origins), zones, schema, payloads_sha, grids_sha,
+                            omissions=omissions)
 
 
 def pack(world, install, scratch):
