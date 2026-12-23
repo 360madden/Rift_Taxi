@@ -324,6 +324,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
             data["singlePairModel"]["surfaceModel"] = bool(options)
     data.pop("bridgeMesh", None)
     data.pop("treeMesh", None)  # Only walk-height projections are needed for drawing.
+    data.pop("deckApproach", None)  # Bank clearance belongs to the simulation worker.
     if data.get("obsidian"):
         # The browser draws the measured strip. Collision faces remain
         # with the independent simulator, including on a clipped reload.

@@ -120,9 +120,14 @@ async function checkTrips(page,desktop){
       assert.match(await text("trip-safety"),/clips a tree/);
       assert.ok(await el("trip-fight").isHidden());
       await click("trip-reverse");assert.match(await text("trip-title"),/reverse/);
+      await click("trip-unguided");
+      assert.equal(await page.locator("#trip-stops .trip-chip").count(),2);
+      assert.match(await text("trip-safety"),/automatic tree avoidance/);
+      await click("trip-guides");assert.match(await text("trip-safety"),/clips a tree/);
+      await click("trip-unguided");
       await click("apply");await click("run-offline");
       await el("running").waitFor({state:"hidden"});
-      assert.match(await text("model-status"),/arrived.*1 \/ 1 stops.*0 strikes/);
+      assert.match(await text("model-status"),/arrived.*1 \/ 1 stops.*0 strikes.*detour/);
       await click("undo");assert.equal(await text("title"),before);
       await click("zones");await click("trip-routes");
     }
@@ -142,7 +147,19 @@ async function checkTrips(page,desktop){
     await click("trip-both");
     assert.match(await text("trip-title"),/Farhall .*via Ember Watch/);
     await click("trip-adventure");await select("Ember Watch practice");
-    assert.ok(await el("trip-both").isHidden());
+    const complete=await rows.filter({hasText:"Ember Watch practice"}).filter({hasText:"2 checked legs"}).count();
+    assert.equal(await el("trip-both").isVisible(),!!complete);
+    if(complete){
+      await click("trip-both");
+      assert.match(await text("trip-title"),/Talos Landing .*Atia .*via Ember Watch/);
+      await click("trip-fight");
+      assert.match(await text("trip-safety"),/Fight at Ember Watch/);
+      await click("apply");
+      assert.equal(await text("fights"),"1");
+      await click("run-offline");await el("running").waitFor({state:"hidden",timeout:65000});
+      assert.match(await text("model-status"),/arrived.*(\d+) \/ \1 stops · 1 strike/);
+      await click("undo");await click("zones");await click("trip-adventure");
+    }
   }
   await select("King's Retreat practice");
   assert.equal(await el("trip-safety").getAttribute("data-state"),"target");

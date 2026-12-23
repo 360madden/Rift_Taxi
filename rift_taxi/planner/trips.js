@@ -55,6 +55,7 @@
     '</div>'+
     '<div id="trip-bottom"><label><input id="trip-extend" type="checkbox"> Add to current route</label>'+
       '<span class="spacer"></span><button type="button" id="trip-fight" hidden>With fight</button>'+
+      '<button type="button" id="trip-unguided" hidden>Try without guides</button>'+
       '<button type="button" id="trip-guides" hidden>Use checked trail</button></div></div>';
 
   function open({data,directory,dialog,icon,current,newPoint,imported,commit,section="places",capture=null,
@@ -178,7 +179,7 @@
     function preview(route,pins=[],bounds=route.map(plane),warn=false){
       // A short tree example benefits from a close view of the trunk
       // under the avoided straight line. Keep regular overviews uncluttered.
-      map.layers.treeSample=tab==="routes"&&trees.has(preset)&&!extend();
+      map.layers.treeSample=tab==="routes"&&(trees.has(preset)||preset?.treeTrial===true)&&!extend();
       warnings=new Set();
       for(let i=1;i<route.length;i++)
         if(warn||route[i-1].xyz[1]===null||route[i].xyz[1]===null)warnings.add(i-1);
@@ -373,7 +374,7 @@
     function remove(index){
       const rest=stops.slice();rest.splice(index,1);
       if(rest[0]?.kind==="hard_stop"){
-        $("problem").textContent="Keep a travel point before the first fight.";return;
+        $("problem").textContent="Keep a starting point before the first stop.";return;
       }
       if(same(rest[index-1],rest[index])){
         $("problem").textContent="Those two places would overlap. Remove one first.";return;
@@ -427,7 +428,7 @@
           span.title=p.name;chips.append(span);
         };
         const variant=fights.get(preset);
-        const pinned=stops.filter((p,i)=>p.kind==="hard_stop"||variant?.points[i].action==="fight");
+        const pinned=stops.slice(1,-1).filter((p,i)=>p.kind==="hard_stop"||variant?.points[i+1].action==="fight");
         marker(stops[0]);
         pinned.forEach(marker);
         marker(stops.at(-1));
@@ -456,7 +457,13 @@
       };
       $("trip-guides").hidden=!trail;
       $("trip-guides").onclick=()=>{zone=null;query.value="";loadRoute(trail)};
+      $("trip-unguided").hidden=tab!=="routes"||extend()||!trees.has(preset);
+      $("trip-unguided").onclick=()=>{
+        if(trees.has(preset)&&!extend())loadRoute({name:preset.name+" · Automatic",treeTrial:true,
+          points:[stops[0],stops.at(-1)]});
+      };
       if((fight||trail)&&!checked(preset)&&!s.missing)note.textContent="A checked path connects these places."+(fight?" Choose travel only or include a fight.":"");
+      if(preset?.treeTrial&&!extend())note.textContent="Start and destination only. Create the route, then run it to test automatic tree avoidance.";
       if(checked(preset)&&!extend()){
         if(trees.has(preset)&&tab==="routes")
           note.textContent="The orange strip clips a tree. The green path clears it both ways.";

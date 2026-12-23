@@ -157,7 +157,9 @@
   let model=data.model, deckReview=false;
   let comparison=data.singlePairModel?[data.model,data.singlePairModel]:[];
   const comparable=()=>comparison.includes(model);
-  const runName=trace=>comparison.some(run=>run.tightBends?.length)?
+  const treeDetour=trace=>trace.rejoins?.some(r=>r.preplanned&&r.reroute);
+  const runName=trace=>comparison.some(treeDetour)?
+    (treeDetour(trace)?"Tree detour":"Direct route"):comparison.some(run=>run.tightBends?.length)?
     (trace.tightBends?.length?"Tighter turns":"Standard turns"):(trace.repeated?"Repeated pairs":"One pair");
   function compareRuns(result){
     const other=result.standardModel||result.singlePairModel;
@@ -800,6 +802,8 @@
        (trace.landmarkSha256??null)!==(data.landmarkSha256??null)||
        (trace.landmarkOutlineSha256??null)!==(data.landmarkOutlineSha256??null)||
        (trace.obsidianSha256??null)!==(data.obsidianSha256??null)||
+       (trace.eastSha256??null)!==(data.eastSha256??null)||
+       (trace.approachSha256??null)!==(data.approachSha256??null)||
        (trace.islandSha256??null)!==(data.islandSha256??null)||
        (trace.islandOutlineSha256??null)!==(data.islandOutlineSha256??null)||
        (trace.seamTrunksSha256??null)!==(data.seamTrunksSha256??null)||
@@ -968,7 +972,8 @@
       passed=winner.complete;
       if(passed){
         pending.checked={key,result};
-        check.textContent=(winner!==primary?"Alternate path · arrived":trace.tightBends?.length?
+        check.textContent=(winner!==primary?"Alternate path · arrived":treeDetour(trace)?
+          "Tree detour · arrived":trace.tightBends?.length?
           "Tighter turns · arrived":"Simulation arrived")+" · "+fmt(trace.elapsedSeconds)+" s";
       }else{
         check.textContent=issue?"Blocked near #"+(issue.pointIndex+1)+" on the proposed route":
