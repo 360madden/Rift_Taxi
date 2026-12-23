@@ -120,7 +120,7 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                    bridge_bounds=(), damage_per_second=0, heal_response=True, emergency=False, emergency_response=True,
                    last_stand=False, reinforce=False, late_hostiles=0, late_delay=.4,
                    repeated=False, late_delays=(), late_counts=(), ambush_on_detour=False, late_dps=0,
-                   tight_bends=False, turn_hint=None) -> dict:
+                   tight_bends=False, turn_hint=None, tree_guides=()) -> dict:
     """Return a bounded model trace with seconds and zero-based point indices.
 
     The optional tighter terrain approach applies to this new rehearsal
@@ -212,6 +212,10 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
     options = dict(half_width=width, surface_profile=surface_profile, bridge_bounds=bridge_bounds,
                    height_at=height_at, validate_sweep=validate_sweep, tight_bends=tight_bends,
                    turn_hint=turn_hint)
+    if tree_guides:
+        if hostiles != 1 or attack_at or circles or knocks:
+            raise TraceError("tree preflight cannot change a scheduled trial")
+        options["tree_guides"] = tree_guides
     if hostiles > 1:
         if damage_per_second:
             options["recovery"] = True
@@ -501,6 +505,23 @@ def rehearse_bytes(raw: bytes, *, scenario="pause", half_width=1.0, attack_at=()
                 row["displaced"] = True
                 events.append(dict(row, state="displaced", reason="combat-displacement"))
             anchor = route.rejoin_anchor if state not in ("holding","blocked","stopped") else None
+            if tree_guides and route.follower and state not in ("blocked", "stopped", "arrived"):
+                # This is a new departure, not a continuation of the failed
+                # attempt. Record the actual corridor and observed stop.
+                goal = points[target]["xyz"]
+                if not rejoins:
+                    guides = [list(p) for p in route.follower.path.guides]
+                    detail = dict(preplanned=True, detour=True, reroute=True, bends=len(guides)-2,
+                                  advanceXZ=math.dist(xyz[::2],goal[::2]), switchbacks=0,
+                                  tight=bool(route.follower.tight_indices))
+                    rejoins.append(dict(time=tick, xyz=list(xyz), anchor=list(goal), pointIndex=target,
+                                        guides=guides, **detail))
+                    events.append(dict(row, state="rejoining", reason="tree-detour", **detail))
+                if state == "settled":
+                    rejoins[0].update(settledAt=tick, missXZ=math.dist(xyz[::2],goal[::2]))
+                    events.append(dict(row, state="rejoined", reason="detour-settled"))
+                else:
+                    row.update(returnIndex=0, returnTo=list(goal))
             # A second fight can pause the same correction. Count only a
             # measured arrival at the original anchor as a completed return.
             if anchor is not None and (not rejoins or "settledAt" in rejoins[-1]):

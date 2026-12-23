@@ -2,7 +2,7 @@
 
 The desktop editor calls this local process with the private map installed.
 Each run is independent. A terrain refusal on a plain plan can lead to
-one fresh tighter-turn simulation, retaining the original blocked report.
+a fresh tighter turn or tree detour, retaining the original blocked report.
 Route files and map data are read-only. No live client is involved.
 """
 from itertools import pairwise
@@ -22,6 +22,7 @@ from rift_taxi.plan_rehearsal import rehearse_bytes
 from rift_taxi.route_editor import _map
 from rift_taxi.route_plan import dumps_plan, loads_plan
 from rift_taxi.route_surface import RouteSurface
+from rift_taxi.tree_bypass import tree_paths
 
 
 def _route_issue(model, plan, surface):
@@ -143,6 +144,36 @@ def _try_turns(first, raw, settings):
     return second
 
 
+def _try_tree(first, raw, plan, surface, settings):
+    """Give a blocked direct trip a fresh departure on the same terrain."""
+    if (first["status"] != "blocked" or not first["reason"].startswith("mapped obstacle tree ")
+            or first["rejoins"] or not first["releasedAtEnd"] or first["settledStops"]
+            or first.get("routeIssue")):
+        return None
+    start, end = (point["xyz"] for point in plan["points"])
+    for guides in tree_paths(surface, start, end):
+        try:
+            retry = rehearse_bytes(raw, tree_guides=guides, **settings)
+            if retry["status"] == "blocked" and retry["samples"]:
+                last = retry["samples"][-1]
+                retry = rehearse_bytes(raw, tree_guides=guides, tight_bends=True,
+                                       turn_hint=(last["pointIndex"], last["xyz"]), **settings)
+            if (retry["status"] != "arrived" or retry["planSha256"] != first["planSha256"]
+                    or retry["settledStops"] != first["requiredStops"]
+                    or retry["requiredStops"] != first["requiredStops"]
+                    or len(retry["rejoins"]) != 1 or "settledAt" not in retry["rejoins"][0]
+                    or not retry["releasedAtEnd"] or not retry["lastObservedRelease"]
+                    or retry["gameInputSent"] or retry["executionEligible"]):
+                continue
+            for a, b in pairwise(retry["samples"]):
+                surface.validate_footprint(a["xyz"], b["xyz"])
+        except TraceError:
+            continue
+        retry["surfaceModel"] = True
+        return retry
+    return None
+
+
 def run(raw, data=None, *, allow_tight=True, surface=None):
     """Use only validated settings and the editor's pinned local terrain."""
     if type(raw) is not bytes or len(raw) > MAX_BYTES:
@@ -188,11 +219,15 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
         issue = _route_issue(model, plan, surface)
         if issue:
             model["routeIssue"] = issue
-    if allow_tight and len(plan["points"]) >= 3:
-        tighter = _try_turns(result["model"], raw, settings)
-        if tighter:
+    if allow_tight:
+        retry = None
+        if len(plan["points"]) >= 3:
+            retry = _try_turns(result["model"], raw, settings)
+        elif plan["intent"] == "travel" and data.get("adventureSha256"):
+            retry = _try_tree(result["model"], raw, plan, surface, settings)
+        if retry:
             result["standardModel"] = result["model"]
-            result["model"] = tighter
+            result["model"] = retry
     for layer in ("treeSha256", "boundsSha256", "waterReviewY", *SURVEY_KEYS):
         if data.get(layer) is not None:
             for model in result.values():

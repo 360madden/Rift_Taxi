@@ -191,7 +191,7 @@ class SavedRoute:
 
     def __init__(self, plan, identity, *, half_width=1., surface_profile=None,
                  height_at=None, validate_sweep=None, bridge_bounds=(), tight_bends=False,
-                 turn_hint=None):
+                 turn_hint=None, tree_guides=()):
         document = validate_plan(plan)
         for callback in (surface_profile, height_at, validate_sweep):
             if callback is not None and not callable(callback):
@@ -210,6 +210,12 @@ class SavedRoute:
         self.station_return = self.landing = None
         self.points = document["points"]
         self.defend = document["intent"] == "travel_and_defend"
+        # An offline preflight may supply temporary interior guides. Never
+        # splice them into the document, stop indices or combat schedule.
+        if (type(tree_guides) is not tuple or len(tree_guides) > 10
+                or tree_guides and (not self.rejoin or self.defend or len(self.points) != 2)):
+            raise TraceError("tree guides require a single mapped travel leg")
+        self.tree_guides = tuple(_xyz(p) for p in tree_guides)
         self.width = _bounded_number(half_width, "half width", .25, 4.)
         self.identity = identity
         self.targets = [i for i, p in enumerate(self.points) if p["kind"] != "guide"]
@@ -452,7 +458,7 @@ class SavedRoute:
             # The initial start must agree with the file. Later spans use
             # the actual settled pose, never a teleport to a nominal stop.
             start = xyz if self.previous else self.points[0]["xyz"]
-            guides = [start, *(p["xyz"] for p in self.points[self.previous+1:self.target+1])]
+            guides = [start, *self.tree_guides, *(p["xyz"] for p in self.points[self.previous+1:self.target+1])]
             if any(p[1] is None for p in guides):
                 return self._end("blocked", "unknown-height")
             if not self.previous and math.dist(xyz, start) > .30:
@@ -466,7 +472,8 @@ class SavedRoute:
                                                rejoin=self.rejoin, tight_bends=self.tight_bends,
                                                blocked_at=blocked_at)
                 # Record selected geometry, never a claim of reaching it.
-                self.tight_guides.extend(self.previous+i for i in self.follower.tight_indices)
+                if not self.tree_guides:
+                    self.tight_guides.extend(self.previous+i for i in self.follower.tight_indices)
             except TraceError as exc:
                 return self._end("blocked", str(exc).strip() or "invalid-surface-profile")
 
@@ -496,7 +503,7 @@ class SavedRoute:
                 # The rejected W was never sent. Only a named obstacle on
                 # an ordinary span permits planning another path. The next
                 # observation must confirm release before any turn or step.
-                if (self.rejoin is not None and self.follower.active is self.follower
+                if (self.rejoin is not None and not self.tree_guides and self.follower.active is self.follower
                         and str(exc).startswith("mapped obstacle ")):
                     try:
                         pause = self.follower.bypass(str(exc))

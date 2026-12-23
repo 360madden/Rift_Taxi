@@ -1,13 +1,13 @@
-"""Bounded offline search around a tree when both parallel lanes failed.
+"""Bounded offline searches around trees.
 
 TreeSearch proposes short, angled XZ guides on a single ordinary route
 arm. The caller supplies the same local terrain profile and swept actor
 checks used while moving. No files, game state or inputs. A proposal is
-never executable on its own. RejoinPolicy must validate the whole return
-including the station, neighboring arms, bridges and mandatory stop.
+never executable on its own. RejoinPolicy must validate the whole local
+return. A wider preflight path requires a new offline rehearsal from rest.
 """
 import heapq
-from itertools import pairwise
+from itertools import count, pairwise
 import math
 
 from .contracts import TraceError
@@ -101,13 +101,18 @@ class TreeSearch:
         # At most 20 x 9 sites, or 29 x 13 for the single terminal attempt.
         # The modest goal bias prefers a short
         # practical way out. It does not certify a globally shortest path.
+        yield from self._paths(start, end, columns, low, sides, position, steps)
+
+    def _paths(self, start, end, columns, low, sides, position, steps, *, limit=None):
+        """Shared bounded grid search. Preserve local tie order and goal bias."""
         goal = (columns,0)
         points = {(0,0): start, goal: end}
-        queue = [(0.,0.,0,0)]
+        serial = count()
+        queue = [(0.,0.,0.,0,0)]
         parent = {(0,0): None}
         cost = {(0,0): 0.}
         while queue and self.remaining > 0:
-            _, total, i, j = heapq.heappop(queue)
+            _, _, total, i, j = heapq.heappop(queue)
             if total != cost[i,j]:
                 continue
             if (i,j) == goal:
@@ -123,11 +128,17 @@ class TreeSearch:
                 if b is None:
                     continue
                 new_cost = total+_xz_distance(a,b)
+                remaining = _xz_distance(b,end)
+                if limit is not None and new_cost+remaining > limit:
+                    continue
                 if new_cost >= cost.get((r,s), math.inf)-1e-8 or not self._clear(a,b):
                     continue
                 cost[r,s], parent[r,s] = new_cost, (i,j)
-                priority = new_cost+1.15*_xz_distance(b,end)
-                heapq.heappush(queue, (priority,new_cost,r,s))
+                if limit is None:
+                    priority, tie = new_cost+1.15*remaining, new_cost
+                else:
+                    priority, tie = new_cost+remaining, next(serial)
+                heapq.heappush(queue, (priority,tie,new_cost,r,s))
         else:
             return
 
@@ -148,3 +159,54 @@ class TreeSearch:
         yield simple
         if simple != path:
             yield path
+
+
+def tree_paths(surface, start, end):
+    """Offer ground-only alternatives for one blocked, unstarted travel leg.
+
+    This search may depart earlier or go wider than an in-motion correction.
+    Keep both endpoints fixed, stay between their perpendiculars, search
+    at most 25 x 25 sites and limit travel to twice the span plus 8 units.
+    Each proposal is provisional until the actual steering trace succeeds.
+    """
+    span = _xz_distance(start, end)
+    if not 1. <= span <= 24. or not surface.trees:
+        return
+    columns = math.ceil(span)
+    dx, dz = (end[0]-start[0])/span, (end[2]-start[2])/span
+
+    def height(x, z):
+        y = surface.height_at(x,z)
+        if y is None:
+            raise TraceError("missing-ground")
+        return y
+
+    def sweep(a, b):
+        surface.validate_sweep(a,b)
+        surface.validate_footprint(a,b)
+        # Leave steering room around low limbs in addition to the normal
+        # body sweep. The widest box stays inside the tree index's 1u halo.
+        box = [(min(a[i],b[i])-pad, max(a[i],b[i])+pad) for i in (0,2)]
+        box.insert(1, (min(a[1],b[1])+.05, max(a[1],b[1])+2.))
+        surface._tree_contact((a[0]+b[0])/2, (a[2]+b[2])/2, box)
+
+    def position(i, j):
+        t = span*i/columns
+        x, z = round(start[0]+t*dx-dz*j,4), round(start[2]+t*dz+dx*j,4)
+        try:
+            p = x, height(x,z), z
+            sweep(p,p)
+            return p
+        except TraceError:
+            return None
+
+    seen = set()
+    for pad in (.55, .65):
+        search = TreeSearch(surface.profile, height, sweep)
+        search.remaining = 24000
+        for steps in (_STEPS, _OBLIQUE):
+            for path in search._paths(start, end, columns, 0, 12, position, steps, limit=2*span+8):
+                guides = tuple(path[1:-1])
+                if 1 <= len(guides) <= 10 and guides not in seen:
+                    seen.add(guides)
+                    yield guides
