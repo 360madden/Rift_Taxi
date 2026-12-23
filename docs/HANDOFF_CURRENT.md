@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Live RIFT add-on on LEGION, build 1185
+
+The user requested live integration and authorized a bounded trial on the observed character. Follow the [in-game panel guide](LIVE_ADVENTURES.md). Earlier offline-only instructions describe the older work. No previous game identity or UI coordinate is reusable. Leave other add-ons and repositories untouched. Do not extend a trial to a different character or enable unqualified navigation.
+
+The separate Taxi add-on loaded with RIFT 4.4 on STABLE-1-1185-a-1256718. It independently read a level 33 rogue, 50 learned abilities, 21 quests, an idle IA journal and Swift Shot as the primary attack. This verified character selection and spell discovery. The first saved observation under ignored artifacts/live-ia-20261223 has SHA-256 d1f20c5ebaa9309ae194451fe129e46df6256bcc3644221e7c540d3c2988f21c. The API-backed panel does not rely on Taxi's older client-specific native layouts. Treat actual hits, group credit, confirmation events and live travel as separate claims.
+
+The installed-wheel test exercises the actual Lua files in a simulated client. Use the latest head's hosted run for verification. The current gate also requires the packaged Lua step. Historical green revisions before this change did not have that step.
+
 ## Instant Adventure interruption and completion checks on LEGION
 
 Continue offline in `C:\work\Rift_Taxi` on `research/journey-automation-reporting` ([PR 9](https://github.com/360madden/Rift_Taxi/pull/9)). The player selection checkpoint `3ded003` passed all three jobs in run 51348530240. Keep actual character names, private maps and screenshots local. Use the latest remote branch and verify its own run.

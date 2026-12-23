@@ -38,6 +38,7 @@ REQUIRED = {
     "Python 3.11 / wheel and offline tests": (
         "Run full minimum-version regression suite",
         "Build and install wheel",
+        "Exercise packaged RIFT add-on with a simulated client",
         "Check installed research modules and CLI help",
         "Run installed offline journey demonstration",
         "Run installed experimental journey modes",
