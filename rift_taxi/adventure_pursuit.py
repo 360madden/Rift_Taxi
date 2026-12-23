@@ -34,8 +34,14 @@ def _stride(points):
 class Hunter:
     """Replan each observation. The world never supplies a mob's next pose."""
 
-    def __init__(self, ground):
+    def __init__(self, ground, *, rules=RULES):
+        """Bind quest and objective IDs to eligible species for this run.
+
+        The desktop uses the patrol fixture. Other offline missions supply
+        their own explicit rules. Only quest updates can advance the count.
+        """
         self.ground = ground
+        self.rules = rules
         self.combat = Combat(pursuit=True)
         self.current = self.previous = self.area = None
         self.scans = []
@@ -55,7 +61,7 @@ class Hunter:
 
     def step(self, frame, mobs, *, hunting, selected, released, ready):
         """Return one intent and the checked substeps for this observation only."""
-        obj = resolve(frame,RULES,previous=self.previous,current=self.current)
+        obj = resolve(frame,self.rules,previous=self.previous,current=self.current)
         if obj["reason"] != "invalid-frame" and (not self.previous or frame["time"] > self.previous["time"]):
             self.previous = frame
         self.current = obj
@@ -63,6 +69,11 @@ class Hunter:
         waypoint = None
         path = []
         detour = False
+        if not hunting or obj["state"] != "hunt":
+            # A return to the same marker after losing the quest feed is
+            # a fresh search, even if the quest counters are unchanged.
+            self.area = None
+            self.scans = []
         if hunting and obj["state"] == "hunt":
             pos,marker = frame["xyz"],obj["marker"]
             key = (obj["questId"],obj["objectiveId"],obj["done"],marker)

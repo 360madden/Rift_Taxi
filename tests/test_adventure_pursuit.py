@@ -86,6 +86,33 @@ class PursuitTests(unittest.TestCase):
         self.assertEqual(events[-1]["counts"],[2,1,1])
         self.assertEqual(report["status"],"complete")
 
+    def test_kill_objective_uses_quest_credit_even_when_another_mob_is_in_reach(self):
+        # An unrelated mission accepts two species. Never guess from a name,
+        # treat a disappearance as a kill, or spend a strike after group credit.
+        rules = {("ridge","pack"): ("wolf","hound"), ("ridge","return"): ()}
+        hunter = Hunter(Ground(self.surface),rules=rules)
+        here,marker = [30,900,60],[40,900,60]
+        wolf = dict(id="one",species="wolf",zoneId="west",xyz=[32,900,60],
+                    alive=True,hostile=True,visible=True,attackable=True,health=1)
+        hound = dict(wolf,id="two",species="hound",xyz=[33,900,60])
+        decoy = dict(wolf,id="other",name="Wolf",species="scout",xyz=[31,900,60])
+
+        def observe(tick, done, selected=None):
+            frame = _frame("west",[here,marker],0,tick,[1,1,1],[done,0,0],False)
+            frame["quest"]["id"] = "ridge"
+            for task,key in zip(frame["quest"]["objectives"],("pack","return")):
+                task.update(id=key,name="Patrol")
+            mobs = [hound,decoy] + ([wolf] if tick < 2 else [])
+            return hunter.step(frame,mobs,hunting=True,selected=selected,released=True,ready=True)
+
+        self.assertEqual(observe(0,0)["targetId"], "one")
+        self.assertEqual(observe(1,0,"one")["action"], "attack")
+        self.assertEqual(observe(2,0)["state"], "awaiting-progress")
+        self.assertEqual(observe(3,1)["targetId"], "two")
+        last = observe(4,2,"two")
+        self.assertEqual((last["objective"]["state"],last["action"],last["move"]),
+                         ("travel","clear",[]))
+
     def test_unknown_or_unseen_mob_cannot_supply_a_chase_position(self):
         hunter = Hunter(Ground(self.surface))
         here,marker = [30,900,60],[40,900,60]
