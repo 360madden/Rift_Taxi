@@ -27,17 +27,100 @@ class CombatTests(unittest.TestCase):
                          visible=True, attackable=True)
         self.rows = [self.wolf]
 
-    def tick(self, selected=None, **feedback):
+    def tick(self, selected=None, *, override=None, **feedback):
         """Advance the fixture by one second and run the two upstream decisions."""
         self.frame["time"] += 1
         goal = resolve(self.frame, self.rules)
         choice = select(goal, self.frame["xyz"], self.rows, zone_id="west",
                         locked=selected, reachable=lambda row: True)
+        if override:
+            choice.update(override)
         result = self.combat.step(self.frame, goal, choice, self.rows,
                                   selected=selected, **feedback)
         self.assertEqual(set(result), {"state", "action", "targetId", "reason"})
         self.assertTrue(result["reason"])
         return result
+
+    def start_chase(self):
+        """Strike once and observe the same living wolf running out of reach."""
+        self.combat = Combat(pursuit=True)
+        self.assertEqual(self.tick()["action"], "select")
+        self.assertEqual(self.tick("w")["action"], "attack")
+        self.frame["combat"] = True
+        self.wolf.update(health=1, xyz=[8, 0, 0])
+        self.assertEqual(self.tick("w", ready=False)["action"], "move")
+
+    def test_chase_tracks_the_lock_and_requires_a_stationary_strike(self):
+        self.start_chase()
+        # A closer wolf cannot take over the chase. Even a released flag
+        # cannot authorize an attack in the frame the player moves into range.
+        self.rows.append(self.wolf | dict(id="other", xyz=[1, 0, 0]))
+        self.wolf["xyz"][0] = 10
+        self.frame["xyz"][0] = 3
+        moving = self.tick("w", released=False)
+        self.assertEqual((moving["action"], moving["targetId"]), ("move", "w"))
+        self.frame["xyz"][0] = 6
+        self.assertEqual(self.tick("w")["reason"], "stop-before-strike")
+        self.assertEqual(self.tick("w", released=False)["action"], "release")
+        self.assertEqual(self.tick("w", ready=False)["action"], "wait")
+        self.assertEqual(self.tick("w")["action"], "attack")
+
+    def test_blocked_swing_can_only_approach_the_current_target(self):
+        # The caller certifies a detour around cover inside melee range.
+        blocked = dict(state="approach", reason="blocked-swing")
+        self.combat = Combat(pursuit=True)
+        self.assertEqual(self.tick()["action"], "select")
+        self.assertEqual(self.tick("w", override=blocked)["action"], "move")
+        self.assertEqual(self.tick("w")["action"], "attack")
+        self.frame["combat"] = True
+        self.assertEqual(self.tick("w", override=blocked)["action"], "move")
+        self.wolf["xyz"][1] = 3
+        stale = blocked | dict(xyz=[0, 4, 0])
+        self.assertEqual(self.tick("w", override=stale, released=False)["action"], "release")
+        self.assertEqual(self.tick("w", override=dict(reason="blocked-swing"))["action"], "wait")
+
+    def test_group_credit_while_moving_releases_then_clears_even_in_combat(self):
+        self.start_chase()
+        self.task["done"] = 2
+        self.quest["objectives"].append(self.task | dict(id="next", done=0))
+        for _ in range(2):
+            self.assertEqual(self.tick("w", released=False)["action"], "release")
+        self.assertEqual(self.tick("w")["action"], "clear")
+        self.assertEqual(self.tick()["action"], "wait")
+        self.frame["combat"] = False
+        self.assertEqual(self.tick()["state"], "travel")
+
+    def test_chase_stops_on_loss_or_death_without_assuming_credit(self):
+        self.start_chase()
+        self.rows.clear()
+        self.assertEqual(self.tick("w", released=False)["action"], "release")
+        self.rows.extend([self.wolf | dict(health=0, alive=False),
+                          self.wolf | dict(id="other")])
+        self.assertEqual(self.tick("other")["state"], "awaiting-progress")
+        self.assertEqual(self.task["done"], 0)
+
+    def test_progress_requires_reselection_even_when_the_wolf_remains_eligible(self):
+        self.start_chase()
+        self.task["done"] += 1
+        self.assertEqual(self.tick("w", released=False)["action"], "release")
+        self.assertEqual(self.tick("w")["action"], "clear")
+        self.frame["combat"] = False
+        self.assertEqual(self.tick("w")["action"], "select")
+        self.assertEqual(self.tick("w")["action"], "move")
+
+    def test_stale_chase_needs_fresh_confirmation_before_resuming(self):
+        self.start_chase()
+        self.frame["time"] -= 1
+        self.assertEqual(self.tick("w", released=False)["action"], "release")
+        self.assertEqual(self.tick("w")["action"], "select")
+        self.assertEqual(self.tick("w")["action"], "move")
+        self.assertEqual(self.tick(None, released=False)["action"], "release")
+
+    def test_trail_mode_still_stops_when_a_struck_wolf_leaves_melee(self):
+        self.tick()
+        self.assertEqual(self.tick("w")["action"], "attack")
+        self.wolf["xyz"][1] += 1
+        self.assertEqual(self.tick("w")["reason"], "target-out-of-reach")
 
     def test_approach_release_wait_strike_and_confirm_group_credit(self):
         # Use elevation alone to cross the reach threshold. Movement is

@@ -27,7 +27,7 @@ def _current(frame, objective):
         "state", "questId", "objectiveId", "species", "marker", "done", "total"))
 
 
-def _target(frame, objective, choice, mobs):
+def _target(frame, objective, choice, mobs, *, pursuit):
     """Keep only the current route-checked ID *and* location.
 
     Replay the same eligibility, sight, leash and full XYZ range checks as
@@ -41,6 +41,11 @@ def _target(frame, objective, choice, mobs):
         return None
     check = select(objective, frame["xyz"], mobs, zone_id=frame["zoneId"], locked=token,
                    reachable=lambda row: row["id"] == token and list(row["xyz"]) == choice["xyz"])
+    if pursuit and choice.get("reason") == "blocked-swing":
+        # Only the caller has geometry. It may downgrade a reachable
+        # in-range attack to a checked detour, never the reverse. The
+        # recheck must still find this exact living mob at this XYZ.
+        return token if choice["state"] == "approach" and check["state"] == "attack" else None
     if check["state"] in ("approach", "attack") and choice["state"] in ("select", check["state"]):
         return token
     return None
@@ -49,7 +54,10 @@ def _target(frame, objective, choice, mobs):
 class Combat:
     """One synthetic run with no inferred kill and bounded target acquisition."""
 
-    def __init__(self):
+    def __init__(self, *, pursuit=False):
+        """Opt in only when the caller checks a fresh approach route per frame."""
+        self._pursuit = pursuit is True
+        self._position = None
         self._time = None
         self._goal = None
         self._requested = None
@@ -62,7 +70,8 @@ class Combat:
         Time is elapsed seconds. Only strictly newer observations within five
         seconds of the baseline may advance a fight, as in adventure.js. A
         move permits the caller to continue its own checked path. An attack
-        requests one simulated strike and consumes this frame.
+        requests one simulated strike and consumes this frame. Pursuit
+        also requires unchanged player XYZ across consecutive observations.
         """
         def stop(state, reason, target=None):
             # A pending movement release takes precedence over even a clear.
@@ -97,6 +106,14 @@ class Combat:
                 return stop(state, objective["reason"])
             return stop("hold", "objective-mismatch")
 
+        # Keep our own snapshot because synthetic worlds can move the
+        # actor by mutating a list in place between observations.
+        moved = False
+        if self._pursuit:
+            position = tuple(frame["xyz"])
+            moved = self._position != position
+            self._position = position
+
         # Credit may come from another party member while the mob is still
         # alive. Discard the prior request before considering this frame's
         # target, even if its token is also valid for the next task.
@@ -104,13 +121,19 @@ class Combat:
                 objective["species"], objective["done"], objective["total"])
         if goal != self._goal:
             changed = self._goal is not None
+            if self._pursuit and changed and released is not True:
+                # Defer accepting the new task until movement has stopped.
+                # Otherwise the next frame could miss the old lock clear
+                # while combat is active or the same mob is eligible again.
+                return clear("objective-changed")
             self._goal = goal
             self._engaged = None
             self._attempts = 0
             if changed and (self._requested is not None or selected is not None):
                 return clear("objective-changed")
 
-        target = _target(frame, objective, choice, mobs) if state == "hunt" else None
+        target = (_target(frame, objective, choice, mobs, pursuit=self._pursuit)
+                  if state == "hunt" else None)
         # A vanished mob, a corpse, or a new candidate does not prove group
         # credit. Keep the original engagement until the task changes.
         if self._engaged is not None and self._engaged != target:
@@ -130,6 +153,9 @@ class Combat:
             return stop("hold", "no-confirmed-choice")
 
         if self._requested != target or selected != target or choice["state"] == "select":
+            if self._pursuit and released is not True:
+                self._requested = None
+                return stop("selecting", "stop-before-selection", target)
             # Three requests per objective count bound a missing readback,
             # including oscillation between different candidate IDs.
             if self._attempts >= 3:
@@ -139,10 +165,14 @@ class Combat:
             self._attempts += 1
             return _intent("selecting", "select", "confirm-selection", target)
         if choice["state"] == "approach":
-            if frame["combat"] or self._engaged is not None:
+            # Unrelated combat and mismatched engagements already stopped
+            # above. Only the same confirmed lock can resume a chase.
+            if not self._pursuit and (frame["combat"] or self._engaged is not None):
                 return stop("combat", "target-out-of-reach", target)
+            if self._pursuit and choice.get("reason") == "blocked-swing":
+                return _intent("approach", "move", "blocked-swing", target)
             return _intent("approach", "move", "close-distance", target)
-        if released is not True:
+        if released is not True or moved:
             return stop("releasing", "stop-before-strike", target)
         if ready is not True:
             return stop("cooldown", "ability-unavailable", target)
