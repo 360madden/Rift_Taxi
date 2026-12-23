@@ -9,7 +9,7 @@ local stop = {["in"]=true, at=true, on=true, near=true, from=true, by=true,
     ["for"]=true, ["and"]=true, ["or"]=true, to=true}
 local articles = {the=true, a=true, an=true}
 local young = {calf=true, cub=true, pup=true, hatchling=true, whelp=true}
-local defense = {defend=true, protect=true, escort=true, survive=true}
+local defense = {defend=true, protect=true, escort=true, survive=true, follow=true}
 
 local function words(text)
     if type(text) ~= "string" then return "" end
@@ -56,6 +56,10 @@ function taxi.matches(subject, name)
     return family and #family >= 5 and plural(subject, family) or false
 end
 
+function taxi.defenseObjective(o)
+    return o and defense[words(o.description):match("^%a+")] or false
+end
+
 -- Inspect.Unit.Detail specifies NO relation for a neutral unit. Require
 -- full availability and explicit objective evidence in that case. Group
 -- and self-defense exceptions can only apply to a hostile non-player.
@@ -74,8 +78,7 @@ function taxi.targetReason(s, t)
     end
     if not s.quest or not s.objective or t.relation~="hostile" or t~=s.target then return end
     if s.attacker then return "attacker" end
-    local verb=words(s.objective.description):match("^%a+")
-    if s.groupTarget and t.combat and t.tagged~="other" and (subject or defense[verb]) then
+    if s.groupTarget and t.combat and t.tagged~="other" and (subject or taxi.defenseObjective(s.objective)) then
         return "assist"
     end
 end

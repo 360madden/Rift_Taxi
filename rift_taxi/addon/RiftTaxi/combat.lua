@@ -200,7 +200,7 @@ function taxi.decide(s)
     local d = taxi.distance(p,t)
     if not d then return nil, "Unknown range" end
     if shouldInterrupt(s,d) then
-        return nil,string.format("Interrupt  %s    /    %.1fs left",s.interrupt.name,s.enemyCast.remaining)
+        return nil,string.format("Interrupt  %s    /    %.1fs left",s.interrupt.name,s.enemyCast.remaining),6
     end
     if #s.slots==0 then return nil,"No matching single-target attack" end
     local best, why = nil, {}

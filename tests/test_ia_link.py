@@ -1,0 +1,68 @@
+"""Independent fixtures for the opt-in RIFT Taxi UI link.
+
+Build the same 52 by 4 RGB cells a RIFT frame displays, including its
+checksum. No native calls, screenshots, local files or active game needed.
+"""
+from __future__ import annotations
+
+import unittest
+
+from rift_taxi.ia.link import Frame, InvalidFrame, Kind, Source, checksum, fingerprint, read_grid
+
+
+def example(*, action=2):
+    """A fresh kill quest, player at a known coordinate facing one selected NPC."""
+    packet = bytearray(b"\xe4\x2f\x95")
+    packet.append(1)
+    for value, size in [(51, 2), (84416, 3), (fingerprint("Demo@World"), 4),
+                        (72, 4), (111, 4), (222, 4), (333, 4), (444, 4), (0, 4)]:
+        packet.extend(value.to_bytes(size, "big"))
+    for value in [17.5, -9.25, 3, 25, -9.25, 14]:
+        packet.extend(round(value * 64).to_bytes(3, "big", signed=True))
+    packet.extend([92, 89, 1, 3, action, 2, 35])
+    for value in (1, 6, 22, 17):
+        packet.extend(value.to_bytes(2, "big"))
+    packet.extend([0, 40, 5, 4, 5, 6])
+    return bytes(packet) + checksum(packet)
+
+
+def cells(data):
+    bits = "".join(f"{byte:08b}" for byte in data)
+    return [tuple(215 if digit == "1" else 5 for digit in bits[i:i+3])
+            for i in range(0, len(bits), 3)]
+
+
+class LinkTests(unittest.TestCase):
+    def test_decimal_coordinates_and_eligibility(self):
+        data = example()
+        self.assertEqual(len(data), 78)
+        frame = Frame.decode(data)
+        self.assertEqual(frame.quest, 222)
+        self.assertEqual(frame.kind, Kind.KILL)
+        self.assertEqual(frame.source, Source.OBJECTIVE)
+        self.assertEqual(frame.position, (17.5, -9.25, 3))
+        self.assertEqual(frame.destination, (25, -9.25, 14))
+        self.assertTrue(frame.combat and frame.bound)
+        self.assertEqual((frame.done, frame.total, frame.hits, frame.named_hits), (1, 6, 22, 17))
+        self.assertEqual((frame.hover, frame.action, frame.epoch), (2, 2, 0x040506))
+
+    def test_each_corrupt_byte_and_unsupported_command_refused(self):
+        data = example()
+        for i in range(len(data)):
+            corrupt = bytearray(data)
+            corrupt[i] ^= 0x40
+            with self.assertRaises(InvalidFrame, msg=str(i)):
+                Frame.decode(corrupt)
+        for action in [5, 7, 200]:
+            with self.assertRaises(InvalidFrame):
+                Frame.decode(example(action=action))
+
+    def test_grid_order_and_uncertain_colors(self):
+        data = example()
+        grid = cells(data)
+        self.assertEqual(read_grid(grid), Frame.decode(data))
+        grid[29] = (102, 0, 20)
+        with self.assertRaises(InvalidFrame):
+            read_grid(grid)
+        with self.assertRaises(InvalidFrame):
+            read_grid(grid[:-1])

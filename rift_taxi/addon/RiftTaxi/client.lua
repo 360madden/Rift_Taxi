@@ -76,6 +76,15 @@ local function book()
     return abilities, learned
 end
 
+local function fightingMember(key,p,id)
+    local member=Inspect.Unit.Lookup(key)
+    if not member or member==p.id or Inspect.Unit.Lookup(key..".target")~=id then return false end
+    local ally=detail(Inspect.Unit.Detail,member)
+    return ally and ally.id==member and ally.availability=="full" and ally.player
+        and ally.combat and not ally.offline and not ally.pvp and ally.zone==p.zone
+        and (ally.health or 0)>0 and (taxi.distance(p,ally) or math.huge)<=65
+end
+
 function taxi.sample(at)
     local p = taxi.player()
     if not p then return nil, "Waiting for player and zone" end
@@ -112,15 +121,9 @@ function taxi.sample(at)
         -- idle party member cannot authorize a group assist.
         for i=1,20 do
             local key = string.format("group%02d", i)
-            local member = Inspect.Unit.Lookup(key)
-            if member and member ~= p.id and Inspect.Unit.Lookup(key..".target") == t.id then
-                local ally = detail(Inspect.Unit.Detail, member)
-                if ally and ally.id==member and ally.availability=="full"
-                    and ally.combat and ally.zone == p.zone and not ally.offline and ally.player
-                    and (ally.health or 0) > 0 then
-                    s.groupTarget = true
-                    break
-                end
+            if fightingMember(key,p,t.id) then
+                s.groupTarget = true
+                break
             end
         end
     end
@@ -161,7 +164,29 @@ local function findCandidate(s, cache)
             local d=taxi.distance(s.player,t)
             if not owner and d and d<=120 and (not best or d<best.distance
                 or (d==best.distance and id<best.id)) then
-                best={id=id, name=t.name, distance=d}
+                best={id=id, name=t.name, distance=d, x=t.coordX,y=t.coordY,z=t.coordZ}
+            end
+        end
+    end
+    return best
+end
+
+-- Defense has no kill noun. Only use the hostile, unowned NPC actually
+-- selected by a nearby fighting member. A macro can resolve to a different
+-- unit of the same name. Recheck the real selection above before any cast.
+local function assistCandidate(s)
+    local p,best=s.player,nil
+    for i=1,20 do
+        local key=string.format("group%02d",i)
+        local id=Inspect.Unit.Lookup(key..".target")
+        if id and fightingMember(key,p,id) and not Inspect.Unit.Lookup(key..".target.owner") then
+            local t=detail(Inspect.Unit.Detail,id)
+            local trial={quest=s.quest,objective=s.objective,player=p,target=t,groupTarget=true}
+            if t and t.id==id and t.zone==p.zone and taxi.targetReason(trial,t)=="assist" then
+                local d=taxi.distance(p,t)
+                if d and d<=55 and (not best or d<best.distance) then
+                    best={id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,assist=true}
+                end
             end
         end
     end
@@ -171,9 +196,13 @@ end
 function taxi.findNearby(s)
     local subject=taxi.killSubject(s.objective)
     local p=s.player
-    if not subject or not s.contribution or taxi.targetReason(s,s.target)
-        or p.combat or taxi.hold(s)
+    if not s.contribution or taxi.targetReason(s,s.target) or taxi.hold(s)
         or (s.personal and s.personal.complete) then search=nil return end
+    if s.quest and taxi.linkEpoch and taxi.defenseObjective(s.objective) then
+        search=nil
+        return assistCandidate(s)
+    end
+    if not subject or p.combat then search=nil return end
     if not search or search.run~=s.contribution or search.index~=s.index or search.subject~=subject then
         search={run=s.contribution,index=s.index,subject=subject,cursor=0}
     end

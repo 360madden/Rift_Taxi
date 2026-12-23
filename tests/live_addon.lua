@@ -4,7 +4,7 @@
 local taxi = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,model.lua,combat.lua,client.lua,actions.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,model.lua,combat.lua,client.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
@@ -244,8 +244,8 @@ function methods:SetWidth(width) self.width=width end
 function methods:SetHeight(height) self.height=height end
 function methods:SetWordwrap(enabled) self.wrap=enabled end
 function methods:EventAttach(event,func)
-    assert(event=="click")
-    self.click=func
+    assert(event=="click" or event=="enter" or event=="leave")
+    self[event]=func
 end
 function methods:SetVisible(visible) self.visible = visible end
 function methods:GetVisible() return self.visible end
@@ -259,8 +259,13 @@ local function make(_, name)
     return f
 end
 UIParent = make()
-UI = {CreateFrame=make, CreateContext=make}
-Event = {UI={Input={Mouse={Left={Click="click"}}}}, Addon={SavedVariables={Load={End="saved"}}},
+-- On build 1185 Question:GetLoaded stays true with no visible prompt.
+-- Do not confuse a loaded object with an interaction.
+local question = {GetLoaded=function() return true end}
+local interactions={}
+UI = {CreateFrame=make, CreateContext=make, Native={Question=question}}
+Event = {UI={Input={Mouse={Left={Click="click"},Cursor={In="enter",Out="leave"}}}},
+    Addon={SavedVariables={Load={End="saved"}}},
     System={Update={End="tick"}}, Quest={Complete="complete"}, Combat={Damage="damage"}}
 Command = {Event={Attach=function(event, f) handlers[event]=f end}, Slash={Register=function() return {} end}}
 local who = player("u3")
@@ -284,6 +289,8 @@ Inspect = {
 }
 loadModule("client")
 loadModule("actions")
+Inspect.Interaction=function() return interactions end
+loadModule("link")
 loadModule("panel")
 handlers.saved(nil, "RiftTaxi")
 local function tick()
@@ -861,3 +868,82 @@ do
     assert(not frames.RiftTaxiAction6.visible)
 end
 print("Bounded spell captions and full recommendation names passed")
+
+-- The optional status grid is local and inactive on reload. It carries
+-- compact observations, never an arbitrary macro or input string.
+do
+    who.combat,ids["player.target"]=nil,nil
+    ids["player.target.target"]=nil
+    mob.healthMax=100
+    mob.name,mob.tagged,mob.combat="Scout",nil,nil
+    Inspect.Unit.List=function() return {near=false} end
+    seen.near.health=90
+    journal={}
+    tick()
+    local link=frames.RiftTaxiLink
+    assert(link and not taxi.linkEpoch)
+    link.click()
+    tick()
+    assert(taxi.linkEpoch and frames.RiftTaxiGrid.visible)
+    assert(#taxi.linkPacket(taxi.current,12)==78)
+    assert(math.floor(taxi.linkPacket(taxi.current,12)[4]/32)%2==0)
+    interactions.mail=true
+    assert(math.floor(taxi.linkPacket(taxi.current,12)[4]/32)%2==1)
+    interactions.mail=false
+    assert(not frames.RiftTaxiAction7.visible)
+    journal={q1=true}
+    tick()
+    local selectButton=frames.RiftTaxiAction7
+    assert(selectButton.visible and selectButton.macro=="targetexact Roaming Scout")
+    selectButton.enter()
+    tick()
+    local packet=taxi.linkPacket(taxi.current,14)
+    assert(packet[61]==7 and packet[59]==2 and packet[58]==1 and packet[60]==0)
+    selectButton.leave()
+    -- Defense has no enemy noun. A nearby, fully visible party member
+    -- actively fighting a hostile NPC is usable for selection only.
+    local goal=taxi.current.objective.description
+    local original=q.objective[taxi.current.index]
+    original.description="Defend the camp"
+    seen.ally=visible("ally","Member",4)
+    seen.ally.player,seen.ally.combat=true,true
+    seen.other.combat,seen.other.relation,seen.other.healthMax=true,"hostile",100
+    ids.group01,ids["group01.target"]="ally","other"
+    tick()
+    assert(selectButton.visible and selectButton.macro=="targetexact Charger")
+    assert(taxi.current.bound and taxi.current.canTarget and not pick(taxi.current))
+    ids["player.target"]="other"
+    tick()
+    assert(taxi.targetReason(taxi.current,taxi.current.target)=="assist")
+    assert(not taxi.current.canTarget)
+    ids["player.target"]=nil
+    seen.other.player=true
+    tick()
+    assert(not taxi.current.canTarget)
+    seen.other.player=nil
+    seen.ally.combat=nil
+    tick()
+    assert(not taxi.current.canTarget)
+    ids.group01,ids["group01.target"]=nil,nil
+    original.description=goal
+    ids["player.target"]=mob.id
+    tick()
+    frames.RiftTaxiAction1.enter()
+    tick()
+    packet=taxi.linkPacket(taxi.current,17)
+    assert(packet[61]==1 and packet[59]==3 and packet[60]==1)
+    assert(not selectButton.visible)
+    frames.RiftTaxiAction1.leave()
+    handlers.complete(nil,{q1=true})
+    journal={}
+    tick()
+    packet=taxi.linkPacket(taxi.current,18)
+    assert(packet[71]==1 and packet[58]==0)
+    assert(not taxi.targetCommand({name="Scout\nsay no"},"scouts"))
+    assert(not taxi.targetCommand({name="Stray"},"scouts"))
+    link.click()
+    tick()
+    assert(not taxi.linkEpoch and not frames.RiftTaxiGrid.visible)
+    assert(not selectButton.visible)
+end
+print("Opt-in display, observed hover and safe target selection passed")

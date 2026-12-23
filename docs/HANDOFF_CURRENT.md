@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## Optional live status link, 23 December 2026
+
+[9e2f5b8 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51368364738). Version 0.5.0 adds an opt-in [status grid](LIVE_ADVENTURES.md#optional-ia-link-in-050), a separate target button and a Windows reader. The final idle check on build 1185 decoded all 60 reads, spanning 25 advancing updates, against the expected character at full health with a 35-unit attack range and no IA. The initial native dialog and cursor overlap bugs are covered by fixtures. This is read-only evidence. The defense and target buttons still need encounter verification. Keep physical receipts local, recheck the exact process and player and leave production navigation disarmed.
+
 ## Character-specific combat controls, 23 December 2026
 
 [68ab696 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51366376583). The 0.4.0 follow-up adds a separate learned interrupt, guards locked controls across character switches, and distinguishes named targets from defense and group assists. Use the [live guide](LIVE_ADVENTURES.md) for slot changes, journal semantics and test boundaries. Verify any subsequent revision against its own remote SHA and run.

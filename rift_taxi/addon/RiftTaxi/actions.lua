@@ -18,13 +18,20 @@ local function make(index)
     f:SetVisible(false)
     -- Keep Stop in its original position. An optional interrupt goes on
     -- a new row and never displaces a learned attack or takes its number.
-    local utility=index==6
-    f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", utility and left or left+(index-1)*116,
+    local utility=index>=6
+    local offset=index==7 and 232 or (index==6 and 0 or (index-1)*116)
+    f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left+offset,
         utility and top+170 or top+130)
-    local width=utility and 230 or (index == 5 and 58 or 114)
+    local width=index==7 and 174 or (utility and 230 or (index == 5 and 58 or 114))
     f:SetWidth(width)
     f:SetHeight(38)
     f:SetMouseMasking("full")
+    -- Cursor events are observed on the actual secure control. Merely
+    -- predicting that the cursor should be inside its rectangle is unsafe.
+    f:EventAttach(Event.UI.Input.Mouse.Cursor.In,function() taxi.hover=index end,name.." enter")
+    f:EventAttach(Event.UI.Input.Mouse.Cursor.Out,function()
+        if taxi.hover==index then taxi.hover=nil end
+    end,name.." leave")
     if index == 5 then f:SetBackgroundColor(.52,.12,.16,.98)
     elseif utility then f:SetBackgroundColor(.32,.23,.08,.98)
     else f:SetBackgroundColor(.05,.25,.31,.98) end
@@ -38,6 +45,50 @@ local function make(index)
     label:SetFontColor(.98,.99,1)
     label:SetMouseMasking("limited")
     return {frame=f, label=label}
+end
+
+-- Keep observation and targeting distinct. A name can select an NPC, but
+-- every subsequent action still requires the actual selected unit's details.
+-- No chat commands, selectors or second command can be embedded in a name.
+function taxi.targetCommand(nearby,subject)
+    if not subject and not (nearby and nearby.assist) then return end
+    local name=nearby and nearby.name or subject
+    if type(name)~="string" or #name>64 or not name:match("^[%a][%a%d '%-]*$") then return end
+    if nearby then
+        if nearby.assist or taxi.matches(subject,name) then return "targetexact "..name end
+        return
+    end
+    -- A partial name is a discovery fallback when the client does not
+    -- list a matching unit. It must never authorize casting by itself.
+    if #name>4 and not name:match("ss$") then name=name:gsub("s$","") end
+    return "target "..name
+end
+
+local targetButton, targetMacro
+function taxi.syncTarget(s,shown)
+    local safe=Inspect.System.Secure()==false
+    if not targetButton and safe then
+        targetButton=make(7)
+        targetButton.label:SetText("Target objective")
+    end
+    if not targetButton then return end
+    local command
+    if shown and taxi.linkEpoch and s and s.quest and not s.quest.complete
+        and not taxi.targetReason(s,s.target) and not taxi.hold(s) then
+        command=taxi.targetCommand(s.nearby,taxi.killSubject(s.objective))
+    end
+    if safe and command~=targetMacro then
+        targetButton.frame:SetVisible(false)
+        targetMacro=nil
+        if targetButton.frame:EventMacroSet(Event.UI.Input.Mouse.Left.Click,command)~=false then
+            targetMacro=command
+            targetButton.frame:SetVisible(command~=nil)
+        end
+    end
+    if s then
+        s.canTarget=command~=nil and command==targetMacro and targetButton.frame:GetVisible()
+        s.canStop=visible and buttons[5] and buttons[5].frame:GetVisible()
+    end
 end
 
 local function setVisible(v)
@@ -109,7 +160,8 @@ function taxi.sync(s, shown)
     if not matches and (not safe or not bind(s)) then return false end
     local q = s.quest or s.personal
     local want = q~=nil and not q.complete and (#s.slots>0 or s.interrupt~=nil) and s.objective~=nil
-        and (taxi.killSubject(s.objective)~=nil or taxi.targetReason(s,s.target)~=nil)
+        and (taxi.killSubject(s.objective)~=nil or taxi.targetReason(s,s.target)~=nil
+            or (s.quest and taxi.linkEpoch and taxi.defenseObjective(s.objective)))
     if want ~= visible and safe then setVisible(want) end
     return want and visible
 end

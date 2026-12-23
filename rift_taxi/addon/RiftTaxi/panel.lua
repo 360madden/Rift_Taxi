@@ -77,7 +77,10 @@ local function showSelectors(show)
 end
 
 local saved, last, seq, prior = false, -1, 0, nil
+taxi.installLink(card)
 local function waiting(msg)
+    taxi.showLink(nil)
+    taxi.syncTarget(nil,false)
     taxi.invalidate()
     showSelectors(false)
     lines[1]:SetText("RIFT TAXI    |    Waiting")
@@ -142,7 +145,7 @@ end
 
 local function update()
     local now = Inspect.Time.Frame()
-    if now >= last and now - last < .20 then return end
+    if now >= last and now - last < (taxi.linkEpoch and .10 or .20) then return end
     last, seq = now, seq + 1
     local frame, reason = taxi.sample(now)
     if not frame then waiting(reason) return end
@@ -151,7 +154,9 @@ local function update()
     if card:GetVisible() then s.nearby=taxi.findNearby(s) end
     s.slots, s.eligible, s.interrupt = taxi.profile(s.abilities)
     s.bound = taxi.sync(s, card:GetVisible())
+    taxi.syncTarget(s,card:GetVisible())
     draw(s)
+    taxi.showLink(card:GetVisible() and s or nil,seq)
     if saved then
         RiftTaxiJournal = {version=2, at=now, seq=seq, player=s.player, abilities=s.abilities,
             learned=s.learned, quests=s.quests, completions=s.log, changes=s.changes, turnIns=s.turnIns,
