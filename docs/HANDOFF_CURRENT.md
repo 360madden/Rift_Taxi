@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## Choose any offline practice character on LEGION
+
+Use `C:\work\Rift_Taxi` on `research/journey-automation-reporting`, [PR 9](https://github.com/360madden/Rift_Taxi/pull/9). The two-quest checkpoint `5dfd455` passed all three jobs in run 51346924206. Check the latest remote revision before resuming. Leave the live client, installed addons and sibling projects untouched.
+
+The user wants any chosen character to work. In **Zones → Quests** or **Zones → Instant Adventures**, choose **Offline player**. The desktop lists local character and shard folders and allows **Add character…**. No character is hard-coded. No addon files are opened. A folder or a screenshot does not establish the current player. Never reuse an actor ID, selection, login binding or quest credit across characters.
+
+The `player` field on either practice request is optional. It accepts only `character` (name or `Name@Shard`) and `strikeSeconds` (1, 1.5 or 2). The interval is a simulation setting. The worker enforces the cooldown on moving and stationary encounters. The editor verifies the returned profile, drops late results on a switch and keeps starting credit per character and quest for the life of the window. Only a deliberate restart or a changed starting count carries credit into another rehearsal.
+
+Local QA passed 1,611 Python tests, 166 JavaScript tests and 160 character runs (two intervals, eight modes, ten surveyed routes). Desktop checks covered a switch between two installed characters, a switch during a pending request, an added character, separate initial counts, a complete wolf quest and both Ember Watch quests. The private scripts and screenshots stay under `artifacts/route-planner/qa`. The [planner guide](OFFLINE_PLANNER.md#choose-a-practice-character) describes the controls. The next live integration would require fresh player identity and a verified per-character ability and objective feed. No live movement, spell selection or quest completion is established here.
+
 ## Two-quest Instant Adventures and regular quest restarts on LEGION
 
 Use `C:\work\Rift_Taxi` on `research/journey-automation-reporting`, [PR 9](https://github.com/360madden/Rift_Taxi/pull/9). The previous regular quest checkpoint `fbf4c56` passed the three jobs in run 51344106068. Keep this work offline. The scenarios are synthetic and the terrain surveys stay private.

@@ -32,6 +32,16 @@ Press **G** or choose **Zones**. The current local index covers 14 zone labels a
 - **Routes → World map** offers five longer outlines. The Stillmoor trip from Sanctum visits six zones. Jump between zones to inspect the path. If terrain heights are missing, **Preview trip** shows the line on the map and skips motion, collision and combat tests.
 - **Layers → View surveyed area** shows where checks are available. Blue marks terrain, mint marks surveyed objects and gold marks objects known only by their bounds. The local surveys include 16 eastern Ember Isle tiles. Missing objects, unresolved markers and gaps in terrain still limit coverage. A blank area gives no clearance information.
 
+## Choose a practice character
+
+Open **Zones → Quests** or **Zones → Instant Adventures** and select a built-in practice trail. Use **Offline player** to pick a character. For an unlisted character choose **Add character…**, type a name or `Name@Shard` and press **Use**. You can also keep **Practice CPU** for the original one-second interval.
+
+**Strike every** sets the minimum simulated interval between hits to 1, 1.5 or 2 seconds. Selection, movement and a blocked swing can delay a hit further. This setting applies to moving and stationary practice. It does not infer a build, class, abilities or key bindings from a name.
+
+Changing player clears the previous replay and restores that player's chosen interval and starting count for each regular quest. To carry a new count forward, choose **Restart** at the frame you want. A completed preview by itself leaves the starting count unchanged. Selections last until the planner window closes. Each new run starts from the trailhead with fresh targets.
+
+The desktop host reads folder names under the local RIFT Interface Saved directory on launch. It offers character and shard pairs without opening addon files or exporting account names. This list can be incomplete or historical. Select the player explicitly. Practice never identifies the active login or transfers progress to RIFT.
+
 ## Try a regular kill quest
 
 Open **Zones → Quests** in the desktop planner. Pick a route such as **Guard post practice**, choose **Thin the pack** or **Road raiders** and press **Run CPU**. The simulation leaves your current route draft unchanged.
@@ -40,7 +50,7 @@ Each quest has a kill quota followed by a leader. Watch the counters change when
 
 Choose a starting count to skip credited kills. For example, choose **3/3 wolves** to hunt only the alpha, or **All kills credited** to follow the route without a fight. This choice sets the initial state for one practice run. It does not read or save progress in RIFT. Both quests use synthetic encounters on the local survey.
 
-To repeat a quest after an interruption, pause the replay or drag the slider to the decision you want. **Restart at 2/4** starts the trail again with two kills credited. The fraction includes the leader. A defeated wolf with credit still pending does not count. The new run starts at the trailhead with no selected target. Changing quests resets the starting count.
+To repeat a quest after an interruption, pause the replay or drag the slider to the decision you want. **Restart at 2/4** starts the trail again with two kills credited. The fraction includes the leader. A defeated wolf with credit still pending does not count. The new run starts at the trailhead with no selected target. Each quest has its own starting count.
 
 ## Practice changing objectives
 

@@ -222,10 +222,12 @@ test("already credited quest follows the route without hunt markers or invented 
   const step={index:0,time:0,task:null,counts:[2,1],state:"travel",phase:"trail",action:"move",positions:{}};
   const events=[step,{...step,index:1,time:1,state:"complete",action:"wait"}];
   const result={quest,mode:quest.id,credited:3,path,route:path,events,markers:[],mobs:[],
+    player:{character:"River@West",strikeSeconds:1.5},
     kills:0,strikes:0,status:"complete"};
   let pins;
   const replay=TaxiPractice.show({result,preview:(_,marks)=>{pins=marks},icon:()=>"",zone:"Test"});
-  assert.deepEqual(pins.map(p=>p.label),["You","Destination"]);
+  assert.deepEqual(pins.map(p=>p.label),["River","Destination"]);
+  assert.match(nodes["trip-details"].textContent,/River@West/);
   assert.deepEqual(nodes["objective-progress"].children.map(row=>row.textContent),["Raiders 2/2","Chief 1/1"]);
   nodes["practice-end"].onclick();
   assert.equal(nodes["trip-safety"].textContent,"0 kills · 0 strikes · Reached destination");

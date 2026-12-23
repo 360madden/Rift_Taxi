@@ -5,7 +5,19 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const {PassThrough} = require("node:stream");
-const {worker,save,listRoutes,readSaved} = require("../scripts/prototype_host.cjs");
+const {worker,save,listRoutes,readSaved,characters} = require("../scripts/prototype_host.cjs");
+
+test("the local roster returns only character and shard names, never accounts or addon files",async t=>{
+  const root=await fs.mkdtemp(path.join(require("node:os").tmpdir(),"taxi-roster-"));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  for(const parts of [["accountA","East","River"],["accountB","West","River"],
+                     ["accountB","West","Étoile"],["accountA","SavedVariables","Ignored"]]){
+    await fs.mkdir(path.join(root,...parts,"SavedVariables"),{recursive:true});
+  }
+  await fs.mkdir(path.join(root,"accountB","West","Empty"));
+  assert.deepEqual((await characters([root,root,path.join(root,"missing")])).sort(),
+    ["River@East","River@West","Étoile@West"]);
+});
 
 const plan = {schema:"taxi.route-plan/1", requiresFreshQualification:true, executionEligible:false};
 const text = JSON.stringify(plan);

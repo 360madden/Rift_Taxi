@@ -49,6 +49,8 @@ To draw a route, select **New route**, click the map to place points and choose 
 
 Try **Zones → Routes → Trees → Try without guides** for automatic avoidance between two points. For the Ember Isle trip, choose **Zones → Instant Adventures → Ember Watch practice → Preview both legs**. Select **With fight** to rehearse a stop and recovery before crossing Obsidian Bridge toward Atia.
 
+In **Zones → Quests** or **Instant Adventures**, choose an **Offline player** from the local character list or select **Add character…**. A name such as `River@West` distinguishes characters on different shards. Set **Strike every** to model the character's attack interval. Each player has separate starting credit and timing for the current planner window. These controls do not inspect or operate the live character.
+
 Choose **Zones → Quests** to try a regular kill quest. Pick a trail, a quest and how many kills already count. **Run CPU** shows the hunt, objective counters and return to the route. Pause or scrub to a decision and choose **Restart at 1/4** to start the trail again with one confirmed kill. Try **Thin the pack** with three wolves credited to go straight to the alpha.
 
 Choose **Run CPU** in an Instant Adventure to watch the same offline controller leave the trail, pursue moving mobs around obstacles and return after quest credit. **Moving mobs · Group** lets a teammate finish the scouts during a chase. Try **Moving mobs · Solo** to see the CPU fight both scouts. Mobs, boulders and quest updates are simulated.

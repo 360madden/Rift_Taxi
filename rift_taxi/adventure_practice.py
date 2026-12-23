@@ -130,9 +130,10 @@ def _encounter(path, zone):
     return markers, positions, mobs
 
 
-def practice(path, zone, mode, clear):
+def practice(path, zone, mode, clear, *, cooldown=2):
     """Run a fresh mission on a released, successful offline trajectory.
 
+    Cooldown is measured in half-second observation ticks.
     Ten 50 ms follower samples per observation. Motion pauses whenever
     selection, combat or delayed progress requires it. Every advance uses
     the intervening original samples, including rotations and hard stops.
@@ -208,7 +209,7 @@ def practice(path, zone, mode, clear):
                 raise TraceError("invalid simulated attack")
             strikes += 1
             target["health"] -= 1
-            ready_at, busy_until = tick+2, tick+3
+            ready_at, busy_until = tick+cooldown, tick+3
             event.update(strikes=strikes, health=target["health"])
             if target["health"] == 0:
                 target["alive"] = False

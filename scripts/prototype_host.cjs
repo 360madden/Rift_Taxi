@@ -61,6 +61,38 @@ async function localFolder(routes) {
     throw Error("The routes folder must be local and unredirected.");
 }
 
+// Offer local character names as optional hints for offline practice.
+// Only enumerate real directories under the standard RIFT Saved roots.
+// Never open addon files, infer a login from timestamps, or send account
+// names or paths to the page. A missing installation leaves manual entry.
+async function characters(roots=[process.env.USERPROFILE,process.env.OneDrive]
+  .filter(Boolean).map(base=>path.join(base,"Documents","RIFT","Interface","Saved"))){
+  async function folders(dir){
+    try{
+      await localFolder(dir);
+      return (await fs.readdir(dir,{withFileTypes:true})).filter(e=>e.isDirectory()&&!e.isSymbolicLink()
+        &&e.name.toLowerCase()!=="savedvariables").slice(0,128).map(e=>e.name);
+    }catch{return []}
+  }
+  const names=new Set(),valid=/^[\p{L}\p{N}][\p{L}\p{M}\p{N}'’ -]*$/u;
+  for(const base of new Set(roots)){
+    for(const account of await folders(base)){
+      const dir=path.join(base,account);
+      for(const shard of await folders(dir)){
+        if(!valid.test(shard))continue;
+        for(const name of await folders(path.join(dir,shard))){
+          const label=name+"@"+shard;
+          if(!valid.test(name)||label.length>80)continue;
+          const saved=await fs.lstat(path.join(dir,shard,name,"SavedVariables")).catch(()=>null);
+          if(saved?.isDirectory()&&!saved.isSymbolicLink())names.add(label);
+          if(names.size>=256)return [...names].sort();
+        }
+      }
+    }
+  }
+  return [...names].sort();
+}
+
 async function listRoutes(routes) {
   try { await localFolder(routes); }
   catch (error) { if (error.code === "ENOENT") return []; throw error; }
@@ -276,16 +308,17 @@ async function launch(python, headless=true, persistDownloads=true, draftFolder=
       if (action === "lastDraft") return drafts.last();
       throw Error("Unknown offline command.");
     });
-    await page.addInitScript(url => {
+    await page.addInitScript(({url,roster}) => {
       if (window !== top || location.href !== url) return;
       Object.defineProperties(window, {
+        taxiCharacters:{value:Object.freeze(roster)},
         taxiRunOffline:{value:text => window.__taxiInvoke("run", text)},
         taxiListRoutes:{value:() => window.__taxiInvoke("list")},
         taxiReadSaved:{value:name => window.__taxiInvoke("read", name)},
         taxiSaveDraft:{value:raw => window.__taxiInvoke("saveDraft", raw)},
         taxiLastDraft:{value:() => window.__taxiInvoke("lastDraft")}
       });
-    }, trusted);
+    }, {url:trusted,roster:await characters()});
     page.on("download", download => {
       if (!persistDownloads || page.url() !== trusted) return;
       const requested = download.suggestedFilename();
@@ -328,7 +361,7 @@ async function main([python, flag, ...rest]) {
   } finally { await close(); }
 }
 
-module.exports = {launch, worker, save, listRoutes, readSaved, draftStore};
+module.exports = {launch, worker, save, listRoutes, readSaved, draftStore, characters};
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error(error.message);
   process.exitCode = 1;

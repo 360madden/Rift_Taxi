@@ -136,7 +136,7 @@ def _visible(zone, areas, tick, health, pos, roster):
     return rows
 
 
-def pursue(route, zone, mode, surface):
+def pursue(route, zone, mode, surface, *, cooldown=2):
     """Practice three hunts and exact reentries on a checked 50 ms travel trace.
 
     Route progress freezes at each departure. Every interrupted hunt must
@@ -148,14 +148,14 @@ def pursue(route, zone, mode, surface):
         raise TraceError("unknown pursuit mode")
     roster = dict(first=("Scout 1","scout",0),second=("Scout 2","scout",1),
                   boss=("Captain","captain",2))
-    patrol = _run(route,zone,mode,surface,roster)
+    patrol = _run(route,zone,mode,surface,roster,cooldown=cooldown)
     if mode in ("chain", "chain-group") and patrol["status"] == "complete":
         from .adventure_signal import continue_chain
         continue_chain(patrol, zone)
     return patrol
 
 
-def pursue_quest(route, zone, mode, surface, credited=0):
+def pursue_quest(route, zone, mode, surface, credited=0, *, cooldown=2):
     """Start a regular quest at the given journal count on a rehearsed trail."""
     quest = mission(mode,credited)
     roster = {}
@@ -163,11 +163,11 @@ def pursue_quest(route, zone, mode, surface, credited=0):
         site = int(token == "second")
         roster[token] = (f"{quest.species.title()} {i+1}",quest.species,site)
     roster["boss"] = (quest.leader.title(),quest.leader,2)
-    return _run(route,zone,mode,surface,roster,Journal(quest,credited),credited)
+    return _run(route,zone,mode,surface,roster,Journal(quest,credited),credited,cooldown=cooldown)
 
 
-def _run(route, zone, mode, surface, roster, journal=None, credited=0):
-    """Drive one simulated world. Only the journal chooses the next search site."""
+def _run(route, zone, mode, surface, roster, journal=None, credited=0, *, cooldown):
+    """Drive one simulated world with a character's cooldown in half-second ticks."""
     areas,blockers = ([],[]) if journal and journal.site is None else sites(surface,route)
     # The two-quest exercise rallies at the captain's trail departure.
     # Leave the remaining surveyed samples for the supply and signal run.
@@ -282,7 +282,7 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0):
             strikes += 1
             health[token] -= 1
             event.update(strikes=strikes,health=health[token])
-            ready_at,busy_until = tick+2,tick+3
+            ready_at,busy_until = tick+cooldown,tick+3
             if health[token] == 0:
                 kills += 1
                 credit = (tick+2,int(token=="boss"),"kill")

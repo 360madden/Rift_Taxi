@@ -127,6 +127,37 @@ class RegularQuestTests(unittest.TestCase):
                 self.assertEqual(events[-1]["routeIndex"],len(model["route"])-1)
                 self.assertTrue(all(a["time"] < b["time"] for a,b in pairwise(events)))
 
+    def test_character_cooldown_is_local_to_each_quest_and_adventure_run(self):
+        # Same name on two shards, different simulated strike intervals.
+        # These labels never grant authority to control a live character.
+        slow = dict(character="River@East", strikeSeconds=2)
+        fast = dict(character="River@West", strikeSeconds=1)
+        for mode in ("wolves", "chain-group", "solo"):
+            for player in (slow,fast):
+                with self.subTest(mode=mode,player=player):
+                    if mode=="wolves":
+                        model = self.practice(mode, credited=2, player=player)
+                    else:
+                        req = dict(schema="taxi.adventure-practice/1",mode=mode,plan=self.plan,player=player)
+                        model = run(json.dumps(req).encode(),self.data)["model"]
+                    self.assertEqual(model["player"],player)
+                    self.assertEqual(model["status"],"complete")
+                    hits = [e["time"] for e in model["events"] if e["action"]=="attack"]
+                    self.assertGreaterEqual(len(hits),3)
+                    self.assertGreaterEqual(min(b-a for a,b in pairwise(hits)),player["strikeSeconds"])
+                    self.assertFalse(model["executionEligible"] or model["gameInputSent"])
+        self.assertIsNone(self.practice(credited=4).get("player"))
+
+    def test_invalid_character_or_timing_cannot_smuggle_in_quest_state(self):
+        for name in ("", " @West", "River@", "R@A@B", "bad\nname", "../someone", "x"*90, 1):
+            with self.subTest(name=name),self.assertRaises(TraceError):
+                self.practice(player=dict(character=name,strikeSeconds=1))
+        for bad in (True, 0, .1, 10, "1", None):
+            with self.subTest(bad=bad),self.assertRaises(TraceError):
+                self.practice(player=dict(character="River",strikeSeconds=bad))
+        with self.assertRaises(TraceError):
+            self.practice(player=dict(character="River",strikeSeconds=1,credited=4))
+
     def test_request_cannot_inject_progress_events_or_change_domain(self):
         for changes in (dict(mode="group"),dict(credited=True),dict(credited=-1),dict(credited=1.0),
                         dict(credited=5),dict(mode="raiders",credited=4),dict(credited="1"),

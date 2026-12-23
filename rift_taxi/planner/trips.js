@@ -36,6 +36,14 @@
     wolves:{name:"Thin the pack",targets:"wolves",total:3,leader:"alpha"},
     raiders:{name:"Road raiders",targets:"raiders",total:2,leader:"chief"}
   };
+  // Keep the selected offline character for this planner window only.
+  // A shard is part of the key. Account names and live IDs are never used.
+  const profiles=new Map();
+  let character="";
+  function profile(){
+    if(!profiles.has(character))profiles.set(character,{strikeSeconds:1,credit:new Map()});
+    return profiles.get(character);
+  }
   const layout=
     '<div id="trip-picker">'+
     '<div id="trip-head"><div id="trip-tabs" role="group" aria-label="Plan by">'+
@@ -64,6 +72,11 @@
       '</div>'+
     '</div>'+
     '<div id="practice-tools" hidden><span id="practice-note">Offline hunt · Simulated mobs</span>'+
+      '<label id="player-label">Offline player <select id="practice-player" aria-label="Offline player"></select></label>'+
+      '<div id="practice-custom" hidden><input id="practice-name" maxlength="80" placeholder="Name@Shard" aria-label="Character name and optional shard">'+
+      '<button type="button" id="practice-add">Use</button></div>'+
+      '<label hidden>Strike every <select id="practice-interval"><option value="1">1 s</option>'+
+      '<option value="1.5">1.5 s</option><option value="2">2 s</option></select></label>'+
       '<label hidden>Quest <select id="quest-mode"></select></label>'+
       '<label hidden>Starting credit <select id="quest-progress"></select></label>'+
       '<button type="button" id="practice-back" hidden>Back to replay</button>'+
@@ -411,16 +424,51 @@
     }
     let request=0;
     const questMode=$("quest-mode"),credit=$("quest-progress");
+    const player=$("practice-player"),interval=$("practice-interval"),custom=$("practice-custom");
+    const input=$("practice-name");
+    player.add(new Option("Practice CPU",""));
+    const roster=new Set([...(window.taxiCharacters||[]),...profiles.keys()]);
+    for(const label of [...roster].filter(Boolean).sort())player.add(new Option(label,label));
+    player.add(new Option("Add character…","+"));
+    player.value=character;
+    function refreshPlayer(){
+      // Reopening the exercise revokes every old callback, including a
+      // result still in flight and any restart button from another player.
+      resetCredit();
+      if(tab==="quests")loadQuest(questRoute);else loadReplay(activeSample);
+    }
+    player.onchange=()=>{
+      if(player.value!=="+")character=player.value;
+      refreshPlayer();
+      if(player.value==="+")input.focus();
+    };
+    $("practice-add").onclick=()=>{
+      const name=input.value.trim().normalize("NFC");
+      if(!name||name.length>80||name.split("@").length>2||
+         name.split("@").some(part=>part.trim()!==part||!/^[\p{L}\p{N}][\p{L}\p{M}\p{N}’' -]*$/u.test(part))){
+        $("problem").textContent="Enter a character name, optionally followed by @Shard.";return;
+      }
+      const existing=[...player.options].find(o=>o.value.toLowerCase()===name.toLowerCase());
+      if(!existing)player.add(new Option(name,name),player.options.length-1);
+      player.value=existing?.value||name;input.value="";player.onchange();
+    };
+    input.onkeydown=e=>{
+      if(e.key==="Enter"){e.preventDefault();$("practice-add").click()}
+    };
+    interval.onchange=()=>{profile().strikeSeconds=Number(interval.value);refreshPlayer()};
     for(const [value,quest] of Object.entries(quests))questMode.add(new Option(quest.name,value));
     function resetCredit(){
       const {total,targets}=quests[questMode.value];
       credit.replaceChildren(new Option("Start fresh","0"));
       for(let i=1;i<=total;i++)credit.add(new Option(i+"/"+total+" "+targets,String(i)));
       credit.add(new Option("All kills credited",String(total+1)));
+      credit.value=String(profile().credit.get(questMode.value)||0);
     }
     resetCredit();
     questMode.onchange=()=>{resetCredit();loadQuest(questRoute)};
-    credit.onchange=()=>loadQuest(questRoute);
+    credit.onchange=()=>{
+      profile().credit.set(questMode.value,Number(credit.value));loadQuest(questRoute);
+    };
     function loadQuest(item){
       // Changing routes or starting credit invalidates the old simulation,
       // including a result still in flight. No adventure replay is opened.
@@ -457,6 +505,12 @@
       const plan=plans.get(item);
       const run=$("practice-run"),back=$("practice-back"),mode=$("practice-mode");
       $("practice-tools").hidden=!plan||(!practice&&!quest);
+      const adding=player.value==="+";
+      custom.hidden=!adding;
+      player.parentElement.hidden=!practice;
+      interval.parentElement.hidden=!practice||!character||adding;
+      interval.value=String(profile().strikeSeconds);
+      $("practice-note").hidden=!!practice&&(!!character||adding);
       mode.onchange=()=>{
         $("practice-note").textContent=!practice?"Open the desktop planner to run this quest.":
           !quest&&mode.value.startsWith("chain")?"Offline · Patrol, supplies and beacon":"Offline hunt · Simulated mobs";
@@ -467,6 +521,7 @@
       back.hidden=true;back.onclick=quest?null:()=>loadReplay(item);
       run.hidden=!practice;
       run.disabled=mode.disabled=questMode.disabled=credit.disabled=false;run.textContent="Run CPU";
+      if(adding)run.disabled=mode.disabled=questMode.disabled=credit.disabled=true;
       run.onclick=async()=>{
         if(!plan||!practice||item.external||run.disabled)return;
         const key=++request;
@@ -478,13 +533,15 @@
         $("trip-details").textContent=item.zone+" · Offline practice";
         run.disabled=mode.disabled=questMode.disabled=credit.disabled=true;run.textContent="Running…";back.hidden=quest;
         try{
-          const result=await (quest?practice(plan,questMode.value,Number(credit.value)):practice(plan,mode.value));
+          const actor=character?{character,strikeSeconds:profile().strikeSeconds}:undefined;
+          const result=await practice(plan,quest?questMode.value:mode.value,quest?Number(credit.value):undefined,actor);
           if(key!==request||disposed||!root.isConnected||!modal.open)return;
           // A restart rehearses the trail anew. Carry over only the
           // observed count, never a selected mob, strike or route index.
           const onRestart=quest?done=>{
             if(key!==request||disposed||!modal.open||run.disabled)return;
             credit.value=String(done);
+            profile().credit.set(questMode.value,done);
             run.click();
           }:null;
           replay=TaxiPractice.show({result,preview,icon,zone:item.zone,onRestart});

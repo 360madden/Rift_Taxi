@@ -250,7 +250,34 @@ async function checkTrips(page,desktop){
       }
       assert.equal(await text("title"),before);
     }
+    // Manual names must work with an empty installation too. Same name
+    // on two shards must not share timing, journal or a running replay.
+    const player=el("practice-player"),interval=el("practice-interval");
+    const addPlayer=async name=>{
+      await player.selectOption("+");
+      await el("practice-name").fill(name);await click("practice-add");
+      assert.equal(await player.inputValue(),name);
+    };
+    await addPlayer("Demo@East");
+    await interval.selectOption("2");
+    await el("quest-progress").selectOption("3");
+    await addPlayer("Demo@West");
+    assert.equal(await el("quest-progress").inputValue(),"0");
+    assert.equal(await interval.inputValue(),"1");
+    await player.selectOption("Demo@East");
+    assert.equal(await el("quest-progress").inputValue(),"3");
+    assert.equal(await interval.inputValue(),"2");
+    await click("practice-run");
+    await el("practice-end").waitFor({state:"visible",timeout:65000});
+    assert.match(await text("trip-details"),/Demo@East/);
+    await click("practice-end");
+    assert.match(await text("trip-safety"),/1 kill · 3 strikes/);
+    await player.selectOption("Demo@West");
+    assert.equal(await el("practice-end").count(),0);
+    assert.equal(await el("quest-progress").inputValue(),"0");
     await click("trip-adventure");await select("Guard post practice");
+    assert.equal(await player.inputValue(),"Demo@West");
+    await player.selectOption("");
     assert.ok(await el("quest-mode").isHidden());
     assert.ok(await el("practice-mode").isVisible());
     assert.equal(await el("practice-key").count(),0);

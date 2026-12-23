@@ -10,6 +10,7 @@ import json
 import math
 from pathlib import Path
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
@@ -178,6 +179,24 @@ def _try_tree(first, raw, plan, surface, settings):
     return None
 
 
+def _profile(player):
+    """Validate an offline character label and a half-second strike cadence.
+
+    A shard suffix distinguishes identical names. No account, session ID,
+    permissions, positions or quest data can be supplied through a profile.
+    """
+    if type(player) is not dict or set(player) != {"character","strikeSeconds"}:
+        raise TraceError("invalid practice player")
+    label, seconds = player["character"], player["strikeSeconds"]
+    if (type(label) is not str or not 1 <= len(label) <= 80 or label.count("@") > 1
+            or any(not part or part != part.strip() or not part[0].isalnum()
+                   for part in label.split("@"))
+            or any(c not in " @-'’" and unicodedata.category(c)[0] not in "LMN" for c in label)
+            or type(seconds) not in (float,int) or seconds not in (1,1.5,2)):
+        raise TraceError("invalid practice character or strike interval")
+    return int(seconds * 2)
+
+
 def _practice(request, data):
     """Build a practice world only after the travel-only rehearsal arrives.
 
@@ -188,14 +207,16 @@ def _practice(request, data):
     from rift_taxi.adventure_practice import practice
     from rift_taxi.route_plan import validate_plan
 
+    cooldown = _profile(request["player"]) if "player" in request else 2
+    fields = set(request) - {"player"}
     regular = request["schema"] == "taxi.quest-practice/1"
     if regular:
         from rift_taxi.regular_quests import mission
 
-        if set(request) != {"schema","mode","plan","credited"}:
+        if fields != {"schema","mode","plan","credited"}:
             raise TraceError("invalid quest practice request")
         mission(request["mode"],request["credited"])
-    elif (set(request) != {"schema","mode","plan"}
+    elif (fields != {"schema","mode","plan"}
             or request["mode"] not in ("solo","group","pursuit","pursuit-group","chain","chain-group")):
         raise TraceError("invalid adventure practice request")
     plan = validate_plan(request["plan"])
@@ -236,13 +257,16 @@ def _practice(request, data):
     if regular:
         from rift_taxi.adventure_pursuit import pursue_quest
 
-        session = pursue_quest(path, zones.pop(), request["mode"], surface, request["credited"])
+        session = pursue_quest(path, zones.pop(), request["mode"], surface, request["credited"],
+                               cooldown=cooldown)
     elif request["mode"] in ("pursuit","pursuit-group","chain","chain-group"):
         from rift_taxi.adventure_pursuit import pursue
 
-        session = pursue(path, zones.pop(), request["mode"], surface)
+        session = pursue(path, zones.pop(), request["mode"], surface, cooldown=cooldown)
     else:
-        session = practice(path, zones.pop(), request["mode"], clear)
+        session = practice(path, zones.pop(), request["mode"], clear, cooldown=cooldown)
+    if "player" in request:
+        session["player"] = request["player"]
     # Avoid copying the full trajectory twice. Keep map identities for
     # checkedTrace even if a survey changed after the window was opened.
     keys = ("treeSha256", "boundsSha256", "waterReviewY", *SURVEY_KEYS)

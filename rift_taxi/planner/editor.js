@@ -1973,12 +1973,15 @@
     if(running)return;
     closeLayers();cancelDrag();
     TaxiTrips.open({data,directory,dialog,icon,current:plan,newPoint,imported,section,capture,views,viewSurvey,locationWarning,
-      practice:desktop?async(plan,mode,credited)=>{
+      practice:desktop?async(plan,mode,credited,player)=>{
         const request=credited===undefined?{schema:"taxi.adventure-practice/1",plan,mode}:
           {schema:"taxi.quest-practice/1",plan,mode,credited};
+        if(player)request.player=player;
         const result=await window.taxiRunOffline(JSON.stringify(request));
         const trace=checkedTrace(result);
         if(trace.schema!=="taxi.practice-result/1"||trace.mode!==mode)throw Error("Unexpected practice result.");
+        if(trace.player?.character!==player?.character||trace.player?.strikeSeconds!==player?.strikeSeconds)
+          throw Error("Practice result belongs to a different character or strike interval.");
         if(credited!==undefined&&(trace.quest?.id!==mode||trace.credited!==credited))
           throw Error("Unexpected quest progress.");
         return trace;

@@ -123,7 +123,7 @@
         chain&&e.state==="complete"?"Patrol complete":
         tasks[task]?.name||(quest?"Continuing route":"Regroup");
       const chapter=chain?(second?"2/2 · Signal for help":"1/2 · Road patrol"):"";
-      $("trip-details").textContent=[zone,chapter,quest?quest.name:mode[result.mode],e.time+" s",
+      $("trip-details").textContent=[result.player?.character,zone,chapter,quest?quest.name:mode[result.mode],e.time+" s",
         e.combat?"In combat":""].filter(Boolean).join(" · ");
       note.textContent=failed?"Stopped · "+e.reason.replaceAll("-"," "):describe(e,target?.name,result);
       note.classList.toggle("caution",failed);
@@ -145,7 +145,7 @@
       const changed=pursuit&&e.update==="group";
       const focus=target&&!changed&&position(target);
       const close=!ended&&(pursuit?maneuver(e):focus||visible.length&&e.task!=="join");
-      const [x,z]=xy(pos),pins=[{xy:[x,z],label:"You",type:"actor"}];
+      const [x,z]=xy(pos),pins=[{xy:[x,z],label:result.player?.character.split("@")[0]||"You",type:"actor"}];
       if(close){
         if(focus)pins.push({xy:xy(focus),label:target.name,type:"battle"});
         for(const id of visible){
