@@ -19,7 +19,7 @@ function taxi.player()
     if not p or p.id ~= id or not p.zone or not p.name or not p.calling
         or p.offline or p.availability ~= "full" then return end
     local me = fields(p, "id name calling level role zone locationName health healthMax combat " ..
-        "coordX coordY coordZ combo mana power energy charge spirit afk pvp")
+        "coordX coordY coordZ combo mana power energy charge spirit focus afk pvp")
     me.shard = (Inspect.Shard() or {}).name
     if me.shard then return me end
 end
@@ -60,8 +60,9 @@ local function book()
         if not (d.passive or d.positioned or d.continuous or d.autoattack) then
             local a = fields(d, "name description target castingTime channeled cooldown " ..
                 "currentCooldownRemaining currentCooldownPaused outOfRange unusable stealthRequired " ..
-                "rangeMax rangeMin costEnergy costPower costMana costCharge costSpirit costPlanarCharge")
-            a.id = id
+                "rangeMax rangeMin costEnergy costPower costMana costCharge costSpirit costPlanarCharge " ..
+                "focusMin focusMax")
+            a.id, a.legacyId = id, d.id ~= id and d.id or nil
             abilities[id] = a
         end
     end
@@ -74,7 +75,7 @@ function taxi.sample(at)
     local id = Inspect.Unit.Lookup("player.target")
     local raw = id and detail(Inspect.Unit.Detail, id)
     local t = raw and fields(raw, "id name health healthMax coordX coordY coordZ " ..
-        "player relation pvp combat zone tagged availability")
+        "player relation pvp combat zone tagged availability blocked offline")
     local quests = journal()
     if not quests then return nil, "Refreshing quest journal" end
     local abilities, n = book()
@@ -89,8 +90,12 @@ function taxi.sample(at)
     -- A cast bar is a separate signal from cooldowns, especially for channels.
     local ok, cast = pcall(Inspect.Unit.Castbar, p.id)
     s.casting = not ok or not not cast
-    if t and t.relation == "hostile" and not t.player then
+    -- RIFT may omit relation until combat starts. A pet remains ineligible
+    -- regardless of whether it happens to have an objective-looking name.
+    if t and not t.player then
         t.owner = Inspect.Unit.Lookup("player.target.owner")
+    end
+    if t and t.relation == "hostile" and not t.player and not t.owner then
         s.attacker = p.combat and Inspect.Unit.Lookup("player.target.target") == p.id
         -- Ignore our own group slot. An unrelated target selected by an
         -- idle party member cannot authorize a group assist.

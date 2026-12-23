@@ -28,7 +28,7 @@ line(4, 1, .83, .46)
 line(5, .76, .83, .92)
 line(6, .40, .96, .82)
 
-local saved, last, seq = false, -1, 0
+local saved, last, seq, prior = false, -1, 0, nil
 local function waiting(msg)
     taxi.invalidate()
     lines[1]:SetText("RIFT TAXI    |    Waiting")
@@ -53,7 +53,8 @@ local function draw(s)
     local c = s.contribution
     local previous = s.log[#s.log]
     local stats = c and ("Hits  "..c.hits.."    Damage  "..c.damage) or
-        (previous and ("Confirmed  "..previous.name) or (s.slots[1] and "Primary  "..s.slots[1].name or "No matching single-target attack"))
+        (previous and ((previous.historical and "Previous  " or "Confirmed  ")..previous.name)
+        or (s.slots[1] and "Primary  "..s.slots[1].name or "No matching single-target attack"))
     lines[5]:SetText("Live  "..seq.."    /    "..combat.."    /    "..stats)
     local index, hint = taxi.decide(s)
     if not q then
@@ -62,7 +63,8 @@ local function draw(s)
     elseif not s.bound then
         hint = "Action bar unavailable    /    Use your own abilities"
     elseif index then
-        hint = "Use "..index.."    "..hint.."    /    "..s.target.name
+        hint = string.format("Use %d  %s    /    Face %s  (%.0f away)", index, hint,
+            s.target.name or "target", taxi.distance(p,s.target))
     elseif s.target and s.target.name then
         hint = hint.."    /    "..s.target.name
     end
@@ -75,19 +77,20 @@ local function update()
     last, seq = now, seq + 1
     local frame, reason = taxi.sample(now)
     if not frame then waiting(reason) return end
-    local s = taxi.observe(frame)
+    local s = taxi.observe(frame, prior)
+    prior = nil
     s.slots = taxi.profile(s.abilities)
     s.bound = taxi.sync(s, card:GetVisible())
     draw(s)
     if saved then
-        RiftTaxiJournal = {version=1, at=now, seq=seq, player=s.player, abilities=s.abilities,
+        RiftTaxiJournal = {version=2, at=now, seq=seq, player=s.player, abilities=s.abilities,
             learned=s.learned, quests=s.quests, completions=s.log, changes=s.changes,
             slots=s.slots, bound=s.bound}
     end
 end
 
 Command.Event.Attach(Event.Addon.SavedVariables.Load.End, function(_, id)
-    if id == "RiftTaxi" then saved = true end
+    if id == "RiftTaxi" and not saved then saved, prior = true, RiftTaxiJournal end
 end, "RiftTaxi saved observations")
 Command.Event.Attach(Event.Quest.Complete, function(_, ids)
     local p, t = taxi.player(), Inspect.Time.Frame()

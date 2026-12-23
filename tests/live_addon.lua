@@ -1,13 +1,14 @@
--- Run from the repo root with Lua 5.1, or through test_live_addon.py.
+-- Run from the repo root with Lua 5.1, or Lupa's lua51 on the installed wheel.
 -- This offline harness passes synthetic tables to the same functions that
 -- handle RIFT observations. Nothing in this file opens the game or a socket.
 local taxi = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "model.lua,combat.lua,client.lua,actions.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,model.lua,combat.lua,client.lua,actions.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({}, taxi)
 end
+loadModule("objectives")
 loadModule("model")
 
 local function player(id)
@@ -134,6 +135,99 @@ taxi.invalidate()
 assert(observe(63, {}, p).finished == 1, "brief invalidation must not erase receipts")
 print("Ability gating and character-specific damage passed")
 
+-- The live Footfalls quest named a family in the plural and two distinct
+-- yellow NPCs gave credit. RIFT omits relation for neutrals. Do not relax
+-- the exclusions for pets or treat location words as eligible families.
+local function encounter(label, name, relation)
+    local frame = fight()
+    frame.objective = {description=label}
+    frame.target.name, frame.target.relation = name, relation
+    return frame
+end
+local kill = "Kill Leatherbacks in Ruinous Passage 9/10"
+p.combo, finisher.currentCooldownRemaining = 0, nil
+for _, name in ipairs({"Roaming Leatherback","Leatherback Calf","Leatherback"}) do
+    local frame = encounter(kill, name)
+    assert(pick(frame)=="A1", name.." should qualify before combat")
+    frame.target.relation="hostile"
+    assert(pick(frame)=="A1")
+end
+assert(pick(encounter("Defeat the 5 Mountain Drakes near camp 1/5","Mountain Drake"))=="A1")
+assert(pick(encounter("Kill 5 wolves in the forest", "Wolf"))=="A1")
+for _, name in ipairs({"Leatherback Hunter","Leather","Ruinous Passage","Rotfed Ripjaw",
+    "Leatherbacked","Calf","Baby Leatherback Hunter","Leatherback's Master"}) do
+    assert(not pick(encounter(kill, name)), name)
+end
+for _, label in ipairs({"Rescue the Leatherbacks", "Kill scouts near Leatherbacks",
+    "Collect Leatherback hides", "Talk to Leatherback", "Kill a Leatherback Hunter",
+    "Defend the Leatherback from wolves"}) do
+    assert(not pick(encounter(label, "Leatherback")), label)
+end
+for k, v in pairs({owner="someone",player=true,pvp=true,availability="partial",
+        relation="friendly",tagged="other",health=0,zone="elsewhere"}) do
+    local frame = encounter(kill,"Leatherback Calf")
+    frame.target[k] = v
+    frame.groupTarget, frame.attacker = true, true
+    assert(not pick(frame), k.." must exclude neutral targeting")
+end
+local frame = encounter(kill,"Roaming Leatherback")
+frame.player.afk = true
+assert(not pick(frame))
+frame.player.afk = nil
+bolt.focusMin, frame.player.focus = 20, 19
+assert(not pick(frame))
+frame.player.focus = 20
+assert(pick(frame)=="A1")
+bolt.focusMin, frame.player.focus = nil, nil
+bolt.currentCooldownRemaining=2.1
+assert(select(2,taxi.decide(frame)):find("2.1",1,true))
+bolt.currentCooldownRemaining=nil
+frame.target.coordX=50
+assert(select(2,taxi.decide(frame)):find("range",1,true))
+print("Neutral families, location exclusions and readiness feedback passed")
+
+-- Real damage to the selected objective can arrive before the relation
+-- flips or after the final blow has cleared the target. The optional
+-- spell ID is evidence for the ability only, never a proxy for the caster.
+taxi.invalidate()
+frame = encounter(kill, "Leatherback Calf")
+local function damage(when, id, name, amt)
+    return taxi.hit({caster=p.id,target="mob",damage=amt or 10,abilityNew=id,abilityName=name}, p, when)
+end
+assert(damage(61.01,nil,"Extra effect"))
+assert(damage(61.02,"other","Channel effect"))
+assert(damage(61.03,"A1",bolt.name))
+assert(damage(61.04,"A1","Mismatched"))
+assert(not damage(61.05,"A1",bolt.name,0))
+assert(not damage(61.06,"A1",bolt.name,math.huge))
+assert(not taxi.hit({caster=p.id,target="other",damage=17},p,61.07))
+assert(not taxi.hit({caster="ally",target="mob",damage=17},p,61.08))
+assert(frame.contribution.hits==4 and frame.contribution.learnedHits==1)
+assert(frame.contribution.lastAbility==nil)
+assert(frame.contribution.damage==40 and frame.contribution.learnedDamage==10)
+assert(not damage(63,nil,nil))
+local invalid = encounter(kill,"Rotfed Ripjaw","hostile")
+assert(not damage(61.1,"A1",bolt.name))
+assert(not taxi.finish("q1",player("outsider"),61.2))
+taxi.invalidate()
+local open = sample(65,p,{q})
+open.target={id="mob",relation="hostile",availability="full",name="Scout",health=1}
+bolt.legacyId = "old-bolt"
+open.abilities={A1=bolt}
+taxi.observe(open)
+local dropped = sample(65.2,p,{q})
+dropped.abilities=open.abilities
+taxi.observe(dropped)
+assert(taxi.hit({caster=p.id,target="mob",ability="old-bolt",damage=11},p,65.22))
+assert(dropped.contribution.lastAbility==bolt.name and dropped.contribution.learnedHits==1)
+assert(not damage(65.75,"A1",bolt.name), "do not extend a dropped target forever")
+assert(taxi.finish(q.id,p,65.8))
+assert(dropped.log[#dropped.log].learnedDamage==11)
+assert(not damage(65.81,"A1",bolt.name))
+bolt.legacyId=nil
+taxi.invalidate()
+print("Separate damage and spell attribution passed")
+
 -- Exercise the production entry point with a minimal mock of RIFT's
 -- event loop. Editing secure bindings under lock fails this harness.
 local now, locked = 90, false
@@ -241,3 +335,55 @@ tick()
 assert(RiftTaxiJournal.completions[1].source=="Event.Quest.Complete")
 assert(RiftTaxiJournal.changes[#RiftTaxiJournal.changes].kind=="confirmed")
 print("Live indicator and changing objective descriptions passed")
+
+-- A reload must preserve historical confirmations for this same character
+-- without rearming a target, counting a new finish or trusting a saved book.
+local saved = RiftTaxiJournal
+local function reload(previous)
+    taxi, frames, handlers = {}, {}, {}
+    RiftTaxiJournal = previous
+    for _, file in ipairs(RunOnStartup) do loadModule(file:match("^(%a+)%.lua$")) end
+    handlers.saved(nil, "RiftTaxi")
+    tick()
+    assert(taxi.current,frames.RiftTaxiLine2.text)
+    return RiftTaxiJournal
+end
+local restored = reload(saved)
+assert(#restored.completions==1 and restored.completions[1].name==q.name)
+assert(taxi.current.finished==0 and not taxi.current.quest)
+assert(frames.RiftTaxiLine5.text:find("Previous",1,true))
+assert(#reload(restored).completions==1, "a second reload duplicated the result")
+saved.version=1
+saved.completions[2]={id="untrusted", name="No confirmation", source="journal-complete"}
+assert(#reload(saved).completions==1)
+who.id="u5"
+ids.player=who.id
+assert(#reload(saved).completions==0)
+assert(not frames.RiftTaxiLine5.text:find("Previous",1,true))
+who.id="u4"
+ids.player=who.id
+assert(#reload({version=99,player=who,completions=saved.completions}).completions==0)
+assert(#reload({version=2,player=false,completions={false}}).completions==0)
+print("Character-local historical receipts passed")
+
+-- Finish immediately after a neutral turns hostile. No extra sample is
+-- required to accept the final hit, and the last counter stays at its
+-- observed value if the server replaces the quest before a 3/3 sample.
+journal, learned, details = {q1=true}, {A1=true}, {A1=bolt}
+mob.relation = nil
+q.objective[3].countDone, q.objective[3].description = 2,"Kill the scouts 2/3"
+ids["player.target.owner"] = "owner"
+tick()
+assert(not pick(taxi.current))
+ids["player.target.owner"]=nil
+tick()
+assert(pick(taxi.current)=="A1")
+handlers.damage(nil,{caster=who.id,target=mob.id,ability="secondary",damage=15})
+handlers.complete(nil,{q1=true})
+assert(RiftTaxiJournal.completions[1].damage==15)
+assert(RiftTaxiJournal.completions[1].learnedHits==0)
+assert(RiftTaxiJournal.changes[#RiftTaxiJournal.changes].done==2)
+journal={}
+tick()
+assert(taxi.current.finished==1 and not taxi.current.quest)
+print("Production event order and optional effect IDs passed")

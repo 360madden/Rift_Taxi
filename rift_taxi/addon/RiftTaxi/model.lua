@@ -5,10 +5,43 @@ local _, taxi = ...
 local history, settled, owner, confirmed = {}, nil, nil, 0
 local changes = {}
 local recent = 1.0  -- seconds, five ordinary observations before an event expires
+local finalHit = .4 -- at most two ordinary observations after a target clears
 
 local function sameOwner(a, b)
     return a and b and a.id == b.id and a.name == b.name and a.shard == b.shard
-        and a.zone == b.zone
+        and a.zone == b.zone and a.calling == b.calling
+end
+
+-- Restoring history is deliberately narrower than loading a whole journal.
+-- Only the first live character may consume the saved records, and no saved
+-- data participates in observation, target, readiness or completion checks.
+local function number(n)
+    return type(n)=="number" and n>=0 and n<math.huge
+end
+local function label(s)
+    return type(s)=="string" and #s>0 and #s<=256 and not s:find("%c")
+end
+local function restore(saved, p)
+    if type(saved)~="table" or (saved.version~=1 and saved.version~=2) then return end
+    local before, rows = saved.player, saved.completions
+    if type(before)~="table" or type(rows)~="table" or #rows>32 or #history>0
+        or before.id~=p.id or before.name~=p.name or before.shard~=p.shard
+        or before.calling~=p.calling then return end
+    for _, row in ipairs(rows) do
+        if type(row)=="table" and row.source=="Event.Quest.Complete"
+            and label(row.id) and label(row.name) and label(row.zone)
+            and number(row.at) and number(row.started) and row.at>=row.started
+            and number(row.hits) and row.hits%1==0 and number(row.damage) then
+            local entry = {id=row.id, name=row.name, source=row.source, at=row.at, started=row.started,
+                zone=row.zone, hits=row.hits, damage=row.damage, historical=true}
+            if label(row.lastAbility) then entry.lastAbility=row.lastAbility end
+            if number(row.learnedHits) and row.learnedHits<=row.hits and row.learnedHits%1==0
+                and number(row.learnedDamage) and row.learnedDamage<=row.damage then
+                entry.learnedHits, entry.learnedDamage = row.learnedHits, row.learnedDamage
+            end
+            history[#history+1] = entry
+        end
+    end
 end
 
 -- Stable ordering handles sparse numeric keys and opaque objective identifiers.
@@ -56,14 +89,15 @@ end
 local function record(s, kind)
     local o, t = s.objective or {}, s.target
     local last = changes[#changes]
-    local npc = t and t.relation == "hostile" and not t.player and t.name or nil
+    local npc = taxi.targetReason(s,t) and t.name or nil
     local c = s.contribution
     if last and last.kind == kind and last.id == s.quest.id and last.index == s.index
         and last.done == o.countDone and last.total == o.count and last.label == o.description
         and last.target == npc and last.hits == c.hits and last.zone == s.player.zone then return end
     changes[#changes+1] = {kind=kind, at=s.at, id=s.quest.id, quest=s.quest.name,
         index=s.index, label=o.description, done=o.countDone, total=o.count, target=npc,
-        hits=c.hits, damage=c.damage, lastAbility=c.lastAbility, zone=s.player.zone,
+        hits=c.hits, damage=c.damage, learnedHits=c.learnedHits, learnedDamage=c.learnedDamage,
+        lastAbility=c.lastAbility, zone=s.player.zone,
         x=s.player.coordX, y=s.player.coordY, z=s.player.coordZ, marker=taxi.nearest(s)}
     if #changes > 192 then table.remove(changes,1) end
 end
@@ -73,15 +107,17 @@ function taxi.invalidate()
     taxi.current = nil
 end
 
-function taxi.observe(s)
+function taxi.observe(s, saved)
     local previous = taxi.current
     if not owner or owner.id ~= s.player.id or owner.shard ~= s.player.shard
-        or owner.name ~= s.player.name or (previous and s.at < previous.at) then
+        or owner.name ~= s.player.name or owner.calling ~= s.player.calling
+        or (previous and s.at < previous.at) then
         previous, history, settled, confirmed = nil, {}, nil, 0
         changes = {}
     end
     if previous and not sameOwner(previous.player, s.player) then previous = nil end
     owner = s.player
+    if saved then restore(saved, owner) end
     s.finished, s.progress, s.log = confirmed, 0, history
     s.changes = changes
     local active
@@ -98,10 +134,23 @@ function taxi.observe(s)
             and s.at - previous.at <= recent then
             s.contribution = previous.contribution
         else
-            s.contribution = {hits=0, damage=0, started=s.at}
+            s.contribution = {hits=0, damage=0, learnedHits=0, learnedDamage=0, started=s.at}
         end
         if not active.complete then s.objective, s.index = firstOpen(active) end
         local old = previous and previous.objective
+        -- A kill can clear the selection just before Event.Combat.Damage.
+        -- Keep the original ID and observation time briefly, solely for
+        -- attribution. Never inherit it across a change of goal or target.
+        if previous and s.contribution == previous.contribution and old and s.objective
+            and previous.index == s.index and description(old) == description(s.objective)
+            and not s.target then
+            local t = previous.target
+            if taxi.targetReason(previous,t) then
+                s.cleared = {id=t.id, at=previous.at}
+            elseif previous.cleared and s.at - previous.cleared.at <= finalHit then
+                s.cleared = previous.cleared
+            end
+        end
         if previous and previous.quest and previous.quest.id == active.id
             and s.at - previous.at <= recent and old and s.objective and s.index == previous.index
             and description(s.objective) == description(old) and s.objective.count == old.count
@@ -114,20 +163,41 @@ function taxi.observe(s)
     return s
 end
 
--- Count observed outgoing damage events, never assumed kills or button
--- presses. Pet, group and unrelated damage are deliberately undercounted.
+-- RIFT's Event.Combat.Damage documents an optional legacy ability field.
+-- Some effects (including auto attacks and channel ticks) have no learned
+-- equivalent. Only an unambiguous ID, corroborated by any supplied name,
+-- may identify the spell. A missing ID does not erase a known caster.
+local function learnedAbility(book, event)
+    local a = book[event.abilityNew or event.ability]
+    if not a and not event.abilityNew and event.ability then
+        for _, item in pairs(book) do
+            if item.legacyId == event.ability then
+                if a then return end
+                a = item
+            end
+        end
+    end
+    if a and (not event.abilityName or a.name == event.abilityName) then return a end
+end
+
 function taxi.hit(event, player, at)
     local s = taxi.current
-    if not s or not s.quest or not sameOwner(s.player, player) or at < s.at or at - s.at > recent
-        or event.caster ~= player.id or not s.target or event.target ~= s.target.id
-        or s.target.relation ~= "hostile" or s.target.player or s.target.pvp
+    if not s or not s.quest or not s.objective or not sameOwner(s.player, player)
+        or at < s.at or at - s.at > recent or player.pvp or event.caster ~= player.id
         or type(event.damage) ~= "number" or not (event.damage > 0 and event.damage < math.huge)
         then return false end
-    local a = s.abilities[event.abilityNew or event.ability]
-    if not a or (event.abilityName and a.name ~= event.abilityName) then return false end
+    if s.target then
+        if event.target ~= s.target.id or not taxi.targetReason(s,s.target) then return false end
+    elseif not s.cleared or event.target ~= s.cleared.id or at - s.cleared.at > finalHit then
+        return false
+    end
+    local a = learnedAbility(s.abilities,event)
     local c = s.contribution
     c.hits, c.damage = c.hits + 1, c.damage + event.damage
-    c.lastAbility, c.lastAt = a.name, at
+    c.lastAbility, c.lastAt = a and a.name, at
+    if a then
+        c.learnedHits, c.learnedDamage = c.learnedHits + 1, c.learnedDamage + event.damage
+    end
     return true
 end
 
@@ -143,7 +213,8 @@ function taxi.finish(id, player, at)
     record(s, "confirmed")
     changes[#changes].at = at
     history[#history+1] = {id=id, name=s.quest.name, at=at, source="Event.Quest.Complete",
-        zone=player.zone, started=c.started, hits=c.hits, damage=c.damage, lastAbility=c.lastAbility}
+        zone=player.zone, started=c.started, hits=c.hits, damage=c.damage, lastAbility=c.lastAbility,
+        learnedHits=c.learnedHits, learnedDamage=c.learnedDamage}
     if #history > 32 then table.remove(history, 1) end
     confirmed = confirmed + 1
     s.finished = confirmed

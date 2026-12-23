@@ -59,59 +59,64 @@ function taxi.profile(abilities)
     return slots
 end
 
-local function distance(p,t)
+function taxi.distance(p,t)
     if not p.coordX or not p.coordY or not p.coordZ or not t.coordX or not t.coordY or not t.coordZ then return end
     return math.sqrt((p.coordX-t.coordX)^2 + (p.coordY-t.coordY)^2 + (p.coordZ-t.coordZ)^2)
 end
 
--- A matching complete name or its ordinary plural must be present as words.
--- Do not mistake a short substring for a quest target. The other evidence
--- accepted is a fighting group member on this target or an actual attacker.
-local function mentions(text, name)
-    if type(name) ~= "string" or #name < 3 or type(text) ~= "string" then return false end
-    local function words(s) return s:lower():gsub("[^%w]+", " "):match("^%s*(.-)%s*$") end
-    local line, unit = " "..words(text).." ", words(name)
-    return #unit >= 3 and (line:find(" "..unit.." ",1,true) or line:find(" "..unit.."s ",1,true))
-end
-
 local resources = {costPower="power", costMana="mana", costEnergy="energy", costSpirit="spirit",
     costCharge="charge"}
-local function ready(s, slot, d)
+-- Each diagnostic describes an observed block. A target in nominal range
+-- may still be behind the player or terrain. Neither body yaw nor line of
+-- sight to arbitrary NPCs is generally exposed by the add-on API.
+local function ready(s, slot, d, why)
     local a = s.abilities[slot.id]
-    if not a or a.id ~= slot.id or a.name ~= slot.name or a.target ~= s.target.id
-        or a.outOfRange or a.unusable or a.currentCooldownPaused or positive(a.currentCooldownRemaining)
-        or not positive(a.rangeMax) or not (d <= a.rangeMax and d >= (a.rangeMin or 0))
-        or (slot.finisher and (s.player.combo or 0) < 5) then return false end
-    for key, field in pairs(resources) do
-        if positive(a[key]) and (s.player[field] or 0) < a[key] then return false end
+    local p = s.player
+    if not a or a.id ~= slot.id or a.name ~= slot.name or not positive(a.rangeMax) then return false end
+    if slot.finisher and (p.combo or 0) < 5 then why.combo = true return false end
+    if a.outOfRange or not (d <= a.rangeMax and d >= (a.rangeMin or 0)) then
+        why.range = true
+        return false
     end
-    return true
+    if a.target ~= s.target.id or a.currentCooldownPaused then return false end
+    if positive(a.currentCooldownRemaining) then
+        why.wait = math.min(why.wait or math.huge, a.currentCooldownRemaining)
+        return false
+    end
+    if (a.focusMin and (not p.focus or p.focus < a.focusMin))
+        or (a.focusMax and (not p.focus or p.focus > a.focusMax)) then
+        why.resource = "focus"
+        return false
+    end
+    for key, field in pairs(resources) do
+        if positive(a[key]) and (p[field] or 0) < a[key] then why.resource = field return false end
+    end
+    return not a.unusable
 end
 
 function taxi.decide(s)
     local p, t = s.player, s.target
     if not s.quest or s.quest.domain ~= "instant" or s.quest.failed or s.quest.complete
         or s.ambiguous or not s.objective then return nil, "No open IA objective" end
-    if p.pvp or not positive(p.healthMax) or not positive(p.health) or p.health/p.healthMax < .35 then
-        return nil, "Hold for safety"
-    end
+    if p.afk or p.pvp then return nil, "Pause for AFK or PvP" end
+    if not positive(p.health) then return nil, "Recover before continuing" end
+    if not positive(p.healthMax) or p.health/p.healthMax < .35 then return nil, "Low health - recover" end
     if s.casting then return nil, "Casting" end
-    if not t or not t.id or not positive(t.health) or t.id == p.id or t.player or t.owner or t.pvp
-        or t.relation ~= "hostile" or t.availability ~= "full" or (t.zone and t.zone ~= p.zone) then
-        return nil, "Select a hostile objective"
-    end
-    if not (s.groupTarget or s.attacker or mentions(s.objective.description,t.name)) then
-        return nil, "Unconfirmed objective target"
-    end
-    local d = distance(p,t)
+    if not t then return nil, "Select an objective target" end
+    if not taxi.targetReason(s,t) then return nil, "Unconfirmed objective target" end
+    local d = taxi.distance(p,t)
     if not d then return nil, "Unknown range" end
-    local best, rank
+    local best, rank, why = nil, nil, {}
     for i, slot in ipairs(s.slots) do
-        if ready(s, slot, d) then
+        if ready(s, slot, d, why) then
             local score = slot.rank + (slot.finisher and 1000000 or 0)
             if not rank or score > rank then best, rank = i, score end
         end
     end
-    if not best then return nil, "Check range, resources or cooldown" end
-    return best, s.slots[best].name
+    if best then return best, s.slots[best].name end
+    if why.wait then return nil, string.format("Cooldown %.1fs", why.wait) end
+    if why.resource then return nil, "Check "..why.resource end
+    if why.range then return nil, string.format("Out of range (%.0f away)", d) end
+    if why.combo then return nil, "Build combo points" end
+    return nil, "Check target, facing and line of sight"
 end

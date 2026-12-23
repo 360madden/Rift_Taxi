@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## One live Instant Adventure confirmed on LEGION
+
+The bounded trial is **finished**. No further group or character was authorized. [0459e39 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51357337843). That version ran on build 1185 with supervised movement, targeting and individual secure button clicks. RIFT confirmed **Footfalls** in Ruinous Passage, awarded the payout and advanced to **After Images**. The operator left at 0/12 on the next quest. The player returned to Sanctum Watch at 33, full health, out of combat. The original PID, start, foreground HWND, client hash and released W/A/D keys were rechecked. Do not reuse that pin or arm production navigation.
+
+See [the live notes](LIVE_ADVENTURES.md#live-verification-on-23-december-2026) for the death, recovery and attribution gaps. The private saved journal at `artifacts/live-ia-20261223/result-01.lua` has SHA-256 `7f5467e087b2033ee0db25be221ecfcabdaecf78f32b5135b6a10f223648de7f`. Preserve the original locally. It contains 0/10 through 9/10, the separate confirmed event, the next quest and a final player observation back at the start. Never execute saved Lua as code. Version 2 fixes yellow family matching, separates damage from ability attribution and preserves character-local history. Verify fixes independently of the initial trial.
+
 ## Live RIFT add-on on LEGION, build 1185
 
 The user requested live integration and authorized a bounded trial on the observed character. Follow the [in-game panel guide](LIVE_ADVENTURES.md). Earlier offline-only instructions describe the older work. No previous game identity or UI coordinate is reusable. Leave other add-ons and repositories untouched. Do not extend a trial to a different character or enable unqualified navigation.
