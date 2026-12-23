@@ -279,6 +279,19 @@ test("tree preview distinguishes the obstructed chord from the checked path arou
   assert.ok(!strokes.some(s=>s.color==="#ffaf76"||s.color==="#ffc27bf2"));
 });
 
+test("the pursuit preview layers the original trail and boulder beneath walked motion",()=>{
+  const {a,strokes,fills,hud}=recording({},{},{mini:true});
+  const points=[{xyz:[0,1,0]},{xyz:[3,1,4]}];
+  // The fixture is centered at (0,0), 10 pixels per unit. The boulder is
+  // beside the route. Its radius must use the same scale as both paths.
+  a.draw({points,pursuit:{route:[[0,1,0],[7,1,0]],blockers:[[3,2,1.5]]}});
+  const lines=strokes.filter(s=>s.path.some(([kind])=>kind==="line"));
+  assert.deepEqual(lines[0].path.at(-1),["line",550,270]);
+  assert.deepEqual(lines.at(-1).path.at(-1),["line",510,310]);
+  assert.ok(fills.some(f=>f.path.some(([kind,x,y,r])=>kind==="arc"&&x===510&&y===290&&r===15)));
+  assert.deepEqual(hud,[]);
+});
+
 test("mini trip canvas leaves the editor HUD alone and releases pending image callbacks",()=>{
   const tiles=Array.from({length:800},(_,i)=>({xMin:i-400,xMax:i-399,zMin:0,zMax:1,src:"tile"+i}));
   const overview={xMin:-400,xMax:400,zMin:0,zMax:1,src:"overview"};

@@ -774,7 +774,7 @@ function createAtlas(canvas, data, requestDraw, options) {
     c.font='600 12px "Segoe UI",sans-serif';c.textAlign="center";c.textBaseline="middle";
     c.fillStyle="#ffcfbe";c.fillText(value+" u",x,y);
   }
-  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion,insertion,relocation}){
+  function draw({points,selected,hover,drag,mode,mouse,player,warnings,trace,blockers=[],suggestion,insertion,relocation,pursuit}){
     const blocked=!!(trace?.length&&blockers.length);
     c.setTransform(ratio,0,0,ratio,0,0);c.lineCap=c.lineJoin="round";c.textAlign="left";c.textBaseline="alphabetic";
     background();
@@ -782,6 +782,16 @@ function createAtlas(canvas, data, requestDraw, options) {
     if(mini){
       // A trip preview has its own canvas and caption. Do not query or
       // update the editor HUD, draw edit handles, or number dense guides.
+      if(pursuit){
+        // The dashed reference is the original XYZ route, including any
+        // portions the CPU skipped. Only the solid trace has been walked.
+        // Keep rehearsal disks separate from the editor's obstacle layer.
+        c.save();
+        path(pursuit.route.map(([a,,b])=>screen([a,b])));
+        c.setLineDash([7,6]);stroke("#10232bd9",4);stroke("#cee0e8",2);
+        c.restore();
+        if(pursuit.blockers.length)barriers(pursuit.blockers);
+      }
       if(pts.length>1){
         if(layers.treeSample){
           // RouteSurface sweeps a box extending .35 on both X and Z.
@@ -797,7 +807,8 @@ function createAtlas(canvas, data, requestDraw, options) {
           stroke("#301e16ee",4);stroke("#ffaf76",2);c.restore();
         }
         path(pts);stroke("#0c2329dd",6);stroke("#8cffdb",3);
-        dot(...pts.at(-1),6);fill("#ffca7e");stroke("#0e2529",2);
+        // During pursuit the final point is the actor's current position.
+        dot(...pts.at(-1),6);fill(pursuit?"#72edc9":"#ffca7e");stroke("#0e2529",2);
       }
       if(pts.length){dot(...pts[0],5);fill("#72edc9");stroke("#0e2529",2)}
       return;

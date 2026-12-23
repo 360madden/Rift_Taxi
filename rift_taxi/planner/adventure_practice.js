@@ -2,26 +2,44 @@
  * show() receives only a worker result. A recording, an imported route or
  * a map click can never issue combat commands or edit the user's draft.
  * Keep every selection, strike, release and received objective update.
- * Compress long stretches of travel only in the playback controls.
+ * Compress long stretches of travel only in the playback controls. For
+ * pursuit runs, path indexes refer to actor samples, route indexes to the
+ * original trail, and positions to this observation's moving units only.
  */
 (() => {
   "use strict";
   const $=id=>document.getElementById(id);
   const xy=point=>[point[0],point[2]];
+  const maneuver=e=>e.phase&&e.phase!=="trail";
   function highlights(events){
     const stride=Math.max(1,Math.ceil(events.length/32));
-    return events.filter((e,i)=>!i||i===events.length-1||e.action!=="move"||
+    // Credit can interrupt movement. Keep each local maneuver, including
+    // the first observation on the trail after a rejoin or an abandoned chase.
+    return events.filter((e,i)=>!i||i===events.length-1||e.action!=="move"||e.update||
+      e.phase!==events[i-1].phase||maneuver(e)||e.detour||events[i-1].detour||
       e.state!==events[i-1].state||e.task!==events[i-1].task||
       e.scan!==events[i-1].scan||e.state==="approach"||i%stride===0);
   }
   function describe(e,name,result){
-    if(e.update==="group")return "Group finished the scouts · Dropping the old target";
+    if(e.update==="group")return "Group finished the scouts · "+(e.phase?"Ending pursuit":"Dropping the old target");
     if(e.update==="kill")return "Kill credited · "+(e.task==="join"?"Regrouping":e.task==="leader"?"Finding the captain":"Finding the next scout");
     if(e.action==="attack")return name+" · Strike "+e.strikes+(e.health?" · "+e.health+" HP left":" · Defeated");
     if(e.action==="select")return "Targeting "+name;
     if(e.action==="release")return "Stopping movement";
     if(e.state==="complete")return result.kills+" kills · "+result.strikes+" strikes"+
       (result.groupCredits?" · 1 group credit":"")+" · Reached destination";
+    if(e.action==="move"&&e.phase){
+      const prefix=e.detour?"Detour · ":"";
+      if(e.phase==="rejoin")return prefix+"Rejoining the trail";
+      if(e.phase==="scan")return prefix+"Searching for "+(e.task==="leader"?"the captain":"scouts");
+      if(e.phase==="chase"){
+        const mob=e.positions[e.target],pos=result.path[e.index];
+        if(!mob)return "Target out of sight";
+        // Match the worker's 3D range even though the map projects onto XZ.
+        const range=Math.hypot(mob[0]-pos[0],mob[1]-pos[1],mob[2]-pos[2]);
+        return prefix+"Chasing "+name+" · "+range.toFixed(1)+" u away";
+      }
+    }
     if(e.state==="search")return e.scan==="following-trail"?"Heading to the search area":"Scanning for eligible hostiles";
     return ({approach:"Closing on "+name,combat:"Waiting for combat to clear",
       cooldown:"Waiting for the next strike",travel:"Returning to the group",
@@ -31,9 +49,19 @@
 
   function show({result,preview,icon,zone}){
     const events=highlights(result.events),path=result.path;
+    const pursuit=result.route?{route:result.route,blockers:result.blockers||[]}:null;
+    const mode={solo:"CPU solo",group:"CPU with group",pursuit:"Solo pursuit","pursuit-group":"Group pursuit"};
     const mobs=new Map(result.mobs.map(m=>[m.id,m]));
     const tasks=["scouts","leader","join"],names=["Defeat scouts","Defeat the captain","Regroup"];
     const box=$("trip-playback");
+    let key;
+    if(pursuit){
+      key=document.createElement("div");
+      key.id="practice-key";
+      key.innerHTML='<span class="trail">Trail</span><span class="walked">Walked</span>'+
+        (pursuit.blockers.length?'<span class="boulder">Boulder</span>':'');
+      $("trip-view").append(key);
+    }
     box.innerHTML='<div id="objective-progress"></div><div id="adventure-controls">'+
       '<button id="adventure-play" type="button"></button>'+
       '<button id="adventure-prev" type="button" class="icon" aria-label="Previous decision">'+icon("chevron")+'</button>'+
@@ -54,7 +82,7 @@
       $("practice-end").disabled=ended;
       const title=$("trip-title"),note=$("trip-safety");
       title.title=title.textContent=failed?"Practice stopped":ended?"Adventure complete":names[task]||"Regroup";
-      $("trip-details").textContent=[zone,result.mode==="solo"?"CPU solo":"CPU with group",e.time+" s",
+      $("trip-details").textContent=[zone,mode[result.mode],e.time+" s",
         e.combat?"In combat":""].filter(Boolean).join(" · ");
       note.textContent=failed?"Stopped · "+e.reason.replaceAll("-"," "):describe(e,target?.name,result);
       note.classList.toggle("caution",failed);
@@ -67,25 +95,44 @@
         row.className=e.counts[i]===total?"done":task===i?"active":"";
         progress.append(row);
       }
-      // Zoom while selecting nearby units, then restore the full trail.
-      // Labels for rejected candidates are neutral, not attack markers.
-      const close=!ended&&(target||e.visible.length&&task!==2);
+      // Never substitute a spawn point for an unseen moving mob. Seeking
+      // must produce the same frame regardless of the previous observation.
+      const visible=pursuit?Object.keys(e.positions):e.visible;
+      const position=m=>pursuit?e.positions[m.id]:path[m.index];
+      // A scout can still be alive after group credit. Demote it to a
+      // neutral pin during rejoin and restore the overview on the trail.
+      const changed=pursuit&&e.update==="group";
+      const focus=target&&!changed&&position(target);
+      const close=!ended&&(pursuit?maneuver(e):focus||visible.length&&task!==2);
       const [x,z]=xy(pos),pins=[{xy:[x,z],label:"You",type:"actor"}];
       if(close){
-        if(target)pins.push({xy:xy(path[target.index]),label:target.name,type:"battle"});
-        for(const id of e.visible){
-          if(id===e.target)continue;
+        if(focus)pins.push({xy:xy(focus),label:target.name,type:"battle"});
+        for(const id of visible){
+          if(focus&&id===e.target)continue;
           const mob=mobs.get(id);
-          pins.push({xy:xy(path[mob.index]),label:id==="bystander"?"Friendly":id==="decoy"?"Sentry":mob.name});
+          pins.push({xy:xy(position(mob)),label:id==="bystander"?"Friendly":id==="decoy"?"Sentry":mob.name});
         }
-      }else if(task>=0){
-        pins.push({xy:xy(path[result.markers[task]]),label:task===2?"Group":"Search area",type:"goal"});
       }
-      const lo=close?Math.max(0,e.index-150):0,hi=close?Math.min(path.length-1,e.index+150):path.length-1;
-      const trail=[];
-      for(let i=lo;i<hi;i+=close?1:5)trail.push({xyz:path[i]});
-      trail.push({xyz:path[hi]});
-      preview(trail,pins,close?[[x-26,z-26],[x+26,z+26]]:trail.map(p=>xy(p.xyz)));
+      // While waiting for credit the worker can already see a possible
+      // search point. It has not decided to go there yet.
+      if(task>=0&&e.state!=="awaiting-progress"&&(!close||changed||(!focus&&e.waypoint))){
+        const goal=e.waypoint||(result.route||path)[result.markers[task]];
+        pins.push({xy:xy(goal),label:e.phase==="rejoin"?"Rejoin":task===2?"Group":"Search area",type:"goal"});
+      }
+      if(pursuit){
+        // Include every bend around an obstacle and no future movement.
+        // Full views fit both paths so a failed chase remains visible.
+        const walked=path.slice(0,e.index+1);
+        // fit() adds enough padding to include the 20-unit sight radius.
+        const bounds=close?[[x-18,z-18],[x+18,z+18]]:result.route.concat(walked).map(xy);
+        preview(walked.map(xyz=>({xyz})),pins,bounds,false,pursuit);
+      }else{
+        const lo=close?Math.max(0,e.index-150):0,hi=close?Math.min(path.length-1,e.index+150):path.length-1;
+        const trail=[];
+        for(let i=lo;i<hi;i+=close?1:5)trail.push({xyz:path[i]});
+        trail.push({xyz:path[hi]});
+        preview(trail,pins,close?[[x-26,z-26],[x+26,z+26]]:trail.map(p=>xy(p.xyz)));
+      }
       caption();
     }
     function go(i){stop();index=Math.max(0,Math.min(last,i));draw()}
@@ -109,7 +156,7 @@
       advance();
     };
     advance();
-    return {dispose(){stop();box.replaceChildren()}};
+    return {dispose(){stop();box.replaceChildren();key?.remove();preview([])}};
   }
   globalThis.TaxiPractice=Object.freeze({show,highlights,describe});
 })();
