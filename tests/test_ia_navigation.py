@@ -76,6 +76,7 @@ class CourseTests(unittest.TestCase):
         nav.sent(frame, step, 1.2, .2)
         self.assertFalse(nav.observe(frame, 1.24))
         frame = replace(frame, position=(1., 0., 0.))
+        self.assertFalse(nav.observe(frame, 1.37))
         self.assertTrue(nav.observe(frame, 1.48))
         turn = nav.approach(frame, 1.5, stop_at=5)
         self.assertIn(turn.key, ("A", "D"))
@@ -96,3 +97,38 @@ class CourseTests(unittest.TestCase):
         self.assertIsNone(nav.approach(near, 2., stop_at=4))
         cliff = replace(frame, source=Source.NEARBY, destination=(25., -25., 6.))
         self.assertIsNone(nav.approach(cliff, 3., stop_at=4))
+
+    def test_wait_for_settled_translation_before_allowing_a_second_step(self):
+        # Relative coordinates from a downhill run. A released W still
+        # yielded three new X/Z samples, the last after the old 140 ms wait.
+        nav = Navigator()
+        start = scene((0., 0., 0.), (0., 0., 40.))
+        step = nav.approach(start, 1., stop_at=12)
+        nav.sent(start, step, 1.127, .127)
+        for dt, pos in ((.10, (.04, -.42, 1.15)), (.19, (.09, -.95, 1.92))):
+            changed = replace(start, position=pos)
+            self.assertFalse(nav.observe(changed, 1.127+dt))
+            self.assertIsNone(nav.approach(changed, 1.127+dt, stop_at=12))
+        self.assertTrue(nav.observe(changed, 1.437))
+        self.assertAlmostEqual(nav.travelled, math.hypot(.09, 1.92))
+
+    def test_slope_slows_next_step_but_continuous_drift_and_falls_stop(self):
+        nav = Navigator()
+        start = scene((0., 0., 0.), (30., 0., 0.))
+        nav.sent(start, nav.approach(start, 1., stop_at=2), 1.14, .14)
+        slope = replace(start, position=(.9, .6, 0.))
+        nav.observe(slope, 1.25)
+        self.assertTrue(nav.observe(slope, 1.35))
+        step = nav.approach(slope, 1.36, stop_at=2)
+        self.assertLessEqual(step.seconds, .14)
+        nav.sent(slope, step, 1.5, .14)
+        with self.assertRaisesRegex(Stop, "settle"):
+            for i in range(1, 9):
+                nav.observe(replace(slope, position=(.9+i*.16, .6, 0.)), 1.5+i*.1)
+
+    def test_excessive_speed_still_stops_before_any_further_input(self):
+        nav = Navigator()
+        start = scene((0., 0., 0.), (40., 0., 0.))
+        nav.sent(start, nav.approach(start, 1., stop_at=2), 1.14, .14)
+        with self.assertRaisesRegex(Stop, "speed"):
+            nav.observe(replace(start, position=(3., 0., 0.)), 1.36)

@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Dustwind Howlers on LEGION, 23 December 2026 UTC
+
+[079be3c passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51390164110). One supervised group trial then exercised the 0.5.1 add-on and the Windows companion. See [the encounter report](LIVE_ADVENTURES.md#dustwind-howlers-23-december-utc). The first two segments used that revision. The third added the pointer re-entry correction. Confirmed group quest, 20 objective hits, 21,006 damage, three distinct targets, 32/32 released actions. There were two supervised restarts in the same adventure. None of the three driver results independently confirmed a finish. The cooldown and movement changes after the encounter have offline coverage. A new synthetic dune encounter finished in all 540 tested variations of speed, heading and response delay.
+
+Private evidence is under ignored `artifacts/ia-trial-20261224` (local date). Run `python -I -B artifacts/ia-trial-20261224/verify-return.py` and use `audit_run.py` separately with `field01`, `field02` and `field04`. The saved journal SHA-256 is `7150869b24eff2225cd6987fdeb919305f7d6ddafcf808ef33cd69d60bf6bcf0`. Preserve the originals. The character is back in Sanctum Watch with no party, full health, no target and the link off. That live trial is closed. No activity after its three segments belongs to the controller. Do not reuse these previews or claim a fully unattended finish.
+
 ## Bounded IA controller, 23 December 2026
 
 [b1c8ffb passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51386812389). The subsequent 0.5.1 layout and one-shot Windows driver use the [live trial instructions](LIVE_ADVENTURES.md#one-adventure-trial-on-windows). A synthetic 10 Hz encounter ran through two selected targets, missed-shot recovery, health recovery, a range change, a captive and a confirmed event with normal and reversed turns. The installed game verified the watched quest's Stop control at hover 5. Returning to Auto cleared the hover, with the same coordinates and full health. This idle check did not join an IA or attempt an attack.

@@ -53,6 +53,8 @@ class Navigator:
 
     def __init__(self):
         self._pending: _Pending | None = None
+        self._rest: tuple[float, Point] | None = None
+        self._slope = False
         self._course: float | None = None
         self._changed: tuple[float, float] | None = None
         self._rate = math.pi  # initial hypothesis in rad/s, never a pose
@@ -71,6 +73,7 @@ class Navigator:
         if self._pending or not 0 < duration <= .52:
             raise Stop("unresolved or excessively delayed movement")
         self._pending = _Pending(frame.position, move, released, duration)
+        self._rest = None
 
     def observe(self, frame: Frame, now: float) -> bool:
         """Wait at least one publication interval after releasing a control.
@@ -86,19 +89,35 @@ class Navigator:
         pending = self._pending
         if pending is None:
             return True
-        if now < pending.released+.14:
-            return False
-        self._pending = None
         origin, duration = pending.origin, pending.duration
         moved = horizontal(pos, origin)
-        self.travelled += moved
-        if self.travelled > 320:
+        if self.travelled + moved > 320:
             raise Stop("trial path limit reached")
-        if abs(pos[1]-origin[1]) > max(.85, moved*.85):
+        height = abs(pos[1]-origin[1])
+        if height > max(.85, moved*.85):
             raise Stop("unsafe grade or fall")
+        if pending.move.key == "W" and moved > .6 + 12*duration:
+            raise Stop("implausible speed for a walking approach")
+        if pending.move.key != "W" and moved > .45:
+            raise Stop("movement during a turn, check strafe bindings")
+
+        # W-up can precede the last reported translation by several game
+        # samples, especially downhill. Require a stationary pair before
+        # attributing the full distance to this step or starting another.
+        # At 1/64-unit quantization .06 permits a little jitter on all axes.
+        elapsed = now - pending.released
+        if elapsed > .60:
+            raise Stop("movement did not settle after release")
+        if elapsed < .04:
+            return False
+        if self._rest is None or math.dist(self._rest[1], pos) > .06:
+            self._rest = now, pos
+            return False
+        if elapsed < .14 or now-self._rest[0] < .075:
+            return False
+        self._pending = self._rest = None
+        self.travelled += moved
         if pending.move.key != "W":
-            if moved > .45:
-                raise Stop("movement during a turn, check strafe bindings")
             if self._course is not None:
                 signed = duration if pending.move.key == "D" else -duration
                 self._changed = self._course, signed
@@ -113,8 +132,9 @@ class Navigator:
             self._detour = True
             self.recoveries += 1
             return True
-        if moved > .6 + 12*duration:
-            raise Stop("implausible speed for a walking approach")
+        # Reduce exposure on uneven ground before the hard grade limit.
+        # Each later step still needs its own stability and fall checks.
+        self._slope = height > moved*.45
         self._stalled = 0
         self._speed = min(10., max(3., .6*self._speed+.4*moved/duration))
         course = math.atan2(pos[2]-origin[2], pos[0]-origin[0])
@@ -171,4 +191,5 @@ class Navigator:
                         min(cap, max(.045, abs(time_to_turn)*.94)), "correct course")
         if distance <= stop_at:
             return None
-        return Move("W", min(.38, max(.075, (distance-stop_at)/self._speed)), "close distance")
+        cap = .14 if self._slope else .38
+        return Move("W", min(cap, max(.075, (distance-stop_at)/self._speed)), "close distance")

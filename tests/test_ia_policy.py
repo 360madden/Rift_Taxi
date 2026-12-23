@@ -66,6 +66,47 @@ class PolicyTests(unittest.TestCase):
         self.assertIsNone(pilot.choose(combat(action=0, health=42, flags=0), 6))
         self.assertIsNone(pilot.choose(combat(action=0, flags=0, hits=29), 7))
 
+    def test_distant_in_range_cooldown_is_not_a_request_to_walk(self):
+        # The last target was 34.45 away and the attack reached 35. The
+        # projectile connected one frame before the combat flag appeared.
+        pilot = Pilot()
+        ready = combat(position=(0., 0., 0.), destination=(0., 0., 34.45),
+                       flags=0, reach=35, hits=17, action=1)
+        cast = pilot.choose(ready, 1.)
+        pilot.sent(ready, cast, 1.05, .05)
+        wait = replace(ready, action=0)
+        self.assertIsNone(pilot.choose(wait, 1.65))
+        landed = replace(wait, hits=20, target_health=72)
+        self.assertIsNone(pilot.choose(landed, 2.15))
+        self.assertIsNone(pilot.choose(replace(landed, flags=129), 2.35))
+        self.assertEqual(pilot.choose(replace(landed, action=1), 2.55).button, 1)
+        beyond = replace(landed, destination=(0., 0., 36.))
+        self.assertIsInstance(pilot.choose(beyond, 3.), Move)
+
+    def test_rejected_ranged_attack_retries_before_running_into_melee(self):
+        pilot = Pilot()
+        frame = combat(position=(0., 0., 0.), destination=(34., 0., 0.), flags=0)
+        now = 1.
+        # Occluded target with a clear heading. A rejected ability must
+        # lead to a finite reposition, even if the target is still in sight.
+        for _ in range(130):
+            action = pilot.choose(frame, now)
+            if action:
+                duration = action.seconds if isinstance(action, Move) else .05
+                now += duration
+                pilot.sent(frame, action, now, duration)
+                if isinstance(action, Move):
+                    self.assertEqual(action.key, "W")
+                    x = frame.position[0]+6*duration
+                    frame = replace(frame, position=(x, 0., 0.))
+                elif pilot.casts == 3:
+                    break
+            now += .11
+        self.assertEqual(pilot.casts, 3)
+        self.assertGreater(frame.position[0], 3.)
+        self.assertLess(frame.position[0], 12.)
+        self.assertEqual(pilot.missed, 2)
+
     def test_missed_selection_resumes_walking_without_spam(self):
         pilot = Pilot()
         marker = search()

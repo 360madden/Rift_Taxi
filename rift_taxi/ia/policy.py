@@ -86,6 +86,7 @@ class Pilot:
         self._expect: Frame | None = None
         self._failures = 0
         self._face = False
+        self._miss_start = 0.
         self._last_stop = -math.inf
 
     def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
@@ -137,6 +138,7 @@ class Pilot:
             self.missed += 1
             self._failures += 1
             self._face = True
+            self._miss_start = self.nav.travelled
             if self._failures >= 4:
                 raise Stop("no response to four confirmed spell attempts")
         elif now - self._cast_at >= 1.6 and not frame.action:
@@ -164,19 +166,26 @@ class Pilot:
         if self._expect:
             return None
         distance = math.dist(frame.position, frame.destination)
-        reach = max(1., frame.reach*.85)
         if self._face and frame.action:
-            # A failed shot can be facing or cover. First estimate facing.
-            # On a second failure close some of the gap if it is safe.
-            step = self.nav.approach(frame, now, stop_at=distance if self._failures == 1
-                                     else min(4., reach), face=True)
+            # Align first. A second failure can mean cover. Spend a
+            # bounded distance on each retry, even when the NPC retreats.
+            # Counting measured travel avoids chasing into melee simply
+            # because a ranged ability was rejected at maximum range.
+            budget = 0. if self._failures == 1 else min(8., frame.reach/3)
+            remaining = budget - (self.nav.travelled-self._miss_start)
+            gap = horizontal(frame.position, frame.destination)
+            stop = gap if remaining < .25 else max(min(4., frame.reach*.85), gap-remaining)
+            step = self.nav.approach(frame, now, stop_at=stop, face=True)
             if step:
                 return step
             self._face = False
         if frame.action:
             return Click(frame.action, "interrupt" if frame.action == 6 else "use ready ability")
-        if distance > reach and frame.reach > 0:
-            return self.nav.approach(frame, now, stop_at=reach)
+        # A cooldown can coincide with a new hit, before the combat flag
+        # is visible. The approach margin is a destination, never the
+        # range test. Stay put for a target already within spell reach.
+        if distance > frame.reach > 0:
+            return self.nav.approach(frame, now, stop_at=max(1., frame.reach*.85))
         return None  # resource cost, cooldown or unavailable spell
 
     def choose(self, frame: Frame, now: float) -> Action | None:

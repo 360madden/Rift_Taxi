@@ -94,6 +94,27 @@ class Plant:
 
 
 class DriverTests(unittest.TestCase):
+    def test_redrawn_target_reenters_once_and_needs_new_hover(self):
+        for resolves in (True, False):
+            p = Plant()
+            p.frame = search(hover=0)
+            p.driver.tick()
+            p.tick()
+            for _ in range(4):
+                p.tick()
+            self.assertEqual(p.point, p.layout.control(5))
+            p.tick(hover=5)
+            self.assertEqual(p.point, p.layout.control(7))
+            self.assertEqual([e[0] for e in p.events], ["point"]*3)
+            if resolves:
+                p.tick(hover=7)
+                self.assertEqual(p.driver.pilot.selections, 1)
+            else:
+                with self.assertRaisesRegex(Stop, "hover"):
+                    for _ in range(12):
+                        p.tick()
+                self.assertEqual(len(p.events), 3)
+
     def test_two_live_frames_and_exact_hover_before_click(self):
         p = Plant()
         p.hover()

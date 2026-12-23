@@ -43,6 +43,7 @@ class Driver:
         self._pointer = screen.cursor()
         self._hover: tuple | None = None
         self._hover_start = 0.
+        self._reentered = False
         self.actions = self.invalid = 0
         self._observed: Frame | None = None
 
@@ -109,20 +110,35 @@ class Driver:
         """
         key = action.button, frame.objective, frame.target, frame.source
         expected = self.screen.layout.control(action.button)
-        if self._hover != key or self._pointer != expected:
-            self._check(control=action.button)
-            if self._pointer != expected:
-                if not self.controls.position(*expected) or self.screen.cursor() != expected:
-                    raise Stop("cursor position change unconfirmed")
-                self._pointer = expected
-            self._hover, self._hover_start = key, now
-            self.log("point", button=action.button, sequence=frame.sequence)
+        if self._hover != key:
+            self._hover, self._hover_start, self._reentered = key, now, False
+            self._point(action.button, frame.sequence)
+            return False
+        if self._pointer != expected:
+            self._point(action.button, frame.sequence)
             return False
         if frame.hover != action.button:
             if now - self._hover_start > 1.:
                 raise Stop("Taxi control hover not confirmed")
+            # Target and Interact are redrawn after combat. A stationary
+            # cursor can miss Cursor.In on the newly visible frame. Leave
+            # once via a known control without pressing, then re-enter on
+            # a fresh sample. Keep the original deadline and hover check.
+            if (action.button in (7, 8) and frame.can_stop and not frame.hover
+                    and not self._reentered and now-self._hover_start >= .4):
+                self._reentered = True
+                self._point(5, frame.sequence)
             return False
         return True
+
+    def _point(self, button: int, sequence: int) -> None:
+        self._check(control=button)
+        expected = self.screen.layout.control(button)
+        if self._pointer != expected:
+            if not self.controls.position(*expected) or self.screen.cursor() != expected:
+                raise Stop("cursor position change unconfirmed")
+            self._pointer = expected
+        self.log("point", button=button, sequence=sequence)
 
     def _hold(self, frame: Frame, action: Action, key: str, until: float, deferred: list) -> None:
         """Check human activity and foreground promptly while the key is down.
