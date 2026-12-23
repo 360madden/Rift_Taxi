@@ -17,7 +17,9 @@ class LauncherTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
+        # Hosted Windows can hand us a short 8.3 spelling of TEMP. The
+        # launcher resolves both paths before passing them to CreateProcess.
+        self.root = Path(scratch.name).resolve(strict=True)
         self.game = self.root/"game add ons"/"RiftTaxi"
         self.game.mkdir(parents=True)
         for item in launcher.source_files():
@@ -30,7 +32,9 @@ class LauncherTests(unittest.TestCase):
         mock = patch.object(launcher.subprocess, "Popen", return_value=self.process)
         self.start = mock.start()
         self.addCleanup(mock.stop)
-        self.session = launcher.Session(self.root, self.interpreter)
+        # Exercise normalization even on systems without short paths.
+        alias = self.interpreter.parent/".."
+        self.session = launcher.Session(alias, alias/"custom python"/"python.exe")
         self.addCleanup(self.session.stop)
 
     def test_never_starts_without_an_explicit_command_and_matching_files(self):

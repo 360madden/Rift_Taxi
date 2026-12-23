@@ -2,6 +2,8 @@
 
 ## Windows adventure launcher, 23 December 2026 UTC
 
+The [first launcher build](https://github.com/360madden/Rift_Taxi/actions/runs/51408466432) passed both Linux jobs. The Windows launcher test compared a short TEMP path with its expanded spelling. Reproduced locally with the Windows short path and confirmed that all nine launcher tests pass after resolving the test path. The fixture now supplies a path with a parent segment to exercise normalization on every host. No runtime behavior changed in this correction.
+
 [a0a658b passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51403606161). The matching **0.6.2** add-on is installed on LEGION. It was verified on disk with RIFT in the background. The last in-game session used 0.5.1. Reload the interface and check the displayed version before testing the new controls.
 
 The [Windows launcher](LIVE_ADVENTURES.md#windows-launcher) uses the same one-adventure CLI. The local shortcut under `artifacts/ia-runs/RIFT Taxi Adventure.lnk` points to the checkout's `scripts/start_adventure.pyw` via pythonw. The window and its setup check never issue game input. The user must deliberately start the trial and click the in-game IA link. Launch requests, results and the shortcut stay out of Git. The launcher has been exercised offline with simulated results. The live trial remains closed.
