@@ -2,6 +2,10 @@
 
 ## LEGION planner with tree avoidance and zone routes
 
+On LEGION, **Zones → Routes → Trees → Try without guides** tests a crossing with only its original endpoints. The 15 examples passed in both directions. Run `python -B -m scripts.replay_tree_crossings` for the larger fixed sample. All 376 directions arrived offline, including the 34 previously blocked. This tests a fixed selection of 188 crossings. It does not establish clearance for every tree in the new surveys.
+
+**Ember Watch practice → Preview both legs** connects three approaches on Ember Isle. The checked route uses the Obsidian deck and the two surveyed banks. The optional simulated fight is at Ember Watch. The 105-point trip passed both ways with and without that fight. Verify the private layers using `python -B -m scripts.pack_east --verify` and `python -B -m scripts.pack_deck_approach --verify`. Preserve their pinned private inputs under the planner's QA folder. The full eastern shoreline alternative remains unqualified.
+
 Start with **Examples → Forest fight → Find detours**. The two new guides avoid a trunk and a steep exit without moving the fight. The offline run took 10.9 simulated seconds and reached both stops after one strike. The desktop editor checks the complete proposal before enabling **Use detours**. A failed post-combat approach keeps the combined edit disabled.
 
 The current map has 120 tree placements, eight terrain tiles and four overlapping object tiles. Of 95 tree-blocked test legs, 77 reached their original endpoints. Nine more succeeded with an explicit start or destination adjustment. Six remained obstructed and three crossed possible water. The model checks the bridge deck separately from the ground and withholds walking support on ground at or below Y = 820 in these local packs. Unmapped and moving hazards remain unresolved.

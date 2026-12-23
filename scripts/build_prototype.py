@@ -67,6 +67,12 @@ def build():
     # instance entrances. They have their own checked travel pairs.
     trails.extend(adventure_landmarks.plans(data, surface, footprints=True))
     trails.extend(obsidian_trail.plans(data, surface))
+    if data.get("approachSha256"):
+        from scripts import obsidian_approach
+
+        crossing = obsidian_approach.plans(data, surface)
+        links.extend(adventure_links.bridge_links(data, surface, regional, crossing))
+        trails.extend(crossing)
     trees = tree_examples.examples(data, surface)
     guide = FOLDER.parent / "watch-guide-1182-v1.json"
     page = route_editor.build(layers=FOLDER, guide=guide if guide.exists() else None,

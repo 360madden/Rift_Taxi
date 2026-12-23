@@ -47,6 +47,8 @@ Open `artifacts/route-planner/RiftTaxi Planner.lnk`. Try **Examples → Forest f
 
 To draw a route, select **New route**, click the map to place points and choose **Done**. Drag a line to add a bend. Choose **Fight** on a waypoint and **Run route** to test it. **Zones** (G) opens the place directory, terrain routes, longer world-map previews and Instant Adventure replays.
 
+Try **Zones → Routes → Trees → Try without guides** for automatic avoidance between two points. For the Ember Isle trip, choose **Zones → Instant Adventures → Ember Watch practice → Preview both legs**. Select **With fight** to rehearse a stop and recovery before crossing Obsidian Bridge toward Atia.
+
 See the [offline planner guide](docs/OFFLINE_PLANNER.md) for saving, recovery, map requirements and the browser-only editor. The map packs, launcher shortcut and saved routes stay local to LEGION. The planner does not control the game.
 
 ## Try the standalone local Taxi prototype

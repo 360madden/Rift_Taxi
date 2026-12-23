@@ -4,6 +4,10 @@ On LEGION, double-click **RiftTaxi Planner** in `C:\work\Rift_Taxi\artifacts\rou
 
 ## Try a route through trees
 
+Choose **Zones → Routes → Trees**. Pick a crossing to see the trunk and the checked path around it. **Reverse** swaps directions. Select **Try without guides → Create route → Run route** to give the controller just the start and destination. **Use checked trail** brings the guide points back before you create the route.
+
+On a surveyed two-point travel leg of 1–24 units, the planner can retry a blocked tree approach from the original start. The original blocked attempt stays available for comparison. This retry leaves saved waypoints unchanged. It does not restart a timed combat trial.
+
 Choose **Examples → Forest fight**, then **Route notes → Find detours for 2 legs**. A trunk blocks the approach to the clearing and a steep slope blocks the exit. The dashed blue line previews both repairs. Wait for the result, choose **Use detours** and press **Run route**. The offline character should reach the clearing, fight and continue to the exit. Both guide points take one Undo to remove.
 
 **Tree detour** isolates the trunk. **Long ridge detour** starts with a 424-unit straight line across steep terrain. These examples use the private map layers on LEGION. Reopen the shortcut to pick up a new build.
@@ -24,15 +28,17 @@ The desktop editor saves one recovery draft, even if you only placed the start. 
 
 Press **G** or choose **Zones**. The current local index covers 14 zone labels and 229 named pins. **Places** lets you search for a quest hub, portal, entrance or other landmark. A portal pin is a location only. Select a named place instead of relying on the approximate center of a zone.
 
-- **Routes → Terrain** has six routes between points in Silverwood and Sanctum. Each direction has been rehearsed separately. Try the **Silver Landing to Sanctum** example for a longer crossing with a fight. Its 15 points cover about 564 units.
+- **Routes → Terrain** lists checked trips by zone and place name. Search for **Obsidian Bridge** to try the crossing alone or the 83-point **Ember Watch to Atia** route. The longer route covers about 1,452 horizontal units. It starts 71.2 units from the Ember Watch pin and ends 95.5 units from the Atia pin. The stops on the banks and steep turns are travel stops. Each direction has its own checked stops.
 - **Routes → World map** offers five longer outlines. The Stillmoor trip from Sanctum visits six zones. Jump between zones to inspect the path. If terrain heights are missing, **Preview trip** shows the line on the map and skips motion, collision and combat tests.
-- **Layers → View surveyed area** shows where checks are available. Blue marks terrain, mint marks surveyed objects and gold marks objects known only by their bounds. The current pack has eight terrain tiles, four with overlapping object data. A blank area gives no clearance information.
+- **Layers → View surveyed area** shows where checks are available. Blue marks terrain, mint marks surveyed objects and gold marks objects known only by their bounds. The local surveys include 16 eastern Ember Isle tiles. Missing objects, unresolved markers and gaps in terrain still limit coverage. A blank area gives no clearance information.
 
 ## Practice changing objectives
 
 Choose **Zones → Instant Adventures**. Start with the Guard post replay. Follow the objective from West trail, watch the group complete it during combat and see the next target change to Lookout. **Plot this leg** copies the selected travel segment into the planner. Check that path before saving it.
 
 Eight other examples use named pins in Silverwood, Freemarch, Stonefield, Gloamwood, Scarwood Reach, Stillmoor, Shimmersand and Ember Isle. Their objectives, group progress, transfers and fights are synthetic. The [historical zone list](https://riftgrate.wordpress.com/reference-list/reference-list-archive/) provides context for the selection. [Gamigo’s Instant Adventures guide](https://support.gamigo.com/en/support/solutions/articles/201000105424-rift-instant-adventures) describes the separate instance format.
+
+For a continuous trip choose **Ember Watch practice → Preview both legs**. This connects the Talos Landing approach to Atia via Ember Watch. Choose **With fight → Create route → Run route** for a simulated encounter at Ember Watch. The character must settle there, clear combat and resume from its observed position. **Farhall via Ember Watch** is a separate trip.
 
 Open or drop a single `.adventure.json` file in the `taxi.adventure/1` format to review a recording. The replay holds travel during combat, death, instance transitions and uncertain objective or position updates. The [sample recorder](../samples/adventure/capture.lua) uses a supplied Inspect interface. Its [offline check](../samples/adventure/check_capture.py) supplies synthetic observations. The planner never queues, installs an addon or sends game input.
 
