@@ -83,18 +83,50 @@ def _passed(data, surface, doc, *, footprints=False):
     raw = route_plan.dumps_plan(doc).encode()
     model = prototype_run.run(raw, data, surface=surface)["model"]
     stops = [i for i, p in enumerate(doc["points"]) if p["kind"] == "hard_stop"]
+    fights = [i for i in stops if doc["points"][i]["action"] == "fight"]
     destination = len(doc["points"])-1
     return (model["status"] == "arrived" and model["classification"] == "OFFLINE_MODEL_ONLY"
             and model["planSha256"] == hashlib.sha256(raw).hexdigest()
             and model["surfaceModel"] and model["releasedAtEnd"] and model["lastObservedRelease"]
             and adventure_trails._survey_matches(data, model)
             and model["requiredStops"] == model["settledStops"] == [*stops, destination]
-            and model["resumes"] == len(stops)
-            and [a["pointIndex"] for a in model["simulatedActions"]] == stops
+            and model["resumes"] == len(fights)
+            and [a["pointIndex"] for a in model["simulatedActions"]] == fights
             and not model["gameInputSent"] and not model["executionEligible"] and not model["rejoins"]
             and model["samples"] and math.dist(model["samples"][-1]["xyz"][::2],
                                                doc["points"][-1]["xyz"][::2]) <= .300001
             and (not footprints or adventure_trails._footprint_failure(surface, doc, model) is None))
+
+
+def bridge_links(data, surface, regional, crossing):
+    """Add the checked bridge pair to the original Ember Isle itinerary.
+
+    Only the builder supplies crossing, directly from obsidian_approach.
+    Preserve mandatory landings in both directions. Settle at the shared
+    approach even on travel-only runs so the second leg starts from the
+    observed arrival pose. The worker checks the deck and the dry banks.
+    """
+    if len(crossing) != 2:
+        return []
+    rows = adventure_trails._targets(data)["Ember Isle"]
+    choices = [doc for doc in regional if doc["zone"] == rows[0]["zone"]]
+    candidates = [ab for ab in _matches(data, surface, rows, choices, 0)
+                  if _same_stop(ab, crossing)]
+    if len(candidates) != 1:
+        return []
+    first, back = candidates[0]
+    out, reverse = crossing
+    if ([p["xyz"] for p in out["points"]] != [p["xyz"] for p in reversed(reverse["points"])]
+            or not _same_stop([reverse], [back])):
+        return []
+    pairs = []
+    for before, after in ((first, out), (reverse, back)):
+        travel, fight = _variants(before, after)
+        travel["points"][len(before["points"])-1]["kind"] = "hard_stop"
+        if not all(_passed(data, surface, doc) for doc in (travel, fight)):
+            return []
+        pairs.append((travel, fight))
+    return pairs
 
 
 def _zone(a, b):

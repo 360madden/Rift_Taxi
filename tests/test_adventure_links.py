@@ -70,6 +70,26 @@ class AdventureLinkTests(unittest.TestCase):
         self.rows[1]["kind"] = "portal"
         self.assertEqual(adventure_links.links(self.data, self.surface, self.trails), [])
 
+    def test_bridge_join_keeps_landing_stops_separate_from_one_optional_fight(self):
+        with patch.object(adventure_trails, "_targets", return_value={"Ember Isle": self.rows}):
+            def join(crossing):
+                return adventure_links.bridge_links(self.data, self.surface, self.trails[:2], crossing)
+            crossing = deepcopy(self.trails[2:])
+            for doc in crossing:
+                doc["points"].insert(1, dict(doc["points"][0], xyz=[84,900.,32],
+                                            name="Landing", kind="hard_stop"))
+            self.assertEqual(join(crossing[:1]), [])
+            pairs = join(crossing)
+            self.assertEqual(len(pairs), 2)
+            for travel, fight in pairs:
+                for doc in (travel, fight):
+                    self.assertEqual(sum(p["kind"] == "hard_stop" for p in doc["points"]), 2)
+                    self.assertEqual([p["name"] for p in doc["points"] if p["action"] == "fight"],
+                                     [] if doc is travel else ["Camp approach (2.0 away)"])
+            crossing[1]["points"][1]["xyz"][0] += 1
+            self.assertEqual(join(crossing), [])
+            self.assertEqual(join(self._trails(63)[2:]), [])
+
     def test_island_continuation_needs_the_source_pair_and_exact_checked_join(self):
         west, camp = self.rows[:2]
         # Keep this leg outside the independent short-neighbor survey.
