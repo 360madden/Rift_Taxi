@@ -17,7 +17,7 @@ if __name__ == "__main__":
 
 from rift_taxi.adventure_layers import SURVEY_KEYS
 from rift_taxi.blocked_trial import MAX_BYTES, loads_trial
-from rift_taxi.contracts import TraceError
+from rift_taxi.contracts import TraceError, _strict_json
 from rift_taxi.plan_rehearsal import rehearse_bytes
 from rift_taxi.route_editor import _map
 from rift_taxi.route_plan import dumps_plan, loads_plan
@@ -178,6 +178,67 @@ def _try_tree(first, raw, plan, surface, settings):
     return None
 
 
+def _practice(request, data):
+    """Build a practice world only after the travel-only rehearsal arrives.
+
+    Inputs cannot supply motion samples, mobs, outcomes or quest credit.
+    Rebuild the walking surface from the same pinned local map as run().
+    """
+    from rift_taxi.adventure_practice import practice
+    from rift_taxi.route_plan import validate_plan
+
+    if set(request) != {"schema","mode","plan"} or request["mode"] not in ("solo","group"):
+        raise TraceError("invalid adventure practice request")
+    plan = validate_plan(request["plan"])
+    if plan["intent"] != "travel" or any(p["action"] != "travel" for p in plan["points"]):
+        raise TraceError("practice requires a travel-only plan")
+    if data is None:
+        data = _route_map(plan)
+    zones = {p["zoneId"] for p in data["places"] if p["zone"] == plan["zone"] and p.get("zoneId")}
+    if len(zones) != 1 or not data.get("adventureSha256"):
+        raise TraceError("expected one surveyed zone")
+    surface = RouteSurface(data)
+    raw = dumps_plan(plan).encode()
+    report = run(raw, data, surface=surface)["model"]
+    if (report["status"] != "arrived" or not report["releasedAtEnd"] or not report["lastObservedRelease"]
+            or report["gameInputSent"] or report["executionEligible"] or report["simulatedActions"]
+            or report["requiredStops"] != report["settledStops"]):
+        raise TraceError("incomplete practice trail")
+
+    def clear(a, b):
+        # At melee range, reject a swing across a wall, rail or cliff.
+        # This is a conservative swept-body test, not a visibility oracle.
+        try:
+            if a == b:
+                surface.validate_motion(a,b)
+            else:
+                for left,right in pairwise(surface.profile([a,b])):
+                    n = max(1, math.ceil(math.dist(left,right)/.25))
+                    last = left
+                    for i in range(1,n+1):
+                        point = tuple(x+(y-x)*i/n for x,y in zip(left,right))
+                        surface.validate_motion(last,point)
+                        last = point
+        except TraceError:
+            return False
+        return True
+
+    path = [list(sample["xyz"]) for sample in report["samples"]]
+    session = practice(path, zones.pop(), request["mode"], clear)
+    # Avoid copying the full trajectory twice. Keep map identities for
+    # checkedTrace even if a survey changed after the window was opened.
+    keys = ("treeSha256", "boundsSha256", "waterReviewY", *SURVEY_KEYS)
+    return {"model": dict(session, schema="taxi.practice-result/1", gameInputSent=False,
+                          executionEligible=False, worldCollisionVerified=False,
+                          **{k:report[k] for k in keys if k in report})}
+
+
+def _route_map(plan):
+    xs = [p["xyz"][0] for p in plan["points"]]
+    zs = [p["xyz"][2] for p in plan["points"]]
+    return _map(ROOT / "artifacts" / "route-planner", region=(min(xs), min(zs), max(xs), max(zs)))
+
+
 def run(raw, data=None, *, allow_tight=True, surface=None):
     """Use only validated settings and the editor's pinned local terrain."""
     if type(raw) is not bytes or len(raw) > MAX_BYTES:
@@ -185,6 +246,10 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
     try:
         plan = loads_plan(raw)
     except TraceError:
+        if surface is None:
+            request = _strict_json(raw, "rehearsal")
+            if type(request) is dict and request.get("schema") == "taxi.adventure-practice/1":
+                return _practice(request, data)
         plan, settings = loads_trial(raw)
         raw = dumps_plan(plan).encode("utf-8")
         # Timed trials compare the same obstacle and combat schedule.
@@ -197,9 +262,7 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
         # Select terrain from validated, finite source XZ coordinates.
         # The loader clips away unsupported areas and keeps all objects
         # touching loaded ground, even from an adjoining source file.
-        xs = [p["xyz"][0] for p in plan["points"]]
-        zs = [p["xyz"][2] for p in plan["points"]]
-        data = _map(ROOT / "artifacts" / "route-planner", region=(min(xs), min(zs), max(xs), max(zs)))
+        data = _route_map(plan)
     if (data.get("alternatingTriangles") is not True or not data.get("terrain")
             or plan["mapId"] != data.get("mapId") or not plan["mapSha256"]
             or plan["mapSha256"] != data.get("mapSha256")):
