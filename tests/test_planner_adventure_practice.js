@@ -1,5 +1,6 @@
 /* Offline playback must not lose credit, selection or strike observations
- * while compressing a long walk. No DOM or private map required. */
+ * while compressing a long walk. Use a minimal dialog stub, no browser,
+ * game, worker or private map. Run node --test tests/test_planner_adventure_practice.js. */
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 require("../rift_taxi/planner/adventure_practice.js");
@@ -42,14 +43,21 @@ test("a moving credit, chase, detour and rejoin survive travel compression",()=>
   assert.match(TaxiPractice.describe(frames[106]),/Rejoining/);
 });
 
-// A small stand-in for the existing dialog lets us seek backwards without
-// waiting for a timer. The route and walked path deliberately diverge, and
-// a target can leave sight while its ID is still in the decision log.
-test("pursuit seeks show only observed movement and current mob positions",t=>{
-  const node=()=>({dataset:{},classList:{toggle(){}},append(){},replaceChildren(){},remove(){}});
+// Disconnected nodes allow synchronous seeking without a timer. Track
+// rendered objective rows to test both forward and backward progress.
+function dialog(t){
+  const node=()=>({dataset:{},classList:{toggle(){}},children:[],
+    append(child){this.children.push(child)},replaceChildren(){this.children=[]},remove(){}});
   const nodes={};
   global.document={getElementById:id=>nodes[id]??=node(),createElement:node};
   t.after(()=>{delete global.document});
+  return nodes;
+}
+
+// The route and walked path deliberately diverge, and a target can leave
+// sight while its ID is still in the decision log.
+test("pursuit seeks show only observed movement and current mob positions",t=>{
+  const nodes=dialog(t);
   const path=[[0,0,0],[2,0,4],[3,0,5],[4,0,6],[20,0,0]],route=[[0,0,0],[10,0,0],[20,0,0]];
   const step={time:1,counts:[1,0,0],task:"scouts",state:"approach",phase:"chase",
     action:"move",target:"second",visible:["second"]};
@@ -97,4 +105,76 @@ test("pursuit seeks show only observed movement and current mob positions",t=>{
   assert.equal(nodes["trip-title"].textContent,"Adventure complete");
   replay.dispose();
   assert.deepEqual(trail,[]);
+});
+
+test("regular kill credit advances the objective before the CPU reaches its destination",t=>{
+  const nodes=dialog(t);
+  const quest={id:"wolves",name:"Thin the pack",objectives:[
+    {id:"pack",name:"Defeat wolves",label:"Wolves",total:3},
+    {id:"alpha",name:"Defeat the alpha",label:"Alpha",total:1}
+  ]};
+  const path=[[0,0,0],[3,0,0],[9,0,0]],route=[path[0],path[2]];
+  const frame={index:0,time:0,task:"pack",counts:[2,0],state:"search",phase:"scan",action:"move",
+    positions:{},waypoint:path[1]};
+  // Progress was already 2/3 on entry. Only two new kills belong in
+  // the result. A defeated mob alone does not advance either counter.
+  const events=[
+    frame,
+    {...frame,action:"attack",target:"second",strikes:2,health:0,positions:{second:[2,0,1]}},
+    {...frame,action:"clear",update:"kill",task:"alpha",counts:[3,0]},
+    {...frame,action:"clear",update:"kill",task:null,counts:[3,1],phase:"rejoin",waypoint:path[0]},
+    {...frame,index:1,task:null,counts:[3,1],phase:"trail",state:"travel",waypoint:null},
+    {...frame,index:2,task:null,counts:[3,1],phase:"trail",state:"complete",action:"wait",waypoint:null}
+  ];
+  const result={mode:quest.id,quest,events,path,route,mobs:[{id:"second",name:"Wolf"}],
+    status:"complete",kills:2,strikes:5};
+  let pins;
+  const replay=TaxiPractice.show({result,preview:(_,marks)=>{pins=marks},icon:()=>"",zone:"Test"});
+  const progress=()=>nodes["objective-progress"].children.map(row=>[row.textContent,row.className]);
+  const next=()=>nodes["adventure-next"].onclick();
+  assert.match(nodes["trip-details"].textContent,/Thin the pack/);
+  assert.match(nodes["trip-safety"].textContent,/Searching for Wolves/);
+  next();
+  assert.deepEqual(progress(),[["Wolves 2/3","active"],["Alpha 0/1",""]]);
+  assert.match(nodes["trip-safety"].textContent,/Wolf.*Defeated/);
+  next();
+  assert.equal(nodes["trip-title"].textContent,"Defeat the alpha");
+  assert.deepEqual(progress(),[["Wolves 3/3","done"],["Alpha 0/1","active"]]);
+  next();
+  assert.equal(nodes["trip-title"].textContent,"Continuing route");
+  assert.match(nodes["trip-safety"].textContent,/Kill credited.*All objectives complete/);
+  assert.ok(pins.some(p=>p.label==="Rejoin"));
+  next();
+  assert.ok(pins.some(p=>p.label==="Destination"));
+  assert.equal(nodes["trip-safety"].textContent,"Continuing to the destination");
+  next();
+  assert.equal(nodes["trip-title"].textContent,"Quest complete");
+  assert.deepEqual(progress(),[["Wolves 3/3","done"],["Alpha 1/1","done"]]);
+  assert.equal(nodes["trip-safety"].textContent,"2 kills · 5 strikes · Reached destination");
+  nodes["adventure-seek"].value="0";
+  nodes["adventure-seek"].oninput();
+  assert.deepEqual(progress(),[["Wolves 2/3","active"],["Alpha 0/1",""]]);
+  replay.dispose();
+});
+
+test("already credited quest follows the route without hunt markers or invented kills",t=>{
+  const nodes=dialog(t);
+  const quest={id:"raiders",name:"Road raiders",objectives:[
+    {id:"band",label:"Raiders",name:"Defeat raiders",total:2},
+    {id:"chief",label:"Chief",name:"Defeat the chief",total:1}
+  ]};
+  // A fully credited journal has no search sites. The only goal on
+  // this trace is the route endpoint, even on the first observation.
+  const path=[[0,0,0],[3,0,0]];
+  const step={index:0,time:0,task:null,counts:[2,1],state:"travel",phase:"trail",action:"move",positions:{}};
+  const events=[step,{...step,index:1,time:1,state:"complete",action:"wait"}];
+  const result={quest,mode:quest.id,credited:3,path,route:path,events,markers:[],mobs:[],
+    kills:0,strikes:0,status:"complete"};
+  let pins;
+  const replay=TaxiPractice.show({result,preview:(_,marks)=>{pins=marks},icon:()=>"",zone:"Test"});
+  assert.deepEqual(pins.map(p=>p.label),["You","Destination"]);
+  assert.deepEqual(nodes["objective-progress"].children.map(row=>row.textContent),["Raiders 2/2","Chief 1/1"]);
+  nodes["practice-end"].onclick();
+  assert.equal(nodes["trip-safety"].textContent,"0 kills · 0 strikes · Reached destination");
+  replay.dispose();
 });

@@ -11,6 +11,13 @@
   const $=id=>document.getElementById(id);
   const xy=point=>[point[0],point[2]];
   const maneuver=e=>e.phase&&e.phase!=="trail";
+  // Older adventure traces have fixed tasks. Regular quest traces carry
+  // their own ordered metadata, with no group rendezvous at the end.
+  const adventure=[
+    {id:"scouts",label:"Scouts",name:"Defeat scouts",total:2},
+    {id:"leader",label:"Captain",name:"Defeat the captain",total:1},
+    {id:"join",label:"Regroup",name:"Regroup",total:1}
+  ];
   function highlights(events){
     const stride=Math.max(1,Math.ceil(events.length/32));
     // Credit can interrupt movement. Keep each local maneuver, including
@@ -21,17 +28,19 @@
       e.scan!==events[i-1].scan||e.state==="approach"||i%stride===0);
   }
   function describe(e,name,result){
+    const quest=result?.quest,objective=quest?.objectives.find(o=>o.id===e.task);
+    if(quest&&e.update==="kill")return "Kill credited · "+(objective?.name||"All objectives complete");
     if(e.update==="group")return "Group finished the scouts · "+(e.phase?"Ending pursuit":"Dropping the old target");
     if(e.update==="kill")return "Kill credited · "+(e.task==="join"?"Regrouping":e.task==="leader"?"Finding the captain":"Finding the next scout");
     if(e.action==="attack")return name+" · Strike "+e.strikes+(e.health?" · "+e.health+" HP left":" · Defeated");
     if(e.action==="select")return "Targeting "+name;
     if(e.action==="release")return "Stopping movement";
-    if(e.state==="complete")return result.kills+" kills · "+result.strikes+" strikes"+
+    if(e.state==="complete")return result.kills+(result.kills===1?" kill":" kills")+" · "+result.strikes+" strikes"+
       (result.groupCredits?" · 1 group credit":"")+" · Reached destination";
     if(e.action==="move"&&e.phase){
       const prefix=e.detour?"Detour · ":"";
       if(e.phase==="rejoin")return prefix+"Rejoining the trail";
-      if(e.phase==="scan")return prefix+"Searching for "+(e.task==="leader"?"the captain":"scouts");
+      if(e.phase==="scan")return prefix+"Searching for "+(quest?objective?.label||"targets":e.task==="leader"?"the captain":"scouts");
       if(e.phase==="chase"){
         const mob=e.positions[e.target],pos=result.path[e.index];
         if(!mob)return "Target out of sight";
@@ -39,10 +48,11 @@
         const range=Math.hypot(mob[0]-pos[0],mob[1]-pos[1],mob[2]-pos[2]);
         return prefix+"Chasing "+name+" · "+range.toFixed(1)+" u away";
       }
+      if(quest&&!objective)return "Continuing to the destination";
     }
     if(e.state==="search")return e.scan==="following-trail"?"Heading to the search area":"Scanning for eligible hostiles";
     return ({approach:"Closing on "+name,combat:"Waiting for combat to clear",
-      cooldown:"Waiting for the next strike",travel:"Returning to the group",
+      cooldown:"Waiting for the next strike",travel:quest?"Continuing to the destination":"Returning to the group",
       "awaiting-progress":"Waiting for objective credit",disengaging:"Clearing the target"})[e.state]||
       "Paused · "+e.reason.replaceAll("-"," ");
   }
@@ -52,7 +62,7 @@
     const pursuit=result.route?{route:result.route,blockers:result.blockers||[]}:null;
     const mode={solo:"CPU solo",group:"CPU with group",pursuit:"Solo pursuit","pursuit-group":"Group pursuit"};
     const mobs=new Map(result.mobs.map(m=>[m.id,m]));
-    const tasks=["scouts","leader","join"],names=["Defeat scouts","Defeat the captain","Regroup"];
+    const quest=result.quest,tasks=quest?quest.objectives:adventure;
     const box=$("trip-playback");
     let key;
     if(pursuit){
@@ -74,23 +84,24 @@
     const caption=()=>{play.innerHTML=icon(timer?"pause":"play")+(timer?"Pause":index===last?"Replay":"Play")};
     function stop(){clearTimeout(timer);timer=null;caption()}
     function draw(){
-      const e=events[index],pos=path[e.index],task=tasks.indexOf(e.task),target=mobs.get(e.target);
+      const e=events[index],pos=path[e.index],task=tasks.findIndex(o=>o.id===e.task),target=mobs.get(e.target);
       const ended=index===last,failed=ended&&result.status!=="complete";
       seek.value=String(index);
       $("adventure-next").disabled=ended;
       $("adventure-prev").disabled=!index;
       $("practice-end").disabled=ended;
       const title=$("trip-title"),note=$("trip-safety");
-      title.title=title.textContent=failed?"Practice stopped":ended?"Adventure complete":names[task]||"Regroup";
-      $("trip-details").textContent=[zone,mode[result.mode],e.time+" s",
+      title.title=title.textContent=failed?"Practice stopped":ended?(quest?"Quest complete":"Adventure complete"):
+        tasks[task]?.name||(quest?"Continuing route":"Regroup");
+      $("trip-details").textContent=[zone,quest?quest.name:mode[result.mode],e.time+" s",
         e.combat?"In combat":""].filter(Boolean).join(" · ");
       note.textContent=failed?"Stopped · "+e.reason.replaceAll("-"," "):describe(e,target?.name,result);
       note.classList.toggle("caution",failed);
       note.dataset.state=failed?"stopped":e.state;
       const progress=$("objective-progress");
       progress.replaceChildren();
-      for(const [i,label] of ["Scouts","Captain","Regroup"].entries()){
-        const row=document.createElement("span"),total=i?1:2;
+      for(const [i,{label,total}] of tasks.entries()){
+        const row=document.createElement("span");
         row.textContent=label+" "+e.counts[i]+"/"+total;
         row.className=e.counts[i]===total?"done":task===i?"active":"";
         progress.append(row);
@@ -103,7 +114,7 @@
       // neutral pin during rejoin and restore the overview on the trail.
       const changed=pursuit&&e.update==="group";
       const focus=target&&!changed&&position(target);
-      const close=!ended&&(pursuit?maneuver(e):focus||visible.length&&task!==2);
+      const close=!ended&&(pursuit?maneuver(e):focus||visible.length&&e.task!=="join");
       const [x,z]=xy(pos),pins=[{xy:[x,z],label:"You",type:"actor"}];
       if(close){
         if(focus)pins.push({xy:xy(focus),label:target.name,type:"battle"});
@@ -115,9 +126,14 @@
       }
       // While waiting for credit the worker can already see a possible
       // search point. It has not decided to go there yet.
-      if(task>=0&&e.state!=="awaiting-progress"&&(!close||changed||(!focus&&e.waypoint))){
-        const goal=e.waypoint||(result.route||path)[result.markers[task]];
-        pins.push({xy:xy(goal),label:e.phase==="rejoin"?"Rejoin":task===2?"Group":"Search area",type:"goal"});
+      // A quest can finish its last kill far from the destination, or
+      // start with all kills credited. No new hunt begins on this walk.
+      const onward=quest&&task<0&&!ended;
+      if((task>=0||onward)&&e.state!=="awaiting-progress"&&(!close||changed||(!focus&&e.waypoint))){
+        const trail=result.route||path;
+        const goal=e.waypoint||(onward?trail.at(-1):trail[result.markers[task]]);
+        pins.push({xy:xy(goal),label:e.phase==="rejoin"?"Rejoin":onward?"Destination":
+          e.task==="join"?"Group":"Search area",type:"goal"});
       }
       if(pursuit){
         // Include every bend around an obstacle and no future movement.

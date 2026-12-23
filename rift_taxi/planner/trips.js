@@ -1,6 +1,8 @@
 /* The trip picker edits a detached list. Committing the whole list is a
  * single editor transaction. A place or a preview line says nothing about
- * the space between stops. The offline rehearsal checks that separately. */
+ * the space between stops. The offline rehearsal checks that separately.
+ * Quests and Instant Adventures can practice on the same built-in trails.
+ * A CPU run is a standalone preview, never a source of editor points. */
 (() => {
   "use strict";
   const $=id=>document.getElementById(id);
@@ -27,11 +29,19 @@
   const summaryText=(s,points,zone)=>[zone||(s.zones.length?count(s.zones.length,"zone"):null),
     count(points.length,"point"),distance(s.distance)].filter(Boolean).join(" · ");
   const normalize=s=>s.toLowerCase().replace(/['’]/g,"").trim();
+  const tabs=["places","routes","quests","adventure"];
+  // These choices describe the starting scenario only. Playback uses the
+  // worker's observed objective IDs, progress and totals for every frame.
+  const quests={
+    wolves:{name:"Thin the pack",targets:"wolves",total:3,leader:"alpha"},
+    raiders:{name:"Road raiders",targets:"raiders",total:2,leader:"chief"}
+  };
   const layout=
     '<div id="trip-picker">'+
     '<div id="trip-head"><div id="trip-tabs" role="group" aria-label="Plan by">'+
       '<button type="button" id="trip-places">Places</button>'+
       '<button type="button" id="trip-routes">Routes</button>'+
+      '<button type="button" id="trip-quests">Quests</button>'+
       '<button type="button" id="trip-adventure">Instant Adventures</button>'+
     '</div><div id="trip-local" hidden>'+
       '<button id="trip-area" type="button" class="quiet">View terrain</button>'+
@@ -53,7 +63,9 @@
         '<div id="trip-playback" hidden></div>'+
       '</div>'+
     '</div>'+
-    '<div id="practice-tools" hidden><span>Offline hunt · Simulated mobs</span>'+
+    '<div id="practice-tools" hidden><span id="practice-note">Offline hunt · Simulated mobs</span>'+
+      '<label hidden>Quest <select id="quest-mode"></select></label>'+
+      '<label hidden>Starting credit <select id="quest-progress"></select></label>'+
       '<button type="button" id="practice-back" hidden>Back to replay</button>'+
       '<select id="practice-mode" aria-label="CPU practice mode">'+
         '<optgroup label="Off-route pursuit"><option value="pursuit-group">Moving mobs · Group</option>'+
@@ -118,10 +130,22 @@
       if(path)rehearsals.set(item,path);
       return path||!item.alternate;
     });
+    // Resolve both catalogs BEFORE adding any imported replay. Only the
+    // verified starter patrol needs conversion from a fixed fight to a
+    // travel-only copy. Keep its stop and leave the source untouched.
+    const plans=new Map();
+    for(const item of samples){
+      let plan=practicePlans.get(rehearsals.get(item));
+      if(!item.itinerary&&data.initial?.name==="Silverwood patrol")
+        plan={...data.initial,intent:"travel",points:data.initial.points.map(p=>({...p,action:"travel",radius:null}))};
+      if(plan)plans.set(item,plan);
+    }
     if(capture)samples.unshift({doc:capture,name:capture.name,zone:"Imported replay",external:true});
     let zone=null,stops=[],preset=null,tab=section,activeSample=null,replay=null;
+    let questRoute=plans.keys().next().value;
     let points=[],marks=[],look=[],frame=null,disposed=false,warnings=new Set(),pursuit=null;
     dialog("Plan a trip",layout,()=>{
+      if(tab==="quests")throw Error("Choose Run CPU to practice this quest.");
       if($("apply").disabled)throw Error("Choose a place first.");
       const addition=tab==="adventure"?replay.leg():stops;
       const extending=extend();
@@ -135,7 +159,7 @@
     const root=$("trip-picker"),canvas=$("trip-map"),query=$("trip-search"),list=$("trip-results");
     const modal=$("modal"),markers=$("trip-markers"),context=$("trip-context");
     const extension=$("trip-extend");
-    const extend=()=>tab!=="adventure"&&current.points.length>0&&extension.checked;
+    const extend=()=>tab!=="adventure"&&tab!=="quests"&&current.points.length>0&&extension.checked;
     $("trip-bottom").querySelector("label").hidden=!current.points.length;
     $("trip-routes").hidden=!presets.length;
     extension.onchange=()=>{browse();refresh()};
@@ -324,6 +348,13 @@
           row(concise(visible.name),proof+" · "+distance(s.distance),"route",()=>loadRoute(visible),
             {selected:visible===preset,title:visible.name});
         }
+      }else if(tab==="quests"){
+        context.textContent=count(plans.size,"practice route");
+        for(const [item,plan] of plans){
+          if(!matches([item.zone,item.name,...(item.itinerary||plan.points).map(p=>p.name)].join(" ")))continue;
+          row(item.name,item.zone+" · "+distance(directory.summary(plan.points).distance),"route",
+            ()=>loadQuest(item),{selected:questRoute===item,title:plan.name});
+        }
       }else if(tab==="adventure"){
         const load=button("Open replay…",()=>{modal.close();$("file").click()},"quiet");
         context.append(make("span","Offline replays"),load);
@@ -367,7 +398,8 @@
           if(pick)choice.classList.add("trip-access");
         }
       }
-      if(!list.childElementCount)list.append(make("p",tab==="adventure"&&!samples.length?
+      if(!list.childElementCount)list.append(make("p",tab==="quests"&&!plans.size?
+        "This map has no checked quest routes.":tab==="adventure"&&!samples.length?
         "Open an adventure replay to inspect active objectives.":"No matches. Try a shorter name."));
       if(fromList)list.querySelector('button[aria-pressed="true"]')?.focus({preventScroll:true});
     }
@@ -376,41 +408,80 @@
       const top=list.scrollTop;browse();list.scrollTop=top;refresh();
     }
     let request=0;
+    const questMode=$("quest-mode"),credit=$("quest-progress");
+    for(const [value,quest] of Object.entries(quests))questMode.add(new Option(quest.name,value));
+    function resetCredit(){
+      const {total,targets}=quests[questMode.value];
+      credit.replaceChildren(new Option("Start fresh","0"));
+      for(let i=1;i<=total;i++)credit.add(new Option(i+"/"+total+" "+targets,String(i)));
+      credit.add(new Option("All kills credited",String(total+1)));
+    }
+    resetCredit();
+    questMode.onchange=()=>{resetCredit();loadQuest(questRoute)};
+    credit.onchange=()=>loadQuest(questRoute);
+    function loadQuest(item){
+      // Changing routes or starting credit invalidates the old simulation,
+      // including a result still in flight. No adventure replay is opened.
+      ++request;
+      replay?.dispose();replay=null;questRoute=item;
+      $("problem").textContent="";$("apply").disabled=true;
+      const top=list.scrollTop;browse();list.scrollTop=top;
+      const plan=plans.get(item),note=$("trip-safety"),title=$("trip-title");
+      delete note.dataset.state;note.classList.remove("caution");
+      if(!plan){
+        preview([]);title.title=title.textContent="No quest routes available";
+        $("trip-details").textContent="";note.textContent="Open a map with checked practice trails.";
+        return;
+      }
+      const {name,targets,total,leader}=quests[questMode.value],start=Number(credit.value);
+      title.title=title.textContent=name;
+      $("trip-details").textContent=item.zone+" · "+item.name+" · Solo quest";
+      note.textContent=start>total?"All kills credited · Follow the trail to the destination.":
+        start===total?"Defeat the "+leader+", then continue to the destination.":
+        "Defeat "+total+" "+targets+", then the "+leader+" · "+start+"/"+total+" "+targets+" credited";
+      preview(plan.points,[{xy:plane(plan.points[0]),label:"Start",type:"actor"},
+        {xy:plane(plan.points.at(-1)),label:"Destination",type:"goal"}]);
+      configurePractice(item,true);
+    }
     function loadReplay(item){
       ++request;
       $("problem").textContent="";
       activeSample=item;replay?.dispose();
       const top=list.scrollTop;browse();list.scrollTop=top;
       replay=TaxiAdventureView.show({item,data,preview,newPoint,icon,abbrev,showLocal,locationWarning});
-      // Never infer mobs from a recorder file or reuse a nearby route.
-      // The starter patrol has a fixed fight. Keep its mandatory stop,
-      // but leave all targeting to the CPU during this separate exercise.
-      let plan=practicePlans.get(rehearsals.get(item));
-      if(!item.external&&!item.itinerary&&data.initial?.name==="Silverwood patrol")
-        plan={...data.initial,intent:"travel",points:data.initial.points.map(p=>({...p,action:"travel",radius:null}))};
+      configurePractice(item,false);
+    }
+    function configurePractice(item,quest){
+      const plan=plans.get(item);
       const run=$("practice-run"),back=$("practice-back"),mode=$("practice-mode");
-      $("practice-tools").hidden=!practice||!plan||!!item.external;
-      back.hidden=true;back.onclick=()=>loadReplay(item);
-      run.disabled=mode.disabled=false;run.textContent="Run CPU";
+      $("practice-tools").hidden=!plan||(!practice&&!quest);
+      $("practice-note").textContent=practice?"Offline hunt · Simulated mobs":"Open the desktop planner to run this quest.";
+      questMode.parentElement.hidden=credit.parentElement.hidden=!quest;
+      mode.hidden=quest;
+      back.hidden=true;back.onclick=quest?null:()=>loadReplay(item);
+      run.hidden=!practice;
+      run.disabled=mode.disabled=questMode.disabled=credit.disabled=false;run.textContent="Run CPU";
       run.onclick=async()=>{
         if(!plan||!practice||item.external||run.disabled)return;
         const key=++request;
         replay?.dispose();replay=null;
-        showLocal(null);$("apply").disabled=true;$("apply").textContent="Plot this leg";
+        showLocal(null);$("apply").disabled=true;
         $("problem").textContent="";$("trip-safety").textContent="Checking terrain and simulating encounters…";
-        $("trip-safety").dataset.state="running";$("trip-title").textContent=item.name;
+        $("trip-safety").dataset.state="running";
+        $("trip-title").title=$("trip-title").textContent=quest?quests[questMode.value].name:item.name;
         $("trip-details").textContent=item.zone+" · Offline practice";
-        run.disabled=mode.disabled=true;run.textContent="Running…";back.hidden=false;
+        run.disabled=mode.disabled=questMode.disabled=credit.disabled=true;run.textContent="Running…";back.hidden=quest;
         try{
-          const result=await practice(plan,mode.value);
+          const result=await (quest?practice(plan,questMode.value,Number(credit.value)):practice(plan,mode.value));
           if(key!==request||disposed||!root.isConnected||!modal.open)return;
           replay=TaxiPractice.show({result,preview,icon,zone:item.zone});
         }catch(error){
           if(key!==request||disposed||!root.isConnected||!modal.open)return;
-          loadReplay(item);$("problem").textContent=error.message;
+          if(quest)loadQuest(item);else loadReplay(item);
+          $("problem").textContent=error.message;
         }finally{
           if(key===request&&!disposed){
-            run.disabled=mode.disabled=false;run.textContent="Run again";
+            run.disabled=mode.disabled=questMode.disabled=credit.disabled=false;run.textContent="Run again";
           }
         }
       };
@@ -426,7 +497,7 @@
       stops=rest;preset=null;browse();refresh();
     }
     function refresh(){
-      if(tab==="adventure")return;
+      if(tab==="adventure"||tab==="quests")return;
       $("problem").textContent="";
       const full=extend()?current.points.concat(stops):stops;
       const s=directory.summary(full);
@@ -562,14 +633,17 @@
       localZone=null;
       showLocal(null);
       tab=next;query.value="";$("problem").textContent="";root.dataset.tab=tab;
-      for(const name of ["places","routes","adventure"])$("trip-"+name).setAttribute("aria-pressed",String(name===tab));
-      $("trip-bottom").hidden=tab==="adventure";
-      $("trip-playback").hidden=tab!=="adventure";
-      $("trip-stops").hidden=tab==="adventure";
-      $("trip-clear").hidden=tab==="adventure"||!stops.length;
+      for(const name of tabs)$("trip-"+name).setAttribute("aria-pressed",String(name===tab));
+      const exercise=tab==="adventure"||tab==="quests";
+      $("trip-bottom").hidden=exercise;
+      $("trip-playback").hidden=!exercise;
+      $("trip-stops").hidden=exercise;
+      $("trip-clear").hidden=exercise||!stops.length;
       $("trip-reverse").hidden=true;
-      query.placeholder=tab==="routes"?"Search routes or zones":"Search adventures";
-      if(tab==="adventure"){
+      query.placeholder=tab==="adventure"?"Search adventures":"Search routes or zones";
+      query.setAttribute("aria-label",tab==="places"?"Search zones and places":query.placeholder);
+      if(tab==="quests")loadQuest(questRoute);
+      else if(tab==="adventure"){
         if(samples.length)loadReplay(activeSample||samples[0]);
         else{
           browse();preview([]);$("trip-title").textContent="No replay loaded";$("trip-details").textContent="";
@@ -579,7 +653,7 @@
       else{browse();refresh()}
       query.focus({preventScroll:true});
     }
-    for(const name of ["places","routes","adventure"])$("trip-"+name).onclick=()=>switchTab(name);
+    for(const name of tabs)$("trip-"+name).onclick=()=>switchTab(name);
     $("trip-clear").onclick=()=>{stops=[];preset=null;browse();refresh()};
     query.oninput=()=>{localZone=null;browse()};
     query.onkeydown=e=>{
