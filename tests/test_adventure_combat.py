@@ -175,6 +175,35 @@ class CombatTests(unittest.TestCase):
         self.assertEqual(self.tick("w")["action"], "clear")
         self.assertEqual(self.tick("w")["action"], "select")
 
+    def test_confirmed_locks_do_not_exhaust_retries_after_brief_visibility_losses(self):
+        # Repeatedly lose a moving target between clear observations.
+        # Selection succeeds each time. The three-strike refusal for a
+        # missing selection acknowledgement must remain a separate case.
+        self.combat = Combat(pursuit=True)
+        self.wolf["xyz"] = [12,0,0]
+        for _ in range(5):
+            self.assertEqual(self.tick()["action"], "select")
+            self.assertEqual(self.tick("w")["action"], "move")
+            self.wolf["visible"] = False
+            self.assertEqual(self.tick("w",released=False)["action"], "release")
+            self.assertEqual(self.tick("w")["action"], "clear")
+            self.wolf["visible"] = True
+        self.wolf["xyz"] = [2,0,0]
+        self.assertEqual(self.tick()["action"], "select")
+        self.assertEqual(self.tick("w")["action"], "attack")
+
+    def test_confirmed_selection_during_visibility_loss_clears_without_spending_a_retry(self):
+        # Losing the mob the instant the UI echoes the requested ID is
+        # not a selection failure. This frame still cannot authorize a hit.
+        self.combat = Combat(pursuit=True)
+        for _ in range(4):
+            self.assertEqual(self.tick()["action"], "select")
+            self.wolf["visible"] = False
+            self.assertEqual(self.tick("w")["action"], "clear")
+            self.wolf["visible"] = True
+        self.assertEqual(self.tick()["action"], "select")
+        self.assertEqual(self.tick("w")["action"], "attack")
+
     def test_untrusted_feedback_and_reused_time_never_authorize_a_strike(self):
         self.tick()
         self.assertEqual(self.tick("w", ready=1)["action"], "wait")

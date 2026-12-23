@@ -65,6 +65,10 @@ In the desktop planner, choose **Zones → Instant Adventures**, pick **Ember Wa
 
 The terrain comes from local surveys. Quest rules, patrols, health, boulders and group updates are simulated. The CPU looks for eligible mobs within 20 units and keeps the chase within 40 units of the objective marker. It checks for obstacles, steep slopes and missing ground on the way out and back. It can stop if it runs out of safe search paths. Imported adventure recordings have no verified mob identities and remain replay-only.
 
+If the quest journal briefly disappears, the CPU releases movement and waits for a fresh observation. Losing sight of a selected target can prompt a new search. Losing sight after striking requires confirmation of the original target or a progress update. Three consecutive unconfirmed selections block another attempt on the same objective count. A confirmed selection never authorizes a strike on an unseen target.
+
+To rerun the interruption checks without a game or installed survey, use `python -B -m scripts.check_adventure_resilience`. This checks 648 combinations across three observation and route settings, twelve patrol phases, three patrol speeds, three strike intervals and both group modes. The script exits with a failure if a required confirmation, interaction, return to the trail or final release is missing.
+
 Choose **Zones → Instant Adventures**. Start with the Guard post replay. Follow the objective from West trail, watch the group complete it during combat and see the next target change to Lookout. **Plot this leg** copies the selected travel segment into the planner. Check that path before saving it.
 
 Eight other examples use named pins in Silverwood, Freemarch, Stonefield, Gloamwood, Scarwood Reach, Stillmoor, Shimmersand and Ember Isle. Their objectives, group progress, transfers and fights are synthetic. The [historical zone list](https://riftgrate.wordpress.com/reference-list/reference-list-archive/) provides context for the selection. [Gamigo’s Instant Adventures guide](https://support.gamigo.com/en/support/solutions/articles/201000105424-rift-instant-adventures) describes the separate instance format.

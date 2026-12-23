@@ -9,8 +9,7 @@ ground motion, not calibrated real-time steering or live ability timing.
 import math
 
 from .adventure_combat import Combat
-from .adventure_objectives import resolve
-from .adventure_practice import RULES, _frame, _regroup
+from .adventure_practice import RULES, _frame, _regroup, patrol_tracker
 from .adventure_search import ATTACK_RANGE, SIGHT_RANGE, select
 from .contracts import TraceError
 from .pursuit_path import Ground
@@ -37,7 +36,7 @@ class Hunter:
 
     _DEFAULT_RULES = object()
 
-    def __init__(self, ground, *, rules=_DEFAULT_RULES, domain="instant"):
+    def __init__(self, ground, *, rules=_DEFAULT_RULES, domain="instant", zone=None):
         """Bind quest and objective IDs to eligible species for this run.
 
         Only Instant Adventures default to the patrol fixture. Regular
@@ -47,10 +46,9 @@ class Hunter:
         self.ground = ground
         if rules is self._DEFAULT_RULES:
             rules = RULES if domain == "instant" else {}
-        self.rules = rules
-        self._domain = domain
+        self.tracker = patrol_tracker(rules, domain=domain, zone=zone)
         self.combat = Combat(pursuit=True, domain=domain)
-        self.current = self.previous = self.area = None
+        self.area = None
         self.scans = []
 
     def _scan(self, pos, marker):
@@ -68,11 +66,7 @@ class Hunter:
 
     def step(self, frame, mobs, *, hunting, selected, released, ready):
         """Return one intent and the checked substeps for this observation only."""
-        obj = resolve(frame, self.rules, previous=self.previous, current=self.current,
-                      domain=self._domain)
-        if obj["reason"] != "invalid-frame" and (not self.previous or frame["time"] > self.previous["time"]):
-            self.previous = frame
-        self.current = obj
+        obj = self.tracker.observe(frame)
         choice = _search("following-trail")
         waypoint = None
         path = []
@@ -173,7 +167,7 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0, *, cooldo
     # Leave the remaining surveyed samples for the supply and signal run.
     rally = areas[2].anchor if mode in ("chain","chain-group") else len(route)-1
     ground = Ground(surface,blockers)
-    hunter = Hunter(ground,rules=journal.quest.rules,domain="regular") if journal else Hunter(ground)
+    hunter = Hunter(ground,rules=journal.quest.rules,domain="regular") if journal else Hunter(ground,zone=zone)
     walked, events = [route[0]], []
     health = {token:0 if i < credited else 3 if token=="boss" else 2
               for i,token in enumerate(roster)}
@@ -242,7 +236,14 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0, *, cooldo
         events.append(event)
         if (obj["state"] == "complete" and released and selected is None and
                 not frame["combat"] and reply["state"] == "complete"):
-            status = "complete"
+            # The journal and this world's route must independently agree.
+            # The signal chain rallies before the final destination.
+            credited_all = journal.site is None if journal else counts == [2,1,1]
+            if (credited_all and credit is None and excursion is None and at == rally
+                    and pos == route[rally]):
+                status = "complete"
+            else:
+                event.update(state="hold", reason="unconfirmed-finish")
             break
         released = True
         if action == "move":

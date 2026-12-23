@@ -51,6 +51,12 @@ class SignalTests(unittest.TestCase):
         self.quest["complete"] = True
         self.assertEqual(self.step(0)["state"], "hold")
 
+    def test_only_explicit_release_permits_using_an_object(self):
+        for value in (1, "yes", None, False):
+            with self.subTest(value=value):
+                self.actor = SignalParticipant("west")
+                self.assertEqual(self.step(0, released=value)["action"],"release")
+
     def test_lost_acknowledgement_stops_without_reusing_the_object(self):
         self.assertEqual(self.step(0)["action"], "interact")
         for t in (1,2,3,4,5):

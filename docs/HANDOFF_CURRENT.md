@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## Instant Adventure interruption and completion checks on LEGION
+
+Continue offline in `C:\work\Rift_Taxi` on `research/journey-automation-reporting` ([PR 9](https://github.com/360madden/Rift_Taxi/pull/9)). The player selection checkpoint `3ded003` passed all three jobs in run 51348530240. Keep actual character names, private maps and screenshots local. Use the latest remote branch and verify its own run.
+
+Open **Zones → Instant Adventures**, select a player and choose **Two quests · Group** or **Two quests · Solo**. The two journals now check quest ID, ordered objective quotas, zone and monotonic progress. Completion also requires the current simulator's own counters, final route sample, release, cleared target and combat exit. Brief gaps can recover on fresh data. A stale or unrelated end journal cannot finish the trip. The strict task order applies only to the two defined practice missions.
+
+Run `python -B -m scripts.check_adventure_resilience` for 648 deterministic offline cases without private inputs. The first 432 originally stalled 41 times because the selection retry counter included acknowledged selections. Resetting it only on an eligible visible target left one failure when the lock was acknowledged as the mob left sight. The controller now records the acknowledgement independently and still revokes the target. All 432 and 216 additional winding-route cases passed. The script checks releases, final positions, quest order, cooldowns, target visibility, interactions and exact trail returns.
+
+Fault tests in `tests/test_adventure_continuity.py` cover observation loss and reuse, counter regression, changed identity, interrupted pursuit, stale completions and persistent outages. The final local rerun passed 1,621 Python tests, 166 Node tests, the 648 stress cases and 310 installed-survey runs (90 regular, 60 IA and 160 character-specific cases). Startup, character switching and the two-quest desktop replay passed. Future coverage should use additional independently sourced objective types and encounter observations. These synthetic results establish no live ability use, quest completion or instance traversal.
+
 ## Choose any offline practice character on LEGION
 
 Use `C:\work\Rift_Taxi` on `research/journey-automation-reporting`, [PR 9](https://github.com/360madden/Rift_Taxi/pull/9). The two-quest checkpoint `5dfd455` passed all three jobs in run 51346924206. Check the latest remote revision before resuming. Leave the live client, installed addons and sibling projects untouched.

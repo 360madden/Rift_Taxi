@@ -10,7 +10,7 @@ from itertools import accumulate, pairwise
 import math
 
 from .adventure_combat import Combat
-from .adventure_objectives import resolve
+from .adventure_objectives import ObjectiveTracker
 from .adventure_search import search_points, select
 from .contracts import TraceError
 
@@ -18,9 +18,10 @@ from .contracts import TraceError
 class Participant:
     """Retain target confirmation separately from quest and marker identity."""
 
-    def __init__(self, rules, path):
-        self.rules, self.path = rules, path
-        self.previous = self.objective = self.area = None
+    def __init__(self, rules, path, *, zone=None):
+        self.path = path
+        self.tracker = patrol_tracker(rules, zone=zone)
+        self.area = None
         self.scans = []
         self.combat = Combat()
 
@@ -31,10 +32,7 @@ class Participant:
         its search area, inspect each new observation between scan points.
         Do not pass the last scan while the objective is still pending.
         """
-        obj = resolve(frame, self.rules, previous=self.previous, current=self.objective)
-        if obj["reason"] != "invalid-frame" and (not self.previous or frame["time"] > self.previous["time"]):
-            self.previous = frame
-        self.objective = obj
+        obj = self.tracker.observe(frame)
         area = (obj["questId"], obj["objectiveId"], obj["marker"])
         if area != self.area:
             self.area = area
@@ -75,6 +73,13 @@ QUEST = "practice-patrol"
 RULES = {(QUEST, "scouts"): ("scout",), (QUEST, "leader"): ("captain",), (QUEST, "join"): ()}
 TASKS = (("scouts", "Defeat scouts", 2), ("leader", "Defeat the captain", 1),
          ("join", "Regroup at the destination", 1))
+
+
+def patrol_tracker(rules, *, zone=None, domain="instant"):
+    """Keep custom mission rules independent of the patrol's fixed quotas."""
+    if domain == "instant" and rules == RULES:
+        return ObjectiveTracker(rules, quest_id=QUEST, tasks=TASKS, zone=zone)
+    return ObjectiveTracker(rules, domain=domain)
 
 
 def _regroup(counts, released, selected, combat):
@@ -142,7 +147,7 @@ def practice(path, zone, mode, clear, *, cooldown=2):
     if mode not in ("solo", "group") or not 2 <= len(path) <= 8000:
         raise TraceError("invalid practice settings")
     markers, positions, mobs = _encounter(path, zone)
-    actor = Participant(RULES, path)
+    actor = Participant(RULES, path, zone=zone)
     counts = [0,0,0]
     events = []
     selected = credit = None
@@ -185,7 +190,12 @@ def practice(path, zone, mode, clear, *, cooldown=2):
         events.append(event)
         if (obj["state"] == "complete" and released and selected is None
                 and not frame["combat"] and reply["state"] == "complete"):
-            status = "complete"
+            # Cross-check the journal against this run. A coherent final
+            # frame from another patrol can share every mission ID.
+            if at == len(path)-1 and counts == [2,1,1] and credit is None:
+                status = "complete"
+            else:
+                event.update(state="hold", reason="unconfirmed-finish")
             break
         released = True
         if action == "move":
@@ -220,7 +230,7 @@ def practice(path, zone, mode, clear, *, cooldown=2):
                 # objective must cancel the old attack even during combat.
                 group += 1
                 credit = (tick+1, 0, "group")
-        if event["released"] and (choice["state"] == "hold" or obj["state"] in ("failed", "hold")):
+        if event["released"] and (choice["state"] == "hold" or obj["state"] == "failed"):
             event["reason"] = choice["reason"] if choice["state"] == "hold" else obj["reason"]
             break
         idle += 1

@@ -10,7 +10,7 @@ from bisect import bisect_left
 from itertools import accumulate, pairwise
 from math import dist
 
-from .adventure_objectives import resolve
+from .adventure_objectives import ObjectiveTracker
 from .contracts import TraceError
 
 
@@ -23,55 +23,30 @@ class SignalParticipant:
     """Interpret one observed task and object on the checked trail per tick."""
 
     def __init__(self, zone):
-        self.zone = zone
-        self.confirmed = 0
-        self.deadline = None
-        self.previous = self.pending = None
+        self.tracker = ObjectiveTracker(_RULES, quest_id="signal", tasks=_TASKS, zone=zone)
+        self.deadline = self.pending = None
 
     def step(self, frame, obj, *, released, at_marker=True):
         """Return one intent. A missing acknowledgement cannot cause a retry."""
-        goal = resolve(frame, _RULES, previous=self.previous)
-        if goal["reason"] != "invalid-frame" and (
-                self.previous is None or frame["time"] > self.previous["time"]):
-            self.previous = frame
+        goal = self.tracker.observe(frame)
 
         def reply(state, action, reason):
-            if not released and action != "move":
+            if released is not True and action != "move":
                 state, action = "releasing", "release"
             return dict(state=state, action=action, reason=reason, task=goal["objectiveId"],
                         waypoint=goal["marker"])
 
         if goal["questId"] != "signal" or goal["state"] not in ("travel", "complete"):
             return reply("hold", "wait", goal["reason"])
-        if frame["zoneId"] != self.zone:
-            return reply("hold", "wait", "off-trail-zone")
         if frame["combat"]:
             return reply("combat", "wait", "waiting-for-combat-clear")
 
-        # An empty or contradictory terminal journal cannot close this
-        # quest. Only the completed prefix and next unlocked task may appear.
-        rows = frame["quest"]["objectives"]
-        progress = [(r["id"], r["done"], r["total"], r["complete"]) for r in rows]
         if goal["state"] == "complete":
-            if progress == [("supplies",2,2,True), ("beacon",1,1,True)]:
-                self.confirmed = 3
-                return reply("complete", "wait", "quest-complete")
-            return reply("hold", "wait", "incomplete-journal")
-        if progress in ([("supplies",0,2,False)], [("supplies",1,2,False)]):
-            token = _OBJECTS[goal["done"]]
-        elif progress == [("supplies",2,2,True), ("beacon",0,1,False)]:
-            token = "beacon"
-        else:
-            return reply("hold", "wait", "unexpected-objective")
-        markers = rows[-1]["markers"]
+            return reply("complete", "wait", "quest-complete")
+        token = _OBJECTS[self.tracker.confirmed]
+        markers = frame["quest"]["objectives"][-1]["markers"]
         if len(markers) != 1 or markers[0]["id"] != token:
             return reply("hold", "wait", "unexpected-marker")
-        # A newer timestamp can still carry an older counter. Do not
-        # revisit a confirmed cache, even if it appears usable again.
-        confirmed = sum(r["done"] for r in rows)
-        if confirmed < self.confirmed:
-            return reply("hold", "wait", "regressed-journal")
-        self.confirmed = confirmed
         if self.pending == token:
             if frame["time"] > self.deadline:
                 return reply("hold", "wait", "credit-timeout")
@@ -80,7 +55,7 @@ class SignalParticipant:
         # settle. Consume the whole checked prefix before using the object.
         if not at_marker or frame["xyz"] != goal["marker"]:
             return reply("travel", "move", "follow-trail")
-        if not released:
+        if released is not True:
             return reply("releasing", "release", "at-object")
         # The marker alone only indicates where to look. Require an exact
         # usable object observation at this sample before requesting use.
@@ -131,6 +106,7 @@ def continue_chain(result, zone):
     counts = [0,0]
     released = True
     credit = None
+    interrupted = 0
     for tick in range(1, 1001):
         update = None
         if credit and tick == credit[0]:
@@ -157,6 +133,10 @@ def continue_chain(result, zone):
                      scan="following-trail", detour=False)
         events.append(event)
         if decision["state"] == "complete":
+            if (at != len(route)-1 or path[-1] != route[-1] or counts != [2,1]
+                    or credit is not None or not released):
+                event.update(state="hold", reason="unconfirmed-finish")
+                break
             result["completedQuests"].append("signal")
             result.update(status="complete", questComplete=True)
             break
@@ -173,7 +153,14 @@ def continue_chain(result, zone):
                 raise TraceError("unconfirmed signal interaction")
             result["interactions"] += 1
             credit = (tick+2, int(stage == 2), "interaction")
-        elif decision["state"] == "hold":
-            break
+        # Wait at the same checked sample for a short feed interruption.
+        # A changed identity or failed acknowledgement ends the exercise.
+        if decision["state"] == "hold":
+            interrupted += 1
+            if (interrupted > 10 or decision["reason"] not in
+                    ("no-adventure", "no-active-marker", "no-usable-object", "stale", "transition")):
+                break
+        else:
+            interrupted = 0
         released = action != "move"
     result["releasedAtEnd"] = events[-1]["released"] and events[-1]["action"] != "move"

@@ -90,7 +90,7 @@ class Combat:
                 return stop("disengaging", reason)
             return _intent("disengaging", "clear", reason)
 
-        now = frame.get("time")
+        now = frame.get("time") if type(frame) is dict else None
         if type(now) not in (int, float) or not 0 <= now <= float_info.max:
             self._requested = None
             return stop("hold", "invalid-time")
@@ -140,6 +140,13 @@ class Combat:
             if changed and (self._requested is not None or selected is not None):
                 return clear("objective-changed")
 
+        # Selection feedback and target eligibility are independent. A
+        # fresh matching ID acknowledges the request even if the mob has
+        # just left sight. The separate checks below still revoke that
+        # lock before any move or strike. Missing or wrong IDs never reset
+        # this budget, and the world bounds overall elapsed time.
+        if self._requested is not None and selected == self._requested:
+            self._attempts = 0
         target = (_target(frame, objective, choice, mobs, pursuit=self._pursuit)
                   if state == "hunt" else None)
         # A vanished mob, a corpse, or a new candidate does not prove group
@@ -164,7 +171,7 @@ class Combat:
             if self._pursuit and released is not True:
                 self._requested = None
                 return stop("selecting", "stop-before-selection", target)
-            # Three requests per objective count bound a missing readback,
+            # Three consecutive requests bound a missing readback,
             # including oscillation between different candidate IDs.
             if self._attempts >= 3:
                 self._requested = None

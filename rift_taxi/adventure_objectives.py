@@ -8,6 +8,7 @@ Zone IDs must already be bound by the caller. A marker is no proof of a route.
 """
 
 from collections.abc import Mapping
+from copy import deepcopy
 from math import hypot
 from sys import float_info
 from unicodedata import category
@@ -166,3 +167,62 @@ def resolve(frame: dict, rules: Mapping[tuple[str, str], tuple[str, ...]], *,
     return dict(state="hunt" if species else "travel", reason="matched-rule", domain=domain,
                 questId=q["id"], objectiveId=task["id"], marker=xyz.copy(),
                 species=species, done=task["done"], total=task["total"])
+
+
+class ObjectiveTracker:
+    """Preserve observation continuity and enforce a known practice journal.
+
+    Generic replays can have unordered activities and uncounted objectives.
+    The built-in adventures instead have a fixed ordered sequence. For
+    these, accept any legitimate group advance, even across several tasks,
+    but never go back or promote a contradictory completion flag.
+    """
+
+    def __init__(self, rules, *, domain="instant", quest_id=None, tasks=(), zone=None):
+        self.rules, self.domain = rules, domain
+        self.quest_id, self.tasks, self.zone = quest_id, tasks, zone
+        self.previous = self.current = None
+        self.confirmed = 0
+
+    def observe(self, frame):
+        """Store a snapshot only after validation, never a mutable source buffer."""
+        goal = resolve(frame, self.rules, previous=self.previous, current=self.current,
+                       domain=self.domain)
+        if goal["reason"] != "invalid-frame" and (
+                self.previous is None or frame["time"] > self.previous["time"]):
+            self.previous = deepcopy(frame)
+        if self.quest_id is not None and goal["state"] != "hold":
+            reason = self._check(frame)
+            if reason:
+                goal = dict(state="hold", reason=reason, domain=self.domain, questId=None,
+                            objectiveId=None, marker=None, species=(), done=0, total=0)
+        self.current = goal
+        return goal
+
+    def _check(self, frame):
+        """Check the entire unlocked prefix before accepting any new count."""
+        quest = frame["quest"]
+        if quest["id"] != self.quest_id:
+            return "unexpected-quest"
+        if self.zone is not None and frame["zoneId"] != self.zone:
+            return "off-trail-zone"
+        if quest["failed"]:
+            return None
+        rows = quest["objectives"]
+        if not 1 <= len(rows) <= len(self.tasks):
+            return "incomplete-journal"
+        count = 0
+        for i, row in enumerate(rows):
+            key, _, total = self.tasks[i]
+            if (row["id"] != key or row["total"] != total or row["done"] > total
+                    or row["complete"] != (row["done"] == total)
+                    or (i < len(rows)-1 and not row["complete"])):
+                return "unexpected-objective"
+            count += row["done"]
+        if quest["complete"] != (len(rows)==len(self.tasks) and rows[-1]["complete"]):
+            return "incomplete-journal"
+        if count < self.confirmed:
+            return "regressed-journal"
+        self.zone = frame["zoneId"]
+        self.confirmed = count
+        return None
