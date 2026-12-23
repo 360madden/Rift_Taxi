@@ -1,4 +1,4 @@
-"""One offline Instant Adventure intent per synthetic observation.
+"""One offline Instant Adventure or regular quest intent per synthetic observation.
 
 Feed Combat.step the current taxi.adventure/1 frame, its resolved objective,
 the route-checked search choice and the observed mob rows. The caller owns
@@ -15,14 +15,18 @@ def _intent(state, action, reason, target=None):
     return dict(state=state, action=action, targetId=target, reason=reason)
 
 
-def _current(frame, objective):
+def _current(frame, objective, domain):
     """Recheck the resolved task against the raw frame, including group credit.
 
     The caller owns the rule catalog. Reuse just the chosen rule and prefer
     this task so a nearer marker cannot silently substitute a different one.
     """
+    # The raw observation and a previously resolved task can each have
+    # matching IDs but originate from different quest feeds.
+    if objective.get("domain") != domain:
+        return False
     key = objective["questId"], objective["objectiveId"]
-    current = resolve(frame, {key: objective["species"]}, current=objective)
+    current = resolve(frame, {key: objective["species"]}, current=objective, domain=domain)
     return all(current[k] == objective[k] for k in (
         "state", "questId", "objectiveId", "species", "marker", "done", "total"))
 
@@ -54,9 +58,10 @@ def _target(frame, objective, choice, mobs, *, pursuit):
 class Combat:
     """One synthetic run with no inferred kill and bounded target acquisition."""
 
-    def __init__(self, *, pursuit=False):
-        """Opt in only when the caller checks a fresh approach route per frame."""
+    def __init__(self, *, pursuit=False, domain="instant"):
+        """Bind one quest feed. Pursuit requires a checked approach each frame."""
         self._pursuit = pursuit is True
+        self._domain = domain
         self._position = None
         self._time = None
         self._goal = None
@@ -99,10 +104,13 @@ class Combat:
             return stop("hold", "stale-frame")
 
         state = objective["state"]
-        if state not in ("hunt", "travel") or not _current(frame, objective):
+        if state not in ("hunt", "travel") or not _current(frame, objective, self._domain):
             if self._requested is not None or selected is not None:
                 return clear("inactive-objective")
-            if state in ("complete", "failed", "hold"):
+            # A prior feed may have ended a quest with exactly these IDs.
+            # Verify terminal status against this frame before reporting it.
+            if state == "hold" or (state in ("complete", "failed")
+                                   and _current(frame, objective, self._domain)):
                 return stop(state, objective["reason"])
             return stop("hold", "objective-mismatch")
 

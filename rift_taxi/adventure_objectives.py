@@ -1,4 +1,4 @@
-"""Resolve one offline Instant Adventure observation into a task or a hold.
+"""Resolve one offline Instant Adventure or regular quest into a task or a hold.
 
 resolve() consumes normalized taxi.adventure/1 frames and local mission rules.
 The validation and timing conventions follow planner/adventure.js. Unlike the
@@ -103,16 +103,18 @@ def _break_reason(frame, previous):
 
 
 def resolve(frame: dict, rules: Mapping[tuple[str, str], tuple[str, ...]], *,
-            previous: dict | None = None, current: dict | None = None) -> dict:
+            previous: dict | None = None, current: dict | None = None,
+            domain: str = "instant") -> dict:
     """Pick an active task by stable identity and current horizontal distance.
 
     Pass the last chronologically newest frame as previous, and the preceding
-    result as current. Only identity carries forward. Resolve marker XYZ,
+    result as current. Rules belong to exactly one caller-selected domain.
+    Only identity within that domain carries forward. Resolve marker XYZ,
     progress and allowed species anew. Empty species tuples mean travel.
     Missing rules, ambiguous choices and malformed observations clear intent.
     """
     def idle(reason, state="hold", quest_id=None):
-        return dict(state=state, reason=reason, questId=quest_id, objectiveId=None,
+        return dict(state=state, reason=reason, domain=domain, questId=quest_id, objectiveId=None,
                     marker=None, species=(), done=0, total=0)
 
     if not _valid(frame) or (previous is not None and not _valid(previous)):
@@ -121,8 +123,10 @@ def resolve(frame: dict, rules: Mapping[tuple[str, str], tuple[str, ...]], *,
     if reason:
         return idle(reason)
     q = frame["quest"]
-    if q is None or q["domain"] != "instant":
-        return idle("no-adventure")
+    if domain not in ("instant", "regular"):
+        return idle("unsupported-domain")
+    if q is None or q["domain"] != domain:
+        return idle("no-adventure" if domain == "instant" else "no-regular-quest")
     if q["failed"]:
         return idle("quest-failed", "failed", q["id"])
     if q["complete"]:
@@ -130,7 +134,7 @@ def resolve(frame: dict, rules: Mapping[tuple[str, str], tuple[str, ...]], *,
 
     preferred = None
     if (isinstance(current, dict) and current.get("state") in ("hunt", "travel")
-            and current.get("questId") == q["id"]):
+            and current.get("domain") == domain and current.get("questId") == q["id"]):
         preferred = current.get("objectiveId")
 
     # Never filter by known species first. A missing rule on the selected
@@ -159,6 +163,6 @@ def resolve(frame: dict, rules: Mapping[tuple[str, str], tuple[str, ...]], *,
     if (type(species) is not tuple or not all(_text(s) for s in species)
             or len(set(species)) != len(species)):
         return idle("invalid-rule", quest_id=q["id"])
-    return dict(state="hunt" if species else "travel", reason="matched-rule",
+    return dict(state="hunt" if species else "travel", reason="matched-rule", domain=domain,
                 questId=q["id"], objectiveId=task["id"], marker=xyz.copy(),
                 species=species, done=task["done"], total=task["total"])
