@@ -36,11 +36,12 @@ Press **G** or choose **Zones**. The current local index covers 14 zone labels a
 
 In the desktop planner, choose **Zones → Instant Adventures**, pick **Ember Watch practice** and press **Run CPU**. The run uses the checked Talos Landing to Atia trail. The route and current draft stay unchanged. **Guard post practice** is a shorter example.
 
-- **Group credit** finishes the scouts while the CPU is fighting its second target. Watch it release the old target, wait for combat to clear and search for the captain.
-- **Solo** requires both scout kills and the captain. A friendly scout and a hostile with a misleading name test target selection. The CPU checks the species ID and waits for the selected target to be confirmed. It only strikes while stationary and within four units of a clear target.
+- **Moving mobs · Group** starts a search off the trail. The dashed line shows the trail and the solid line shows where the CPU walked. A teammate finishes the scouts during the second chase. Watch the CPU stop, clear the old target, rejoin the trail and head for the captain.
+- **Moving mobs · Solo** requires both scout kills and the captain. A friendly scout and a hostile with a misleading name test target selection. The CPU checks the species ID and waits for the selected target to be confirmed. It only strikes while stationary and within four units of a clear target.
+- The **Stationary** options keep the hunt on the trail. In **Stationary · Group**, group credit arrives during the second fight.
 - **Result** jumps to the end. Pause or scrub to inspect the search, targeting, hits, objective credit and regrouping. **Back to replay** returns to the original observations. **Preview both legs** remains available separately for route editing.
 
-These are simulated encounters along a freshly rehearsed terrain path. The quest rules, spawns, health and group updates are invented. A CPU run checks the corridor near each marker. It can stop if the available search area runs out. Imported adventure recordings have no verified mob identities and remain replay-only.
+The terrain comes from local surveys. Quest rules, patrols, health, boulders and group updates are simulated. The CPU looks for eligible mobs within 20 units and keeps the chase within 40 units of the objective marker. It checks for obstacles, steep slopes and missing ground on the way out and back. It can stop if it runs out of safe search paths. Imported adventure recordings have no verified mob identities and remain replay-only.
 
 Choose **Zones → Instant Adventures**. Start with the Guard post replay. Follow the objective from West trail, watch the group complete it during combat and see the next target change to Lookout. **Plot this leg** copies the selected travel segment into the planner. Check that path before saving it.
 

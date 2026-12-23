@@ -49,7 +49,7 @@ To draw a route, select **New route**, click the map to place points and choose 
 
 Try **Zones → Routes → Trees → Try without guides** for automatic avoidance between two points. For the Ember Isle trip, choose **Zones → Instant Adventures → Ember Watch practice → Preview both legs**. Select **With fight** to rehearse a stop and recovery before crossing Obsidian Bridge toward Atia.
 
-Choose **Run CPU** in an Instant Adventure to watch the offline controller find eligible mobs, confirm a target, fight and move on as objectives change. Switch between **Group credit** and **Solo** to compare the same trail. These encounters use synthetic mobs and quest updates.
+Choose **Run CPU** in an Instant Adventure to watch the offline controller leave the trail, pursue moving mobs around obstacles and return after quest credit. **Moving mobs · Group** lets a teammate finish the scouts during a chase. Try **Moving mobs · Solo** to see the CPU fight both scouts. Mobs, boulders and quest updates are simulated.
 
 See the [offline planner guide](docs/OFFLINE_PLANNER.md) for saving, recovery, map requirements and the browser-only editor. The map packs, launcher shortcut and saved routes stay local to LEGION. The planner does not control the game.
 

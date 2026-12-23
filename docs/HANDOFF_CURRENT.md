@@ -2,11 +2,13 @@
 
 ## Offline Instant Adventure participation
 
-Use **Zones → Instant Adventures → Run CPU** on LEGION. The desktop worker takes a travel-only plan, rechecks it on the installed terrain and runs a synthetic hunt. The 10 practice routes in eight zones passed both group and solo runs. Group credit interrupted the second scout fight before the mob died. The CPU selected the new objective, waited for combat to end and resumed the route.
+Use **Zones → Instant Adventures → Ember Watch practice → Run CPU** on LEGION. Moving mobs are the default. All 10 practice routes across eight zones passed both solo and group pursuit. In the group example the CPU stops chasing the second scout as soon as the quest counter advances, clears selection and returns to the trail. Stationary group practice still changes the objective during combat.
+
+`adventure_pursuit.Hunter.step` resolves the observed quest and objective IDs against a mission's species rules. A missing target cannot grant credit. The simulator supplies the current observations and feedback. `pursuit_path.Ground` checks each approach and return on dry surveyed terrain with extra synthetic boulders. Route progress freezes until the character returns to its departure point. Independent replay checked all 60 returns and 120 strikes in the moving scenarios. See `tests/test_adventure_pursuit.py` for the mixed-species objective and the interruptions.
 
 `adventure_practice.Participant.step` consumes the current frame, explicit quest and objective rules, observed mob rows, a route index and selection feedback. Keep progress separate from simulated damage. Unknown species rules, missing observations or stale targets cannot establish credit. A sharp bend at Khaliti Refuge required separate checks for the walking path and melee contact. Keep the smaller scan step on blocked swings. See `tests/test_adventure_practice.py` and the independent objective, search and combat tests.
 
-The desktop hunt shares a prechecked travel trajectory with the route worker. It suspends the trajectory during combat. It does not prove free-roaming pursuit, live spawns, quest credit, combat or instance transitions. The existing recorder remains marker-only.
+The desktop worker rehearses a travel-only plan before running either hunt. Off-trail walks use simulated ground steps and synthetic patrols. Live steering, spawns, quest credit, combat and instance transitions remain unverified. The existing recorder remains marker-only.
 
 ## LEGION planner with tree avoidance and zone routes
 
