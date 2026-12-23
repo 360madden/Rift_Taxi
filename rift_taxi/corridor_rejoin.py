@@ -595,7 +595,7 @@ class RejoinPolicy:
         search = TreeSearch(self.profile, self._height, self.sweep)
         available = base-arms.stations[index]
 
-        def exits():
+        def proposals():
             cleared = []
             for advance, end, linked in self._openings(path, base, origin, windows):
                 # Never widen the corridor, switch arms or choose a new exit
@@ -606,16 +606,36 @@ class RejoinPolicy:
                 original = self._source(path, base, advance, origin, end)
                 self._profile(path, original, source=True)
                 cleared.append((advance, end))
-                yield advance, end, False
+                yield advance, search.candidates(start, origin, end, advance, available)
             # Preserve all ordinary choices first. Only retry those same
             # exits, using the unused part of the same tree search budget.
             for advance, end in cleared:
                 if search.remaining <= 0:
                     break
-                yield advance, end, True
+                yield advance, search.candidates(start, origin, end, advance, available, oblique=True)
 
-        for advance, end, oblique in exits():
-            for guides in search.candidates(start, origin, end, advance, available, oblique=oblique):
+            # A blocked .30 sweep can end just beyond the trunk. When no
+            # ordinary opening was found on a straight leg, measure the
+            # last .60 again from the exact reserve. Keep the full unit
+            # before the mandatory stop and check both sweeps both ways.
+            goal = path.length-1.
+            advance = goal-base
+            if cleared or len(path.guides) != 2 or not 1.5 <= advance <= 12.:
+                return
+            tail = [self.ground(path.at(goal-d)) for d in (.60, .30, 0.)]
+            try:
+                for a,b in pairwise(tail):
+                    self.sweep(a,b)
+                    self.sweep(b,a)
+            except _Obstacle:
+                return
+            end = tail[-1]
+            self._profile(path, self._source(path, base, advance, origin, end), source=True)
+            yield advance, search.candidates(start, origin, end, advance, available,
+                                             oblique=True, terminal=True)
+
+        for advance, candidates in proposals():
+            for guides in candidates:
                 try:
                     _separate(guides, .25)
                     span = _ForwardSpan(path, arms, index, base, advance, anchor, guides,

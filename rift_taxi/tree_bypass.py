@@ -63,7 +63,7 @@ class TreeSearch:
             return False
         return True
 
-    def candidates(self, start, origin, end, advance, available_back, *, oblique=False):
+    def candidates(self, start, origin, end, advance, available_back, *, oblique=False, terminal=False):
         """Return a smoothed candidate, then the original chain if different.
 
         The lattice stays inside three units of the centerline and only
@@ -77,14 +77,18 @@ class TreeSearch:
         if distance < .01 or abs(distance-advance) > 1e-5:
             return
         dx, dz = (end[0]-origin[0])/distance, (end[2]-origin[2])/distance
-        columns = math.ceil(advance/.75)
-        low = -int(min(available_back, 2.5)/.75)
+        # A single exit just before the stop reserve has less turning room.
+        # Sample it more closely inside the same lateral radius, backwards
+        # allowance and per-obstruction sweep budget.
+        spacing, sides = (.5, 6) if terminal else (.75, 4)
+        columns = math.ceil(advance/spacing)
+        low = -int(min(available_back, 2.25)/spacing)
         steps = _OBLIQUE if oblique else _STEPS
 
         def position(i, j):
-            # Four side steps leave .02 of tolerance for turn settlement.
-            along = i*advance/columns if i >= 0 else i*.75
-            side = j*.745
+            # Leave .02 of lateral tolerance for turn settlement.
+            along = i*advance/columns if i >= 0 else i*spacing
+            side = j*(2.98/sides)
             if along < 0 and along**2+side**2 > 2.998**2:
                 return None
             x = origin[0]+dx*along-dz*side
@@ -94,7 +98,8 @@ class TreeSearch:
             except TraceError:
                 return None
 
-        # At most 20 x 9 sites. The modest goal bias prefers a short
+        # At most 20 x 9 sites, or 29 x 13 for the single terminal attempt.
+        # The modest goal bias prefers a short
         # practical way out. It does not certify a globally shortest path.
         goal = (columns,0)
         points = {(0,0): start, goal: end}
@@ -110,7 +115,7 @@ class TreeSearch:
             a = points[i,j]
             for u,v in steps:
                 r, s = i+u, j+v
-                if not low <= r <= columns or abs(s) > 4:
+                if not low <= r <= columns or abs(s) > sides:
                     continue
                 if (r,s) not in points:
                     points[r,s] = position(r,s)
