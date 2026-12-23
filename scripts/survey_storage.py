@@ -46,6 +46,7 @@ def _groups():
     extras = {name+"-outlines.json": row[0] for name,row in atlas.outlines().items() if row[0]}
     extras.update((name, digest) for name, digest, *_ in atlas.seam_trunks.layers() if digest)
     extras[atlas.DECK_NAME] = atlas.DECK_SHA256
+    extras[atlas.APPROACH_NAME] = atlas.APPROACH_SHA256
     yield LAYERS, extras
 
 

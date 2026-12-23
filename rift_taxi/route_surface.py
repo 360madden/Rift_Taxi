@@ -10,6 +10,7 @@ import math
 
 from .adventure_layers import SURVEY_KEYS
 from .contracts import TraceError
+from .deck_approach import Approach
 from .deck_strip import DeckStrip
 from .ground_margin import GroundMargin
 
@@ -86,6 +87,7 @@ class RouteSurface:
         self.bridges = []
         self._bridge_index = defaultdict(list)
         self.strip = DeckStrip(data["obsidian"]) if data.get("obsidian") else None
+        self.approaches = tuple(Approach(p) for p in data.get("deckApproach", {}).values())
         self.objects = defaultdict(list)
         for f in data.get("features", []):
             poly = f["polygon"]
@@ -257,6 +259,8 @@ class RouteSurface:
             if _inside(x,z,box) and _near_polygon(x,z,poly,1e-8):
                 if on_strip and key in self.strip.proxies:
                     continue
+                if any(key in p.proxies and p.covers(x,z) for p in self.approaches):
+                    continue
                 if outline_only:
                     return None
                 crossing = True
@@ -380,6 +384,23 @@ class RouteSurface:
         if self._source.get("adventureSha256"):
             self._ground_width(a, b, walking_deck=True)
 
+    def _approach(self, x, z, a, b):
+        """Use dry structure tests only outside the measured deck.
+
+        At each bank a sweep can fit both surveys. The surveyed deck
+        distinguishes the walking surface from walls and rails, whereas
+        a dry-only sweep must treat the same floor triangles as solid.
+        """
+        if not self.approaches:
+            return None
+        dx,dz = abs(a[0]-b[0])*.5,abs(a[2]-b[2])*.5
+        if self.strip and self.strip.covers(x,z,dx+self.strip.PAD,dz+self.strip.PAD):
+            return None
+        for p in self.approaches:
+            if p.covers(x,z,dx,dz):
+                return p
+        return None
+
     def _ground_width(self, a, b, *, walking_deck):
         """Screen the body at the shore, even if only a corner touches.
 
@@ -392,12 +413,15 @@ class RouteSurface:
         # corner is < 1, within the bridge index's one-unit halo.
         pad = math.hypot(.35+abs(b[0]-a[0])/2, .35+abs(b[2]-a[2])/2)
         deck_contact = False
-        on_strip = self.strip and self.strip.sweep(a,b)
+        approach = self._approach(x,z,a,b)
+        on_strip = self.strip and not approach and self.strip.sweep(a,b)
         if on_strip and not walking_deck:
             raise TraceError("bridge-near-ground-trail")
         for box, polygon, outline, key in self._bridge_index.get((math.floor(x/32),math.floor(z/32)), ()):
             if _inside(x,z,box,pad) and _near_polygon(x,z,polygon,pad):
                 if on_strip and key in self.strip.proxies:
+                    continue
+                if approach and key in approach.proxies:
                     continue
                 if outline or not walking_deck or not self.faces:
                     raise TraceError("bridge-near-ground-trail")
@@ -444,15 +468,20 @@ class RouteSurface:
         x,z = (a[0]+b[0])/2,(a[2]+b[2])/2
         pad = .35+math.dist(a[::2],b[::2])/2
         low, high = min(heights)+.05,max(heights)+2.
-        on_strip = self.strip and self.strip.sweep(a,b)
-        if on_strip:
-            # Only these exact three placements have detailed structural
-            # checks inside the strip. Every unrelated obstacle still applies.
+        approach = self._approach(x,z,a,b)
+        on_strip = self.strip and not approach and self.strip.sweep(a,b)
+        if on_strip or approach:
+            # Retain source-face contact even on dry cells where the top
+            # of a structure sits underneath the floor. A sloping sweep
+            # can bring the lower edge of the movement box near a face.
             expanded = [(min(a[k],b[k])-.401, max(a[k],b[k])+.401) for k in (0,2)]
             expanded.insert(1,(low-.051,high+.051))
-            if any(_intersects(f, expanded) for f in self.strip.sides.get(math.floor(z), ())):
+            walls = approach.walls if approach else self.strip.sides
+            if any(_intersects(f, expanded) for f in walls.get(math.floor(z), ())):
                 raise TraceError("obsidian bridge obstruction")
         for bounds,f in self.objects.get((math.floor(x/8),math.floor(z/8)), ()):
+            if approach and f.get("id") in approach.proxies:
+                continue
             if on_strip and f.get("id") in self.strip.proxies:
                 continue
             if (f["ymax"]>=low and f["ymin"]<=high and _inside(x,z,bounds,pad)

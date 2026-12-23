@@ -32,6 +32,9 @@ SCHEMA = "taxi.adventure-atlas/1"
 DECK_SCHEMA = "taxi.obsidian-deck/1"
 DECK_NAME = "obsidian-deck.json"
 DECK_SHA256 = "dfe9b12fbfa068d6ec01f9cb0d2d2841011de98811f7787431a642515a8f7797"
+APPROACH_SCHEMA = "taxi.obsidian-approach/1"
+APPROACH_NAME = "obsidian-approach.json"
+APPROACH_SHA256 = "8b227e3a254b3c93aa4efe642caa7ff9c0994406488ba214926b6232acde5037"
 BUILD = "STABLE-1-1182-a-1256710"
 FRAME = "rift-source-xyz"
 OFFLINE = dict(offlineOnly=True, navigationQualified=False,
@@ -103,7 +106,7 @@ def outlines():
 SURVEY_KEYS = (tuple(row[2] for row in surveys() if row[0] != "east")
                + tuple(row[1] for row in outlines().values())
                + tuple(row[2] for row in seam_trunks.layers())
-               + ("obsidianSha256", "eastSha256"))
+               + ("obsidianSha256", "eastSha256", "approachSha256"))
 
 
 def attach(folder, data, *, geometry_sha, places_sha, region=None):
@@ -142,8 +145,9 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
     overlays = {k: folder / (k+"-outlines.json") for k in outlines()}
     seams = {folder / name: (digest, key, count) for name,digest,key,count in seam_trunks.layers()}
     deck = folder / DECK_NAME
+    approach = folder / APPROACH_NAME
     if not pending:
-        if any(path.exists() or path.is_symlink() for path in (*overlays.values(), *seams, deck)):
+        if any(path.exists() or path.is_symlink() for path in (*overlays.values(), *seams, deck, approach)):
             raise TraceError("zone outlines require the installed surveys")
         return
     if len({_tile(row) for _,row in pending}) != len(pending):
@@ -166,6 +170,21 @@ def attach(folder, data, *, geometry_sha, places_sha, region=None):
             if not set(layer["proxies"]) <= {f["id"] for f in data["features"]}:
                 raise TraceError("obsidian deck structure missing")
             data["obsidian"] = layer
+    if approach.exists() or approach.is_symlink():
+        layer = _read(approach, 4 << 20, APPROACH_SHA256, APPROACH_SCHEMA)
+        parents = dict(islandSha256=ISLAND_SHA256, eastSha256=EAST_SHA256, obsidianSha256=DECK_SHA256)
+        required = dict(frame=FRAME, build=BUILD, coverage="partial", **parents, **OFFLINE)
+        if (any(data.get(k) != v for k,v in parents.items()) or
+                any(layer["provenance"].get(k) != v for k,v in required.items())):
+            raise TraceError("obsidian approaches require the matching deck and eastern survey")
+        data["approachSha256"] = APPROACH_SHA256
+        if region is None or _near(region,(13130,3290,13560,4100),64):
+            parts = layer["parts"]
+            if region is None:
+                ids = {f["id"] for f in data["features"]}
+                if any(not set(p["proxies"]) <= ids for p in parts.values()):
+                    raise TraceError("obsidian approach structure missing")
+            data["deckApproach"] = parts
     for name,path in overlays.items():
         _outlines(path, data, name=name)
     # A previous tree can cast low branches onto more than one newer
