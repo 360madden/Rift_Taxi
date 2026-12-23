@@ -51,12 +51,16 @@ local function book()
     local list = api.List()
     if type(list) ~= "table" then return end
     local records = detail(api.Detail, list)
-    local learned, abilities = 0, {}
+    local learned, abilities, names = 0, {}, {}
     for key, val in pairs(list) do
         local id = type(key) == "number" and val or key
         local d = (records and records[id]) or detail(api.Detail, id)
-        if not d or (d.idNew or d.id) ~= id or not d.name then return end
+        if not d or (d.idNew or d.id) ~= id or type(d.name)~="string" then return end
         learned = learned + 1
+        -- Macros use localized names. Even an excluded learned ability with
+        -- the same name makes the intended ID ambiguous.
+        local keyName=d.name:lower()
+        names[keyName]=(names[keyName] or 0)+1
         if not (d.passive or d.positioned or d.continuous or d.autoattack) then
             local a = fields(d, "name description target castingTime channeled cooldown " ..
                 "currentCooldownRemaining currentCooldownPaused outOfRange unusable stealthRequired " ..
@@ -65,6 +69,9 @@ local function book()
             a.id, a.legacyId = id, d.id ~= id and d.id or nil
             abilities[id] = a
         end
+    end
+    for _,a in pairs(abilities) do
+        if names[a.name:lower()]>1 then a.ambiguous=true end
     end
     return abilities, learned
 end
@@ -96,6 +103,10 @@ function taxi.sample(at)
         t.owner = Inspect.Unit.Lookup("player.target.owner")
     end
     if t and t.relation == "hostile" and not t.player and not t.owner then
+        if p.combat and t.combat then
+            local incoming=detail(Inspect.Unit.Castbar,t.id)
+            if incoming then s.enemyCast=fields(incoming,"remaining duration uninterruptible expired") end
+        end
         s.attacker = p.combat and Inspect.Unit.Lookup("player.target.target") == p.id
         -- Ignore our own group slot. An unrelated target selected by an
         -- idle party member cannot authorize a group assist.
@@ -104,7 +115,8 @@ function taxi.sample(at)
             local member = Inspect.Unit.Lookup(key)
             if member and member ~= p.id and Inspect.Unit.Lookup(key..".target") == t.id then
                 local ally = detail(Inspect.Unit.Detail, member)
-                if ally and ally.combat and ally.zone == p.zone and not ally.offline and ally.player
+                if ally and ally.id==member and ally.availability=="full"
+                    and ally.combat and ally.zone == p.zone and not ally.offline and ally.player
                     and (ally.health or 0) > 0 then
                     s.groupTarget = true
                     break

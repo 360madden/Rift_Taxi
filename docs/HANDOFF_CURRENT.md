@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Character-specific combat controls, 23 December 2026
+
+[68ab696 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51366376583). The 0.4.0 follow-up adds a separate learned interrupt, guards locked controls across character switches, and distinguishes named targets from defense and group assists. Use the [live guide](LIVE_ADVENTURES.md) for slot changes, journal semantics and test boundaries. Verify any subsequent revision against its own remote SHA and run.
+
+On LEGION the same seven files matched the checkout, installed wheel and RIFT add-on directory. The panel showed all four attacks and Deaden for the watched kill quest. Switching to a dialogue quest removed the buttons. Auto was restored, with no target, no group, no IA and full health. No new gameplay was attempted. Interrupt readiness has fixture coverage only. The original bounded trial remains closed. Both private journals below were parsed as literal data and replayed against the packaged policy. Preserve those originals and keep them out of Git.
+
 ## Personal quests and live integration on LEGION, 23 December 2026
 
 The prior targeting and history correction [da85233 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51362651802). The in-game [guide](LIVE_ADVENTURES.md) explains personal quest selection, IA priority, point and resource checks and protected action buttons. The 0.3.1 panel cycled all four watched personal quests. The private journal `artifacts/live-ia-20261223/regular-01.lua` has SHA-256 `c08b724431e7af6f792572c5e87fb4d27392990dce1f198848fde3316281f244`. All four observations share the same coordinates with zero hits and no turn-in event. Use Taxi's own controls. A prior click on RIFT's tracker text triggered click-to-move within Sanctum Watch.

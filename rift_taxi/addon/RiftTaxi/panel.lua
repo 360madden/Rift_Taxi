@@ -130,7 +130,9 @@ local function draw(s)
     elseif not s.bound then
         hint = "Action bar unavailable    /    Use your own abilities"
     elseif index then
-        hint = string.format("Use %d  %s    /    Face %s  (%.0f away)", index, hint,
+        local reason=taxi.targetReason(s,s.target)
+        local verb=reason=="attacker" and "Defend" or (reason=="assist" and "Assist" or "Use")
+        hint = string.format("%s %d  %s    /    Face %s  (%.0f away)", verb, index, hint,
             s.target.name or "target", taxi.distance(p,s.target))
     elseif s.target and s.target.name then
         hint = hint.."    /    "..s.target.name
@@ -147,13 +149,13 @@ local function update()
     local s = taxi.observe(frame, prior)
     prior = nil
     if card:GetVisible() then s.nearby=taxi.findNearby(s) end
-    s.slots, s.eligible = taxi.profile(s.abilities)
+    s.slots, s.eligible, s.interrupt = taxi.profile(s.abilities)
     s.bound = taxi.sync(s, card:GetVisible())
     draw(s)
     if saved then
         RiftTaxiJournal = {version=2, at=now, seq=seq, player=s.player, abilities=s.abilities,
             learned=s.learned, quests=s.quests, completions=s.log, changes=s.changes, turnIns=s.turnIns,
-            slots=s.slots, bound=s.bound}
+            slots=s.slots, interrupt=s.interrupt, bound=s.bound}
     end
 end
 

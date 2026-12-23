@@ -40,6 +40,12 @@ local function restore(saved, p)
                 and number(row.learnedDamage) and row.learnedDamage<=row.damage then
                 entry.learnedHits, entry.learnedDamage = row.learnedHits, row.learnedDamage
             end
+            -- Older formats did not distinguish unrelated hostile units.
+            -- Missing counts are unknown, never backfill from total hits.
+            if number(row.objectiveHits) and row.objectiveHits<=row.hits and row.objectiveHits%1==0
+                and number(row.objectiveDamage) and row.objectiveDamage<=row.damage then
+                entry.objectiveHits,entry.objectiveDamage=row.objectiveHits,row.objectiveDamage
+            end
             history[#history+1] = entry
         end
     end
@@ -76,14 +82,17 @@ local function record(s, kind)
     local q = s.quest or s.personal
     local domain = s.quest and "instant" or "personal"
     local last = changes[#changes]
-    local npc = taxi.targetReason(s,t) and t.name or nil
+    local reason = taxi.targetReason(s,t)
+    local npc = reason and t.name or nil
     local c = s.contribution
     if last and last.kind == kind and last.domain == domain and last.id == q.id and last.index == s.index
         and last.done == o.countDone and last.total == o.count and last.label == o.description
-        and last.target == npc and last.hits == c.hits and last.zone == s.player.zone then return end
+        and last.target == npc and last.reason == reason
+        and last.hits == c.hits and last.zone == s.player.zone then return end
     changes[#changes+1] = {kind=kind, at=s.at, id=q.id, quest=q.name, domain=domain,
         index=s.index, label=o.description, done=o.countDone, total=o.count, target=npc,
         hits=c.hits, damage=c.damage, learnedHits=c.learnedHits, learnedDamage=c.learnedDamage,
+        reason=reason, objectiveHits=c.objectiveHits, objectiveDamage=c.objectiveDamage,
         lastAbility=c.lastAbility, zone=s.player.zone,
         x=s.player.coordX, y=s.player.coordY, z=s.player.coordZ, marker=taxi.nearest(s)}
     if #changes > 192 then table.remove(changes,1) end
@@ -142,7 +151,8 @@ function taxi.observe(s, saved)
         if continuing then
             s.contribution=previous.contribution
         else
-            s.contribution = {hits=0, damage=0, learnedHits=0, learnedDamage=0, started=s.at}
+            s.contribution = {hits=0, damage=0, learnedHits=0, learnedDamage=0, started=s.at,
+                objectiveHits=0,objectiveDamage=0}
         end
         if not active.complete or s.personal then
             s.objective, s.index = taxi.openObjective(s,active)
@@ -155,8 +165,9 @@ function taxi.observe(s, saved)
             and previous.index == s.index and description(old) == description(s.objective)
             and not s.target then
             local t = previous.target
-            if taxi.targetReason(previous,t) then
-                s.cleared = {id=t.id, at=previous.at}
+            local reason=taxi.targetReason(previous,t)
+            if reason then
+                s.cleared = {id=t.id, at=previous.at, reason=reason}
             elseif previous.cleared and s.at - previous.cleared.at <= finalHit then
                 s.cleared = previous.cleared
             end
@@ -196,15 +207,25 @@ function taxi.hit(event, player, at)
         or at < s.at or at - s.at > recent or player.pvp or event.caster ~= player.id
         or type(event.damage) ~= "number" or not (event.damage > 0 and event.damage < math.huge)
         then return false end
+    local reason
     if s.target then
-        if event.target ~= s.target.id or not taxi.targetReason(s,s.target) then return false end
+        if event.target ~= s.target.id then return false end
+        reason=taxi.targetReason(s,s.target)
     elseif not s.cleared or event.target ~= s.cleared.id or at - s.cleared.at > finalHit then
         return false
+    else
+        reason=s.cleared.reason
     end
+    if not reason then return false end
     local a = learnedAbility(s.abilities,event)
     local c = s.contribution
     c.hits, c.damage = c.hits + 1, c.damage + event.damage
     c.lastAbility, c.lastAt = a and a.name, at
+    -- Target qualification and learned spell attribution are independent.
+    -- Neither can establish kill credit for a shared adventure.
+    if reason=="objective" then
+        c.objectiveHits,c.objectiveDamage=c.objectiveHits+1,c.objectiveDamage+event.damage
+    end
     if a then
         c.learnedHits, c.learnedDamage = c.learnedHits + 1, c.learnedDamage + event.damage
     end
@@ -226,6 +247,7 @@ function taxi.finish(id, player, at)
     local log = s.quest and history or turnIns
     log[#log+1] = {id=id, name=q.name, at=at, source="Event.Quest.Complete",
         zone=player.zone, started=c.started, hits=c.hits, damage=c.damage, lastAbility=c.lastAbility,
+        objectiveHits=c.objectiveHits,objectiveDamage=c.objectiveDamage,
         learnedHits=c.learnedHits, learnedDamage=c.learnedDamage}
     if #log>32 then table.remove(log, 1) end
     if s.quest then

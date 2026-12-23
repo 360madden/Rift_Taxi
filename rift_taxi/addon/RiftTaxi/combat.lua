@@ -31,7 +31,7 @@ local function describe(a)
     local name = a.name
     if type(a.id)~="string" or type(a.description)~="string"
         or type(name) ~= "string" or #name > 64 or not name:match("^[%a][%a%d ':%-]*$")
-        or name:match(" $") or a.passive or a.autoattack or a.continuous or a.stealthRequired
+        or name:match(" $") or a.ambiguous or a.passive or a.autoattack or a.continuous or a.stealthRequired
         or a.positioned or positive(a.costPlanarCharge) or not positive(a.rangeMax) then return end
     -- English tooltips group thousands but also use commas to separate
     -- point durations from damage. Only remove digit-group separators.
@@ -43,6 +43,15 @@ local function describe(a)
         "radius", "cone ", "in an area", "chains to", "additional target", " others",
         "stuns ", "fears ", "disorients ", "pulls the", "jumps to", "charges at"}) do
         if text:find(word,1,true) then return end
+    end
+    -- A short, explicit single-enemy interrupt gets its own control.
+    -- Do not infer one from the spell name or a passive proc. A cast time
+    -- makes the estimated reaction window unreliable, so require instant.
+    local first=text:match("^([^%.]+)")
+    if not a.channeled and (a.castingTime or 0)==0
+        and (first=="interrupts target foe" or first=="interrupts the target"
+        or first=="interrupts the target's cast" or first=="interrupts the target's spellcasting") then
+        return {id=a.id,name=name,interrupt=true,reach=a.rangeMax,rank=-(a.cooldown or 0)}
     end
     local points,finish = pointTable(text)
     local amount = finish or text:match("^deals%s+(%d+)[%s%w%.]-damage")
@@ -88,13 +97,16 @@ function taxi.profile(abilities)
         return a.id < b.id
     end)
     local slots, used, eligible = {}, {}, {}
-    local primary, finisher, strongest
+    local primary, finisher, strongest, interrupt
     for _,a in ipairs(choices) do
         if names[a.name:lower()]==1 then
-            eligible[a.id]=a
-            if a.finisher then
+            if a.interrupt then
+                interrupt=interrupt or a
+            elseif a.finisher then
+                eligible[a.id]=a
                 finisher=finisher or a
             else
+                eligible[a.id]=a
                 if a.repeatable then primary=primary or a end
                 if not strongest or a.rank>strongest.rank then strongest=a end
             end
@@ -115,7 +127,7 @@ function taxi.profile(abilities)
     -- Retain a stable order for the remaining reserved slots.
     for _,a in ipairs(choices) do if a==strongest or a==cheap then take(a) end end
     for _, a in ipairs(choices) do take(a) end
-    return slots,eligible
+    return slots,eligible,interrupt
 end
 
 function taxi.distance(p,t)
@@ -151,6 +163,19 @@ local function ready(s, slot, d, why)
     return not a.unusable
 end
 
+-- A target cast is only guidance for a separately clicked secure button.
+-- Reserve a sample interval plus a small margin and do not call attention
+-- to a cast the game already considers expired or uninterruptible.
+local function shouldInterrupt(s,d)
+    local cast,t=s.enemyCast,s.target
+    return s.interrupt and s.bound and s.player.combat and t.combat
+        and t.relation=="hostile" and (t.tagged==true or s.attacker or s.groupTarget)
+        and cast and not cast.uninterruptible and not cast.expired
+        and positive(cast.remaining) and cast.remaining>=.35
+        and positive(cast.duration) and cast.remaining<=cast.duration
+        and ready(s,s.interrupt,d,{})
+end
+
 -- Reuse the same hold rules for combat, searches and non-combat guidance.
 -- Stop remains independently bound when the game locks the existing row.
 function taxi.hold(s)
@@ -174,6 +199,10 @@ function taxi.decide(s)
     if not taxi.targetReason(s,t) then return nil, "Unconfirmed objective target" end
     local d = taxi.distance(p,t)
     if not d then return nil, "Unknown range" end
+    if shouldInterrupt(s,d) then
+        return nil,string.format("Interrupt  %s    /    %.1fs left",s.interrupt.name,s.enemyCast.remaining)
+    end
+    if #s.slots==0 then return nil,"No matching single-target attack" end
     local best, why = nil, {}
     for i, slot in ipairs(s.slots) do
         if ready(s, slot, d, why) then

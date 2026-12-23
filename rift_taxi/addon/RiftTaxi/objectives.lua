@@ -9,6 +9,7 @@ local stop = {["in"]=true, at=true, on=true, near=true, from=true, by=true,
     ["for"]=true, ["and"]=true, ["or"]=true, to=true}
 local articles = {the=true, a=true, an=true}
 local young = {calf=true, cub=true, pup=true, hatchling=true, whelp=true}
+local defense = {defend=true, protect=true, escort=true, survive=true}
 
 local function words(text)
     if type(text) ~= "string" then return "" end
@@ -65,11 +66,17 @@ function taxi.targetReason(s, t)
         or (t.relation ~= nil and t.relation ~= "hostile")
         or type(t.health) ~= "number" or not (t.health > 0 and t.health < math.huge)
         then return end
-    local hostile = t.relation == "hostile"
-    if s.quest and hostile and t == s.target and s.attacker then return "attacker" end
-    if s.quest and hostile and t == s.target and s.groupTarget then return "assist" end
-    if t.tagged ~= "other" and taxi.matches(taxi.killSubject(s.objective), t.name) then
+    -- A named objective often fights back. Preserve that stronger evidence
+    -- and label unrelated defensive or assist suggestions separately.
+    local subject=taxi.killSubject(s.objective)
+    if t.tagged ~= "other" and taxi.matches(subject, t.name) then
         return "objective"
+    end
+    if not s.quest or not s.objective or t.relation~="hostile" or t~=s.target then return end
+    if s.attacker then return "attacker" end
+    local verb=words(s.objective.description):match("^%a+")
+    if s.groupTarget and t.combat and t.tagged~="other" and (subject or defense[verb]) then
+        return "assist"
     end
 end
 

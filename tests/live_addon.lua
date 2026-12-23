@@ -119,6 +119,8 @@ assert(not pick(s))
 s = fight()
 s.target.name = "Foe"
 s.groupTarget = true
+assert(not pick(s), "require a fighting enemy for group assistance")
+s.target.combat = true
 assert(pick(s) == "A1")
 s.groupTarget = false
 assert(not pick(s))
@@ -238,6 +240,9 @@ for _, k in ipairs({"SetPoint","SetWidth","SetHeight","SetMouseMasking","SetSecu
     methods[k] = function() end
 end
 function methods:SetText(text) self.text = text end
+function methods:SetWidth(width) self.width=width end
+function methods:SetHeight(height) self.height=height end
+function methods:SetWordwrap(enabled) self.wrap=enabled end
 function methods:EventAttach(event,func)
     assert(event=="click")
     self.click=func
@@ -721,3 +726,138 @@ who.id,ids.player="other-player","other-player"
 tick()
 assert(not taxi.current.personal)
 print("Temporary source loss disarms actions and preserves only a valid preference")
+
+-- A cast on another enemy is never objective credit. The first case
+-- mirrors a roaming attacker appearing among a group of named enemies.
+-- Explicit matches have priority even when they fight back.
+local function directHit(amount)
+    handlers.damage(nil,{caster=who.id,target=mob.id,damage=amount,abilityNew="A1"})
+end
+journal={q1=true}
+ids["player.target"],ids["player.target.target"]=mob.id,who.id
+who.combat,mob.combat,mob.name,mob.relation=true,true,"Stray","hostile"
+learned,details={A1=true},{A1=bolt}
+who.combo,who.energy=0,60
+tick()
+assert(taxi.targetReason(taxi.current,taxi.current.target)=="attacker")
+assert(frames.RiftTaxiLine6.text:find("Defend",1,true))
+directHit(11)
+mob.name="Scout"
+tick()
+assert(taxi.targetReason(taxi.current,taxi.current.target)=="objective")
+directHit(9)
+tick()
+local part=taxi.current.contribution
+assert(part.hits==2 and part.damage==20 and part.objectiveHits==1 and part.objectiveDamage==9)
+local trail=taxi.current.changes
+assert(trail[#trail].reason=="objective" and trail[#trail].objectiveDamage==9)
+assert(trail[#trail-2].reason=="attacker")
+ids["player.target"]=nil
+tick()
+directHit(2)
+assert(part.objectiveHits==2 and part.objectiveDamage==11)
+handlers.complete(nil,{q1=true})
+assert(taxi.current.log[1].objectiveHits==2 and taxi.current.log[1].hits==3)
+journal={}
+tick()
+assert(reload(RiftTaxiJournal).completions[1].objectiveDamage==11)
+-- An ally's incidental fight does not convert dialogue into a fight.
+local assist=encounter("Talk to the guide", "Stray","hostile")
+assist.groupTarget,assist.target.combat=true,true
+assert(not pick(assist))
+assist.objective.description="Defend the camp"
+assert(pick(assist)=="A1")
+assist.target.tagged="other"
+assert(not pick(assist))
+print("Objective matches, unrelated attackers and incidental ally combat separated")
+
+-- One separate, fixed interrupt button. It needs its own learned spell,
+-- current readiness and an interruptible, engaged target. No switching
+-- macros under a lock even on another character with an identical book.
+do
+    local disrupt=attack("Disrupt","Interrupts target foe. On a successful interrupt, the target is silenced.")
+    disrupt.cooldown,disrupt.costEnergy=10,9
+    local cast
+    Inspect.Unit.Castbar=function(id) if id==mob.id then return cast end end
+    learned,details={A1=true,Disrupt=true},{A1=bolt,Disrupt=disrupt}
+    journal,ids["player.target"]={q1=true},mob.id
+    who.combat,mob.combat,mob.tagged=true,true,true
+    tick()
+    local button=frames.RiftTaxiAction6
+    assert(taxi.current.bound and #taxi.current.slots==1 and pick(taxi.current)=="A1")
+    assert(button and button.visible and button.macro=="cast "..disrupt.name)
+    assert(frames.RiftTaxiAction6Text.text:find(disrupt.name,1,true))
+    assert(frames.RiftTaxiAction5.macro=="stopcasting\nstopattack")
+    locked=true
+    cast={abilityName="Windup",remaining=1.25,duration=2}
+    local function prompt()
+        tick()
+        return frames.RiftTaxiLine6.text:find("Interrupt",1,true)
+    end
+    assert(prompt() and not pick(taxi.current) and frames.RiftTaxiLine6.text:find(disrupt.name,1,true))
+    for k,v in pairs({remaining=.05,expired=.1,duration=.5,uninterruptible=true}) do
+        local old=cast[k]
+        cast[k]=v
+        assert(not prompt() and pick(taxi.current)=="A1",k)
+        cast[k]=old
+    end
+    for k,v in pairs({target="other",outOfRange=true,unusable=true,costEnergy=90,
+        currentCooldownRemaining=3,currentCooldownPaused=true}) do
+        local old=disrupt[k]
+        disrupt[k]=v
+        assert(not prompt() and pick(taxi.current)=="A1",k)
+        disrupt[k]=old
+    end
+    who.combat=nil
+    assert(not prompt())
+    who.combat=true
+    mob.relation=nil
+    assert(not prompt())
+    mob.relation="hostile"
+    assert(prompt())
+    learned.Disrupt=nil
+    assert(not prompt() and pick(taxi.current)=="A1")
+    assert(button.macro=="cast "..disrupt.name)
+    learned.Disrupt=true
+    who.id,ids.player="switched","switched"
+    assert(not prompt() and not taxi.current.bound and not pick(taxi.current))
+    locked=false
+    assert(prompt())
+    -- Ambiguous, ground-target, channeled and multi-target abilities must
+    -- not be silently bound as interrupts, even if the name looks valid.
+    details.Clone=attack("Clone","Interrupts the target.")
+    details.Clone.name,learned.Clone=disrupt.name:lower(),true
+    assert(not prompt() and not button.visible and not button.macro)
+    details.Clone.passive=true
+    assert(not prompt() and not button.visible, "excluded names must not collide with an active spell")
+    learned.Clone=nil
+    for k,v in pairs({positioned=true,passive=true,channeled=true,castingTime=1,costPlanarCharge=1,
+        description="Interrupts target foe. Hits all nearby enemies."}) do
+        local old=disrupt[k]
+        disrupt[k]=v
+        assert(not prompt() and not button.visible,k)
+        disrupt[k]=old
+    end
+    assert(prompt())
+    journal={}
+    tick()
+    assert(not button.visible and not taxi.current.bound)
+end
+print("Independent interrupt, readiness, exclusions and locked identity checks passed")
+
+-- Long translated or compound names must not paint onto another control.
+-- Keep the complete original in the macro and the decision hint.
+do
+    local text="A Very Long Single Target Spell Name"
+    local spell=attack("Long","Deals 253 Fire damage.")
+    spell.name=text
+    learned,details={Long=true},{Long=spell}
+    journal={q1=true}
+    tick()
+    local f,label=frames.RiftTaxiAction1,frames.RiftTaxiAction1Text
+    assert(f.visible and f.macro=="cast "..text)
+    assert(label.wrap and label.width<f.width and label.height<=f.height)
+    assert(frames.RiftTaxiLine6.text:find(text,1,true))
+    assert(not frames.RiftTaxiAction6.visible)
+end
+print("Bounded spell captions and full recommendation names passed")
