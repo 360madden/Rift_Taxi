@@ -62,13 +62,13 @@ function taxi.sync(s, shown)
     -- Buffs and mentoring can change damage estimates or cast time without
     -- changing the learned abilities. Keep the actual bound order under lock.
     if not safe and bound then
-        local available, stable = {}, {}
-        for _,v in ipairs(s.slots) do available[v.id] = v end
+        -- Compare against every currently eligible ability. A ranking
+        -- change can displace a valid bound attack from the top four.
+        local available, stable = s.eligible, {}
         for i,v in ipairs(bound) do
             if not available[v.id] or available[v.id].name ~= v.name then return false end
             stable[i] = available[v.id]
         end
-        if #stable ~= #s.slots then return false end
         s.slots = stable
     end
     local matches = bound and #s.slots == #bound
@@ -79,7 +79,9 @@ function taxi.sync(s, shown)
         end
     end
     if not matches and (not safe or not bind(s.slots)) then return false end
-    local want = s.quest ~= nil and #s.slots > 0
+    local q = s.quest or s.personal
+    local want = q~=nil and not q.complete and #s.slots>0 and s.objective~=nil
+        and (taxi.killSubject(s.objective)~=nil or taxi.targetReason(s,s.target)~=nil)
     if want ~= visible and safe then setVisible(want) end
     return want and visible
 end

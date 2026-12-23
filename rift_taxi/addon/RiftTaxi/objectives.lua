@@ -66,9 +66,99 @@ function taxi.targetReason(s, t)
         or type(t.health) ~= "number" or not (t.health > 0 and t.health < math.huge)
         then return end
     local hostile = t.relation == "hostile"
-    if hostile and t == s.target and s.attacker then return "attacker" end
-    if hostile and t == s.target and s.groupTarget then return "assist" end
+    if s.quest and hostile and t == s.target and s.attacker then return "attacker" end
+    if s.quest and hostile and t == s.target and s.groupTarget then return "assist" end
     if t.tagged ~= "other" and taxi.matches(taxi.killSubject(s.objective), t.name) then
         return "objective"
     end
+end
+
+-- A journal may expose several independent goals with sparse integer or
+-- opaque keys. Prefer a selected, eligible NPC among *open* objectives.
+-- Keep deterministic order otherwise. A missing count on an interaction
+-- is not evidence of completion.
+local function earlier(i, j)
+    if j == nil then return true end
+    if type(i)=="number" then return type(j)~="number" or i<j end
+    return type(j)~="number" and tostring(i)<tostring(j)
+end
+
+function taxi.openObjective(s,q)
+    local chosen, index, matched
+    for i,o in pairs(q.objective or {}) do
+        local done = o.complete or (type(o.count)=="number" and o.count>0
+            and type(o.countDone)=="number" and o.countDone>=o.count)
+        if not done then
+            -- Only compare the actual named goal here. An assist or an
+            -- attacker does not select an unrelated journal entry.
+            local match = taxi.targetReason({player=s.player,objective=o},s.target) == "objective"
+            if not chosen or (match and not matched) or (match==matched and earlier(i,index)) then
+                chosen, index, matched = o, i, match
+            end
+        end
+    end
+    return chosen, index, matched
+end
+
+-- RIFT identifies a personal quest with nil domain. A hand-tracked quest
+-- takes priority over watching several. With no explicit track, selecting
+-- an eligible NPC can start guidance for a unique watched goal. Keep the
+-- same quest through the kill and handoff while it is still watched.
+function taxi.personal(s,previous,turnedIn)
+    local options={}
+    for _,q in pairs(s.quests) do
+        if q.id and q.name and not turnedIn[q.id] and q.domain==nil and not q.failed and (q.track or q.watch) then
+            options[#options+1]=q
+        end
+    end
+    table.sort(options,function(a,b)
+        if a.name==b.name then return a.id<b.id end
+        return a.name<b.name
+    end)
+    s.options=options
+    -- Re-resolve the selected ID from the new journal. The button never
+    -- stores a quest object between frames or modifies the game's watch list.
+    for _,q in ipairs(options) do if q.id==s.choice then return q end end
+    s.choice=nil
+    local choice, priority, tied
+    for _,q in ipairs(options) do
+        local _,_,match = taxi.openObjective(s,q)
+        local keep = previous and previous.watched==q.id
+        local rank = q.track and (match and 4 or 3) or (match and not q.complete and 2) or (keep and 1)
+        if rank and (not priority or rank>priority) then
+            choice,priority,tied=q,rank,false
+        elseif rank and rank==priority then tied=true end
+    end
+    if choice and not tied then
+        if not choice.track then s.watched=choice.id end
+        return choice
+    end
+end
+
+-- Guide physical interactions using the client's verb and marker. Some
+-- tasks have no exposed object or radius. Retain their full description
+-- on the preceding line and never synthesize credit for getting close.
+local cues={
+    collect="Collect the marked items", gather="Gather the marked items",
+    loot="Loot the required items", use="Use the indicated item or ability",
+    activate="Activate the marked object", light="Light the marked object",
+    talk="Talk to the named NPC", speak="Speak to the named NPC",
+    free="Free the marked captives", rescue="Rescue the marked captives",
+    escort="Escort the group and stay close", defend="Defend the marked area",
+    protect="Protect the named objective", survive="Stay alive until the timer ends",
+    travel="Travel to the next marker", go="Go to the next marker",
+    bring="Bring the items to the named NPC", ["return"]="Return to the named NPC"
+}
+function taxi.interaction(obj,mark)
+    local text = words(obj.description)
+    local verb = text:match("^%a+")
+    local action=cues[verb] or "Follow the quest tracker"
+    if text:match("^learn about .+ from .+") then action=cues.talk end
+    if mark and mark.radius and mark.radius>0 then
+        if mark.distance>mark.radius then
+            return string.format("Reach the marked area (%.0f to edge)",mark.distance-mark.radius)
+        end
+        return action.."    /    Inside marker radius"
+    end
+    return action
 end

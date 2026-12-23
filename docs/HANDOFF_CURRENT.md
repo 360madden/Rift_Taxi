@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Personal quests and live integration on LEGION, 23 December 2026
+
+The prior targeting and history correction [da85233 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51362651802). The in-game [guide](LIVE_ADVENTURES.md) explains personal quest selection, IA priority, point and resource checks and protected action buttons. The 0.3.1 panel cycled all four watched personal quests. The private journal `artifacts/live-ia-20261223/regular-01.lua` has SHA-256 `c08b724431e7af6f792572c5e87fb4d27392990dce1f198848fde3316281f244`. All four observations share the same coordinates with zero hits and no turn-in event. Use Taxi's own controls. A prior click on RIFT's tracker text triggered click-to-move within Sanctum Watch.
+
+Version 0.3.2 loaded on the same level 33 character with 50 learned abilities, 21 quests, the corrected heading, full health and no active IA. The last check found all W/A/D keys released and Auto idle. The live group trial below remains the only encounter. No further live play is authorized by that trial. Five calling switches, delayed turn-ins and missing-data recovery are covered by `tests/live_addon.lua` using synthetic observations. Do not equate those fixtures with other live characters.
+
 ## One live Instant Adventure confirmed on LEGION
 
 The bounded trial is **finished**. No further group or character was authorized. [0459e39 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51357337843). That version ran on build 1185 with supervised movement, targeting and individual secure button clicks. RIFT confirmed **Footfalls** in Ruinous Passage, awarded the payout and advanced to **After Images**. The operator left at 0/12 on the next quest. The player returned to Sanctum Watch at 33, full health, out of combat. The original PID, start, foreground HWND, client hash and released W/A/D keys were rechecked. Do not reuse that pin or arm production navigation.

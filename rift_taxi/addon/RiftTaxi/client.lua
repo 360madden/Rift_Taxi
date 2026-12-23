@@ -117,3 +117,58 @@ function taxi.sample(at)
     end
     return s
 end
+
+-- Optional search guidance. Inspect.Unit.List is a snapshot of units the
+-- client exposes, not a list of all spawns. Limit detail work in busy areas
+-- to one rotating batch per second and recheck the preceding best candidate.
+-- No object from this scan can become s.target, a binding or a damage source.
+local search, batch = nil, 48
+local function findCandidate(s, cache)
+    local list = Inspect.Unit.List()
+    if type(list)~="table" then return end
+    local ids={}
+    for id in pairs(list) do
+        if type(id)=="string" and id~=s.player.id then ids[#ids+1]=id end
+    end
+    if #ids==0 then return end
+    table.sort(ids)
+    local request={}
+    for i=1,math.min(#ids,batch) do request[ids[(cache.cursor+i-1)%#ids+1]]=true end
+    cache.cursor=(cache.cursor+batch)%#ids
+    if cache.best and list[cache.best.id]~=nil then request[cache.best.id]=true end
+    local units = detail(Inspect.Unit.Detail,request)
+    local best
+    for id,t in pairs(units or {}) do
+        if request[id] and type(t)=="table" and t.id==id and t.zone==s.player.zone
+            and taxi.targetReason(s,t)=="objective" then
+            -- An unaddressable NPC (false specifier) may still be useful
+            -- to look for. Owner and ability target checks run independently
+            -- on the real selection before showing any attack suggestion.
+            local spec=list[id]
+            local owner=type(spec)=="string" and Inspect.Unit.Lookup(spec..".owner")
+            local d=taxi.distance(s.player,t)
+            if not owner and d and d<=120 and (not best or d<best.distance
+                or (d==best.distance and id<best.id)) then
+                best={id=id, name=t.name, distance=d}
+            end
+        end
+    end
+    return best
+end
+
+function taxi.findNearby(s)
+    local subject=taxi.killSubject(s.objective)
+    local p=s.player
+    if not subject or not s.contribution or taxi.targetReason(s,s.target)
+        or p.combat or taxi.hold(s)
+        or (s.personal and s.personal.complete) then search=nil return end
+    if not search or search.run~=s.contribution or search.index~=s.index or search.subject~=subject then
+        search={run=s.contribution,index=s.index,subject=subject,cursor=0}
+    end
+    if not search.at or s.at-search.at>=1 then
+        search.at=s.at
+        local ok, result=pcall(findCandidate,s,search)
+        search.best=ok and result or nil
+    end
+    return search.best
+end

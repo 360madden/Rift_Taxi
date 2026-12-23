@@ -3,6 +3,7 @@
 -- event order and clock gaps offline. Only Event.Quest.Complete settles an IA.
 local _, taxi = ...
 local history, settled, owner, confirmed = {}, nil, nil, 0
+local turnIns, turnedIn = {}, {}
 local changes = {}
 local recent = 1.0  -- seconds, five ordinary observations before an event expires
 local finalHit = .4 -- at most two ordinary observations after a target clears
@@ -44,22 +45,6 @@ local function restore(saved, p)
     end
 end
 
--- Stable ordering handles sparse numeric keys and opaque objective identifiers.
--- An exhausted counter can move the display to the next objective. A missing
--- count on an interaction has no such meaning.
-local function firstOpen(q)
-    local chosen, index
-    for i, o in pairs(q.objective or {}) do
-        local done = o.complete or (type(o.count) == "number" and o.count > 0
-            and type(o.countDone) == "number" and o.countDone >= o.count)
-        local earlier = not index or (type(i) == "number" and type(index) == "number"
-            and i < index) or (type(i) ~= "number" and type(index) ~= "number"
-            and tostring(i) < tostring(index)) or (type(i) == "number" and type(index) ~= "number")
-        if not done and earlier then chosen, index = o, i end
-    end
-    return chosen, index
-end
-
 -- Guidance only. Public objective indicators contain x/y/z values, and
 -- sometimes just a center and radius. Preserve missing height as unknown.
 function taxi.nearest(s)
@@ -88,13 +73,15 @@ end
 -- other player's identity, or attempt to resume off these private records.
 local function record(s, kind)
     local o, t = s.objective or {}, s.target
+    local q = s.quest or s.personal
+    local domain = s.quest and "instant" or "personal"
     local last = changes[#changes]
     local npc = taxi.targetReason(s,t) and t.name or nil
     local c = s.contribution
-    if last and last.kind == kind and last.id == s.quest.id and last.index == s.index
+    if last and last.kind == kind and last.domain == domain and last.id == q.id and last.index == s.index
         and last.done == o.countDone and last.total == o.count and last.label == o.description
         and last.target == npc and last.hits == c.hits and last.zone == s.player.zone then return end
-    changes[#changes+1] = {kind=kind, at=s.at, id=s.quest.id, quest=s.quest.name,
+    changes[#changes+1] = {kind=kind, at=s.at, id=q.id, quest=q.name, domain=domain,
         index=s.index, label=o.description, done=o.countDone, total=o.count, target=npc,
         hits=c.hits, damage=c.damage, learnedHits=c.learnedHits, learnedDamage=c.learnedDamage,
         lastAbility=c.lastAbility, zone=s.player.zone,
@@ -103,7 +90,11 @@ local function record(s, kind)
 end
 
 -- Losing the authoritative source must also disarm pending event attribution.
+-- Retain only the UI preference through loading screens. The next valid
+-- sample must prove the same owner and resolve it to a fresh personal quest.
+local interruptedChoice
 function taxi.invalidate()
+    if taxi.current then interruptedChoice=taxi.current.choice end
     taxi.current = nil
 end
 
@@ -113,30 +104,49 @@ function taxi.observe(s, saved)
         or owner.name ~= s.player.name or owner.calling ~= s.player.calling
         or (previous and s.at < previous.at) then
         previous, history, settled, confirmed = nil, {}, nil, 0
-        changes = {}
+        changes, turnIns, turnedIn = {}, {}, {}
+        interruptedChoice=nil
     end
+    -- A display preference can follow the same player across a portal.
+    -- Combat observations and damage attribution remain zone-local.
+    local choice = previous and previous.choice or interruptedChoice
+    interruptedChoice=nil
     if previous and not sameOwner(previous.player, s.player) then previous = nil end
     owner = s.player
     if saved then restore(saved, owner) end
     s.finished, s.progress, s.log = confirmed, 0, history
-    s.changes = changes
-    local active
+    s.changes, s.turnIns = changes, turnIns
+    -- Keep each completed ID suppressed until the journal actually drops
+    -- it. Several turn-ins may arrive before a single server refresh.
+    local active, present = nil, {}
     for _, q in pairs(s.quests) do
+        if q.domain==nil and turnedIn[q.id] then present[q.id]=true end
         if q.domain == "instant" and q.id and not q.failed then
             if active then s.ambiguous = true end
             active = q
         end
     end
+    turnedIn=present
     if not s.ambiguous and (not active or active.id ~= settled) then settled = nil end
-    if active and not s.ambiguous and not settled then
-        s.quest = active
-        if previous and previous.quest and previous.quest.id == active.id
-            and s.at - previous.at <= recent then
-            s.contribution = previous.contribution
+    if active then
+        if not s.ambiguous and not settled then s.quest=active end
+    else
+        s.choice=choice
+        s.personal=taxi.personal(s, previous, turnedIn)
+    end
+    active = s.quest or s.personal
+    if active then
+        local prior = previous and (previous.quest or previous.personal)
+        local continuing = prior and prior.domain==active.domain and prior.id==active.id
+            and s.at-previous.at<=recent
+        if continuing then
+            s.contribution=previous.contribution
         else
             s.contribution = {hits=0, damage=0, learnedHits=0, learnedDamage=0, started=s.at}
         end
-        if not active.complete then s.objective, s.index = firstOpen(active) end
+        if not active.complete or s.personal then
+            s.objective, s.index = taxi.openObjective(s,active)
+        end
         local old = previous and previous.objective
         -- A kill can clear the selection just before Event.Combat.Damage.
         -- Keep the original ID and observation time briefly, solely for
@@ -151,8 +161,7 @@ function taxi.observe(s, saved)
                 s.cleared = previous.cleared
             end
         end
-        if previous and previous.quest and previous.quest.id == active.id
-            and s.at - previous.at <= recent and old and s.objective and s.index == previous.index
+        if continuing and old and s.objective and s.index == previous.index
             and description(s.objective) == description(old) and s.objective.count == old.count
             and type(old.countDone) == "number" and type(s.objective.countDone) == "number" then
             s.progress = math.max(0, s.objective.countDone - old.countDone)
@@ -182,7 +191,8 @@ end
 
 function taxi.hit(event, player, at)
     local s = taxi.current
-    if not s or not s.quest or not s.objective or not sameOwner(s.player, player)
+    if not s or not (s.quest or s.personal) or not s.objective or not sameOwner(s.player, player)
+        or (s.personal and s.personal.complete)
         or at < s.at or at - s.at > recent or player.pvp or event.caster ~= player.id
         or type(event.damage) ~= "number" or not (event.damage > 0 and event.damage < math.huge)
         then return false end
@@ -206,18 +216,24 @@ end
 -- Never infer personal contribution from an objective shared with the group.
 function taxi.finish(id, player, at)
     local s = taxi.current
-    if not s or not s.quest or s.quest.id ~= id or settled or not sameOwner(s.player, player)
-        or at < s.at or at - s.at > recent then return false end
-    settled = id
+    local q = s and (s.quest or s.personal)
+    if not q or q.id~=id or not sameOwner(s.player, player)
+        or at < s.at or at - s.at > recent or (s.quest and settled) or (s.personal and turnedIn[id])
+        then return false end
     local c = s.contribution
     record(s, "confirmed")
     changes[#changes].at = at
-    history[#history+1] = {id=id, name=s.quest.name, at=at, source="Event.Quest.Complete",
+    local log = s.quest and history or turnIns
+    log[#log+1] = {id=id, name=q.name, at=at, source="Event.Quest.Complete",
         zone=player.zone, started=c.started, hits=c.hits, damage=c.damage, lastAbility=c.lastAbility,
         learnedHits=c.learnedHits, learnedDamage=c.learnedDamage}
-    if #history > 32 then table.remove(history, 1) end
-    confirmed = confirmed + 1
-    s.finished = confirmed
-    s.quest, s.objective = nil, nil
+    if #log>32 then table.remove(log, 1) end
+    if s.quest then
+        settled,confirmed=id,confirmed+1
+        s.finished=confirmed
+    else
+        turnedIn[id]=true
+    end
+    s.quest, s.personal, s.objective, s.index = nil, nil, nil, nil
     return true
 end
