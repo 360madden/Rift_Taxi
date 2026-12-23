@@ -141,6 +141,23 @@ async function checkTrips(page,desktop){
   await click("zones");await click("trip-adventure");
   const island=await rows.filter({hasText:"Farhall via Ember Watch"}).count();
   assert.equal(await rows.count(),desktop?9+island:8);
+  if(desktop&&survey){
+    const before=await text("title");
+    await select("Guard post practice");
+    for(const [mode,expected] of [["group","2 kills · 6 strikes · 1 group credit"],["solo","3 kills · 7 strikes"]]){
+      await el("practice-mode").selectOption(mode);
+      await click("practice-run");
+      await el("practice-end").waitFor({state:"visible",timeout:65000});
+      assert.ok(await el("apply").isDisabled());
+      await click("practice-end");
+      assert.equal(await text("trip-title"),"Adventure complete");
+      assert.ok((await text("trip-safety")).includes(expected));
+      assert.equal(await page.locator("#objective-progress .done").count(),3);
+      assert.equal(await text("title"),before);
+    }
+    await click("practice-back");assert.ok(await el("practice-end").count()===0);
+    assert.ok(await el("apply").isEnabled());
+  }
   if(island){
     await select("Farhall via Ember Watch");
     assert.ok(await el("trip-both").isVisible());

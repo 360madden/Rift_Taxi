@@ -34,6 +34,14 @@ Press **G** or choose **Zones**. The current local index covers 14 zone labels a
 
 ## Practice changing objectives
 
+In the desktop planner, choose **Zones → Instant Adventures**, pick **Ember Watch practice** and press **Run CPU**. The run uses the checked Talos Landing to Atia trail. The route and current draft stay unchanged. **Guard post practice** is a shorter example.
+
+- **Group credit** finishes the scouts while the CPU is fighting its second target. Watch it release the old target, wait for combat to clear and search for the captain.
+- **Solo** requires both scout kills and the captain. A friendly scout and a hostile with a misleading name test target selection. The CPU checks the species ID and waits for the selected target to be confirmed. It only strikes while stationary and within four units of a clear target.
+- **Result** jumps to the end. Pause or scrub to inspect the search, targeting, hits, objective credit and regrouping. **Back to replay** returns to the original observations. **Preview both legs** remains available separately for route editing.
+
+These are simulated encounters along a freshly rehearsed terrain path. The quest rules, spawns, health and group updates are invented. A CPU run checks the corridor near each marker. It can stop if the available search area runs out. Imported adventure recordings have no verified mob identities and remain replay-only.
+
 Choose **Zones → Instant Adventures**. Start with the Guard post replay. Follow the objective from West trail, watch the group complete it during combat and see the next target change to Lookout. **Plot this leg** copies the selected travel segment into the planner. Check that path before saving it.
 
 Eight other examples use named pins in Silverwood, Freemarch, Stonefield, Gloamwood, Scarwood Reach, Stillmoor, Shimmersand and Ember Isle. Their objectives, group progress, transfers and fights are synthetic. The [historical zone list](https://riftgrate.wordpress.com/reference-list/reference-list-archive/) provides context for the selection. [Gamigo’s Instant Adventures guide](https://support.gamigo.com/en/support/solutions/articles/201000105424-rift-instant-adventures) describes the separate instance format.

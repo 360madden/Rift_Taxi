@@ -94,6 +94,18 @@ button.trip-pin:hover,.trip-pin.actor{color:var(--mint);border-color:var(--mint)
 #trip-guides,#trip-fight{height:30px;font-size:12.5px;color:var(--mint)}
 #trip-fight{color:var(--gold)}
 #trip-playback{min-width:0}
+#practice-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#afc1c8}
+#practice-tools span{margin-right:auto}
+#practice-tools button,#practice-tools select,#practice-end{height:31px;font-size:13px}
+#practice-mode{width:auto;min-width:128px;background:#10191f;border:1px solid #42505b;padding:0 8px;border-radius:6px;color:#dceae7}
+#practice-run{background:var(--mint);border-color:var(--mint);color:#102320;font-weight:600}
+#practice-end{color:var(--mint)}
+dialog:has(#practice-back:not([hidden])) #apply{display:none}
+@media(max-width:740px){
+  #practice-tools span{display:none}
+  #practice-tools button{padding:0 7px}
+  #practice-tools{gap:5px;justify-content:flex-end}
+}
 #objective-progress span{font-size:12px;white-space:nowrap;padding:4px 7px;border:1px solid #42505b;border-radius:5px}
 #objective-progress .active{color:var(--gold);border-color:#a58a5c}
 #objective-progress .done:before{content:"✓ ";color:var(--mint)}

@@ -339,7 +339,7 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
         "plan.js", "review.js", "terrain.js", "detour.js", "long_detour.js", "relocate.js",
         "trace.js", "atlas.js", "trial.js",
         "search.js", "zones.js", "adventure.js", "adventure_samples.js",
-        "adventure_view.js", "trips.js", "survey_data.js", "editor.js"))
+        "adventure_view.js", "adventure_practice.js", "trips.js", "survey_data.js", "editor.js"))
     return (read("editor.html").replace("/*__CSS__*/", read("editor.css") + "\n" + read("trips.css"))
             .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
 

@@ -1973,6 +1973,12 @@
     if(running)return;
     closeLayers();cancelDrag();
     TaxiTrips.open({data,directory,dialog,icon,current:plan,newPoint,imported,section,capture,views,viewSurvey,locationWarning,
+      practice:desktop?async(plan,mode)=>{
+        const result=await window.taxiRunOffline(JSON.stringify({schema:"taxi.adventure-practice/1",plan,mode}));
+        const trace=checkedTrace(result);
+        if(trace.schema!=="taxi.practice-result/1"||trace.mode!==mode)throw Error("Unexpected practice result.");
+        return trace;
+      }:null,
       commit({name,zone,points,extend,original}){
         if(extend){
           change(()=>{

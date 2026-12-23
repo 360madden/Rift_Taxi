@@ -53,21 +53,26 @@
         '<div id="trip-playback" hidden></div>'+
       '</div>'+
     '</div>'+
+    '<div id="practice-tools" hidden><span>Simulated mobs on a checked trail</span>'+
+      '<button type="button" id="practice-back" hidden>Back to replay</button>'+
+      '<select id="practice-mode" aria-label="CPU practice mode"><option value="group">Group credit</option>'+
+      '<option value="solo">Solo</option></select><button type="button" id="practice-run">Run CPU</button></div>'+
     '<div id="trip-bottom"><label><input id="trip-extend" type="checkbox"> Add to current route</label>'+
       '<span class="spacer"></span><button type="button" id="trip-fight" hidden>With fight</button>'+
       '<button type="button" id="trip-unguided" hidden>Try without guides</button>'+
       '<button type="button" id="trip-guides" hidden>Use checked trail</button></div></div>';
 
   function open({data,directory,dialog,icon,current,newPoint,imported,commit,section="places",capture=null,
-                 views=new Map(),viewSurvey,locationWarning}){
+                 views=new Map(),viewSurvey,locationWarning,practice=null}){
     const journey=data.journey?imported(data.journey):null;
     const trails=(data.trails||[]).map(p=>imported(p));
     // Both directions of both variants passed independently. A travel
     // route never acquires an action just because its coordinates match.
-    const fights=new Map(),travelOnly=new Map();
+    const fights=new Map(),travelOnly=new Map(),practicePlans=new Map();
     for(const [path,encounter] of data.links||[]){
       const plain=imported(path),fight=imported(encounter);
       trails.push(plain);fights.set(plain,fight);travelOnly.set(fight,plain);
+      practicePlans.set(plain,path);
     }
     const trees=new Set();
     for(const pair of data.treeTrails||[])for(const doc of pair){
@@ -366,10 +371,45 @@
       stops=p.points.slice();preset=p;
       const top=list.scrollTop;browse();list.scrollTop=top;refresh();
     }
+    let request=0;
     function loadReplay(item){
+      ++request;
+      $("problem").textContent="";
       activeSample=item;replay?.dispose();
       const top=list.scrollTop;browse();list.scrollTop=top;
       replay=TaxiAdventureView.show({item,data,preview,newPoint,icon,abbrev,showLocal,locationWarning});
+      // Never infer mobs from a recorder file or reuse a nearby route.
+      // The starter patrol has a fixed fight. Keep its mandatory stop,
+      // but leave all targeting to the CPU during this separate exercise.
+      let plan=practicePlans.get(rehearsals.get(item));
+      if(!item.external&&!item.itinerary&&data.initial?.name==="Silverwood patrol")
+        plan={...data.initial,intent:"travel",points:data.initial.points.map(p=>({...p,action:"travel",radius:null}))};
+      const run=$("practice-run"),back=$("practice-back"),mode=$("practice-mode");
+      $("practice-tools").hidden=!practice||!plan||!!item.external;
+      back.hidden=true;back.onclick=()=>loadReplay(item);
+      run.disabled=mode.disabled=false;run.textContent="Run CPU";
+      run.onclick=async()=>{
+        if(!plan||!practice||item.external||run.disabled)return;
+        const key=++request;
+        replay?.dispose();replay=null;
+        showLocal(null);$("apply").disabled=true;$("apply").textContent="Plot this leg";
+        $("problem").textContent="";$("trip-safety").textContent="Checking terrain and simulating encounters…";
+        $("trip-safety").dataset.state="running";$("trip-title").textContent=item.name;
+        $("trip-details").textContent=item.zone+" · Offline practice";
+        run.disabled=mode.disabled=true;run.textContent="Running…";back.hidden=false;
+        try{
+          const result=await practice(plan,mode.value);
+          if(key!==request||disposed||!root.isConnected||!modal.open)return;
+          replay=TaxiPractice.show({result,preview,icon,zone:item.zone});
+        }catch(error){
+          if(key!==request||disposed||!root.isConnected||!modal.open)return;
+          loadReplay(item);$("problem").textContent=error.message;
+        }finally{
+          if(key===request&&!disposed){
+            run.disabled=mode.disabled=false;run.textContent="Run again";
+          }
+        }
+      };
     }
     function remove(index){
       const rest=stops.slice();rest.splice(index,1);
@@ -513,6 +553,7 @@
       }
     }
     function switchTab(next){
+      ++request;$("practice-tools").hidden=$("practice-back").hidden=true;
       replay?.dispose();replay=null;
       localZone=null;
       showLocal(null);
