@@ -1,5 +1,21 @@
 # Current RIFT Taxi handoff
 
+## Regular kill quests on LEGION
+
+Continue in `C:\work\Rift_Taxi` on `research/journey-automation-reporting` ([PR 9](https://github.com/360madden/Rift_Taxi/pull/9)). This work belongs to RiftTaxi. Leave RiftReader2 and the live game untouched. The user wants practical offline progress, parallel work and verified commits. The last verified Instant Adventure build is `e45ac71`.
+
+The goal is to use the same search, pursuit, collision checks and combat for regular kill quests. The regular journal is a simulated input on surveyed terrain. No regular quest recordings were found in Taxi. Preserve the separate quest domains and explicit species rules. Only a journal update advances a kill counter. A disappeared target, a hit or arrival at a marker does not grant credit.
+
+Use **Zones → Quests** in the rebuilt desktop planner. **Thin the pack** requires three wolves and one alpha. **Road raiders** requires two raiders and one chief. Start from zero or select kills already credited. Completed kills must stay skipped. After the final update, clear the target, wait for combat to end, return to the departure point and finish the route. A fully credited quest needs no off-trail search.
+
+The worker request is `taxi.quest-practice/1` with a travel plan, mode and initial credited count. Follow `scripts/prototype_run.py` into `rift_taxi/adventure_pursuit.py` and `regular_quests.py`. Run `python -B -m unittest tests.test_regular_quests tests.test_quest_hunter tests.test_adventure_pursuit` for the focused regression. Keep local surveys and QA traces in ignored artifacts.
+
+The domain checks are in `1bac6a9`, the shared pursuit worker in `9de44a4` and the Quests tab in `d1a2f75`. The LEGION desktop was rebuilt and checked. A run from one credited wolf at Ember Watch showed 1/3 → 2/3 → 3/3 wolves, then 1/1 alpha and arrival. Use the local shortcut `artifacts/route-planner/RiftTaxi Planner.lnk`. The starting credit is a manual simulation setting. There is no persistent game quest log, quest pickup, NPC turn-in or live control.
+
+Independent validation passed all 90 combinations across 10 routes in eight zones on the worker in `9de44a4`. The 20 fresh starts, 50 partial starts and 20 fully credited starts covered 390 strikes, 160 delayed credits, 150 exact returns and 33,758 off-trail intervals. The private LEGION command is `python -B artifacts/route-planner/qa/quests-batch.py --all`. Check the current branch head against PR 9 for the latest hosted checks.
+
+**Recommended next step** — support replay of a regular quest journal across interruptions. Start offline with a recorded or synthetic sequence containing stable quest and objective IDs, explicit species rules, delayed credit and a change of quest mid-chase. Recompute the pending quota from each new journal observation. Verify that the old target is cleared before the next search and completed objectives stay skipped after a restart. Keep actual game interaction out of scope while the user requests offline work.
+
 ## Offline Instant Adventure participation
 
 Use **Zones → Instant Adventures → Ember Watch practice → Run CPU** on LEGION. Moving mobs are the default. All 10 practice routes across eight zones passed both solo and group pursuit. In the group example the CPU stops chasing the second scout as soon as the quest counter advances, clears selection and returns to the trail. Stationary group practice still changes the objective during combat.

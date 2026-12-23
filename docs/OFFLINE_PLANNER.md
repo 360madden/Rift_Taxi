@@ -32,6 +32,14 @@ Press **G** or choose **Zones**. The current local index covers 14 zone labels a
 - **Routes → World map** offers five longer outlines. The Stillmoor trip from Sanctum visits six zones. Jump between zones to inspect the path. If terrain heights are missing, **Preview trip** shows the line on the map and skips motion, collision and combat tests.
 - **Layers → View surveyed area** shows where checks are available. Blue marks terrain, mint marks surveyed objects and gold marks objects known only by their bounds. The local surveys include 16 eastern Ember Isle tiles. Missing objects, unresolved markers and gaps in terrain still limit coverage. A blank area gives no clearance information.
 
+## Try a regular kill quest
+
+Open **Zones → Quests** in the desktop planner. Pick a route such as **Guard post practice**, choose **Thin the pack** or **Road raiders** and press **Run CPU**. The simulation leaves your current route draft unchanged.
+
+Each quest has a kill quota followed by a leader. Watch the counters change when the simulated quest journal confirms each kill. The CPU can move between two nearby wolves without returning to the trail between them. After the last kill, it clears the target and resumes travel. Use **Result** to jump to arrival.
+
+Choose a starting count to skip credited kills. For example, choose **3/3 wolves** to hunt only the alpha, or **All kills credited** to follow the route without a fight. This choice sets the initial state for one practice run. It does not read or save progress in RIFT. Both quests use synthetic encounters on the local survey.
+
 ## Practice changing objectives
 
 In the desktop planner, choose **Zones → Instant Adventures**, pick **Ember Watch practice** and press **Run CPU**. The run uses the checked Talos Landing to Atia trail. The route and current draft stay unchanged. **Guard post practice** is a shorter example.
