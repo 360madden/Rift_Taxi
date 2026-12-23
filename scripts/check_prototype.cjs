@@ -335,7 +335,8 @@ async function checkLegs(page){
   // original refusal independently and retain one-step undo.
   await leg([7394,2948],[7394,2972]);await click("suggest");await checkPreview("pass");
   assert.match(await text("detour-check"),/Tighter turns · arrived/);
-  await click("accept-detour");assert.equal(await text("count"),"5");
+  assert.match(await text("proposal"),/2 guides/);
+  await click("accept-detour");assert.equal(await text("count"),"4");
   await click("model");assert.match(await text("model-status"),/Tighter turns · arrived/);
   await click("model-status");await buttons.last().click();
   assert.match(await text("trial-result"),/blocked/);
