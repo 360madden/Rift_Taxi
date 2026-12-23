@@ -32,6 +32,11 @@ local function make(index)
     f:EventAttach(Event.UI.Input.Mouse.Cursor.Out,function()
         if taxi.hover==index then taxi.hover=nil end
     end,name.." leave")
+    if index==10 then
+        -- Observe the attempt independently of the secure cast macro.
+        -- The callback cannot cast, edit a binding or grant credit.
+        f:EventAttach(Event.UI.Input.Mouse.Left.Click,taxi.notePlacement,name.." attempted")
+    end
     if index == 5 then f:SetBackgroundColor(.52,.12,.16,.98)
     elseif utility then f:SetBackgroundColor(.32,.23,.08,.98)
     else f:SetBackgroundColor(.05,.25,.31,.98) end
@@ -89,6 +94,7 @@ function taxi.syncUtilities(s,shown)
     if s then
         s.heal=recovery and heal or nil
         s.tool=placement and tool or nil
+        s.site=s.tool and taxi.placementMarker(s) or nil
         s.recoverReady=taxi.canRecover(s,s.heal)
         s.toolReady=safe and taxi.canPlace(s,s.tool)
     end

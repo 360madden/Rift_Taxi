@@ -261,5 +261,7 @@ class PolicyTests(unittest.TestCase):
         self.assertIsNone(p.choose(close, 5.))
         self.assertIsNone(p.choose(replace(close, done=2, destination=(17., -9., 3.)), 7.))
         another = replace(close, done=2, position=(26., -9., 4.), destination=(26., -9., 3.))
+        for count in (None, 0, 1):
+            self.assertIsNone(p.choose(replace(another, done=count), 8.))
         self.assertEqual(p.choose(another, 9.).button, 10)
         self.assertEqual((p.placements, p.casts), (1, 0))

@@ -1211,6 +1211,28 @@ do
     assert(packet()[60]~=10)
     locked=false
     assert(packet()[60]==10)
+    -- The client may leave every point in the list after a use. A
+    -- nearer area, missing floor or high ledge is never a placement.
+    local other={x=mark.x+8,y=mark.y,z=mark.z}
+    local beforeX=who.coordX
+    goal.indicator={{x=who.coordX,y=who.coordY,z=who.coordZ,radius=20},
+        {x=who.coordX,z=who.coordZ}, {x=who.coordX,y=who.coordY+40,z=who.coordZ},mark,other}
+    button.enter()
+    assert(packet()[60]==10 and taxi.current.site.x==mark.x,"usable point hidden")
+    button.click()
+    assert(packet()[59]==0 and not taxi.current.toolReady,"attempt must await progress")
+    mark.x=mark.x+.25
+    goal.countDone=1
+    local nextPoint=packet()
+    assert(nextPoint[59]==1 and nextPoint[60]==0 and taxi.current.site.x==other.x)
+    who.coordX=other.x
+    assert(packet()[60]==10 and taxi.current.site.x==other.x)
+    button.click()
+    goal.countDone=2
+    assert(packet()[59]==0 and not taxi.current.site,"repeated an attempted site")
+    button.leave()
+    mark.x,who.coordX,goal.countDone=mark.x-.25,beforeX,0
+    goal.indicator={mark}
     -- An ability already present before the quest is not a new grant.
     journal={}
     tick()

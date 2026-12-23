@@ -53,16 +53,22 @@ end
 
 -- Guidance only. Public objective indicators contain x/y/z values, and
 -- sometimes just a center and radius. Preserve missing height as unknown.
-function taxi.nearest(s)
+function taxi.nearest(s,metric)
     local p, obj = s.player, s.objective
     if not obj or not p.coordX or not p.coordZ then return end
-    local nearest
+    local nearest,best
     for _, m in pairs(obj.indicator or {}) do
         if type(m)=="table" and type(m.x)=="number" and type(m.z)=="number" then
             local d = math.sqrt((m.x-p.coordX)^2 + (m.z-p.coordZ)^2)
-            if not nearest or d < nearest.distance then
-                nearest = {x=m.x, y=m.y, z=m.z, radius=m.radius, distance=d,
-                    elevation=m.y and p.coordY and (m.y-p.coordY) or nil}
+            local point={x=m.x,y=m.y,z=m.z,radius=m.radius,distance=d,
+                elevation=type(m.y)=="number" and p.coordY and (m.y-p.coordY) or nil}
+            -- A placement needs different filtering and distance than
+            -- the general horizontal marker shown by the journal.
+            local score=d
+            if metric then score=metric(point) end
+            if score and (not nearest or score<best or (score==best
+                and (point.x<nearest.x or (point.x==nearest.x and point.z<nearest.z)))) then
+                nearest,best=point,score
             end
         end
     end

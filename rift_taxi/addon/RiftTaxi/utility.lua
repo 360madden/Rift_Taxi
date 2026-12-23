@@ -84,10 +84,48 @@ function taxi.canRecover(s,a)
     return usable(s,a) and a.target==s.player.id and s.player.health/s.player.healthMax<.55
 end
 
+-- A click records only an attempt, never placement or personal credit.
+-- Keep the attempt with the in-memory quest, scoped by objective and
+-- spell. Reopening the UI cannot reconstruct it from saved variables.
+local function placements(s)
+    local c=s.contribution
+    c.placements=c.placements or {}
+    local key=tostring(s.index).."/"..s.tool.id
+    c.placements[key]=c.placements[key] or {}
+    return c.placements[key]
+end
+
+function taxi.notePlacement()
+    local s=taxi.current
+    if not (taxi.linkEpoch and s and s.quest and s.toolReady and s.site and s.tool
+        and s.objective and s.contribution and taxi.hover==10) then return end
+    local used=placements(s)
+    used[#used+1]={point=s.site,done=s.objective.countDone}
+    s.toolReady=false
+end
+
+function taxi.placementMarker(s)
+    local used=placements(s)
+    local last,done=used[#used],s.objective.countDone
+    if last and (not done or not last.done or done<=last.done) then return end
+    return taxi.nearest(s,function(m)
+        -- Ignore imprecise areas, missing floors and inaccessible
+        -- elevations before ranking any of the remaining point markers.
+        if not m.elevation or m.y==0 or (m.radius or 0)>3 or (m.radius or 0)<0
+            or m.distance>210 or math.abs(m.elevation)>math.min(24,math.max(4,.45*m.distance)) then
+            return
+        end
+        for _,attempt in ipairs(used) do
+            local p=attempt.point
+            if (m.x-p.x)^2+(m.y-p.y)^2+(m.z-p.z)^2<=9 then return end
+        end
+        return m.distance^2+m.elevation^2
+    end)
+end
+
 function taxi.canPlace(s,a)
     if not usable(s,a) or s.player.combat or s.target or (a.target and a.target~=s.player.id)
         or s.player.health/s.player.healthMax<.55 then return false end
-    local m=taxi.nearest(s)
-    return m and m.y and m.y~=0 and (m.radius or 0)<=3 and (m.radius or 0)>=0
-        and m.elevation and m.distance^2+m.elevation^2<=9
+    local m=s.site
+    return m and m.distance^2+m.elevation^2<=9
 end

@@ -92,6 +92,30 @@ class TrialTests(unittest.TestCase):
                                         "--seconds", 700), 0)
         self.worker.assert_not_called()
 
+    def test_completion_just_after_movement_stop_is_separate_and_read_only(self):
+        from rift_taxi.ia.navigation import ApproachStop
+        from rift_taxi.ia.policy import Pilot
+
+        self.observe()
+        def stopped():
+            self.client.alive = False
+            return {"stopped": True, "possibleHeld": list(self.client.ledger)}
+        self.client.stop = stopped
+        # Inject a terrain stop after the first released control. As on
+        # the live dune, the matching group event arrives one tick later.
+        with patch.object(Pilot, "sent", side_effect=ApproachStop("unsafe grade or fall")):
+            code = self.invoke("--trial", self.path, "--current-character", "--seconds", 4)
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        events = [json.loads(line) for line in (self.path/"trial"/"events.jsonl").read_text().splitlines()]
+        self.assertEqual(code, 1)
+        self.assertFalse(result["completed"])
+        self.assertTrue(result["released"] and result["lateQuestEvent"])
+        self.assertEqual(result["reason"], "unsafe grade or fall")
+        self.assertEqual([event["event"] for event in events[-2:]], ["stop", "lateQuestEvent"])
+        self.assertEqual(result["actions"], 1)
+        self.assertEqual(self.worker.call_count, 1)
+        self.assertFalse(self.client.held or self.client.ledger)
+
     def test_explicit_current_character_binds_the_previewed_actor(self):
         # Neither a fixed character name nor an idle/old preview may
         # follow a changed login from observation to the first action.
@@ -100,6 +124,29 @@ class TrialTests(unittest.TestCase):
         self.worker.assert_not_called()
         self.assertEqual(self.invoke("--trial", self.path, "--current-character"), 0)
         self.assertEqual(self.worker.call_count, 1)
+
+    def test_unconfirmed_release_never_enters_the_late_event_observer(self):
+        from rift_taxi.ia.navigation import ApproachStop
+        self.observe()
+        self.client.stop = lambda: {"stopped": True, "possibleHeld": ["W"]}
+        with patch.object(trial.Driver, "tick", side_effect=ApproachStop("approach obstructed")), \
+                patch.object(trial.Driver, "observe_settlement") as observer:
+            code = self.invoke("--trial", self.path, "--current-character")
+        observer.assert_not_called()
+        self.assertEqual(code, 1)
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertFalse(result["released"] or result["completed"] or result["lateQuestEvent"])
+
+    def test_operator_stop_never_observes_further_frames(self):
+        self.observe()
+        with patch.object(trial.Driver, "tick", side_effect=Stop("stop signal or manual input")), \
+                patch.object(trial.Driver, "observe_settlement") as observer:
+            code = self.invoke("--trial", self.path, "--current-character")
+        observer.assert_not_called()
+        self.assertEqual(code, 1)
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertTrue(result["released"])
+        self.assertFalse(result["lateQuestEvent"] or result["completed"])
 
     def test_current_character_rejects_an_actor_change_even_with_same_name(self):
         self.observe()

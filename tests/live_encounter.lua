@@ -19,8 +19,8 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
     spawn("captive","Captive",46,"friendly")
     local kill={description="Defeat the Sentries",count=2,countDone=0}
     local rescue={description="Free the Captive",count=1,countDone=0}
-    local deploy={description="Deploy a Beacon at the camp",count=1,countDone=0,
-        indicator={{x=58,y=8,z=0,radius=1}}}
+    local deploy={description="Deploy a Beacon at the camp",count=2,countDone=0,
+        indicator={{x=58,y=8,z=0,radius=1},{x=70,y=8,z=0,radius=1}}}
     local quest={id="adventure-"..name,domain="instant",name="The hill camp",
         objective={[1]=kill,[4]=rescue,[8]=deploy}}
     local attack={id="specific-"..name,name=spell,rangeMax=reach,description="Deals 50 damage."}
@@ -72,8 +72,12 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
         me.coordX=x
         attack.target=selected
         if finishAt and now>=finishAt then
-            handlers.complete(nil,{[quest.id]=true})
-            active,complete,finishAt=false,true,nil
+            if deploy.countDone==0 then
+                deploy.countDone,finishAt=1,nil
+            else
+                handlers.complete(nil,{[quest.id]=true})
+                active,complete,finishAt=false,true,nil
+            end
         end
         handlers.tick()
         assert(taxi.current and frames.RiftTaxiGrid.visible,frames.RiftTaxiLine2.text)
@@ -90,6 +94,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
     local function click()
         assert(hovered and hovered.visible and not complete,"click on missing control")
         local command=assert(hovered.macro)
+        if hovered.click then hovered.click() end
         if command=="targetexact Sentry" then
             assert(not locked and kill.countDone<2)
             selected=kill.countDone==0 and "first" or "second"
@@ -127,7 +132,8 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
             rescue.countDone,selected,world.captive=1,nil,nil
             abilities.beacon={id="beacon",name="Deploy Beacon",description="Deploys a beacon."}
         elseif command=="cast Deploy Beacon" then
-            assert(not selected and rescue.countDone==1 and not locked and math.abs(me.coordX-58)<=3)
+            local location=deploy.indicator[deploy.countDone+1]
+            assert(not selected and rescue.countDone==1 and not locked and math.abs(me.coordX-location.x)<=3)
             assert(not finishAt,"duplicate quest tool")
             finishAt=now+.55
         else

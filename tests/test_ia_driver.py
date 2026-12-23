@@ -94,6 +94,41 @@ class Plant:
 
 
 class DriverTests(unittest.TestCase):
+    def test_disarmed_completion_observation_rejects_unrelated_or_stale_credit(self):
+        for bad in ({}, {"actor": 333}, {"zone": 444}, {"completed": 999},
+                    {"finished": 2}, {"flags": 32}, {"health": 0}, {"position": (0., 0., 0.)}):
+            p = Plant()
+            p.driver.tick()
+            p.alive = False
+            data = dict(quest=999, completed=222, finished=1)
+            data.update(bad)
+            p.elapse(.09)
+            p.frame = sample(p.frame, **data)
+            event = p.driver.observe_settlement()
+            self.assertEqual(event is not None, not bad, bad)
+            self.assertEqual(p.driver.actions, 0)
+            self.assertEqual(p.driver.observations.summary()["samples"], 1)
+            self.assertFalse(p.ledger or p.held or p.events)
+
+    def test_settlement_never_waits_past_the_original_cutoff_or_after_takeover(self):
+        for case in ("timeout", "deadline", "running", "pointer", "cancel", "key", "invalid", "focus"):
+            p = Plant()
+            p.driver.tick()
+            p.alive = case == "running"
+            if case == "deadline":
+                p.driver.guard.deadline = 1.055
+            if case == "pointer":
+                p.point = (88, 92)
+            p.cancelled = case == "cancel"
+            p.paused = case == "invalid"
+            p.refused = case == "focus"
+            if case == "key":
+                p.held.add("W")
+            self.assertIsNone(p.driver.observe_settlement())
+            cutoff = 1.35 if case == "timeout" else 1.055 if case == "deadline" else 1.
+            self.assertAlmostEqual(p.t, cutoff, places=5, msg=case)
+            self.assertFalse(p.events)
+
     def test_quest_counts_exclude_earlier_hits_and_the_following_quest(self):
         p = Plant()
         p.driver.tick()

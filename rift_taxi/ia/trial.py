@@ -33,6 +33,7 @@ from ..win32_mouse import Win32MouseSender
 from .driver import Driver
 from .guard import Guard, Scope, Stop
 from .link import Frame, InvalidFrame, fingerprint
+from .navigation import ApproachStop
 from .screen import GridReader
 
 
@@ -246,7 +247,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
     proof, scope, desktop = _admit(path, character, seconds, current=current)
     out = path/"trial"
     out.mkdir(exist_ok=False)
-    result = dict(completed=False, released=False, foreground=False, actions=0)
+    result = dict(completed=False, lateQuestEvent=False, released=False, foreground=False, actions=0)
     driver = None
     with (out/"events.jsonl").open("x", encoding="utf-8") as events:
         def log(event: str, **fields) -> None:
@@ -278,6 +279,10 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                         while True:
                             driver.tick()
                             time.sleep(.023)
+                    except ApproachStop as stopped:
+                        # Preserve this terminal reason even if group credit
+                        # arrives immediately after a safety cutoff.
+                        result["reason"] = str(stopped)
                     finally:
                         # Independent STOP precedes even slow final inspection.
                         status = worker.stop()
@@ -285,6 +290,14 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                                               and status["possibleHeld"] == []
                                               and not controls.pressed())
                         log("stop", status=status, released=result["released"])
+                # Only the handled movement stop reaches this point. The
+                # release worker has exited and there is no path to tick().
+                if driver and result["released"]:
+                    event = driver.observe_settlement()
+                    if event is not None:
+                        result["lateQuestEvent"] = True
+                        log("lateQuestEvent", sequence=event.sequence, clock=event.clock,
+                            completed=event.completed, finished=event.finished)
         except Stop as stopped:
             result.update(completed=stopped.completed, reason=str(stopped))
         except (KeyboardInterrupt, Exception) as exc:

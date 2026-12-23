@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass
 
 from .guard import Stop
-from .link import Frame, Kind, Source
+from .link import Frame, Kind, Point, Source
 from .navigation import Move, Navigator, horizontal
 
 
@@ -94,7 +94,7 @@ class Pilot:
         self.interactions = 0
         self._used: set[tuple[int, int]] = set()
         self.heals = self.placements = 0
-        self._sites = []
+        self._sites: list[tuple[int, Point, int | None]] = []
         self._last_heal = -math.inf
         self._heal_attempts = 0
         self._recovering = False
@@ -138,8 +138,10 @@ class Pilot:
             self._last_heal = released
             self._next = released + .35
         elif action.button == 10:
+            if frame.destination is None:
+                raise Stop("missing placement position")
             self.placements += 1
-            self._sites.append((frame.objective, frame.destination))
+            self._sites.append((frame.objective, frame.destination, frame.done))
             self._next = released + 1.
         else:
             self.casts += 1
@@ -290,8 +292,11 @@ class Pilot:
                 return None
             # Placement is an attempt. Marker jitter and group credit
             # cannot authorize spending the tool twice at the same site.
-            if any(goal == frame.objective and math.dist(point, frame.destination) <= 3.
-                   for goal, point in self._sites):
+            # Require positive journal progress even if the visible point
+            # changes. A new position alone could just be a moving marker.
+            if any(goal == frame.objective and (done is None or frame.done is None
+                   or frame.done <= done or math.dist(point, frame.destination) <= 3.)
+                   for goal, point, done in self._sites):
                 return None
             choice = (Click(10, "use verified quest tool at point marker") if frame.placement_ready
                       else self.nav.approach(frame, now, stop_at=2.2))

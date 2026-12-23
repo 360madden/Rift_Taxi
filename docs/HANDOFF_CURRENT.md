@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Multiple placement sites and late quest events, 23 December 2026 UTC
+
+[997ff19 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51401371290). Version **0.6.2** updates the [one-adventure companion](LIVE_ADVENTURES.md#one-adventure-trial-on-windows) and its add-on. Use both from this revision. In the paired tests each synthetic actor now places two beacons. A persistent first marker, missing progress or a closer area indicator cannot justify another cast. Fixed markers outside the trial boundaries are excluded before travel. The first observed **Drilling for Gems** marker was about 157 units away and 40 units above the player. Its elevation exceeds the local trial envelope. This is still an unsupported live example. No drill or gem pickup has been verified.
+
+A movement stop can now record a late matching quest event within the remaining freshness window after confirmed release. It preserves the failure and the last active counts. Do not infer an uninterrupted finish, amend earlier receipts or re-arm on a subsequent quest. The live trial remains closed. The add-on needs a UI reload to pick up an installed update.
+
 ## Escort guidance and paired verification, 23 December 2026 UTC
 
 [f1103c3 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51399141189). The **0.6.1** update adds [named escorts](LIVE_ADVENTURES.md#one-adventure-trial-on-windows) and retains an independently valid defensive attack if a self-heal is rejected. The driver follows a verified guide without clicking it, pauses on lost visibility and can resume after an assist. The 90-second inactivity timer accounts for the player and guide advancing together. The absolute time and movement limits are unchanged.

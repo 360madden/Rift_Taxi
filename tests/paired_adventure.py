@@ -74,7 +74,7 @@ def check_encounters(start):
         assert outcome.completed, (profile, str(outcome), p.x, p.frame)
         assert p.game.receipt() == 4
         pilot = p.driver.pilot
-        assert (pilot.casts, pilot.selections, pilot.interactions, pilot.placements) == (4, 3, 1, 1)
+        assert (pilot.casts, pilot.selections, pilot.interactions, pilot.placements) == (4, 3, 1, 2)
         assert pilot.heals == (2 if profile[-1] else 0)
         facts = p.driver.observations.summary()
         assert (facts["objectiveHits"], facts["distinctObjectiveTargets"]) == (4, 2)

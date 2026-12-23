@@ -98,6 +98,21 @@ class CourseTests(unittest.TestCase):
         cliff = replace(frame, source=Source.NEARBY, destination=(25., -25., 6.))
         self.assertIsNone(nav.approach(cliff, 3., stop_at=4))
 
+    def test_point_marker_outside_the_trial_area_never_starts_a_partial_trip(self):
+        nav = Navigator()
+        start = scene((0., 8., 0.), (157., 48., 0.))
+        self.assertTrue(nav.observe(start, 1.))
+        self.assertIsNone(nav.approach(start, 1., stop_at=2))
+        # Even a player already partway up a hill is still subject to
+        # the original trial limits, independent of the local gradient.
+        moved = replace(start, position=(18., 30., 0.))
+        self.assertTrue(nav.observe(moved, 2.))
+        self.assertIsNone(nav.approach(moved, 2., stop_at=2))
+        lateral = replace(moved, destination=(220., 30., 0.))
+        self.assertIsNone(nav.approach(lateral, 2., stop_at=2))
+        reachable = replace(moved, destination=(100., 29., 0.))
+        self.assertEqual(nav.approach(reachable, 2., stop_at=2).key, "W")
+
     def test_wait_for_settled_translation_before_allowing_a_second_step(self):
         # Relative coordinates from a downhill run. A released W still
         # yielded three new X/Z samples, the last after the old 140 ms wait.

@@ -99,6 +99,7 @@ local function draw(s)
     lines[2]:SetText(p.calling.." "..tostring(p.level or "?").."   /   "..s.learned.." learned   /   "
         ..#s.quests.." quests   /   "..(p.locationName or p.zone))
     local m = taxi.nearest(s)
+    if s.tool then m=s.site end
     local mark = m and string.format("    /    Marker  %.0f, %.0f    (%.0f away)", m.x,m.z,m.distance) or ""
     local title = s.personal and "Quest    " or "IA    "
     lines[3]:SetText(s.ambiguous and "Multiple Instant Adventures"
@@ -131,6 +132,8 @@ local function draw(s)
         hint = "Waiting for quest confirmation"
     elseif s.toolReady then
         hint="Quest    /    "..s.tool.name
+    elseif s.tool and not m and not taxi.targetReason(s,s.target) then
+        hint="Waiting for quest progress or an eligible placement site"
     elseif s.nearby and s.nearby.escort then
         hint=string.format("Stay with %s    /    %.0f away",s.nearby.name,s.nearby.distance)
     elseif not taxi.killSubject(o) and not taxi.targetReason(s,s.target) then

@@ -49,6 +49,7 @@ function taxi.linkPacket(s,seq)
     local last=s.finished>0 and s.log[#s.log]
     local reason=o and taxi.targetReason(s,t)
     local mark=o and taxi.nearest(s)
+    if s.tool then mark=s.site end
     local source,dest,action=0,nil,0
     if s.interaction and t.coordX and t.coordY and t.coordZ then
         source,dest=6,{x=t.coordX,y=t.coordY,z=t.coordZ}

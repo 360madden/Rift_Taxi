@@ -14,6 +14,18 @@ from dataclasses import dataclass
 from .guard import Stop
 from .link import Frame, Point, Source
 
+_RADIUS = 210.
+_HEIGHT = 24.
+_PATH = 320.
+
+
+class ApproachStop(Stop):
+    """Motion feedback ended the trial while the status grid was still valid.
+
+    The caller may record a separate late group event only after confirming
+    release. Identity, deadline, manual and worker stops never use this type.
+    """
+
 
 def horizontal(start: Point, end: Point) -> float:
     return math.hypot(end[0]-start[0], end[2]-start[2])
@@ -84,22 +96,22 @@ class Navigator:
         pos = frame.position
         if self._origin is None:
             self._origin = pos
-        if horizontal(pos, self._origin) > 210 or abs(pos[1]-self._origin[1]) > 24:
+        if horizontal(pos, self._origin) > _RADIUS or abs(pos[1]-self._origin[1]) > _HEIGHT:
             raise Stop("left the trial area")
         pending = self._pending
         if pending is None:
             return True
         origin, duration = pending.origin, pending.duration
         moved = horizontal(pos, origin)
-        if self.travelled + moved > 320:
+        if self.travelled + moved > _PATH:
             raise Stop("trial path limit reached")
         height = abs(pos[1]-origin[1])
         if height > max(.85, moved*.85):
-            raise Stop("unsafe grade or fall")
+            raise ApproachStop("unsafe grade or fall")
         if pending.move.key == "W" and moved > .6 + 12*duration:
-            raise Stop("implausible speed for a walking approach")
+            raise ApproachStop("implausible speed for a walking approach")
         if pending.move.key != "W" and moved > .45:
-            raise Stop("movement during a turn, check strafe bindings")
+            raise ApproachStop("movement during a turn, check strafe bindings")
 
         # W-up can precede the last reported translation by several game
         # samples, especially downhill. Require a stationary pair before
@@ -107,7 +119,7 @@ class Navigator:
         # At 1/64-unit quantization .06 permits a little jitter on all axes.
         elapsed = now - pending.released
         if elapsed > .60:
-            raise Stop("movement did not settle after release")
+            raise ApproachStop("movement did not settle after release")
         if elapsed < .04:
             return False
         if self._rest is None or math.dist(self._rest[1], pos) > .06:
@@ -128,7 +140,7 @@ class Navigator:
             self._course = self._changed = None
             self._stalled += 1
             if self._stalled >= 3 or self.recoveries >= 5:
-                raise Stop("approach obstructed")
+                raise ApproachStop("approach obstructed")
             self._detour = True
             self.recoveries += 1
             return True
@@ -151,7 +163,7 @@ class Navigator:
             else:
                 self._failed_turns += 1
                 if self._failed_turns >= 2:
-                    raise Stop("two turns without reliable course feedback")
+                    raise ApproachStop("two turns without reliable course feedback")
         self._course, self._expires = course, now+3.
         return True
 
@@ -167,8 +179,16 @@ class Navigator:
         if self._pending or not dest or not frame.objective or frame.casting:
             return None
         distance = horizontal(pos, dest)
-        if distance > 210 or distance < .8 or (distance <= stop_at and not face):
+        if distance > _RADIUS or distance < .8 or (distance <= stop_at and not face):
             return None
+        # Never start toward a fixed marker known to be outside the
+        # admission envelope. Check against the initial scene, even
+        # when the local slope is gentle. A zero map height is unknown.
+        if frame.source == Source.MARKER and self._origin is not None:
+            if (horizontal(dest, self._origin) > _RADIUS
+                    or (dest[1] != 0 and abs(dest[1]-self._origin[1]) > _HEIGHT)
+                    or self.travelled + distance - stop_at > _PATH):
+                return None
         if ((frame.source != Source.MARKER or dest[1] != 0)
                 and abs(dest[1]-pos[1]) > max(4., .45*distance)):
             return None
