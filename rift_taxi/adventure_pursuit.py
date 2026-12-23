@@ -1,6 +1,6 @@
-"""Run moving-target Instant Adventure practice on an offline route.
+"""Run moving-target quests and Instant Adventures on an offline route.
 
-pursue() is the desktop worker entry. Hunter sees current observations,
+pursue() and pursue_quest() share a worker. Hunter sees current observations,
 a search marker, the local survey and controller readback only. Scenario
 generation, patrol timing, damage and quest credit belong to the simulated
 world. No game, file, key, or network access. The local pursuit models
@@ -15,6 +15,7 @@ from .adventure_search import ATTACK_RANGE, SIGHT_RANGE, select
 from .contracts import TraceError
 from .pursuit_path import Ground
 from .pursuit_sites import sites
+from .regular_quests import Journal, mission
 
 
 def _search(reason):
@@ -34,15 +35,21 @@ def _stride(points):
 class Hunter:
     """Replan each observation. The world never supplies a mob's next pose."""
 
-    def __init__(self, ground, *, rules=RULES):
+    _DEFAULT_RULES = object()
+
+    def __init__(self, ground, *, rules=_DEFAULT_RULES, domain="instant"):
         """Bind quest and objective IDs to eligible species for this run.
 
-        The desktop uses the patrol fixture. Other offline missions supply
-        their own explicit rules. Only quest updates can advance the count.
+        Only Instant Adventures default to the patrol fixture. Regular
+        quests require their own explicit rules, even for identical IDs.
+        Only quest updates can advance the count.
         """
         self.ground = ground
+        if rules is self._DEFAULT_RULES:
+            rules = RULES if domain == "instant" else {}
         self.rules = rules
-        self.combat = Combat(pursuit=True)
+        self._domain = domain
+        self.combat = Combat(pursuit=True, domain=domain)
         self.current = self.previous = self.area = None
         self.scans = []
 
@@ -61,7 +68,8 @@ class Hunter:
 
     def step(self, frame, mobs, *, hunting, selected, released, ready):
         """Return one intent and the checked substeps for this observation only."""
-        obj = resolve(frame,self.rules,previous=self.previous,current=self.current)
+        obj = resolve(frame, self.rules, previous=self.previous, current=self.current,
+                      domain=self._domain)
         if obj["reason"] != "invalid-frame" and (not self.previous or frame["time"] > self.previous["time"]):
             self.previous = frame
         self.current = obj
@@ -108,20 +116,22 @@ class Hunter:
                     waypoint=waypoint,detour=bool(move and detour))
 
 
-def _visible(zone, areas, tick, health, pos):
+def _visible(zone, areas, tick, health, pos, roster):
     """Sample independent patrols. Only nearby, living observations leave here."""
     rows = []
-    for i,token in enumerate(("first","second","boss")):
-        xyz = areas[i].position(tick)
+    if not areas:
+        return rows
+    for token,(name,species,site) in roster.items():
+        # Offset the second member of a pack along the same patrol.
+        xyz = areas[site].position(tick + (5 if token == "extra" else 0))
         if health[token] > 0 and math.dist(pos,xyz) <= SIGHT_RANGE:
-            rows.append(dict(id=token, name=("Scout 1","Scout 2","Captain")[i],
-                             species="scout" if i<2 else "captain", zoneId=zone, xyz=xyz,
+            rows.append(dict(id=token, name=name, species=species, zoneId=zone, xyz=xyz,
                              alive=True, hostile=True, visible=True, attackable=True, health=health[token]))
     # Lookalikes at the search marker are closer than the roaming scouts.
-    for token,species in (("decoy","sentry"),("bystander","scout")):
+    for token,species in (("decoy","sentry"),("bystander",roster["first"][1])):
         xyz = areas[0].marker if token=="decoy" else areas[0].patrol[0]
         if math.dist(pos,xyz) <= SIGHT_RANGE:
-            rows.append(dict(id=token,name="Scout",species=species,zoneId=zone,xyz=xyz,
+            rows.append(dict(id=token,name=roster["first"][1].title(),species=species,zoneId=zone,xyz=xyz,
                              alive=True,hostile=token!="bystander",visible=True,attackable=True,health=2))
     return rows
 
@@ -136,15 +146,35 @@ def pursue(route, zone, mode, surface):
     """
     if mode not in ("pursuit","pursuit-group"):
         raise TraceError("unknown pursuit mode")
-    areas,blockers = sites(surface,route)
+    roster = dict(first=("Scout 1","scout",0),second=("Scout 2","scout",1),
+                  boss=("Captain","captain",2))
+    return _run(route,zone,mode,surface,roster)
+
+
+def pursue_quest(route, zone, mode, surface, credited=0):
+    """Start a regular quest at the given journal count on a rehearsed trail."""
+    quest = mission(mode,credited)
+    roster = {}
+    for i,token in enumerate(quest.tokens[:-1]):
+        site = int(token == "second")
+        roster[token] = (f"{quest.species.title()} {i+1}",quest.species,site)
+    roster["boss"] = (quest.leader.title(),quest.leader,2)
+    return _run(route,zone,mode,surface,roster,Journal(quest,credited),credited)
+
+
+def _run(route, zone, mode, surface, roster, journal=None, credited=0):
+    """Drive one simulated world. Only the journal chooses the next search site."""
+    areas,blockers = ([],[]) if journal and journal.site is None else sites(surface,route)
     ground = Ground(surface,blockers)
-    hunter = Hunter(ground)
+    hunter = Hunter(ground,rules=journal.quest.rules,domain="regular") if journal else Hunter(ground)
     walked, events = [route[0]], []
-    health = dict(first=2,second=2,boss=3)
-    counts = [0,0,0]
+    health = {token:0 if i < credited else 3 if token=="boss" else 2
+              for i,token in enumerate(roster)}
+    counts = journal.counts if journal else [0,0,0]
     at = strikes = kills = group = busy_until = ready_at = idle = 0
     selected = credit = excursion = None
     released = True
+    finished = None
     status = "stopped"
     for tick in range(2000):
         update = None
@@ -153,18 +183,39 @@ def pursue(route, zone, mode, surface):
             counts[task] += 1
             credit = None
         pos = walked[-1]
-        stage = counts[0]+counts[1]
-        if at == len(route)-1 and stage == 3 and excursion is None:
-            counts[2] = 1
-        if excursion is None and stage < 3 and at == areas[stage].anchor:
+        if journal:
+            stage = journal.site
+            frame = journal.frame(zone,pos,tick,areas,tick<busy_until)
+        else:
+            stage = counts[0]+counts[1]
+            if stage == 3:
+                stage = None
+                if at == len(route)-1 and excursion is None:
+                    counts[2] = 1
+            markers = [areas[min(counts[0],1)].marker, areas[2].marker, route[-1]]
+            frame = _frame(zone,[pos,*markers],0,tick,[1,2,3],counts,tick<busy_until)
+        if excursion is None and stage is not None and at == areas[stage].anchor:
             excursion = stage
         hunting = excursion is not None and stage == excursion
         returning = excursion is not None and not hunting
-        markers = [areas[min(counts[0],1)].marker, areas[2].marker, route[-1]]
-        frame = _frame(zone,[pos,*markers],0,tick,[1,2,3],counts,tick<busy_until)
-        visible = _visible(zone,areas,tick,health,pos)
-        reply = hunter.step(frame,visible,hunting=hunting,selected=selected,
-                            released=released,ready=tick >= ready_at)
+        visible = _visible(zone,areas,tick,health,pos,roster)
+        # After the final journal confirmation, ownership passes back to
+        # route travel. The hunter must have released, cleared its target
+        # and left combat before this one-way handoff. No later hunt can
+        # begin in this simulated mission.
+        if finished is None:
+            reply = hunter.step(frame,visible,hunting=hunting,selected=selected,
+                                released=released,ready=tick >= ready_at)
+            if (journal and reply["state"] == "complete" and selected is None
+                    and released and not frame["combat"]):
+                finished = reply
+        if finished is not None:
+            if returning or at < len(route)-1:
+                reply = dict(finished,state="travel",reason="continue-route",action="move")
+            elif not released:
+                reply = dict(finished,state="releasing",reason="destination",action="release")
+            else:
+                reply = finished
         token,action = reply["targetId"],reply["action"]
         obj,choice = reply["objective"],reply["choice"]
         movement = reply["move"]
@@ -191,7 +242,7 @@ def pursue(route, zone, mode, surface):
                 if movement and movement[-1] == route[at]:
                     excursion = None
             elif not hunting:
-                end = areas[stage].anchor if stage < 3 else len(route)-1
+                end = areas[stage].anchor if stage is not None else len(route)-1
                 after = min(at+10,end)
                 movement = route[at+1:after+1]
                 at = after
@@ -228,10 +279,15 @@ def pursue(route, zone, mode, surface):
         if event["released"] and (choice["state"]=="hold" or idle>32):
             event["reason"] = choice["reason"] if choice["state"]=="hold" else "no-progress"
             break
-    return dict(status=status,mode=mode,kills=kills,groupCredits=group,strikes=strikes,
+    names = {key:row[0] for key,row in roster.items()}
+    names.update(decoy="Sentry",bystander="Friendly")
+    result = dict(status=status,mode=mode,kills=kills,groupCredits=group,strikes=strikes,
                 releasedAtEnd=events[-1]["released"] and events[-1]["action"]!="move",
                 events=events,path=walked,route=route,blockers=blockers,
-                markers=[areas[0].anchor,areas[2].anchor,len(route)-1],
-                mobs=[dict(id=token,name=name) for token,name in
-                      (("first","Scout 1"),("second","Scout 2"),("boss","Captain"),
-                       ("decoy","Sentry"),("bystander","Friendly"))])
+                markers=[areas[0].anchor,areas[2].anchor] if areas else [],
+                mobs=[dict(id=token,name=name) for token,name in names.items()])
+    if journal:
+        result.update(quest=journal.info,credited=credited,questComplete=journal.site is None)
+    else:
+        result["markers"].append(len(route)-1)
+    return result

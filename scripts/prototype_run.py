@@ -181,13 +181,21 @@ def _try_tree(first, raw, plan, surface, settings):
 def _practice(request, data):
     """Build a practice world only after the travel-only rehearsal arrives.
 
-    Inputs cannot supply motion samples, mobs, outcomes or quest credit.
+    Regular quests may start partially credited. Inputs cannot supply
+    motion samples, mobs, outcomes or subsequent quest updates.
     Rebuild the walking surface from the same pinned local map as run().
     """
     from rift_taxi.adventure_practice import practice
     from rift_taxi.route_plan import validate_plan
 
-    if (set(request) != {"schema","mode","plan"}
+    regular = request["schema"] == "taxi.quest-practice/1"
+    if regular:
+        from rift_taxi.regular_quests import mission
+
+        if set(request) != {"schema","mode","plan","credited"}:
+            raise TraceError("invalid quest practice request")
+        mission(request["mode"],request["credited"])
+    elif (set(request) != {"schema","mode","plan"}
             or request["mode"] not in ("solo","group","pursuit","pursuit-group")):
         raise TraceError("invalid adventure practice request")
     plan = validate_plan(request["plan"])
@@ -225,7 +233,11 @@ def _practice(request, data):
         return True
 
     path = [list(sample["xyz"]) for sample in report["samples"]]
-    if request["mode"] in ("pursuit","pursuit-group"):
+    if regular:
+        from rift_taxi.adventure_pursuit import pursue_quest
+
+        session = pursue_quest(path, zones.pop(), request["mode"], surface, request["credited"])
+    elif request["mode"] in ("pursuit","pursuit-group"):
         from rift_taxi.adventure_pursuit import pursue
 
         session = pursue(path, zones.pop(), request["mode"], surface)
@@ -254,7 +266,8 @@ def run(raw, data=None, *, allow_tight=True, surface=None):
     except TraceError:
         if surface is None:
             request = _strict_json(raw, "rehearsal")
-            if type(request) is dict and request.get("schema") == "taxi.adventure-practice/1":
+            if type(request) is dict and request.get("schema") in (
+                    "taxi.adventure-practice/1","taxi.quest-practice/1"):
                 return _practice(request, data)
         plan, settings = loads_trial(raw)
         raw = dumps_plan(plan).encode("utf-8")
