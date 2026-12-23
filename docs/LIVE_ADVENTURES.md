@@ -40,7 +40,17 @@ Use the **0.6.2 add-on** and the companion from the same checkout. Update all ni
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
-#### Start on the current character
+### Windows launcher
+
+From a checkout on Windows with Python 3.11 or newer and Tk, run `python scripts/start_adventure.pyw`. The launcher checks the add-on files in the Windows Documents folder, including redirected Documents. **Add-on folder** selects a different installed `RiftTaxi` directory. The check compares files on disk. Reload the UI after an update.
+
+1. Join an ordinary adventure in RIFT and accept the initial travel. Leave **IA link** off. Make sure the character is in a clear area.
+2. Select the time limit and game UI scale. Choose **Start one IA**. Return to the intended game window within five seconds.
+3. Between five and thirty seconds after starting, click the center of **IA link** once, then release the mouse. The same checks as the command below apply. Leave RIFT in the foreground.
+
+**Hold F12** to stop. Closing the launcher during a run requests a stop and waits for the controller to report release. The launcher never starts another quest by itself. **Run folder** opens the private files for that attempt under `artifacts/ia-runs`. The results distinguish the group's event, the last sampled count, direct player hits and release status. If release is uncertain, check W, A, D and the left mouse button before continuing. Run `python scripts/start_adventure.pyw --check` to verify the installation without displaying the window or starting a trial.
+
+### Start on the current character
 
 Leave **IA link** off and run the command below on the game machine. Use a fresh output directory each time. This command enables real input after the launch gesture.
 
@@ -50,9 +60,11 @@ python -m rift_taxi.ia --start-current artifacts/ia-run-01 --seconds 300
 
 Switch to the intended RIFT window within five seconds. The companion checks that foreground window once. Between five and thirty seconds after launch, click the center of **IA link** and release there. Leave the mouse alone after the click. A link that was already on, another foreground app, a click outside the toggle or a changed actor cancels launch. The companion verifies the current character, actor, link, zone and active adventure twice before handing off to the controller. An optional `--character "Name@Shard"` adds an exact name check.
 
+On a slow Windows start, the companion can wait up to 12 seconds for the independent release worker's first reply. That time counts against the trial. No key is reserved while waiting. Taxi checks the scene, pointer and controls between polls and requires two new updates after the worker is ready. A character change or a quest that finishes during startup cancels admission. The result then shows `admitted: false` with zero actions. The 350 ms freshness limit and 700 ms active release deadline still apply.
+
 Taxi detects the character from the current game session and reads the active role's book. It does not need a per-character configuration. If the player switches characters, use a new launch after arrival. The driver never transfers control across logins. A linked adventure keeps the learned row available before combat even during a non-kill objective. For those objectives, an unrelated hostile qualifies only while actually attacking the player.
 
-#### Preview before starting
+### Preview before starting
 
 For a separate read-only check, enable the link first. The first command reads the foreground RIFT client and creates a new local directory. The second command enables real input. Run it from a launcher that keeps RIFT in the foreground, only after checking the scene, quest and character. The preview expires after 90 seconds and can be consumed only once. `--current-character` requires the exact actor observed during the preview.
 

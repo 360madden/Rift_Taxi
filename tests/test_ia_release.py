@@ -9,9 +9,10 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from rift_taxi.release_supervisor import ExternalReleaseSupervisor as Worker, SupervisorUnavailable
+from rift_taxi import release_supervisor
 from rift_taxi.win32_identity import DesktopCandidate
 
 
@@ -41,6 +42,56 @@ class TrialLeaseTests(unittest.TestCase):
         self.assertEqual(inspect.call_args.kwargs["expected_window_handle"], 123)
         self.assertTrue(inspect.call_args.kwargs["require_foreground"])
         self.assertFalse(self.path.exists())
+
+    def test_empty_worker_startup_and_reserved_input_have_separate_limits(self):
+        # The host sometimes took 5.8 seconds just to reach Python
+        # in the child. No reservation is possible during this wait.
+        with patch.object(release_supervisor.mp, "get_context") as spawn:
+            parent, child = Mock(), Mock()
+            spawn.return_value.Pipe.return_value = parent, child
+            parent.poll.side_effect = lambda timeout: timeout >= 5.8
+            parent.recv.return_value = dict(ok=True, ready=True, dryRun=True)
+            spawn.return_value.Process.return_value.is_alive.return_value = False
+            with Worker.start_ia_trial(self.pin, audit_path=str(self.path)) as worker:
+                self.assertEqual(worker._timeout, 4.)
+                self.assertEqual(spawn.return_value.Process.call_args.kwargs["args"][2], .70)
+                self.assertLessEqual(parent.poll.call_args.args[0], 12.)
+                parent.send.assert_not_called()
+
+    def test_slow_startup_must_be_continuously_observed_and_cancellable(self):
+        wait = release_supervisor.wait_for_startup
+        times = []
+        class Pipe:
+            clock = 0.
+            def poll(self, seconds):
+                self.clock += seconds
+                return self.clock >= 5.8
+        pipe = Pipe()
+        monitor = lambda: times.append(pipe.clock)
+        with patch.object(release_supervisor.time, "monotonic", side_effect=lambda: pipe.clock):
+            self.assertTrue(wait(pipe, 4., dry_run=False, check=monitor))
+            self.assertEqual(times[0], 0.)
+            self.assertGreaterEqual(times[-1], 5.8)
+            self.assertLessEqual(max(b-a for a, b in zip(times, times[1:])), .051)
+            pipe.clock = 0.
+            with self.assertRaisesRegex(RuntimeError, "operator"):
+                wait(pipe, 4., dry_run=False, check=Mock(side_effect=RuntimeError("operator")))
+            self.assertEqual(pipe.clock, 0.)
+            # An unmonitored real probe retains its original cutoff.
+            self.assertFalse(wait(pipe, 4., dry_run=False))
+            self.assertEqual(pipe.clock, 4.)
+
+    def test_bootstrap_never_waits_unboundedly(self):
+        now = [0.]
+        def wait_for_data(delay):
+            now[0] += delay
+            return False
+        pipe = Mock()
+        pipe.poll.side_effect = wait_for_data
+        with patch.object(release_supervisor.time, "monotonic", side_effect=lambda: now[0]):
+            self.assertFalse(release_supervisor.wait_for_startup(
+                pipe, 4., dry_run=False, check=lambda: None))
+        self.assertAlmostEqual(now[0], 12.)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows mutex and release worker")
     def test_release_child_exclusive_and_dry_by_default(self):

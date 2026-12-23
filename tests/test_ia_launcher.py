@@ -1,0 +1,167 @@
+"""Test the optional launcher without creating a window or a child process.
+
+Temporary folders mimic an installed add-on and a private run directory.
+No user files, actual RIFT processes or native input APIs are accessed.
+"""
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from rift_taxi.ia import launcher
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.game = self.root/"game add ons"/"RiftTaxi"
+        self.game.mkdir(parents=True)
+        for item in launcher.source_files():
+            (self.game/item.name).write_bytes(item.read_bytes())
+        self.interpreter = self.root/"custom python"/"python.exe"
+        self.interpreter.parent.mkdir()
+        self.interpreter.touch()
+        self.process = Mock()
+        self.process.poll.return_value = None
+        mock = patch.object(launcher.subprocess, "Popen", return_value=self.process)
+        self.start = mock.start()
+        self.addCleanup(mock.stop)
+        self.session = launcher.Session(self.root, self.interpreter)
+        self.addCleanup(self.session.stop)
+
+    def test_never_starts_without_an_explicit_command_and_matching_files(self):
+        self.start.assert_not_called()
+        self.assertTrue(launcher.addon_matches(self.game))
+        self.assertEqual(len(launcher.source_files()), 9)
+        file = self.game/"utility.lua"
+        file.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "add-on"):
+            self.session.start(self.game, 300, 1.)
+        file.unlink()
+        self.assertFalse(launcher.addon_matches(self.game))
+        self.start.assert_not_called()
+        self.assertIsNone(self.session.path)
+
+    def test_current_player_only_with_private_paths_and_no_restart(self):
+        self.session.start(self.game, 120, .8)
+        first = self.session.path
+        argv = self.start.call_args.args[0]
+        self.assertEqual(argv[:6], [str(self.interpreter), "-E", "-s", "-B", "-m", "rift_taxi.ia"])
+        self.assertEqual(argv[6:], ["--start-current", str(first), "--seconds", "120", "--ui-scale", "0.8"])
+        self.assertEqual(first.parent, self.root/"artifacts"/"ia-runs")
+        self.assertFalse(first.exists())
+        self.assertEqual(self.start.call_args.kwargs["cwd"], self.root)
+        self.assertFalse(self.start.call_args.kwargs.get("shell"))
+        with self.assertRaises(RuntimeError):
+            self.session.start(self.game, 60, 1.)
+        self.assertIsNone(self.session.poll())
+        self.start.assert_called_once()
+        # Stop can race with the child creating its receipt. Always
+        # prevent admission and never terminate the release worker.
+        self.session.stop()
+        self.session.stop()
+        self.assertTrue((first/"STOP").is_file())
+        self.process.terminate.assert_not_called()
+        self.process.kill.assert_not_called()
+        self.process.poll.return_value = 2
+        self.start.call_args.kwargs["stderr"].write(b"RIFT Taxi: cancelled before foreground check\n")
+        message = self.session.poll()
+        self.assertIn("cancelled", message.detail)
+        self.assertFalse(message.success)
+        self.assertIsNone(self.session.poll())
+        self.start.assert_called_once()
+        self.session.start(self.game, 60, 1.)
+        self.assertNotEqual(self.session.path, first)
+        self.session.poll()
+
+    def test_invalid_options_cannot_start(self):
+        for seconds, scale in ((0, 1.), (601, 1.), (True, 1.), (300, .49), (60, float("nan")),
+                               (300, 2.01), (60, True)):
+            with self.assertRaises(ValueError):
+                self.session.start(self.game, seconds, scale)
+        self.start.assert_not_called()
+
+    def test_group_credit_and_actual_participation_are_reported_separately(self):
+        self.session.start(self.game, 60, 1.)
+        folder = self.session.path/"trial"
+        folder.mkdir(parents=True)
+        data = dict(completed=True, released=True, foreground=True, actions=2,
+                    observations=dict(playerHits=0, objectiveHits=0, lastDone=7, lastTotal=8))
+        (folder/"result.json").write_text(json.dumps(data), encoding="utf-8")
+        self.process.poll.return_value = 0
+        message = self.session.poll()
+        self.assertTrue(message.success)
+        self.assertIn("group", message.title.lower())
+        self.assertIn("7/8", message.detail)
+        self.assertIn("0 player hits", message.detail)
+        self.assertFalse(self.session.busy)
+
+    def test_failures_and_late_events_never_appear_as_success(self):
+        cases = [
+            (dict(completed=False, lateQuestEvent=True, released=True, foreground=True), "late"),
+            (dict(completed=True, released=False, foreground=True), "release"),
+            (dict(completed=True, released=True, foreground=False), "foreground"),
+            (dict(completed=True, released=True, foreground=True), "stopped"),
+        ]
+        for data, word in cases:
+            with self.subTest(word=word):
+                message = launcher.outcome(data, 1)
+                self.assertFalse(message.success)
+                self.assertIn(word, (message.title+" "+message.detail).lower())
+
+    def test_zero_action_rejection_identifies_startup_without_claiming_release(self):
+        rejected = dict(admitted=False, completed=False, actions=0, released=False,
+                        reason="operator input during worker startup")
+        message = launcher.outcome(rejected, 1)
+        self.assertEqual(message.title, "Trial did not start")
+        self.assertEqual(message.detail, rejected["reason"])
+        self.assertFalse(message.success or message.release_unknown)
+        for change in (dict(admitted=True), dict(actions=1), dict(completed=True), dict(actions=False)):
+            self.assertTrue(launcher.outcome({**rejected, **change}, 1).release_unknown)
+        contradictory = dict(rejected, completed=True, released=True, foreground=True)
+        self.assertFalse(launcher.outcome(contradictory, 0).success)
+
+    def test_missing_or_invalid_receipt_cannot_claim_release(self):
+        for contents in (None, "incomplete", "[]", '{"completed":true}'):
+            self.session.start(self.game, 60, 1.)
+            folder = self.session.path/"trial"
+            folder.mkdir(parents=True)
+            if contents:
+                (folder/"result.json").write_text(contents)
+            self.process.poll.return_value = 1
+            message = self.session.poll()
+            self.assertFalse(message.success)
+            self.assertIn("release", message.title.lower())
+            self.assertTrue(message.release_unknown)
+
+    def test_closing_the_window_requests_stop_and_waits_for_the_receipt(self):
+        # Load only the class. No Tk instance, native desktop, child
+        # process or wall clock is required on the Linux CI runners.
+        script = Path(__file__).resolve().parents[1]/"scripts"/"start_adventure.pyw"
+        window = runpy.run_path(str(script))["Window"]
+        for released in (True, False):
+            app = window.__new__(window)
+            app.root, app.session, app.show = Mock(), Mock(), Mock()
+            for name in ("primary", "length_box", "scale_box", "browse", "open_files"):
+                setattr(app, name, Mock())
+            app.session.busy = True
+            app.session.path = self.root
+            app.close()
+            app.session.stop.assert_called_once()
+            app.root.destroy.assert_not_called()
+            app.session.busy = False
+            app.finish(launcher.outcome(dict(completed=False, released=released, foreground=True), 1))
+            self.assertEqual(app.root.destroy.called, released)
+            self.assertEqual(app.root.bell.called, not released)
+
+    def test_cli_spawn_failure_does_not_leave_an_active_session(self):
+        self.start.side_effect = OSError("spawn denied")
+        with self.assertRaisesRegex(OSError, "denied"):
+            self.session.start(self.game, 60, 1.)
+        self.assertFalse(self.session.busy)
+        self.assertTrue(self.start.call_args.kwargs["stderr"].closed)
+        self.assertIsNone(self.session.path)

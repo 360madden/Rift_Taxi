@@ -71,6 +71,7 @@ class TrialTests(unittest.TestCase):
         code = self.invoke("--trial", self.path, "--character", "Demo@World", "--seconds", 4)
         result = json.loads((self.path/"trial"/"result.json").read_text())
         self.assertEqual(code, 0, result)
+        self.assertTrue(result["admitted"])
         self.assertTrue(result["completed"] and result["released"])
         self.assertEqual(result["actions"], 1)
         # The quest event follows this click, but the game never
@@ -125,6 +126,48 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(self.invoke("--trial", self.path, "--current-character"), 0)
         self.assertEqual(self.worker.call_count, 1)
 
+    def test_user_activity_during_release_worker_startup_cancels_all_input(self):
+        self.observe()
+        def wait(*args, **options):
+            self.client.point = (901, 601)
+            if options.get("check_startup"):
+                options["check_startup"]()
+            return nullcontext(self.client)
+        self.worker.side_effect = wait
+        self.assertEqual(self.invoke("--trial", self.path, "--current-character"), 1)
+        self.assertFalse(self.client.events)
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertIn("startup", result["reason"])
+        self.assertFalse(result["completed"])
+        self.assertFalse(result["admitted"])
+
+    def test_driver_construction_does_not_rebase_the_operator_pointer(self):
+        self.observe()
+        driver = trial.Driver
+
+        def moved(*args, **kwargs):
+            self.client.point = (901, 601)
+            return driver(*args, **kwargs)
+
+        with patch.object(trial, "Driver", side_effect=moved):
+            code = self.invoke("--trial", self.path, "--current-character")
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertEqual(code, 1)
+        self.assertFalse(result["admitted"] or result["actions"] or self.client.events)
+        self.assertTrue(result["released"])
+
+    def test_quest_finished_while_worker_was_starting_does_not_count_as_a_run(self):
+        self.observe()
+        def wait(*args, **options):
+            self.initial = replace(self.initial, quest=999, finished=1, completed=222)
+            options["check_startup"]()
+            return nullcontext(self.client)
+        self.worker.side_effect = wait
+        self.assertEqual(self.invoke("--trial", self.path, "--current-character"), 1)
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertIn("adventure", result["reason"])
+        self.assertFalse(result["completed"] or result["actions"] or self.client.events)
+
     def test_unconfirmed_release_never_enters_the_late_event_observer(self):
         from rift_taxi.ia.navigation import ApproachStop
         self.observe()
@@ -176,6 +219,19 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(self.worker.call_count, 1)
         self.assertTrue((self.path/"admission.json").is_file())
         self.assertTrue((self.path/"trial"/"result.json").is_file())
+
+    def test_moving_the_mouse_between_the_ia_link_click_and_admission_cancels(self):
+        with patch.object(trial, "_select_desktop", return_value=self.pin), \
+                patch.object(trial, "_await_link"), patch.object(trial, "_switch_delay"):
+            def during_recheck(*args, **kwargs):
+                self.client.point = (901, 601)
+                return self.pin
+
+            self.inspect.side_effect = during_recheck
+            self.assertNotEqual(self.invoke("--start-current", self.path), 0)
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+        self.assertFalse(self.client.events)
 
     def test_cancelled_launch_never_falls_through_to_trial(self):
         with patch.object(trial, "_select_desktop", return_value=self.pin), \

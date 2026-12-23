@@ -101,11 +101,13 @@ def _json(path: Path, data: dict) -> None:
         json.dump(data, output, indent=2, sort_keys=True, allow_nan=False)
 
 
-def _preview(screen: GridReader) -> Frame:
+def _preview(screen: GridReader, pointer: tuple[int, int] | None = None) -> Frame:
     """Obtain two consecutive advancing observations of the same scene."""
     end = time.monotonic()+2.
     previous = None
     while time.monotonic() < end:
+        if pointer is not None and screen.cursor() != pointer:
+            raise Stop("manual pointer movement during preview")
         try:
             frame = screen.read()
         except InvalidFrame:
@@ -196,8 +198,9 @@ def _await_link(screen: GridReader, path: Path) -> None:
     raise Stop("no IA link click during launch window")
 
 
-def observe(args: argparse.Namespace) -> int:
-    """Capture a single read-only preview. No native sender is constructed."""
+def observe(args: argparse.Namespace) -> tuple[int, int] | None:
+    """Capture a read-only preview. Carry a launch gesture only in memory."""
+    pointer = None
     path = args.start_current or args.observe
     if args.start_current:
         path.mkdir(parents=True, exist_ok=False)
@@ -206,7 +209,8 @@ def observe(args: argparse.Namespace) -> int:
     with GridReader(desktop, args.ui_scale) as screen:
         if args.start_current:
             _await_link(screen, path)
-        frame = _preview(screen)
+            pointer = screen.cursor()
+        frame = _preview(screen, pointer)
         screen.verify()
         if args.character and fingerprint(args.character) != frame.character:
             raise Stop("unexpected character")
@@ -217,7 +221,7 @@ def observe(args: argparse.Namespace) -> int:
         path.mkdir(parents=True, exist_ok=False)
     _json(path/"admission.json", proof)
     print(json.dumps(proof["frame"], sort_keys=True))
-    return 0
+    return pointer
 
 
 def _admit(path: Path, character: str | None, seconds: int, *,
@@ -242,12 +246,14 @@ def _admit(path: Path, character: str | None, seconds: int, *,
     return proof, scope, desktop
 
 
-def execute(path: Path, character: str | None, seconds: int, *, current: bool = False) -> int:
+def execute(path: Path, character: str | None, seconds: int, *, current: bool = False,
+            launch_pointer: tuple[int, int] | None = None) -> int:
     """Explicitly armed, single-use execution with a private verification trail."""
     proof, scope, desktop = _admit(path, character, seconds, current=current)
     out = path/"trial"
     out.mkdir(exist_ok=False)
-    result = dict(completed=False, lateQuestEvent=False, released=False, foreground=False, actions=0)
+    result = dict(admitted=False, completed=False, lateQuestEvent=False, released=False,
+                  foreground=False, actions=0)
     driver = None
     with (out/"events.jsonl").open("x", encoding="utf-8") as events:
         def log(event: str, **fields) -> None:
@@ -259,22 +265,49 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
             with GridReader(desktop, proof["layout"]["scale"]) as screen:
                 if asdict(screen.layout) != proof["layout"]:
                     raise Stop("client geometry changed after preview")
-                frame = _preview(screen)
+                # For a single-command launch, retain the point at which
+                # the operator released the toggle even across rehashing
+                # and reopening the screen. Separate previews are inert.
+                pointer = screen.cursor() if launch_pointer is None else launch_pointer
+                frame = _preview(screen, pointer)
                 if (Scope.from_frame(frame) != scope or frame.blocked or not frame.health
                         or frame.finished != scope.finished):
                     raise Stop("preview no longer matches an available player and adventure")
                 controls = WindowsControls(path/"STOP")
                 if controls.stopping() or controls.pressed():
                     raise Stop("stop or user input before admission")
+                start = time.monotonic()
+                guard = Guard(scope, frame if current else character, start=start, seconds=seconds)
+                guard.accept(frame, start)
+
+                def check_startup() -> None:
+                    # Startup consumes the trial budget. Monitor identity,
+                    # focus and manual takeover while the independent
+                    # process has no reservations. An event during this
+                    # phase belongs to the group, outside the active run.
+                    if controls.stopping() or controls.pressed() or screen.cursor() != pointer:
+                        raise Stop("operator input during worker startup")
+                    if not 0 <= time.monotonic()-proof["observed"] <= 90:
+                        raise Stop("preview expired during worker startup")
+                    current_frame = screen.read()
+                    if Scope.from_frame(current_frame) != scope:
+                        raise Stop("player or adventure changed during worker startup")
+                    guard.accept(current_frame, time.monotonic())
+
+                check_startup()
                 with ExternalReleaseSupervisor.start_ia_trial(
-                    desktop, audit_path=str(out/"release.jsonl"), dry_run=False
+                    desktop, audit_path=str(out/"release.jsonl"), dry_run=False,
+                    check_startup=check_startup,
                 ) as worker:
                     try:
-                        start = time.monotonic()
-                        if not 0 <= start-proof["observed"] <= 90:
-                            raise Stop("preview expired during worker startup")
-                        guard = Guard(scope, frame if current else character, start=start, seconds=seconds)
+                        # Driver reads the cursor when constructed. Compare
+                        # it with the original preview before authorizing
+                        # the first tick, including that final handover.
                         driver = Driver(guard, screen, controls, worker, log)
+                        check_startup()
+                        # Require two new updates after worker readiness.
+                        guard.gap(time.monotonic())
+                        result["admitted"] = True
                         log("start", scope=asdict(scope), deadline=guard.deadline)
                         while True:
                             driver.tick()
@@ -345,10 +378,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.start_current:
             if not 1 <= args.seconds <= 600:
                 raise ValueError("trial duration must be 1..600 seconds")
-            observe(args)
-            return execute(args.start_current, args.character, args.seconds, current=args.character is None)
+            pointer = observe(args)
+            return execute(args.start_current, args.character, args.seconds,
+                           current=args.character is None, launch_pointer=pointer)
         if args.observe:
-            return observe(args)
+            observe(args)
+            return 0
         if args.pin or args.pid is not None or args.ui_scale != 1.:
             raise ValueError("the trial must use its existing preview settings")
         return execute(args.trial, args.character, args.seconds, current=args.current_character)

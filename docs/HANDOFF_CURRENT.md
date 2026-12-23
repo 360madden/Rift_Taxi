@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## Windows adventure launcher, 23 December 2026 UTC
+
+[a0a658b passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51403606161). The matching **0.6.2** add-on is installed on LEGION. It was verified on disk with RIFT in the background. The last in-game session used 0.5.1. Reload the interface and check the displayed version before testing the new controls.
+
+The [Windows launcher](LIVE_ADVENTURES.md#windows-launcher) uses the same one-adventure CLI. The local shortcut under `artifacts/ia-runs/RIFT Taxi Adventure.lnk` points to the checkout's `scripts/start_adventure.pyw` via pythonw. The window and its setup check never issue game input. The user must deliberately start the trial and click the in-game IA link. Launch requests, results and the shortcut stay out of Git. The launcher has been exercised offline with simulated results. The live trial remains closed.
+
+On LEGION, two dry worker starts took 4.65 s and 5.76 s to reach Python. Dry starts and the monitored adventure launch now allow up to 12 s for an empty child's first response. Taxi checks the scene, pointer and stop signals between polls. The startup wait consumes the trial budget. Changed identity or group credit before admission cancels with zero actions. The 350 ms scene limit, 700 ms active lease, ordinary command timeouts and other physical probes are unchanged. The four affected dry tests passed three consecutive repetitions after the fix.
+
+The launcher revision passed 1,723 Windows tests. The installed wheel matched the checkout across 21 files and replayed the recorded quest changes. Its synthetic runs passed 540 dune cases, 108 escorts and 72 mixed missions, including 36 that deliberately withheld credit. A real Windows child process responded to cancellation both immediately and during the switch delay with all desktop access blocked in the test. The shortcut passed the hidden installation check. Further live evidence still requires a new user-approved group.
+
 ## Multiple placement sites and late quest events, 23 December 2026 UTC
 
 [997ff19 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51401371290). Version **0.6.2** updates the [one-adventure companion](LIVE_ADVENTURES.md#one-adventure-trial-on-windows) and its add-on. Use both from this revision. In the paired tests each synthetic actor now places two beacons. A persistent first marker, missing progress or a closer area indicator cannot justify another cast. Fixed markers outside the trial boundaries are excluded before travel. The first observed **Drilling for Gems** marker was about 157 units away and 40 units above the player. Its elevation exceeds the local trial envelope. This is still an unsupported live example. No drill or gem pickup has been verified.

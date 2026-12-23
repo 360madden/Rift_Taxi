@@ -38,6 +38,31 @@ class SupervisorUnavailable(RuntimeError):
     """External key-release lease could not be acquired or maintained."""
 
 
+def wait_for_startup(pipe: Connection, timeout: float, *, dry_run: bool,
+                     check: Callable[[], None] | None = None) -> bool:
+    """Wait only for an empty worker's first reply. No lease exists yet.
+
+    Windows cold process startup can stall before Python imports the
+    worker. Dry runs and a continuously checked IA launch can tolerate
+    this delay. Other physical probes keep their existing admission
+    limit. This function is never used for reserve, clear, renew or stop.
+    """
+    if check is None:
+        return pipe.poll(12. if dry_run else timeout)
+    begin = time.monotonic()
+    ready = False
+    while True:
+        # Exceptions (including operator cancellation) close the parent
+        # pipe through the normal startup failure path, before any DOWN.
+        check()
+        elapsed = time.monotonic() - begin
+        if not 0 <= elapsed < 12.:
+            return False
+        if ready:
+            return True
+        ready = pipe.poll(min(.05, 12. - elapsed))
+
+
 def active_release_reservation(status: object, key: str, now: float) -> bool:
     """Test a received child reservation at a parent monotonic timestamp.
 
@@ -449,7 +474,7 @@ class ExternalReleaseSupervisor:
         try:
             process.start()
             child.close()
-            if not parent.poll(ack_timeout_s):
+            if not wait_for_startup(parent, ack_timeout_s, dry_run=dry_run):
                 raise SupervisorUnavailable("supervisor did not acknowledge startup")
             reply = parent.recv()
             if not isinstance(reply, dict) or reply.get("ok") is not True \
@@ -485,7 +510,8 @@ class ExternalReleaseSupervisor:
 
     @classmethod
     def start_ia_trial(cls, desktop: DesktopCandidate, *, audit_path: str,
-                       dry_run: bool = True) -> "ExternalReleaseSupervisor":
+                       dry_run: bool = True,
+                       check_startup: Callable[[], None] | None = None) -> "ExternalReleaseSupervisor":
         """Own emergency releases for one bounded add-on trial only.
 
         This path cannot arm the navigation backend or attest a yaw. The
@@ -502,12 +528,13 @@ class ExternalReleaseSupervisor:
                               desktop.window_handle, desktop.executable_path,
                               desktop.executable_sha256)
         return cls._start_pinned(pin, .70, dry_run, audit_path, 4., inspect_desktop,
-                                 "RiftTaxiAdventureRelease")
+                                 "RiftTaxiAdventureRelease", check_startup)
 
     @classmethod
     def _start_pinned(cls, pin: ReleaseLeasePin, ttl_s: float, dry_run: bool,
                       audit_path: str | None, ack_timeout_s: float,
-                      admit: Callable, worker_name: str) -> "ExternalReleaseSupervisor":
+                      admit: Callable, worker_name: str,
+                      check_startup: Callable[[], None] | None = None) -> "ExternalReleaseSupervisor":
         """Common exact desktop checks and exclusive release-only startup."""
         if not isinstance(pin, ReleaseLeasePin) or type(dry_run) is not bool:
             raise ValueError("validated pin and explicit dry_run bool required")
@@ -554,7 +581,7 @@ class ExternalReleaseSupervisor:
         try:
             process.start()
             child.close()
-            if not parent.poll(ack_timeout_s):
+            if not wait_for_startup(parent, ack_timeout_s, dry_run=dry_run, check=check_startup):
                 raise SupervisorUnavailable("release process did not acknowledge")
             reply = parent.recv()
             if not isinstance(reply, dict) or reply.get("ok") is not True \
