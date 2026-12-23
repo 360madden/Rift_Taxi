@@ -423,14 +423,19 @@
       if(place&&stops.length>7&&preset!==journey){
         // Navigation bends can number in the hundreds. Keep the places
         // and any fight visible together. Expand before editing a guide.
-        const marker=p=>{
-          const span=make("span",concise(p.name),"trip-stop"+(p.action==="fight"?" battle":""));
-          span.title=p.name;chips.append(span);
-        };
         const variant=fights.get(preset);
         const pinned=stops.slice(1,-1).filter((p,i)=>p.kind==="hard_stop"||variant?.points[i+1].action==="fight");
+        const travelStops=pinned.filter(p=>p.kind==="hard_stop"&&p.action==="travel");
+        if(travelStops.length)$("trip-details").textContent+=" · "+count(travelStops.length,"travel stop");
+        const marker=p=>{
+          // Keep the full offsets in the title, safety note and tooltip.
+          // Numbered bends remain editable under Show points.
+          const label=concise(p.name).replace(/ \([\d.]+ u away\)$/,"");
+          const span=make("span",label,"trip-stop"+(p.action==="fight"?" battle":""));
+          span.title=p.name;chips.append(span);
+        };
         marker(stops[0]);
-        pinned.forEach(marker);
+        pinned.filter(p=>p.action==="fight"||!/^Bend \d+$/.test(p.name)).forEach(marker);
         marker(stops.at(-1));
         const expand=button("Show "+count(stops.length,"point"),()=>{
           allPoints();chips.scrollLeft=0;chips.firstElementChild?.focus({preventScroll:true});

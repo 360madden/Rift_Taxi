@@ -296,7 +296,8 @@ async function checkLegs(page){
   await page.setViewportSize({width:750,height:640});
   await click("fix-issue");await checkPreview("pass");
   assert.match(await text("detour-check"),/Tighter turns · arrived/);
-  await click("accept-detour");assert.equal(await text("count"),"7");
+  assert.match(await text("proposal"),/4 guides/);
+  await click("accept-detour");assert.equal(await text("count"),"6");
   await click("run-offline");await done();assert.match(await text("model-status"),/arrived/);
   await click("undo");assert.equal(await text("count"),"2");
   await leg([7389,3015],[7389,3039]);await click("run-offline");await done();

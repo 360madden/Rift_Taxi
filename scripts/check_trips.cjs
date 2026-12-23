@@ -154,6 +154,9 @@ async function checkTrips(page,desktop){
       assert.match(await text("trip-title"),/Talos Landing .*Atia .*via Ember Watch/);
       await click("trip-fight");
       assert.match(await text("trip-safety"),/Fight at Ember Watch/);
+      assert.match(await text("trip-details"),/5 travel stops/);
+      assert.deepEqual(await page.locator("#trip-stops .trip-stop").allTextContents(),
+        ["Talos Landing","Ember Watch","North bank","South bank","Atia"]);
       await click("apply");
       assert.equal(await text("fights"),"1");
       await click("run-offline");await el("running").waitFor({state:"hidden",timeout:65000});
