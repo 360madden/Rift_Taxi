@@ -93,6 +93,8 @@
     if(atlas.possibleWater(x,z))return "Possible water · Choose higher ground";
     const f=placement(x,z,y??atlas.ground(x,z));
     if(!f)return "";
+    if(atlas.ground.onStrip(x,z)&&atlas.ground.stripProxy(f))
+      return "Measured bridge · Run route to check clearance";
     if(f.kind==="bridge")return "Bridge · Check the deck height";
     return (f.kind==="trunk"?"Tree clearance":"Object clearance")+" · "+f.name;
   }
@@ -1151,7 +1153,7 @@
     }
   };
   function profileHeight(x,z){
-    if(!deckReview||!atlas.isBridge(x,z))return atlas.ground(x,z);
+    if(!deckReview||atlas.ground.onStrip(x,z)||!atlas.isBridge(x,z))return atlas.ground(x,z);
     const floor=atlas.terrainHeight(x,z),deck=atlas.deckHeight(x,z);
     return floor===null||deck===null?floor:Math.max(floor,deck);
   }
@@ -1212,8 +1214,13 @@
         model.routeIssue={kind:tree?"tree":"object",pointIndex:from+1,from,to:from+1,name:shapes[0].name};
       }
     }
-    deckReview=!!model?.surfaceModel&&model.status==="arrived"&&review.legs.some(w=>w.kind==="bridge");
-    if(deckReview)review.legs=review.legs.filter(w=>w.kind!=="bridge");
+    // Before a run, broad footprints are still useful warnings. After a
+    // successful simulation only the exact deck and platform placements
+    // checked on the strip can replace their own projected warnings.
+    const deckNote=w=>w.kind==="bridge"||atlas.ground.stripProxy(w)&&
+      atlas.ground.onStrip(...plane(pts[w.index]))&&atlas.ground.onStrip(...plane(pts[w.index+1]));
+    deckReview=!!model?.surfaceModel&&model.status==="arrived"&&review.legs.some(deckNote);
+    if(deckReview)review.legs=review.legs.filter(w=>!deckNote(w));
     terrain=terrainReview(pts,profileHeight,atlas.possibleWater);
     warnings=new Set([...review.legs,...terrain.legs].map(w=>w.index));
     mapOnly=pts.length>=2&&!model&&(pts.some(p=>p.xyz[1]===null)||directory.isOutline(pts));
@@ -1505,6 +1512,8 @@
       const mark=atlas.reviewAt(mouse);
       const f=atlas.scale()>.7&&atlas.feature(x,z);
       if(mark)text=mark.name+" · Extent unknown\nX "+fmt(mark.xyz[0])+"   Z "+fmt(mark.xyz[2]);
+      else if(atlas.ground.onStrip(x,z)&&atlas.ground(x,z)!==null)
+        text="Obsidian Bridge · Measured strip\nSurface Y "+fmt(atlas.ground(x,z))+" · Ground Y "+fmt(atlas.terrainHeight(x,z));
       else if(f)text=f.name+(f.kind==="bridge"?" · Check deck height":f.kind==="trunk"?" · Near ground":
         f.kind==="tree"?" · Full tree outline":f.kind==="bound"?" · Conservative bounds":"");
     }

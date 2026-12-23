@@ -102,9 +102,13 @@
     const trailsFor=name=>listed.filter(p=>!trees.has(p)&&localTo(p,name));
     const concise=title=>title.replace(/ (?:approach|nearby trail) \(([\d.]+) away\)/gi," ($1 u away)");
     let scope="all",localZone=null;
-    const samples=TaxiAdventureSamples.build(data);
+    const rehearsals=new Map();
+    const samples=TaxiAdventureSamples.build(data).filter(item=>{
+      const path=access.rehearsal(item,fights);
+      if(path)rehearsals.set(item,path);
+      return path||!item.alternate;
+    });
     if(capture)samples.unshift({doc:capture,name:capture.name,zone:"Imported replay",external:true});
-    const rehearsals=new Map(samples.map(item=>[item,access.rehearsal(item,fights)]));
     let zone=null,stops=[],preset=null,tab=section,activeSample=null,replay=null;
     let points=[],marks=[],look=[],frame=null,disposed=false,warnings=new Set();
     dialog("Plan a trip",layout,()=>{
@@ -314,7 +318,7 @@
         const load=button("Open replay…",()=>{modal.close();$("file").click()},"quiet");
         context.append(make("span","Offline replays"),load);
         for(const item of samples){
-          if(!matches(item.zone+" "+item.name))continue;
+          if(!matches([item.zone,item.name,...(item.itinerary||[]).map(p=>p.name)].join(" ")))continue;
           const info=item.external?"":rehearsals.get(item)?" · 2 checked legs":" · Simulated";
           row(item.name,item.zone+info,"play",
             ()=>loadReplay(item),{selected:activeSample===item});
@@ -456,6 +460,9 @@
       if(checked(preset)&&!extend()){
         if(trees.has(preset)&&tab==="routes")
           note.textContent="The orange strip clips a tree. The green path clears it both ways.";
+        if(preset!==journey&&data.obsidian&&stops.length===data.obsidian.guide.length&&
+            stops.every(p=>data.obsidian.guide.some(([x,z])=>p.xyz[0]===x&&p.xyz[2]===z)))
+          note.textContent="Measured deck · Bank to bank only. Nearby trees and rocks have incomplete data.";
         const offsets=[stops[0],stops.at(-1)].map((p,i)=>{
           const d=p.name.match(/ \(([\d.]+) away\)$/);
           return d?(i?"end":"start")+" "+d[1]+" u from pin":"";

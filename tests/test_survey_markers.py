@@ -12,6 +12,16 @@ def anchor(name, xyz=(20, 840, 30), status="placement-unresolved"):
 
 
 class SurveyMarkerTests(unittest.TestCase):
+    def test_unresolved_rocks_and_cliffs_keep_only_unverified_locations(self):
+        marks = review_markers(dict(unknowns=[
+            anchor("N_J_spike_rock_06"),anchor("N_G_cliff_plateau_02",(34,835,17)),
+            anchor("N_J_rocks_01",status="empty-7318"),anchor("N_F_rock_bridge"),
+            anchor("VOL_darkrock_caverns_01"),anchor("N_G_cliff_rock",status="matched"),
+            anchor("N_J_rock_boulder",status=None),anchor("N_J_outcrop",status=[]) ]))
+        self.assertEqual(marks,[
+            dict(kind="rock",name="Unverified rock",xyz=[20,840,30]),
+            dict(kind="rock",name="Unverified cliff",xyz=[34,835,17])])
+
     def test_tree_anchors_are_uncertain_even_when_a_collision_slot_is_empty(self):
         p = dict(tileXZ=[0, 0], unknowns=[
             anchor("N_F_woodlargetree_01", (260, 963.75, 3)),

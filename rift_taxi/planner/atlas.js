@@ -132,15 +132,29 @@ function createAtlas(canvas, data, requestDraw, options) {
   }
   const inBox=(box,a,b)=>a>=box.xMin&&a<=box.xMax&&b>=box.zMin&&b<=box.zMax;
   const contains=(f,a,b)=>inBox(bounds(f),a,b)&&inside(f.polygon,a,b);
+  const strip=data.obsidian,proxy=new Set(strip?.proxies);
+  // Only the fully screened strip can supply a second walking height.
+  // Keep footprint clearance even at the join between two narrow rows.
+  const pad=.401;
+  function onStrip(x,z){
+    if(!strip||z-pad<strip.z||z+pad>strip.z+strip.rows.length*strip.step)return false;
+    const end=Math.ceil((z+pad-strip.z)/strip.step);
+    for(let i=Math.floor((z-pad-strip.z)/strip.step);i<end;i++){
+      const [lo,hi]=strip.rows[i];
+      if(x-pad<lo||x+pad>hi)return false;
+    }
+    return true;
+  }
   function isBridge(a,b){
+    if(onStrip(a,b))return true;
     for(const f of bridgesAt(a,b))if(contains(f,a,b))return true;
     return false;
   }
-  // This raw mesh sample is display-only. Do not apply a historical actor
-  // offset, extrapolate through ramps, or feed the result to route authors.
-  function deckHeight(a,b){
-    if(!data.deck)return null;
-    for(const [p,q,r] of data.deck.triangles){
+  // The original Watch surface remains display-only. The separate
+  // Obsidian selection has a measured corridor and two dry landfalls.
+  function deckHeight(a,b,source=data.deck){
+    if(!source)return null;
+    for(const [p,q,r] of source.triangles){
       const ux=q[0]-p[0],uz=q[2]-p[2],vx=r[0]-p[0],vz=r[2]-p[2];
       const d=ux*vz-uz*vx;
       if(Math.abs(d)<1e-10)continue;
@@ -172,7 +186,16 @@ function createAtlas(canvas, data, requestDraw, options) {
     return false;
   }
   const possibleWater=(a,b)=>!isBridge(a,b)&&low(sampleHeight(a,b),a,b);
+  ground.onStrip=onStrip;
+  ground.stripProxy=f=>proxy.has(f.id);
   ground.precise=(a,b)=>{
+    if(onStrip(a,b)){
+      if(bridgesAt(a,b).some(f=>!proxy.has(f.id)&&contains(f,a,b)))return null;
+      const floor=sampleHeight(a,b),top=deckHeight(a,b,strip);
+      if(floor===null)return null;
+      const y=top===null?floor:Math.max(top,floor);
+      return low(y,a,b)?null:y;
+    }
     if(isBridge(a,b))return null;
     const y=sampleHeight(a,b);
     return low(y,a,b)?null:y;
@@ -415,7 +438,7 @@ function createAtlas(canvas, data, requestDraw, options) {
   function reviewPins(){
     if(!layers.markers||mini||!data.reviewMarkers?.length)return [];
     if(view.review)return view.review;
-    const colors={tree:"#aae2a1",water:"#8edcff",lava:"#ffa16f"};
+    const colors={tree:"#aae2a1",rock:"#d4c8ff",water:"#8edcff",lava:"#ffa16f"};
     const output=view.review=[];
     const gap=scale<2?9:13;
     for(const mark of data.reviewMarkers){
@@ -528,6 +551,21 @@ function createAtlas(canvas, data, requestDraw, options) {
       label(zone?p.name.toUpperCase():p.name,p.x,p.z-(zone?0:9/scale),zone?14:13);
     }
     if(bridge.length&&scale>1.25)label("Guardian Bridge",7280,3042,12);
+    if(strip&&scale>1.25)label("Obsidian Bridge",strip.guide[0][0]-14,strip.z-6,12);
+  }
+  function stripOverlay(){
+    if(!strip||scale<.5||mini||!layers.features)return;
+    const north=screen(strip.guide[0]),south=screen(strip.guide.at(-1));
+    if(north[1]>height||south[1]<0||Math.abs(north[0]-width/2)>width/2+40*scale)return;
+    // Render the union of certified rows. A broad hull around this bend
+    // would include unmeasured space and steep sections of the shoulders.
+    const sides=[[],[]];
+    for(let i=0;i<strip.rows.length;i++){
+      const z=strip.z+i*strip.step;
+      strip.rows[i].forEach((x,j)=>sides[j].push(screen([x,z]),screen([x,z+strip.step])));
+    }
+    path([...sides[0],...sides[1].reverse()],true);
+    fill("#4c9dbb92");stroke("#aadaffdf",1.4);
   }
   function deck(){
     if(!data.deck||!layers.deck||scale<.5)return;
@@ -550,7 +588,7 @@ function createAtlas(canvas, data, requestDraw, options) {
     if((layers.terrain||layers.contours)&&(!layers.imagery||!data.overview||scale>=.2))terrain();
     if(layers.coverage)coverage();
     if(layers.features||mini&&layers.treeSample)outlines();
-    deck();
+    deck();stripOverlay();
     if(layers.grid&&!mini)grid();
     if(layers.labels&&!mini)names();
     if(layers.markers&&!mini)drawReview();

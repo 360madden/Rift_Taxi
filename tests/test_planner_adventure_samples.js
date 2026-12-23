@@ -50,6 +50,20 @@ test("first exercise uses the measured starter and retargets only after combat",
   assert.equal(JSON.stringify(d),before);
 });
 
+test("the island alternative keeps the original Atia exercise and stops at Farhall",()=>{
+  const d=data();
+  const zone="Ember Isle",p=d.places.find(p=>p.zone===zone&&p.kind==="questhub");
+  d.islandSha256="f".repeat(64);d.links=[[]];
+  assert.equal(build(d).length,9);
+  d.places.push({...p,name:"Farhall",x:p.x+300});
+  const samples=build(d),alt=samples.at(-1),original=samples.at(-2);
+  assert.equal(samples.length,10);assert.equal(alt.alternate,true);
+  assert.equal(original.itinerary[2].name,"Atia");
+  assert.equal(alt.itinerary[2].name,"Farhall");
+  assert.ok(replay(alt,d).every(r=>r.zone===zone));
+  assert.ok(replay(original,d).some(r=>r.zone==="Freemarch"));
+});
+
 test("all eight group exercises use exact source hubs without fabricated ground",()=>{
   const d=data(),samples=build(d).slice(1),seen=new Set();
   assert.deepEqual(samples.map(s=>s.zone),Object.keys(hubs));

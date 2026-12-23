@@ -81,6 +81,23 @@ test("detours sample unrounded slopes while the public waypoint height stays at 
   }
 });
 
+test("a qualified deck strip uses its measured top only inside full-width rows",()=>{
+  const grid={xMin:0,zMin:0,rows:3,cols:3,step:2,heights:Array(9).fill(1)};
+  const polygon=[[0,0],[4,0],[4,4],[0,4]],bridge={kind:"bridge",id:"crossing",polygon};
+  const strip={z:0,step:.25,rows:Array.from({length:16},()=>[1,3]),proxies:["crossing"],
+    triangles:[[[0,4,0],[0,5,4],[4,5,4]],[[0,4,0],[4,5,4],[4,4,0]]],guide:[[2,1],[2,3]]};
+  const data={terrain:[grid],obsidian:strip,waterReviewY:2,features:[bridge]};
+  const a=atlas(data);
+  assert.equal(a.ground(2,2),4.5);assert.equal(a.terrainHeight(2,2),1);
+  assert.equal(a.ground(1.4,2),null);assert.equal(a.ground(1.41,2),4.5);
+  assert.equal(a.ground(2,.2),null);
+  assert.equal(atlas({...data,features:[bridge,{...bridge,id:"other"}]}).ground(2,2),null);
+  assert.equal(atlas({...data,terrain:[]}).ground(2,2),null);
+  assert.equal(atlas({...data,terrain:[{...grid,heights:Array(9).fill(7)}]}).ground(2,2),7);
+  strip.rows[8]=[1.7,3];
+  assert.equal(a.ground(2,1.8),null);
+});
+
 test("bridge interior, vertices and edges never borrow the ground beneath them",()=>{
   const a=atlas({features:[{kind:"bridge",polygon:[[.5,.5],[1,.5],[1,1],[.5,1]]}]});
   for(const q of [[.5,.5],[.5,.7],[1,1],[.7,1],[.8,.8]]){

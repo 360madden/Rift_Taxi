@@ -134,7 +134,16 @@ async function checkTrips(page,desktop){
     await click("cancel");assert.equal(await text("title"),before);
   }
   await click("zones");await click("trip-adventure");
-  assert.equal(await rows.count(),desktop?9:8);
+  const island=await rows.filter({hasText:"Farhall via Ember Watch"}).count();
+  assert.equal(await rows.count(),desktop?9+island:8);
+  if(island){
+    await select("Farhall via Ember Watch");
+    assert.ok(await el("trip-both").isVisible());
+    await click("trip-both");
+    assert.match(await text("trip-title"),/Farhall .*via Ember Watch/);
+    await click("trip-adventure");await select("Ember Watch practice");
+    assert.ok(await el("trip-both").isHidden());
+  }
   await select("King's Retreat practice");
   assert.equal(await el("trip-safety").getAttribute("data-state"),"target");
   if(survey){

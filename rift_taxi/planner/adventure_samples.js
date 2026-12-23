@@ -110,6 +110,20 @@
     }
     for(const [zone,pins] of found)
       out.push(sample(zone,pins,null,zone==="Ember Isle"&&found.get("Freemarch")));
+    // Farhall is a different exercise. Never replace the Atia objective
+    // or continue a replay across its separate Freemarch transfer.
+    const ember=found.get("Ember Isle");
+    if(ember&&data.islandSha256&&data.links?.length){
+      const pins=hubs(data.places,"Ember Isle",ember[0].zoneId,
+        ["Talos Landing","Ember Watch","Farhall"]);
+      if(pins){
+        const item=sample("Ember Isle",pins);
+        item.name="Farhall via Ember Watch";
+        item.doc.name="Synthetic adventure · "+item.name;
+        item.alternate=true;
+        out.push(item);
+      }
+    }
     return out;
   }
 

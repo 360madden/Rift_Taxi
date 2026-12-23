@@ -9,7 +9,8 @@ import re
 
 _UNKNOWN = {"placement-unresolved", "template-or-resource-unresolved", "opaque-field",
             "unsupported-body", "empty-7318", "no-7318"}
-_GENERIC = {"tree": "Unverified tree", "water": "Possible water", "lava": "Possible lava"}
+_GENERIC = {"tree": "Unverified tree", "water": "Possible water", "lava": "Possible lava",
+            "rock": "Unverified rock"}
 
 
 def is_tree_name(name):
@@ -42,6 +43,18 @@ def _label(kind, row):
                             ("canopy", "canopy"), ("log", "log"), ("branch", "branch")):
             if token in label:
                 return "Unverified " + word
+    elif kind == "rock":
+        # A lost pose is useful for route review. Empty collision slots,
+        # zone volumes and tree bridges do not supply a rock placement.
+        status = row.get("status")
+        if (not isinstance(status, str) or status not in _UNKNOWN or status in ("empty-7318","no-7318")
+                or not label.startswith("n_") or is_tree_name(label) or "bridge" in label):
+            return None
+        words = set(label.split("_"))
+        if "cliff" in words:
+            return "Unverified cliff"
+        if not words.intersection({"rock","rocks","boulder","granite","outcrop"}):
+            return None
     elif kind == "lava":
         if not label.startswith("n_w_") or "lava" not in label:
             return None
@@ -72,7 +85,8 @@ def review_markers(provenance):
     if not isinstance(provenance, dict):
         return []
     found = {}
-    for kind, group in (("tree", "unknowns"), ("water", "waterReferences"), ("lava", "lavaReferences")):
+    for kind, group in (("tree", "unknowns"), ("rock", "unknowns"),
+                        ("water", "waterReferences"), ("lava", "lavaReferences")):
         rows = provenance.get(group)
         if not isinstance(rows, list):
             continue
