@@ -130,9 +130,16 @@ class Frame:
         return bool(self.controls & 4)
 
     @property
+    def following(self) -> bool:
+        """A distinct, verified friendly NPC position. Never a target request."""
+        return bool(self.controls & 32)
+
+    @property
     def recovery_ready(self) -> bool:
         """The add-on has matched a learned, available heal to its caster."""
-        return (self.action == 9 and bool(self.controls & 8) and 0 < self.health < 55
+        alternative = (self.controls & 64 and self.action in (1, 2, 3, 4, 6)
+                       and self.combat and self.health >= 35)
+        return (bool(self.action == 9 or alternative) and bool(self.controls & 8) and 0 < self.health < 55
                 and not self.casting and bool(self.quest and self.objective))
 
     @property
@@ -180,7 +187,10 @@ class Frame:
         if (not all((result.actor, result.character, result.zone, result.epoch))
                 or result.health > 100 or result.target_health > 100
                 or result.hover > 10 or result.action not in (0, 1, 2, 3, 4, 6, 8, 9, 10)
-                or result.named_hits > result.hits or result.controls & ~31
+                or result.named_hits > result.hits or result.controls & ~127
+                or (result.controls & 64 and (result.action == 9 or not result.recovery_ready))
+                or (result.following and (kind != Kind.ESCORT or source != Source.NEARBY
+                    or result.can_target or result.combat or result.action not in (0, 9)))
                 or bool(result.controls & 16) != (kind == Kind.TOOL)
                 or (result.controls & 24 and not result.objective)
                 or (result.action == 9 and not result.recovery_ready)

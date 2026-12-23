@@ -131,6 +131,8 @@ local function draw(s)
         hint = "Waiting for quest confirmation"
     elseif s.toolReady then
         hint="Quest    /    "..s.tool.name
+    elseif s.nearby and s.nearby.escort then
+        hint=string.format("Stay with %s    /    %.0f away",s.nearby.name,s.nearby.distance)
     elseif not taxi.killSubject(o) and not taxi.targetReason(s,s.target) then
         hint = taxi.interaction(o,m)
     elseif s.nearby then

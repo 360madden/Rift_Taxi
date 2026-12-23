@@ -170,6 +170,7 @@ class Driver:
                 self._accept(newer, deferred)
                 if (not permits(newer, action) or newer.objective != frame.objective
                         or newer.kind != frame.kind or newer.total != frame.total
+                        or newer.following != frame.following
                         or (frame.kind in (Kind.TRAVEL, Kind.TOOL)
                             and newer.destination != frame.destination)
                         or newer.target != frame.target or newer.source != frame.source

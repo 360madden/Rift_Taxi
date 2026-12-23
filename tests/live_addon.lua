@@ -244,6 +244,11 @@ for _, k in ipairs({"SetPoint","SetWidth","SetHeight","SetMouseMasking","SetSecu
     methods[k] = function() end
 end
 function methods:SetText(text) self.text = text end
+-- Keep actual channel values so the paired driver test can consume
+-- the UI grid without calling the publisher's packet encoder directly.
+function methods:SetBackgroundColor(r,g,b)
+    self.rgb=math.floor(255*r+.5)*65536+math.floor(255*g+.5)*256+math.floor(255*b+.5)
+end
 function methods:SetPoint(anchor,parent,relative,x,y)
     if anchor=="TOPLEFT" and relative=="TOPLEFT" then
         self.left,self.top=(parent.left or 0)+x,(parent.top or 0)+y
@@ -935,6 +940,52 @@ do
     tick()
     assert(not taxi.current.canTarget)
     ids.group01,ids["group01.target"]=nil,nil
+    -- Escort motion uses the visible NPC itself. Never target, attack
+    -- or interact with the guide, even when its name is a valid macro.
+    do
+        original.description="Escort Captain Grey to the outpost"
+        local guide=visible("guide","Captain Grey",who.coordX+15)
+        guide.coordY,guide.coordZ,guide.relation=who.coordY,who.coordZ,"friendly"
+        seen.guide=guide
+        Inspect.Unit.List=function() return {guide="group02.target"} end
+        ids["group02.target"]="guide"
+        local function escort()
+            tick()
+            assert(taxi.current,frames.RiftTaxiLine2.text)
+            local packet=taxi.linkPacket(taxi.current,49)
+            assert(not taxi.current.interaction and not pick(taxi.current))
+            return packet
+        end
+        local travel=escort()
+        assert(travel[58]==4 and travel[59]==2 and travel[73]>=32,"missing escort")
+        assert(not selectButton.visible and not taxi.current.canTarget)
+        samplesForPython.escort=travel
+        guide.coordX=guide.coordX+1
+        assert(escort()[73]>=32 and taxi.current.nearby.x==guide.coordX,"stale guide")
+        for field,value in pairs({relation="hostile",name="Captain Greyhound",player=true,
+            health=0,availability="partial",blocked=true,pvp=true,zone="elsewhere",offline=true}) do
+            local old=guide[field]
+            guide[field]=value
+            assert(escort()[73]<32,field)
+            guide[field]=old
+            now=now+1.1
+            assert(escort()[73]>=32,"reacquire "..field)
+        end
+        ids["group02.target.owner"]="owner"
+        assert(escort()[73]<32)
+        ids["group02.target.owner"]=nil
+        -- A nearby fighter may need help. When the fight ends the
+        -- current escort position should immediately take precedence.
+        ids.group01,ids["group01.target"],seen.ally.combat="ally","other",true
+        now=now+1.1
+        assert(escort()[73]<32 and selectButton.visible)
+        assert(selectButton.macro=="targetexact Charger")
+        ids.group01,ids["group01.target"],seen.ally.combat=nil,nil,nil
+        assert(escort()[73]>=32 and not selectButton.visible)
+        seen.guide,ids["group02.target"]=nil,nil
+        assert(escort()[73]<32)
+    end
+    print("Live escort motion, exclusions, assist and reacquisition passed")
     -- Only explicit non-combat goals and a verified, living, unowned
     -- non-hostile NPC may expose the separate interaction control.
     original.description="Free the Captive Scouts in the camp 0/3"
@@ -1076,6 +1127,14 @@ do
     local hurt=status()
     samplesForPython.recovery=hurt
     assert(hurt[60]==9 and hurt[61]==9 and hurt[57]==0 and hurt[73]%16>=8)
+    ids["player.target"],ids["player.target.target"],mob.combat=mob.id,who.id,true
+    who.health=48
+    local both=status()
+    assert(both[60]==1 and both[73]>=64,"ready defense hidden by healing")
+    samplesForPython.hurtDefense=both
+    who.health=32
+    assert(status()[60]==9 and status()[73]<64,"attack available at critical health")
+    ids["player.target"],ids["player.target.target"],mob.combat=nil,nil,nil
     for k,v in pairs({target="someone",name="Other",currentCooldownRemaining=3,unusable=true,
         castingTime=1,costEnergy=88,costPlanarCharge=1,currentCooldownPaused=true,positioned=true,
         description="Heals allies for 200 health.",channeled=true,passive=true}) do

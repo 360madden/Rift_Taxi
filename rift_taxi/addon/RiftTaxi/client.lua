@@ -138,6 +138,19 @@ end
 -- to one rotating batch per second and recheck the preceding best candidate.
 -- No object from this scan can become s.target, a binding or a damage source.
 local search, batch = nil, 48
+
+-- Only an addressable NPC can be followed. Its unit specifier may
+-- change between scans, so re-resolve the ID and owner on every tick.
+-- Losing this proof cancels the moving destination immediately.
+local function guidePosition(s,t,id,spec)
+    if type(spec)~="string" or not taxi.escortTarget(s,t) or t.id~=id
+        or Inspect.Unit.Lookup(spec)~=id or Inspect.Unit.Lookup(spec..".owner") then return end
+    local d=taxi.distance(s.player,t)
+    if d and d<=120 then
+        return {id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,escort=true,spec=spec}
+    end
+end
+
 local function findCandidate(s, cache)
     local list = Inspect.Unit.List()
     if type(list)~="table" then return end
@@ -154,7 +167,14 @@ local function findCandidate(s, cache)
     local units = detail(Inspect.Unit.Detail,request)
     local best
     for id,t in pairs(units or {}) do
-        if request[id] and type(t)=="table" and t.id==id and t.zone==s.player.zone
+        if cache.escort and request[id] and type(t)=="table" then
+            local guide=guidePosition(s,t,id,list[id])
+            if guide then
+                -- Two eligible guides in this batch are ambiguous.
+                if best then return end
+                best=guide
+            end
+        elseif request[id] and type(t)=="table" and t.id==id and t.zone==s.player.zone
             and (taxi.targetReason(s,t)=="objective" or (taxi.linkEpoch and taxi.interactTarget(s,t))) then
             -- An unaddressable NPC (false specifier) may still be useful
             -- to look for. Owner and ability target checks run independently
@@ -195,25 +215,41 @@ end
 
 function taxi.findNearby(s)
     local subject=taxi.killSubject(s.objective)
+    local guide
     if s.quest and taxi.linkEpoch then
         if taxi.interactTarget(s,s.target) then search=nil return end
-        subject=subject or taxi.interactSubject(s.objective)
+        guide=taxi.escortSubject(s.objective)
+        subject=subject or taxi.interactSubject(s.objective) or guide
     end
     local p=s.player
     if not s.contribution or taxi.targetReason(s,s.target) or taxi.hold(s)
         or (s.personal and s.personal.complete) then search=nil return end
-    if s.quest and taxi.linkEpoch and taxi.defenseObjective(s.objective) then
+    if s.quest and taxi.linkEpoch and not guide and taxi.defenseObjective(s.objective) then
         search=nil
         return assistCandidate(s)
     end
     if not subject or p.combat then search=nil return end
-    if not search or search.run~=s.contribution or search.index~=s.index or search.subject~=subject then
-        search={run=s.contribution,index=s.index,subject=subject,cursor=0}
+    if not search or search.run~=s.contribution or search.index~=s.index
+        or search.subject~=subject or search.escort~=guide then
+        search={run=s.contribution,index=s.index,subject=subject,cursor=0,escort=guide}
     end
     if not search.at or s.at-search.at>=1 then
         search.at=s.at
         local ok, result=pcall(findCandidate,s,search)
         search.best=ok and result or nil
+    end
+    if guide then
+        local best=search.best
+        if best then
+            local unit=detail(Inspect.Unit.Detail,best.id)
+            best=guidePosition(s,unit,best.id,best.spec)
+            search.best=best
+        end
+        -- The assist candidate is independently validated on selection.
+        -- It never replaces the stored identity of the moving guide.
+        local enemy=assistCandidate(s)
+        if enemy and (not best or (best.distance<=18 and enemy.distance<=20)) then return enemy end
+        return best
     end
     if not search.best and s.quest and taxi.linkEpoch and s.at-search.at<.2 then
         search.best=assistCandidate(s)

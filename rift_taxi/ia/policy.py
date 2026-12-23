@@ -45,6 +45,10 @@ def permits(frame: Frame, action: Action) -> bool:
         return frame.placement_ready
     if frame.casting or frame.health < 35:
         return False
+    if frame.following:
+        return (isinstance(action, Move) and frame.kind == Kind.ESCORT
+                and frame.source == Source.NEARBY and frame.destination is not None
+                and not (frame.combat or frame.secure or frame.can_target or frame.action))
     if frame.source == Source.ATTACKER and not frame.combat:
         return False
     if frame.source in (Source.OBJECTIVE, Source.ASSIST) and frame.kind not in _FIGHT:
@@ -94,6 +98,9 @@ class Pilot:
         self._last_heal = -math.inf
         self._heal_attempts = 0
         self._recovering = False
+        self._guide_goal: int | None = None
+        self._guide_start: Frame | None = None
+        self._guide_distance = 0.
         self._next = 0.
         self._last_target = 0
         self._goal: tuple | None = None
@@ -139,6 +146,28 @@ class Pilot:
             self._expect, self._cast_at = frame, released
             self._next = released + .25
 
+    def _escort_progress(self, frame: Frame, now: float) -> None:
+        """Allow slow escorts without refreshing the timeout on jitter.
+
+        A guide can travel a long distance between journal updates. Require
+        new ground for both actors and close proximity. This never advances
+        any objective count or affects the absolute deadline.
+        """
+        if not frame.following or not frame.destination or frame.blocked or frame.secure:
+            return
+        start = self._guide_start
+        if start is None or start.objective != frame.objective:
+            self._guide_start = frame
+            self._guide_distance = 0.
+            return
+        if math.dist(frame.position, frame.destination) > 8.:
+            return
+        progress = min(horizontal(frame.position, start.position),
+                       horizontal(frame.destination, start.destination))
+        if progress >= self._guide_distance + 5.:
+            self._guide_distance = progress
+            self._progress_at = now
+
     def _feedback(self, frame: Frame, now: float) -> None:
         goal = frame.objective, frame.done, frame.total
         if goal != self._goal or frame.hits > self._last_hits:
@@ -148,8 +177,9 @@ class Pilot:
             self._progress_at, self._goal = now, goal
             self._last_hits = frame.hits
             self._last_select, self._retries = None, 0
+        self._escort_progress(frame, now)
         if now - self._progress_at >= 90:
-            raise Stop("no journal progress or combat response for 90 seconds")
+            raise Stop("no journal progress, escort progress or combat response for 90 seconds")
         if frame.target != self._last_target:
             self._last_target, self._failures, self._face = frame.target, 0, False
             self._expect = None
@@ -233,9 +263,9 @@ class Pilot:
         # Recovery has a separate budget per low-health episode. A
         # repeated packet, missing response or partial heal cannot spend
         # every combat tick on the same unsuccessful self-cast.
+        if frame.recovery_ready and self._heal_attempts < 2 and now-self._last_heal >= 4:
+            return Click(9, "use ready self-heal")
         if frame.action == 9:
-            if frame.recovery_ready and self._heal_attempts < 2 and now-self._last_heal >= 4:
-                return Click(9, "use ready self-heal")
             return None
         if frame.health < 35 or self._recovering and not frame.combat:
             return None
@@ -246,6 +276,15 @@ class Pilot:
                       self.nav.approach(frame, now, stop_at=2.4))
         elif frame.source >= Source.OBJECTIVE:
             choice = self._engage(frame, now)
+        elif frame.following:
+            self._guide_goal = frame.objective
+            choice = self.nav.approach(frame, now, stop_at=4.5)
+        elif (frame.kind == Kind.ESCORT and self._guide_goal == frame.objective
+              and frame.source != Source.NEARBY):
+            # The fallback journal marker can be the destination of the
+            # entire escort. Wait for the guide to reappear after a fight
+            # rather than abandoning it to run ahead.
+            return None
         elif frame.kind == Kind.TOOL:
             if not frame.placement_site:
                 return None

@@ -10,7 +10,7 @@ from test_ia_guard import sample
 from test_ia_policy import combat, search
 from rift_taxi.ia.driver import Driver
 from rift_taxi.ia.guard import Guard, Scope, Stop
-from rift_taxi.ia.link import InvalidFrame, Kind
+from rift_taxi.ia.link import InvalidFrame, Kind, Source
 from rift_taxi.ia.screen import Layout
 
 
@@ -149,6 +149,19 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(p.point, p.layout.control(9))
         p.tick(hover=9)
         self.assertEqual(p.driver.pilot.heals, 1)
+        self.assertFalse(p.held or p.ledger)
+
+    def test_guide_loss_cancels_a_step_even_if_a_marker_is_visible(self):
+        p = Plant()
+        p.frame = search(kind=Kind.ESCORT, controls=37, source=Source.NEARBY)
+        p.driver.tick()
+        def lose_guide():
+            if p.frame.following:
+                p.frame = sample(p.frame, source=Source.MARKER, controls=5)
+        p.hook = lose_guide
+        p.tick()
+        self.assertLess(p.t, 1.18)
+        self.assertEqual([e[0] for e in p.events], ["reserve", "down", "up", "clear"])
         self.assertFalse(p.held or p.ledger)
 
     def test_redrawn_target_reenters_once_and_needs_new_hover(self):

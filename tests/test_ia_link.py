@@ -77,10 +77,30 @@ class LinkTests(unittest.TestCase):
         with self.assertRaises(InvalidFrame):
             read_grid(grid[:-1])
 
+    def test_moving_guide_requires_explicit_escort_without_target_control(self):
+        data = bytearray(example(action=0)[:-2])
+        data[3], data[57], data[58], data[72] = 0, 4, 2, 37
+        self.assertTrue(Frame.decode(data + checksum(data)).following)
+        for offset, value in ((57, 2), (58, 1), (58, 4), (72, 39), (72, 64), (3, 1)):
+            bad = data.copy()
+            bad[offset] = value
+            with self.assertRaises(InvalidFrame):
+                Frame.decode(bad + checksum(bad))
+
     def test_new_controls_require_distinct_evidence_even_with_a_valid_checksum(self):
         heal = bytearray(example(action=9)[:-2])
         heal[55], heal[60], heal[72] = 30, 9, 13
         self.assertTrue(Frame.decode(heal + checksum(heal)).recovery_ready)
+        # A second readiness bit may coexist only with a ready attack
+        # while an injured player remains able to defend in combat.
+        both = bytearray(example()[:-2])
+        both[55], both[72] = 44, 77
+        self.assertTrue(Frame.decode(both + checksum(both)).recovery_ready)
+        for index, value in [(3, 0), (3, 3), (55, 33), (55, 65), (59, 0), (59, 9), (72, 69)]:
+            bad = both.copy()
+            bad[index] = value
+            with self.assertRaises(InvalidFrame):
+                Frame.decode(bad + checksum(bad))
         tool = bytearray(example(action=10)[:-2])
         tool[3], tool[56], tool[57], tool[58], tool[60], tool[71], tool[72] = 0, 0, 8, 1, 10, 0, 16
         tool[29:33] = bytes(4)

@@ -159,11 +159,57 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(pilot.choose(replace(near, done=2, target=555), 10).button, 8)
         self.assertEqual((pilot.casts, pilot.interactions), (0, 1))
 
+    def test_stay_with_guide_without_clicking_it_or_racing_to_the_end_marker(self):
+        p = Pilot()
+        guide = search(kind=Kind.ESCORT, source=Source.NEARBY, controls=37,
+                       position=(0., 5., 0.), destination=(12., 5., 0.))
+        self.assertIsInstance(p.choose(guide, 1.), Move)
+        self.assertFalse(permits(guide, Click(7, "do not target the guide")))
+        self.assertIsNone(p.choose(replace(guide, destination=(4., 5., 0.)), 1.2))
+        lost = replace(guide, source=Source.MARKER, destination=(60., 5., 0.), controls=5)
+        self.assertIsNone(p.choose(lost, 1.5))
+        assist = replace(guide, controls=7)
+        self.assertEqual(p.choose(assist, 1.7).button, 7)
+        self.assertIsInstance(p.choose(guide, 2.), Move)
+        self.assertIsInstance(p.choose(replace(lost, objective=777, kind=Kind.TRAVEL), 2.3), Move)
+        self.assertIsNone(Pilot().choose(replace(guide, flags=128), 1.))
+
     def test_no_credit_or_response_has_a_deadline(self):
         pilot = Pilot()
         pilot.choose(search(), 1.)
         with self.assertRaises(Stop):
             pilot.choose(search(), 130.)
+
+    def test_long_escort_requires_measured_progress_for_both_actors(self):
+        def guide(player, npc):
+            return search(kind=Kind.ESCORT, controls=37, source=Source.NEARBY,
+                          position=(player, 8., 0.), destination=(npc, 8., 0.))
+        p = Pilot()
+        for i in range(15):
+            self.assertIsNone(p.choose(guide(i*5., i*5.+4), 1.+10*i))
+        # Losing ground, circling, stationary guides or an unrelated
+        # player displacement cannot keep the adventure alive forever.
+        for player, npc in ((0., 24.), (5., 4.), (2., 6.)):
+            p = Pilot()
+            p.choose(guide(0., 4.), 1.)
+            p.choose(guide(player, npc), 85.)
+            with self.assertRaises(Stop):
+                p.choose(guide(0., 4.), 92.)
+
+    def test_failed_heal_does_not_suppress_a_valid_defensive_cast(self):
+        p = Pilot()
+        hurt = combat(health=48, flags=129, controls=77, action=2, source=Source.ATTACKER)
+        first = p.choose(hurt, 1.)
+        self.assertEqual(first.button, 9)
+        self.assertTrue(permits(hurt, first))
+        p.sent(hurt, first, 1.05, .05)
+        self.assertEqual(p.choose(hurt, 1.8).button, 2)
+        retry = p.choose(hurt, 5.5)
+        self.assertEqual(retry.button, 9)
+        p.sent(hurt, retry, 5.6, .05)
+        self.assertEqual(p.choose(hurt, 10.).button, 2)
+        self.assertIsNone(p.choose(replace(hurt, health=30), 11.))
+        self.assertEqual(p.heals, 2)
 
     def test_active_defense_during_a_non_combat_objective(self):
         for kind in (Kind.INTERACT, Kind.UNKNOWN):

@@ -30,10 +30,11 @@ def main() -> None:
     os.chdir(installed)
     # Execute the same entry points the game loads. Preserve the original
     # packets including header, flags, byte order and checksum.
-    samples, frames = LuaRuntime().execute(
-        harness.read_text(encoding="utf-8") + "\nreturn samplesForPython,frames")
+    scenario = harness.with_name("live_encounter.lua")
+    samples, frames, start = LuaRuntime().execute(
+        harness.read_text(encoding="utf-8") + "\n" + scenario.read_text(encoding="utf-8"))
     expected = {"search": 7, "interact": 8, "attack": 1, "defend": 1,
-                "recovery": 9, "tool": 10, "travel": "W", "complete": None}
+                "recovery": 9, "hurtDefense": 9, "tool": 10, "travel": "W", "escort": "W", "complete": None}
     assert set(samples.keys()) == set(expected)
     for name, command in expected.items():
         packet = samples[name]
@@ -50,6 +51,8 @@ def main() -> None:
                 assert isinstance(action, Move) and action.key == command, (name, frame, action)
         if name == "defend":
             assert frame.source == Source.ATTACKER and frame.combat and frame.secure
+        if name == "escort":
+            assert frame.following and not frame.can_target and frame.kind == Kind.ESCORT
 
     # Confirm real button geometry on the UIParent, including the two
     # controls below the grid. Python's centers must not land on the link.
@@ -64,6 +67,12 @@ def main() -> None:
     assert layout.on_link((toggle.left+toggle.width/2, toggle.top+toggle.height/2))
     assert layout.grid == (grid.left, grid.top, grid.width, grid.height)
     print(f"Packaged adventure link passed for {len(expected)} decisions and 10 controls")
+
+    # Reuse test doubles only after importing the installed product.
+    # Neither the source root nor the current working directory is needed.
+    sys.path.insert(0, str(harness.parent))
+    from paired_adventure import check_encounters
+    check_encounters(start)
 
 
 if __name__ == "__main__":

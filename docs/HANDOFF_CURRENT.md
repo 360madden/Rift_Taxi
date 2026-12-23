@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Escort guidance and paired verification, 23 December 2026 UTC
+
+[f1103c3 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51399141189). The **0.6.1** update adds [named escorts](LIVE_ADVENTURES.md#one-adventure-trial-on-windows) and retains an independently valid defensive attack if a self-heal is rejected. The driver follows a verified guide without clicking it, pauses on lost visibility and can resume after an assist. The 90-second inactivity timer accounts for the player and guide advancing together. The absolute time and movement limits are unchanged.
+
+The installed-package job now drives six complete synthetic encounters on five callings through the actual add-on UI cells, Python input decisions and simulated macro effects. A seventh case changes character during a forward step and verifies release with no further input. These checks complement the live Dustwind observations below. They do not authorize another party, verify a live escort or establish autonomous completion. Keep the character at Sanctum Watch and the link off pending a new live trial.
+
 ## Recovery and mixed objectives, 23 December 2026 UTC
 
 [c5ea10b passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51395990170). The next add-on is **0.6.0**. Deploy all nine files with the matching Python companion. Older grids fail admission. See [the live guide](LIVE_ADVENTURES.md#one-adventure-trial-on-windows) for launch, shutdown and per-action limits. Keep the general navigation backend disarmed.

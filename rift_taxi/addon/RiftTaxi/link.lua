@@ -64,7 +64,11 @@ function taxi.linkPacket(s,seq)
     end
     -- Self-care and quest placement are distinct from a targeted attack.
     -- A new magic byte prevents any older decoder from acting on them.
-    if o and s.recoverReady then action=9
+    -- Between 35% and 55% HP a self-heal can be ready alongside a
+    -- validated defensive attack. Keep the attack as a fallback when
+    -- the heal has not landed or its attempt budget is exhausted.
+    local both=o and s.recoverReady and p.combat and action>0 and action<=6
+    if o and s.recoverReady and not both then action=9
     elseif o and s.toolReady and source==1 then action=10 end
     local packet={228,47,151}
     local function push(n,size)
@@ -119,7 +123,8 @@ function taxi.linkPacket(s,seq)
     push(math.min(255,mark and mark.radius or 0),1)
     local bound=q and (s.bound or (direct and (s.canTarget or s.interaction)))
     push((bound and 1 or 0)+(s.canTarget and 2 or 0)+(s.canStop and 4 or 0)
-        +(s.heal and 8 or 0)+(s.tool and 16 or 0),1)
+        +(s.heal and 8 or 0)+(s.tool and 16 or 0)
+        +(source==2 and s.nearby.escort and 32 or 0)+(both and 64 or 0),1)
     push(taxi.linkEpoch,3)
     assert(#packet==76,"Invalid status length")
     local a,b=0,0

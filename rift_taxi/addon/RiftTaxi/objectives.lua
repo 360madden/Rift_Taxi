@@ -89,6 +89,22 @@ function taxi.defenseObjective(o)
     return o and defense[words(o.description):match("^%a+")] or false
 end
 
+local escort={escort=true,follow=true}
+function taxi.escortSubject(o)
+    return subjectFor(o,escort)
+end
+
+-- Movement only. A guide can fight while waiting for the group. It
+-- must be a living, friendly NPC with the full requested name, never a
+-- family match, enemy, friendly player or an observed pet.
+function taxi.escortTarget(s,t)
+    local p=s.player
+    return s.quest and s.objective and t and t.id and t.id~=p.id and not p.combat
+        and t.zone==p.zone and t.availability=="full" and t.relation=="friendly"
+        and not (t.player or t.owner or t.pvp or t.offline or t.blocked)
+        and (t.health or 0)>0 and words(t.name)==taxi.escortSubject(s.objective)
+end
+
 -- Exact names and their direct plurals only. A related family member
 -- or adjective match is insufficient evidence for a friendly interaction.
 function taxi.interactTarget(s,t)
@@ -195,7 +211,8 @@ local cues={
     activate="Activate the marked object", light="Light the marked object",
     talk="Talk to the named NPC", speak="Speak to the named NPC",
     free="Free the marked captives", rescue="Rescue the marked captives",
-    escort="Escort the group and stay close", defend="Defend the marked area",
+    escort="Escort the group and stay close", follow="Follow the named guide",
+    defend="Defend the marked area",
     protect="Protect the named objective", survive="Stay alive until the timer ends",
     travel="Travel to the next marker", go="Go to the next marker",
     move="Move to the named location", reach="Reach the named location",
