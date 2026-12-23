@@ -136,6 +136,16 @@ def publish(files, *, install):
     target = builder.LAYERS / "east"
     if sha(files["atlas.json"]) != atlas.EAST_SHA256 or target.resolve() != target.absolute():
         raise ValueError("changed or redirected coast index")
+    # Bind the complete file set before creating even the staging area.
+    # A stale grid paired with a new index would otherwise fail at load.
+    index = _strict_json(files["atlas.json"], "coast index")
+    expected = {"atlas.json": atlas.EAST_SHA256, "terrain/terrain.json": index["terrainSha256"]}
+    for (x,z), row in zip(TILES, index["tiles"], strict=True):
+        if row["tileXZ"] != [x,z]:
+            raise ValueError("unexpected coastal origin")
+        expected[f"objects/{x}_{z}.json"] = row["objectsSha256"]
+    if expected != {name: sha(payload) for name, payload in files.items()}:
+        raise ValueError("inconsistent coast files")
     if install:
         if target.is_symlink() or target.exists():
             raise ValueError("coast pack already installed")
@@ -146,10 +156,10 @@ def publish(files, *, install):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("xb") as stream:
                     stream.write(payload)
-                read(path, 16 << 20, sha(payload))
+                read(path, 16 << 20, expected[name])
             stage.rename(target)
-    for name, payload in files.items():
-        read(target / name, 16 << 20, sha(payload))
+    for name, digest in expected.items():
+        read(target / name, 16 << 20, digest)
 
 
 def main():
