@@ -36,7 +36,9 @@ class EastPackTests(unittest.TestCase):
         files = {"terrain/terrain.json": source, "objects/256_256.json": source,
                  "atlas.json": pack.encode(dict(terrainSha256=pin,
                     tiles=[dict(tileXZ=[256,256], objectsSha256=pin)]))}
-        with tempfile.TemporaryDirectory() as temp, patch.object(pack.builder, "LAYERS", Path(temp)), \
+        # Windows runners can supply TEMP through its 8.3 alias. Match the
+        # canonical planner root without changing the installer's redirect check.
+        with tempfile.TemporaryDirectory() as temp, patch.object(pack.builder, "LAYERS", Path(temp).resolve()), \
                 patch.object(pack, "TILES", ((256,256),)), \
                 patch.object(pack.atlas, "EAST_SHA256", pack.sha(files["atlas.json"])):
             for key in (*files, "unexpected"):
