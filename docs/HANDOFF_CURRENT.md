@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Bounded IA controller, 23 December 2026
+
+[b1c8ffb passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51386812389). The subsequent 0.5.1 layout and one-shot Windows driver use the [live trial instructions](LIVE_ADVENTURES.md#one-adventure-trial-on-windows). A synthetic 10 Hz encounter ran through two selected targets, missed-shot recovery, health recovery, a range change, a captive and a confirmed event with normal and reversed turns. The installed game verified the watched quest's Stop control at hover 5. Returning to Auto cleared the hover, with the same coordinates and full health. This idle check did not join an IA or attempt an attack.
+
+Use one fresh preview on the destination side of travel. Never reuse a preview for a new trial, send inputs to a personal quest, or treat a simulated encounter, group progress, released input or a marker as proof of autonomous completion. The normal navigation backend is separate and remains disarmed.
+
 ## Optional live status link, 23 December 2026
 
 [9e2f5b8 passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51368364738). Version 0.5.0 adds an opt-in [status grid](LIVE_ADVENTURES.md#optional-ia-link-in-050), a separate target button and a Windows reader. The final idle check on build 1185 decoded all 60 reads, spanning 25 advancing updates, against the expected character at full health with a 35-unit attack range and no IA. The initial native dialog and cursor overlap bugs are covered by fixtures. This is read-only evidence. The defense and target buttons still need encounter verification. Keep physical receipts local, recheck the exact process and player and leave production navigation disarmed.

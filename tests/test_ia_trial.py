@@ -1,0 +1,109 @@
+"""Exercise actual CLI admission, capture and trial with controlled desktop facts.
+
+Guard all dangerous side effects behind explicit fakes. Never creates a
+native sender, moves a real cursor, starts a live worker or opens a game.
+"""
+import io
+import json
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout, redirect_stderr, ExitStack, nullcontext
+from dataclasses import asdict, replace
+from pathlib import Path
+from unittest.mock import patch
+
+from test_ia_driver import Plant
+from test_ia_guard import sample
+from rift_taxi.ia import trial
+from rift_taxi.ia.link import Kind, Source
+from rift_taxi.win32_identity import DesktopCandidate
+
+
+class TrialTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.pin = DesktopCandidate("test", 851, 12345, r"C:\RIFT\rift_x64.exe", "a"*64, 900, True, 1.)
+        self.path = self.root/"observe"
+        self.anchor = self.root/"desktop.json"
+        self.anchor.write_text(json.dumps(asdict(self.pin)))
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.client = Plant()
+        self.inspect = stack.enter_context(patch.object(trial, "inspect_desktop", return_value=self.pin))
+        stack.enter_context(patch.object(trial, "GridReader", return_value=nullcontext(self.client)))
+        self.sender = stack.enter_context(patch.object(trial, "WindowsControls", return_value=self.client))
+        self.worker = stack.enter_context(patch.object(trial.ExternalReleaseSupervisor, "start_ia_trial",
+                                                      return_value=nullcontext(self.client)))
+        self.client.stop = lambda: {"stopped": True, "possibleHeld": list(self.client.ledger)}
+        # The CLI uses the process monotonic epoch. The plant's unit
+        # tests normally use a synthetic clock starting at one second.
+        reserve = self.client.reserve
+        def real_time_reserve(key):
+            self.client.t = time.monotonic()
+            return reserve(key)
+        self.client.reserve = real_time_reserve
+        self.client.frame = replace(self.client.frame, flags=0, hover=2)
+        self.started = time.monotonic()
+        self.initial = self.client.frame
+        def read():
+            n = int((time.monotonic()-self.started)*10)
+            if any(e[0]=="up" for e in self.client.events):
+                return sample(self.initial, n+1, completed=222, finished=1, quest=999)
+            return sample(self.initial, n)
+        self.client.read = read
+
+    def invoke(self, *args):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return trial.main(list(map(str, args)))
+
+    def observe(self):
+        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path), 0)
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+        self.assertFalse(self.client.events)
+
+    def test_fresh_exact_character_quest_and_single_use(self):
+        self.observe()
+        code = self.invoke("--trial", self.path, "--character", "Demo@World", "--seconds", 4)
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertEqual(code, 0, result)
+        self.assertTrue(result["completed"] and result["released"])
+        self.assertEqual(result["actions"], 1)
+        self.assertEqual(self.client.held, set())
+        self.assertFalse(self.worker.call_args.kwargs["dry_run"])
+        self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World"), 0)
+        self.assertEqual(self.worker.call_count, 1)
+
+    def test_default_observation_never_arms_or_reuses_a_receipt(self):
+        self.observe()
+        self.assertNotEqual(self.invoke("--pin", self.anchor, "--observe", self.path), 0)
+        self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Other@World"), 0)
+        self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World",
+                                        "--seconds", 700), 0)
+        self.worker.assert_not_called()
+
+    def test_no_admission_for_personal_or_idle_state(self):
+        self.initial = replace(self.initial, quest=0, objective=0, kind=Kind.IDLE,
+                               source=Source.NONE, action=0, controls=0)
+        self.observe()
+        self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World"), 0)
+        self.worker.assert_not_called()
+
+    def test_expired_admission_cannot_arm(self):
+        self.observe()
+        ticket = self.path/"admission.json"
+        d = json.loads(ticket.read_text())
+        d["observed"] -= 120
+        ticket.write_text(json.dumps(d))
+        self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World"), 0)
+        self.worker.assert_not_called()
+
+    def test_stop_file_prevents_any_input(self):
+        self.observe()
+        (self.path/"STOP").touch()
+        self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World"), 0)
+        self.assertFalse(self.client.events)
+        self.worker.assert_not_called()

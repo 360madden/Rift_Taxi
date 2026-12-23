@@ -47,11 +47,11 @@ class Layout:
 
     def control(self, index: int) -> tuple[int, int]:
         """Centers only. Actual hover from the next client tick is mandatory."""
-        if type(index) is not int or not 1 <= index <= 7:
+        if type(index) is not int or not 1 <= index <= 8:
             raise ValueError("invalid Taxi control")
         if index <= 4:
             return self._point(449 + 116*(index-1), 325)
-        return self._point(*{5: (885, 325), 6: (507, 365), 7: (711, 365)}[index])
+        return self._point(*{5: (885, 325), 6: (507, 365), 7: (671, 365), 8: (759, 365)}[index])
 
 
 def decode_pixels(layout: Layout, pixels: bytes | bytearray) -> Frame:

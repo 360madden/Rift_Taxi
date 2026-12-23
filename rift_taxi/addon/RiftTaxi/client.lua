@@ -155,7 +155,7 @@ local function findCandidate(s, cache)
     local best
     for id,t in pairs(units or {}) do
         if request[id] and type(t)=="table" and t.id==id and t.zone==s.player.zone
-            and taxi.targetReason(s,t)=="objective" then
+            and (taxi.targetReason(s,t)=="objective" or (taxi.linkEpoch and taxi.interactTarget(s,t))) then
             -- An unaddressable NPC (false specifier) may still be useful
             -- to look for. Owner and ability target checks run independently
             -- on the real selection before showing any attack suggestion.
@@ -195,6 +195,10 @@ end
 
 function taxi.findNearby(s)
     local subject=taxi.killSubject(s.objective)
+    if s.quest and taxi.linkEpoch then
+        if taxi.interactTarget(s,s.target) then search=nil return end
+        subject=subject or taxi.interactSubject(s.objective)
+    end
     local p=s.player
     if not s.contribution or taxi.targetReason(s,s.target) or taxi.hold(s)
         or (s.personal and s.personal.complete) then search=nil return end
@@ -210,6 +214,9 @@ function taxi.findNearby(s)
         search.at=s.at
         local ok, result=pcall(findCandidate,s,search)
         search.best=ok and result or nil
+    end
+    if not search.best and s.quest and taxi.linkEpoch and s.at-search.at<.2 then
+        search.best=assistCandidate(s)
     end
     return search.best
 end

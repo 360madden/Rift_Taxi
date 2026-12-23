@@ -36,10 +36,10 @@ class ScreenTests(unittest.TestCase):
     def test_controls_agree_with_actions_lua_and_never_land_on_link_switch(self):
         layout = Layout(12, 29, 1280, 720)
         expected = [(449, 325), (565, 325), (681, 325), (797, 325),
-                    (885, 325), (507, 365), (711, 365)]
+                    (885, 325), (507, 365), (671, 365), (759, 365)]
         for index, (x, y) in enumerate(expected, 1):
             self.assertEqual(layout.control(index), (x+12, y+29))
-        for index in (-1, 0, 8, True):
+        for index in (-1, 0, 9, True):
             with self.assertRaises(ValueError):
                 layout.control(index)
 

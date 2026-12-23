@@ -19,11 +19,14 @@ end
 -- Remove counts and the location clause before matching. Do not promote
 -- the object of "free", "protect" or "collect" to an enemy. For compound
 -- requests we can safely recognize the first complete name only.
-function taxi.killSubject(obj)
+local function subjectFor(obj, verbs)
     if not obj or type(obj.description) ~= "string" then return end
     local label = obj.description:gsub("%d+%s*/%s*%d+%s*%.?%s*$", "")
     local verb, tail = words(label):match("^(%a+) (.+)$")
-    if not kills[verb] then return end
+    if not verbs[verb] then return end
+    if verb=="talk" then tail=tail:match("^to (.+)$") end
+    if verb=="speak" then tail=tail:match("^with (.+)$") or tail:match("^to (.+)$") end
+    if not tail then return end
     local nouns = {}
     for token in tail:gmatch("%S+") do
         if stop[token] then break end
@@ -33,6 +36,18 @@ function taxi.killSubject(obj)
     end
     local subject = table.concat(nouns, " ")
     if #subject >= 3 then return subject end
+end
+
+function taxi.killSubject(obj)
+    return subjectFor(obj,kills)
+end
+
+-- Only verbs that can describe a direct NPC interaction. "Use the key
+-- on X", "Buy X" and "Bring X to Y" require different actions.
+local direct={free=true, rescue=true, release=true, activate=true,
+    talk=true, speak=true, aid=true}
+function taxi.interactSubject(obj)
+    return subjectFor(obj,direct)
 end
 
 -- Only compare whole words. The extra family rule applies to a plural
@@ -58,6 +73,18 @@ end
 
 function taxi.defenseObjective(o)
     return o and defense[words(o.description):match("^%a+")] or false
+end
+
+-- Exact names and their direct plurals only. A related family member
+-- or adjective match is insufficient evidence for a friendly interaction.
+function taxi.interactTarget(s,t)
+    local p=s.player
+    if not s.quest or not s.objective or not t or not t.id or t.id==p.id or t.player
+        or t.owner or t.pvp or t.offline or t.blocked or t.combat or p.combat
+        or t.zone~=p.zone or t.availability~="full" or (t.health or 0)<=0
+        or (t.relation~=nil and t.relation~="friendly") then return false end
+    local subject,name=taxi.interactSubject(s.objective),words(t.name)
+    return subject and #name>=3 and (name==subject or plural(subject,name)) or false
 end
 
 -- Inspect.Unit.Detail specifies NO relation for a neutral unit. Require

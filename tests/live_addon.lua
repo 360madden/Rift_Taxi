@@ -925,6 +925,49 @@ do
     tick()
     assert(not taxi.current.canTarget)
     ids.group01,ids["group01.target"]=nil,nil
+    -- Only explicit non-combat goals and a verified, living, unowned
+    -- non-hostile NPC may expose the separate interaction control.
+    original.description="Free the Captive Scouts in the camp 0/3"
+    local captive=visible("captive","Captive Scout",who.coordX+2)
+    captive.coordY,captive.coordZ=who.coordY,who.coordZ
+    captive.relation,captive.healthMax="friendly",100
+    seen.captive=captive
+    Inspect.Unit.List=function() return {captive=false} end
+    tick()
+    assert(selectButton.visible and selectButton.macro=="targetexact Captive Scout")
+    local interact=frames.RiftTaxiAction8
+    assert(not interact.visible and not pick(taxi.current))
+    ids["player.target"]="captive"
+    tick()
+    assert(interact.visible and interact.macro=="interact" and not selectButton.visible)
+    interact.enter()
+    tick()
+    local use=taxi.linkPacket(taxi.current,55)
+    assert(use[58]==3 and use[59]==6 and use[60]==8 and use[61]==8)
+    assert(not pick(taxi.current))
+    captive.coordX=who.coordX+20
+    tick()
+    assert(not interact.visible and taxi.linkPacket(taxi.current,56)[59]==6)
+    captive.coordX=who.coordX+2
+    for _,flag in ipairs({"player","combat","pvp","offline","blocked"}) do
+        captive[flag]=true
+        tick()
+        assert(not interact.visible and taxi.linkPacket(taxi.current,57)[60]==0, flag)
+        captive[flag]=nil
+    end
+    captive.relation="hostile"
+    tick()
+    assert(not interact.visible)
+    captive.relation="friendly"
+    ids["player.target.owner"]="ally"
+    tick()
+    assert(not interact.visible)
+    ids["player.target.owner"]=nil
+    original.description="Use a bomb on the captive scout"
+    tick()
+    assert(not interact.visible)
+    interact.leave()
+    Inspect.Unit.List=function() return {near=false} end
     original.description=goal
     ids["player.target"]=mob.id
     tick()

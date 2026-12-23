@@ -19,6 +19,7 @@ end
 local function kind(o)
     if not o or not o.description then return 6 end
     if taxi.killSubject(o) then return 1 end
+    if taxi.interactSubject(o) then return 3 end
     local verb=o.description:lower():match("^%s*(%a+)")
     if verb=="defend" or verb=="survive" or verb=="protect" then return 2 end
     if verb=="escort" or verb=="follow" then return 4 end
@@ -48,7 +49,10 @@ function taxi.linkPacket(s,seq)
     local reason=o and taxi.targetReason(s,t)
     local mark=o and taxi.nearest(s)
     local source,dest,action=0,nil,0
-    if reason and t.coordX and t.coordY and t.coordZ then
+    if s.interaction and t.coordX and t.coordY and t.coordZ then
+        source,dest=6,{x=t.coordX,y=t.coordY,z=t.coordZ}
+        if s.canInteract and hp(t)>0 then action=8 end
+    elseif reason and t.coordX and t.coordY and t.coordZ then
         source,dest=destinations[reason],{x=t.coordX,y=t.coordY,z=t.coordZ}
         local slot,_,utility=taxi.decide(s)
         if s.bound and hp(t)>0 then action=slot or utility or 0 end
@@ -57,7 +61,7 @@ function taxi.linkPacket(s,seq)
     elseif mark then
         source,dest=1,mark
     end
-    local packet={228,47,149}
+    local packet={228,47,150}
     local function push(n,size)
         for i=size-1,0,-1 do packet[#packet+1]=math.floor(n/256^i)%256 end
     end
@@ -100,14 +104,16 @@ function taxi.linkPacket(s,seq)
     for _,a in ipairs(s.slots) do
         if not a.finisher then reach=math.max(reach,a.reach) end
     end
-    push(math.min(255,reach),1)
+    local direct=o and taxi.interactSubject(o) and not reason
+    push(direct and 3 or math.min(255,reach),1)
     count(o and o.countDone)
     count(o and o.count)
     push(math.min(65535,c and c.hits or 0),2)
     push(math.min(65535,c and c.objectiveHits or 0),2)
     push(s.finished,1)
     push(math.min(255,mark and mark.radius or 0),1)
-    push((q and s.bound and 1 or 0)+(s.canTarget and 2 or 0)+(s.canStop and 4 or 0),1)
+    local bound=q and (s.bound or (direct and (s.canTarget or s.interaction)))
+    push((bound and 1 or 0)+(s.canTarget and 2 or 0)+(s.canStop and 4 or 0),1)
     push(taxi.linkEpoch,3)
     assert(#packet==76,"Invalid status length")
     local a,b=0,0

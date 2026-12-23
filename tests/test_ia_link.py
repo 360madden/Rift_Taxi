@@ -12,7 +12,7 @@ from rift_taxi.ia.link import Frame, InvalidFrame, Kind, Source, checksum, finge
 
 def example(*, action=2):
     """A fresh kill quest, player at a known coordinate facing one selected NPC."""
-    packet = bytearray(b"\xe4\x2f\x95")
+    packet = bytearray(b"\xe4\x2f\x96")
     packet.append(1)
     for value, size in [(51, 2), (84416, 3), (fingerprint("Demo@World"), 4),
                         (72, 4), (111, 4), (222, 4), (333, 4), (444, 4), (0, 4)]:
@@ -53,9 +53,19 @@ class LinkTests(unittest.TestCase):
             corrupt[i] ^= 0x40
             with self.assertRaises(InvalidFrame, msg=str(i)):
                 Frame.decode(corrupt)
-        for action in [5, 7, 200]:
+        for action in [5, 7, 8, 200]:
             with self.assertRaises(InvalidFrame):
                 Frame.decode(example(action=action))
+
+    def test_interact_is_distinct_from_hostile_and_never_reinterprets_old_layout(self):
+        data = bytearray(example(action=8)[:-2])
+        data[3], data[57], data[58], data[60], data[61] = 0, 3, 6, 8, 3
+        self.assertEqual(Frame.decode(data + checksum(data)).source, Source.INTERACTION)
+        for index, value in [(2, 149), (3, 1), (57, 1), (58, 4), (59, 1)]:
+            bad = data.copy()
+            bad[index] = value
+            with self.assertRaises(InvalidFrame, msg=str(index)):
+                Frame.decode(bad + checksum(bad))
 
     def test_grid_order_and_uncertain_colors(self):
         data = example()

@@ -30,9 +30,29 @@ Unknown ability effects, ambiguous spell names, passive effects, manual ground t
 
 **IA link** enables a visible, one-way status grid for the Windows companion. It starts off after each UI load. Click the red button to turn it off. Enabling the display alone sends no game input. Keep other UI elements and the pointer off the grid. A failed checksum, ambiguous color or stale sequence cancels the observation. The link uses only the add-on's public observations. It includes short identity tags and position, so treat captures as private. Tags correlate observations within a session and provide no authentication.
 
-While linked, **Target objective** requests a matching name. It prefers a recently visible NPC. A partial name can select the wrong unit. During defense the button can select a nearby fighting group member's hostile NPC. All casts require fresh, independent checks against the actual selected unit. Target selection itself conveys no credit or permission to attack.
+While linked, **Target** requests a matching name. It prefers a recently visible NPC. A partial name can select the wrong unit. During defense the button can select a nearby fighting group member's hostile NPC. All casts require fresh, independent checks against the actual selected unit. Target selection itself conveys no credit or permission to attack.
 
 On build 1185 the native question layout reported loaded on an empty screen. Taxi checks active services such as banking and mail separately. It cannot identify all dialogs or chat focus. Verify a clear scene before a trial and stop if a dialog appears. The new grid and the older journal are separate. Neither the display nor a past journal can start a journey.
+
+## One-adventure trial on Windows
+
+Use matching add-on and Python versions from 0.5.1 onward. The grid version changed when the **Interact** control was added. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+
+For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
+
+The first command below reads the client and creates a new local directory. Replace the example process ID and identity with the current foreground client's values. For an existing exact desktop receipt, substitute `--pin path/to/desktop.json` for `--pid`. The optional `--ui-scale` is RIFT's UI scale as a ratio. Run the second command only after independently checking the scene, quest and character. The preview expires after 90 seconds and can be consumed only once.
+
+```powershell
+python -m rift_taxi.ia --pid 12345 --observe artifacts/ia-preview
+python -m rift_taxi.ia --trial artifacts/ia-preview --character "Name@Shard" --seconds 300
+```
+
+The trial binds one process, window, add-on session, actor, zone and IA. It stops on the matching completion event, adventure loss, death, stale observations, a safety limit or the wall clock limit of at most 600 seconds. It never queues or chains adventures. Review group departure and return in RIFT. The private preview contains an admission record. Its `trial` directory contains observation and action events, the independent release ledger and a summary. Keep raw files out of Git. Click counts measure attempts. Review the game's confirmed quest event, objective counters and attributed damage separately.
+
+* **Movement** uses short forward steps and estimates travel direction from their measured X/Z displacement. Each turn is checked by a new step. There is no terrain map or direct body yaw. Steep grades, turns that strafe, repeated obstructions and excessive displacement stop the trial. A marker cannot certify that a cliff, building or water crossing is safe.
+* **Combat** uses only the eligible, learned slots selected by the add-on and waits for matching button hover and target evidence. Late hits cancel pending aim corrections. Repeated failed casts stop the trial. The player rests between fights after low health. A dead player needs recovery outside the trial.
+* **Interactions** use a distinct, nearby non-hostile NPC with a strict match to a supported objective such as freeing a captive. The driver permits one interaction per objective and unit. It cannot click arbitrary scenery, choose a dialogue response or spend money. Unsupported item, ground-target, escort and defense mechanics can require intervention. Moving to a marker does not finish the quest.
+* **Input release** uses a separate process with a per-session mutex and a 700 ms lease. Each key or left button has its own reservation. A refused or unobserved release retains emergency coverage. OS key state and the game accepting a spell are independent observations. This does not arm general-purpose navigation.
 
 ## Evidence
 

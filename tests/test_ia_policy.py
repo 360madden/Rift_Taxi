@@ -1,0 +1,125 @@
+"""Decision-level adventure fixtures. No clock polling, desktop or game input."""
+from dataclasses import replace
+import unittest
+
+from test_ia_link import example
+from rift_taxi.ia.guard import Stop
+from rift_taxi.ia.link import Frame, Kind, Source
+from rift_taxi.ia.navigation import Move
+from rift_taxi.ia.policy import Click, Pilot, permits
+
+
+def combat(**fields):
+    return replace(Frame.decode(example()), **fields)
+
+
+def search(**fields):
+    clear = combat(flags=0, source=Source.MARKER, target=0, target_health=0,
+                   action=0, controls=7, destination=(60., -9., 15.))
+    return replace(clear, **fields)
+
+
+class PolicyTests(unittest.TestCase):
+    def test_search_then_selected_target_then_actual_ready_slot(self):
+        pilot = Pilot()
+        first = search()
+        select = pilot.choose(first, 1)
+        self.assertEqual(select.button, 7)
+        pilot.sent(first, select, 1.08, .05)
+        self.assertIsNone(pilot.choose(first, 1.2))
+        target = combat(flags=0, action=3)
+        cast = pilot.choose(target, 1.6)
+        self.assertEqual(cast.button, 3)
+        pilot.sent(target, cast, 1.66, .05)
+        self.assertIsNone(pilot.choose(target, 1.78))
+        for flags in (1, 3, 131):
+            self.assertIsNone(pilot.choose(combat(flags=flags, action=0), 2))
+        ready = combat(action=6, hits=23)
+        self.assertEqual(pilot.choose(ready, 2.25).button, 6)
+        # The next spawn needs its own selection, even at the same place.
+        self.assertEqual(pilot.choose(search(done=2, hits=23), 2.7).button, 7)
+
+    def test_moving_into_range_and_recovering_an_unanswered_attack(self):
+        pilot = Pilot()
+        out = combat(destination=(67., -9., 3.), action=0)
+        first = pilot.choose(out, 1.)
+        self.assertEqual(first.key, "W")
+        pilot.sent(out, first, 1.14, .14)
+        moved = replace(out, position=(18.4, -9.25, 3.))
+        self.assertIsNone(pilot.choose(moved, 1.2))
+        self.assertEqual(pilot.choose(moved, 1.45).reason, "close distance")
+        ready = combat(position=moved.position, destination=(8., -9., 3.))
+        cast = pilot.choose(ready, 1.6)
+        pilot.sent(ready, cast, 1.65, .05)
+        turn = pilot.choose(ready, 2.7)
+        self.assertIn(turn.key, ("A", "D"))
+        self.assertEqual(pilot.missed, 1)
+        self.assertEqual(pilot.choose(replace(ready, hits=23), 3.).button, 2)
+
+    def test_wait_for_health_then_resume_without_blind_clicks(self):
+        pilot = Pilot()
+        for n, health in enumerate([41, 52, 68, 75]):
+            self.assertIsNone(pilot.choose(search(health=health), n))
+        self.assertEqual(pilot.choose(search(health=91), 4).button, 7)
+        # No aggression against a new target while critically hurt.
+        self.assertIsNone(pilot.choose(combat(health=32), 5))
+        self.assertIsNone(pilot.choose(combat(action=0, health=42, flags=0), 6))
+        self.assertIsNone(pilot.choose(combat(action=0, flags=0, hits=29), 7))
+
+    def test_missed_selection_resumes_walking_without_spam(self):
+        pilot = Pilot()
+        marker = search()
+        pilot.sent(marker, pilot.choose(marker, 1), 1.06, .05)
+        self.assertIsInstance(pilot.choose(marker, 1.9), Move)
+        self.assertIsNone(Pilot().choose(search(controls=0, reach=0), 2))
+        no_location = search(source=Source.NONE, destination=None)
+        pilot = Pilot()
+        for n in range(12):
+            action = pilot.choose(no_location, n)
+            if action:
+                pilot.sent(no_location, action, n+.06, .05)
+        self.assertLessEqual(pilot.selections, 3)
+
+    def test_hold_on_completion_or_unknown_goal_and_no_free_targeting(self):
+        for kind in (Kind.CONFIRM, Kind.UNKNOWN, Kind.IDLE):
+            self.assertIsNone(Pilot().choose(search(kind=kind), 1))
+        for kind in (Kind.DEFEND, Kind.ESCORT):
+            self.assertEqual(Pilot().choose(search(kind=kind, source=Source.NEARBY), 2).button, 7)
+        interact = search(kind=Kind.INTERACT, controls=0)
+        self.assertIsInstance(Pilot().choose(interact, 1), Move)
+        close = replace(interact, destination=interact.position)
+        self.assertIsNone(Pilot().choose(close, 1))
+        for frame in (combat(flags=4), combat(flags=32), combat(flags=3), combat(quest=0),
+                      combat(objective=0), combat(health=0), combat(done=6)):
+            for action in (Click(2, "cast"), Move("W", .14, "test")):
+                self.assertFalse(permits(frame, action))
+        self.assertFalse(permits(combat(action=3), Click(2, "cast")))
+        self.assertFalse(permits(search(), Click(1, "cast")))
+        self.assertFalse(permits(combat(), Click(7, "search")))
+        with self.assertRaises(ValueError):
+            Click(9, "unknown")
+
+    def test_matching_interaction_waits_for_server_credit_and_never_attacks(self):
+        pilot = Pilot()
+        candidate = search(source=Source.NEARBY, kind=Kind.INTERACT, reach=3)
+        self.assertEqual(pilot.choose(candidate, 1).button, 7)
+        far = combat(kind=Kind.INTERACT, source=Source.INTERACTION, action=0,
+                     flags=0, reach=3)
+        self.assertEqual(pilot.choose(far, 2).key, "W")
+        near = replace(far, destination=(18., -9., 4.), action=8)
+        use = pilot.choose(near, 3)
+        self.assertEqual(use.button, 8)
+        self.assertFalse(permits(replace(near, flags=1), use))
+        self.assertFalse(permits(replace(near, action=1), Click(1, "attack")))
+        self.assertFalse(permits(replace(near, destination=far.destination), use))
+        pilot.sent(near, use, 3.1, .05)
+        self.assertIsNone(pilot.choose(near, 4))
+        self.assertIsNone(pilot.choose(near, 8))
+        self.assertEqual(pilot.choose(replace(near, done=2, target=555), 10).button, 8)
+        self.assertEqual((pilot.casts, pilot.interactions), (0, 1))
+
+    def test_no_credit_or_response_has_a_deadline(self):
+        pilot = Pilot()
+        pilot.choose(search(), 1.)
+        with self.assertRaises(Stop):
+            pilot.choose(search(), 130.)

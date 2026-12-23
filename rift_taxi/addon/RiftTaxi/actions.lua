@@ -19,10 +19,10 @@ local function make(index)
     -- Keep Stop in its original position. An optional interrupt goes on
     -- a new row and never displaces a learned attack or takes its number.
     local utility=index>=6
-    local offset=index==7 and 232 or (index==6 and 0 or (index-1)*116)
+    local offset=({[6]=0,[7]=232,[8]=329})[index] or (index-1)*116
     f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left+offset,
         utility and top+170 or top+130)
-    local width=index==7 and 174 or (utility and 230 or (index == 5 and 58 or 114))
+    local width=({[5]=58,[6]=230,[7]=95,[8]=77})[index] or 114
     f:SetWidth(width)
     f:SetHeight(38)
     f:SetMouseMasking("full")
@@ -64,19 +64,32 @@ function taxi.targetCommand(nearby,subject)
     return "target "..name
 end
 
-local targetButton, targetMacro
+local targetButton, targetMacro, interactButton
 function taxi.syncTarget(s,shown)
     local safe=Inspect.System.Secure()==false
     if not targetButton and safe then
         targetButton=make(7)
-        targetButton.label:SetText("Target objective")
+        targetButton.label:SetText("Target")
+        interactButton=make(8)
+        interactButton.label:SetText("Interact")
+        interactButton.bound=interactButton.frame:EventMacroSet(
+            Event.UI.Input.Mouse.Left.Click,"interact")~=false
     end
     if not targetButton then return end
-    local command
+    local command,interaction,usable
     if shown and taxi.linkEpoch and s and s.quest and not s.quest.complete
         and not taxi.targetReason(s,s.target) and not taxi.hold(s) then
-        command=taxi.targetCommand(s.nearby,taxi.killSubject(s.objective))
+        local subject=taxi.interactSubject(s.objective)
+        interaction=subject and taxi.interactTarget(s,s.target)
+        if interaction then
+            usable=safe and (taxi.distance(s.player,s.target) or math.huge)<=3
+        elseif not subject or s.nearby then
+            -- A friendly NPC requires an observed exact-name candidate.
+            -- Never search by partial name for a non-combat interaction.
+            command=taxi.targetCommand(s.nearby,subject or taxi.killSubject(s.objective))
+        end
     end
+    if safe then interactButton.frame:SetVisible(not not (usable and interactButton.bound)) end
     if safe and command~=targetMacro then
         targetButton.frame:SetVisible(false)
         targetMacro=nil
@@ -86,6 +99,8 @@ function taxi.syncTarget(s,shown)
         end
     end
     if s then
+        s.interaction=interaction
+        s.canInteract=usable and interactButton.bound and interactButton.frame:GetVisible()
         s.canTarget=command~=nil and command==targetMacro and targetButton.frame:GetVisible()
         s.canStop=visible and buttons[5] and buttons[5].frame:GetVisible()
     end

@@ -1,0 +1,210 @@
+"""Deterministic input ordering and loss tests for the real adventure driver.
+
+The plant has independent actor, screen, clock, cursor and lease state.
+Neither a game, native sender nor keyboard is ever opened by these tests.
+"""
+import unittest
+from dataclasses import replace
+
+from test_ia_guard import sample
+from test_ia_policy import combat, search
+from rift_taxi.ia.driver import Driver
+from rift_taxi.ia.guard import Guard, Scope, Stop
+from rift_taxi.ia.link import InvalidFrame
+from rift_taxi.ia.screen import Layout
+
+
+class Plant:
+    """Implements the fake Windows controls, screen and independent release ledger."""
+    layout = Layout(0, 20, 1900, 1080)
+    alive, dry_run = True, False
+    changing = paused = cancelled = refused = fail_up = False
+
+    def __init__(self):
+        self.t = 1.
+        self.frame = combat(hover=0)
+        self.point = (500, 520)
+        self.events, self.ledger, self.held = [], set(), set()
+        self.hook = lambda: None
+        self.deadline_s = .70
+        self.driver = Driver(Guard(Scope.from_frame(self.frame), "Demo@World", start=1., seconds=20),
+                             self, self, self, self.log, clock=lambda: self.t, sleep=self.elapse)
+
+    def log(self, event, **fields):
+        pass
+
+    def reserve(self, key):
+        self.events.append(("reserve", key))
+        self.ledger.add(key)
+        if self.changing:
+            self.frame = sample(self.frame, target=777)
+        return {"possibleHeld": list(self.ledger), "stopped": False,
+                "deadlineMonotonicSeconds": self.t + self.deadline_s}
+
+    def clear(self, key):
+        self.events.append(("clear", key))
+        self.ledger.remove(key)
+        return {"possibleHeld": [], "stopped": False}
+
+    def elapse(self, seconds):
+        self.t += seconds
+        self.hook()
+
+    def read(self):
+        if self.paused:
+            raise InvalidFrame("covered")
+        return self.frame
+
+    def cursor(self):
+        return self.point
+
+    def position(self, x, y):
+        self.point = x, y
+        self.events.append(("point", self.point))
+        return True
+
+    def verify(self, control=0):
+        if self.refused:
+            raise Stop("foreground")
+
+    def pressed(self):
+        return self.held.copy()
+
+    def stopping(self):
+        return self.cancelled
+
+    def send(self, key, down):
+        assert key in self.ledger
+        if down:
+            self.held.add(key)
+        elif not self.fail_up:
+            self.held.remove(key)
+        self.events.append(("down" if down else "up", key))
+        return down or not self.fail_up
+
+    def tick(self, **fields):
+        self.t += .105
+        self.frame = sample(self.frame, **fields)
+        self.driver.tick()
+
+    def hover(self):
+        self.driver.tick()
+        self.tick()
+        assert self.point == self.layout.control(2)
+
+
+class DriverTests(unittest.TestCase):
+    def test_two_live_frames_and_exact_hover_before_click(self):
+        p = Plant()
+        p.hover()
+        p.tick(hover=1)
+        p.driver.tick()  # duplicate
+        self.assertEqual([e[0] for e in p.events], ["point"])
+        p.tick(hover=2)
+        self.assertEqual([e[0] for e in p.events], ["point", "reserve", "down", "up", "clear"])
+        self.assertFalse(p.held or p.ledger)
+        self.assertEqual(p.driver.pilot.casts, 1)
+
+    def test_changed_target_or_ability_must_reconfirm_after_hover(self):
+        p = Plant()
+        p.hover()
+        p.tick(hover=2, target=777)
+        p.tick(hover=2, action=1)
+        self.assertFalse(any(e[0]=="down" for e in p.events))
+        p.tick(hover=1)
+        self.assertEqual(p.driver.pilot.casts, 1)
+
+    def test_snapshot_changes_after_reserve_abort_before_down(self):
+        p = Plant()
+        p.hover()
+        p.changing = True
+        p.tick(hover=2)
+        self.assertEqual([e[0] for e in p.events], ["point", "reserve", "clear"])
+        self.assertFalse(p.held or p.ledger)
+        self.assertEqual(p.driver.pilot.casts, 0)
+
+    def test_owner_loss_during_reservation_cannot_be_skipped(self):
+        p = Plant()
+        p.hover()
+        original = p.reserve
+        def replace_owner(key):
+            ack = original(key)
+            p.frame = sample(p.frame, actor=999)
+            return ack
+        p.reserve = replace_owner
+        with self.assertRaises(Stop):
+            p.tick(hover=2)
+        self.assertFalse(p.ledger or p.held)
+        self.assertEqual(p.driver.actions, 0)
+
+    def test_no_audit_io_while_holding_movement(self):
+        p = Plant()
+        p.frame = search(controls=5)
+        p.driver.tick()
+        p.driver.log = lambda event, **data: self.assertFalse(p.held)
+        def update():
+            if p.held and p.frame.done == 1:
+                p.frame = sample(p.frame, done=2)
+        p.hook = update
+        p.tick()
+
+    def test_short_lease_dry_worker_or_manual_activity_never_authorizes(self):
+        for attr, value in (("deadline_s", .04), ("alive", False), ("cancelled", True),
+                            ("held", {"A"}), ("dry_run", True), ("point", (20, 20))):
+            p = Plant()
+            p.hover()
+            setattr(p, attr, value)
+            with self.assertRaises(Stop, msg=attr):
+                p.tick(hover=2)
+            self.assertFalse(any(event[0] == "down" for event in p.events))
+
+    def test_focus_cancel_and_identity_loss_mid_step_always_release(self):
+        for event in ("foreground", "stop", "zone", "complete"):
+            p = Plant()
+            p.frame = search(controls=5)
+            p.driver.tick()
+            def changed():
+                if p.held:
+                    if event == "foreground":
+                        p.refused = True
+                    elif event == "stop":
+                        p.cancelled = True
+                    elif event == "complete":
+                        p.frame = sample(p.frame, quest=999, finished=1, completed=222)
+                    else:
+                        p.frame = sample(p.frame, zone=888)
+            p.hook = changed
+            with self.assertRaises(Stop, msg=event) as stopped:
+                p.tick()
+            self.assertEqual(stopped.exception.completed, event == "complete")
+            self.assertEqual(p.events, [(action, "W") for action in ("reserve", "down", "up", "clear")])
+            self.assertFalse(p.ledger or p.held)
+
+    def test_lost_grid_releases_and_cancels_hover_until_reconfirmed(self):
+        p = Plant()
+        p.frame = search(controls=5)
+        p.driver.tick()
+        p.hook = lambda: setattr(p, "paused", True)
+        p.tick()
+        self.assertFalse(p.ledger or p.held)
+        self.assertLess(p.t, 1.22)
+        p.paused = False
+        p.tick()
+        self.assertEqual(len(p.events), 4)
+
+    def test_unconfirmed_release_retains_independent_lease(self):
+        p = Plant()
+        p.hover()
+        p.fail_up = True
+        with self.assertRaises(Stop):
+            p.tick(hover=2)
+        self.assertEqual(p.ledger, {"MOUSE_LEFT"})
+        self.assertFalse(any(e[0]=="clear" for e in p.events))
+
+    def test_hover_timeout_never_falls_through_to_a_world_click(self):
+        p = Plant()
+        p.hover()
+        with self.assertRaisesRegex(Stop, "hover"):
+            for _ in range(16):
+                p.tick()
+        self.assertEqual(len(p.events), 1)

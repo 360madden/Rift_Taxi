@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Iterable
 
-MAGIC = b"\xe4\x2f\x95"
+# 0.5.1 moved the Target button to make room for Interact. Reject older
+# grids outright, even if they have a valid checksum and the same length.
+MAGIC = b"\xe4\x2f\x96"
 COLS, ROWS = 52, 4
 LENGTH = 78
 Point = tuple[float, float, float]
@@ -39,6 +41,7 @@ class Source(IntEnum):
     OBJECTIVE = 3
     ATTACKER = 4
     ASSIST = 5
+    INTERACTION = 6
 
 
 def fingerprint(text: str) -> int:
@@ -154,13 +157,16 @@ class Frame:
         )
         if (not all((result.actor, result.character, result.zone, result.epoch))
                 or result.health > 100 or result.target_health > 100
-                or result.hover > 7 or result.action not in (0, 1, 2, 3, 4, 6)
+                or result.hover > 8 or result.action not in (0, 1, 2, 3, 4, 6, 8)
                 or result.named_hits > result.hits or result.controls & ~7
                 or (result.done is not None and result.total and result.done > result.total)
                 or bool(result.quest) != (kind != Kind.IDLE)
                 or (result.action and (not result.bound or not result.quest or not result.objective
                     or not result.target or source < Source.OBJECTIVE or not result.target_health))
                 or (source >= Source.OBJECTIVE and (not result.target or not result.quest))
+                or (source == Source.INTERACTION and (kind != Kind.INTERACT
+                    or result.combat or result.reach != 3 or result.action not in (0, 8)))
+                or (result.action == 8 and source != Source.INTERACTION)
                 or (source and not result.objective)):
             raise InvalidFrame("contradictory Taxi status")
         return result

@@ -1,0 +1,174 @@
+"""Short, observed approaches inside a single, visually checked IA scene.
+
+This module plans one bounded input at a time. The driver must recheck
+identity, owner, actual objective and release before every edge. No input
+or map lookup occurs here. Course is inferred from our own translation in
+the X,Z plane. It is never published as a body yaw, LivePose, walkable
+route or terrain guarantee. Y is vertical. Times are monotonic seconds.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from .guard import Stop
+from .link import Frame, Point, Source
+
+
+def horizontal(start: Point, end: Point) -> float:
+    return math.hypot(end[0]-start[0], end[2]-start[2])
+
+
+def _angle(delta: float) -> float:
+    return math.atan2(math.sin(delta), math.cos(delta))
+
+
+@dataclass(frozen=True)
+class Move:
+    key: str
+    seconds: float
+    reason: str
+
+    def __post_init__(self) -> None:
+        if self.key not in ("W", "A", "D") or not .03 <= self.seconds <= .40:
+            raise ValueError("invalid approach step")
+
+
+@dataclass(frozen=True)
+class _Pending:
+    origin: Point
+    move: Move
+    released: float
+    duration: float
+
+
+class Navigator:
+    """Learn turn direction, turn rate and speed from post-release positions.
+
+    Each turn needs a new, short W displacement before trusting course again.
+    The first turn is a probe. Even if the user's keys are reversed the
+    signed course difference then updates the model. Stationary or strafing
+    turns cannot supply evidence of a change in forward course.
+    """
+
+    def __init__(self):
+        self._pending: _Pending | None = None
+        self._course: float | None = None
+        self._changed: tuple[float, float] | None = None
+        self._rate = math.pi  # initial hypothesis in rad/s, never a pose
+        self._measured = False
+        self._speed = 6.0
+        self._expires = 0.
+        self._stalled = 0
+        self._detour = False
+        self._failed_turns = 0
+        self._origin: Point | None = None
+        self.travelled = 0.
+        self.recoveries = 0
+
+    def sent(self, frame: Frame, move: Move, released: float, duration: float) -> None:
+        """Record only an accepted and released move, using actual held time."""
+        if self._pending or not 0 < duration <= .52:
+            raise Stop("unresolved or excessively delayed movement")
+        self._pending = _Pending(frame.position, move, released, duration)
+
+    def observe(self, frame: Frame, now: float) -> bool:
+        """Wait at least one publication interval after releasing a control.
+
+        A ceiling on the sum of observed steps and a separate radius from
+        admission limit oscillation and displacement even with no progress.
+        """
+        pos = frame.position
+        if self._origin is None:
+            self._origin = pos
+        if horizontal(pos, self._origin) > 210 or abs(pos[1]-self._origin[1]) > 24:
+            raise Stop("left the trial area")
+        pending = self._pending
+        if pending is None:
+            return True
+        if now < pending.released+.14:
+            return False
+        self._pending = None
+        origin, duration = pending.origin, pending.duration
+        moved = horizontal(pos, origin)
+        self.travelled += moved
+        if self.travelled > 320:
+            raise Stop("trial path limit reached")
+        if abs(pos[1]-origin[1]) > max(.85, moved*.85):
+            raise Stop("unsafe grade or fall")
+        if pending.move.key != "W":
+            if moved > .45:
+                raise Stop("movement during a turn, check strafe bindings")
+            if self._course is not None:
+                signed = duration if pending.move.key == "D" else -duration
+                self._changed = self._course, signed
+            self._course = None
+            self._detour = False
+            return True
+        if moved < max(.14, .7*duration):
+            self._course = self._changed = None
+            self._stalled += 1
+            if self._stalled >= 3 or self.recoveries >= 5:
+                raise Stop("approach obstructed")
+            self._detour = True
+            self.recoveries += 1
+            return True
+        if moved > .6 + 12*duration:
+            raise Stop("implausible speed for a walking approach")
+        self._stalled = 0
+        self._speed = min(10., max(3., .6*self._speed+.4*moved/duration))
+        course = math.atan2(pos[2]-origin[2], pos[0]-origin[0])
+        if self._changed:
+            previous, signed = self._changed
+            self._changed = None
+            rate = _angle(course-previous)/signed
+            if .5 <= abs(rate) <= 7.5:
+                # Short turns incur higher relative timing error. Smooth
+                # those only after a direction has actually been measured.
+                if self._measured and self._rate*rate > 0:
+                    rate = .70*self._rate + .30*rate
+                self._rate, self._measured, self._failed_turns = rate, True, 0
+            else:
+                self._failed_turns += 1
+                if self._failed_turns >= 2:
+                    raise Stop("two turns without reliable course feedback")
+        self._course, self._expires = course, now+3.
+        return True
+
+    def approach(self, frame: Frame, now: float, *, stop_at: float,
+                 face: bool = False) -> Move | None:
+        """Aim at the latest eligible location, and step only as far as needed.
+
+        face allows a short direction measurement after a rejected in-range
+        cast. Zero height on a marker is unknown. Markers with infeasible
+        elevation or beyond the local scene do not justify blind travel.
+        """
+        dest, pos = frame.destination, frame.position
+        if self._pending or not dest or not frame.objective or frame.casting:
+            return None
+        distance = horizontal(pos, dest)
+        if distance > 210 or distance < .8 or (distance <= stop_at and not face):
+            return None
+        if ((frame.source != Source.MARKER or dest[1] != 0)
+                and abs(dest[1]-pos[1]) > max(4., .45*distance)):
+            return None
+        if self._detour:
+            # At most two redirects per obstruction. Second tries the
+            # opposite side. Both require a measured translation to proceed.
+            return Move("D", .19, "clear obstruction") if self._stalled == 1 else Move(
+                "A", .37, "try opposite side")
+        if self._course is None or now > self._expires:
+            self._course = None
+            return Move("W", .14, "measure forward course")
+        desired = math.atan2(dest[2]-pos[2], dest[0]-pos[0])
+        error = _angle(desired-self._course)
+        if abs(error) > (.34 if face or distance < 7 else .19):
+            time_to_turn = error/self._rate
+            # Avoid aliasing an unknown turn speed past +/- pi. Observe
+            # again after each correction instead of queuing more turns.
+            cap = .28 if self._measured else .19
+            return Move("D" if time_to_turn > 0 else "A",
+                        min(cap, max(.045, abs(time_to_turn)*.94)), "correct course")
+        if distance <= stop_at:
+            return None
+        return Move("W", min(.38, max(.075, (distance-stop_at)/self._speed)), "close distance")

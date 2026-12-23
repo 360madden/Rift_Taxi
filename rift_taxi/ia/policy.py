@@ -1,0 +1,215 @@
+"""One-decision-at-a-time adventure policy using only the visible add-on state.
+
+Pilot consumes confirmed Frames. The caller reports only actions actually
+taken via sent(). A click is an attempt, never proof of a hit, objective
+progress or completion. Movement and combat can be simulated independently
+of the Windows driver. This module has no access to screen or input APIs.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from .guard import Stop
+from .link import Frame, Kind, Source
+from .navigation import Move, Navigator, horizontal
+
+
+@dataclass(frozen=True)
+class Click:
+    """Index in actions.lua. No arbitrary key, coordinates, macro or text."""
+
+    button: int
+    reason: str
+
+    def __post_init__(self) -> None:
+        if type(self.button) is not int or not 1 <= self.button <= 8:
+            raise ValueError("unrecognized control")
+
+
+Action = Move | Click
+_FIGHT = (Kind.KILL, Kind.DEFEND, Kind.ESCORT)
+
+
+def permits(frame: Frame, action: Action) -> bool:
+    """Final independent check on the most recent frame, before any down."""
+    if (frame.blocked or not frame.health or not frame.quest or not frame.objective
+            or frame.kind in (Kind.IDLE, Kind.CONFIRM)
+            or (frame.total and frame.done is not None and frame.done >= frame.total)):
+        return False
+    if isinstance(action, Click) and action.button == 5:
+        return frame.can_stop and frame.combat and not frame.casting and not frame.target
+    if frame.casting or frame.health < 35:
+        return False
+    if isinstance(action, Move):
+        return (frame.source != Source.NONE and frame.destination is not None
+                and (frame.kind in (*_FIGHT, Kind.INTERACT) or frame.source == Source.ATTACKER)
+                and (frame.kind != Kind.KILL or (frame.bound and frame.reach > 0))
+                and (not frame.combat or frame.source >= Source.OBJECTIVE))
+    if not isinstance(action, Click) or not frame.bound:
+        return False
+    if action.button == 7:
+        return (frame.can_target and frame.reach > 0 and frame.source < Source.OBJECTIVE
+                and (frame.kind in _FIGHT or (frame.kind == Kind.INTERACT
+                     and frame.source == Source.NEARBY and not frame.combat)))
+    if action.button == 8:
+        return (frame.kind == Kind.INTERACT and frame.source == Source.INTERACTION
+                and frame.action == 8 and not frame.combat and not frame.secure
+                and bool(frame.target) and frame.target_health > 0
+                and frame.destination is not None and math.dist(frame.position, frame.destination) <= 3)
+    return (frame.action == action.button and frame.target_health > 0
+            and Source.OBJECTIVE <= frame.source <= Source.ASSIST and bool(frame.target)
+            and (frame.kind in _FIGHT or frame.source == Source.ATTACKER))
+
+
+class Pilot:
+    """Local movement, selection and spell feedback, reset per adventure.
+
+    Separate counters track selection attempts, combat response and journal
+    advancement. Never equate an ally's kill or an issued click with damage.
+    """
+
+    def __init__(self):
+        self.nav = Navigator()
+        self.selections = self.casts = self.missed = 0
+        self.interactions = 0
+        self._used: set[tuple[int, int]] = set()
+        self._recovering = False
+        self._next = 0.
+        self._last_target = 0
+        self._goal: tuple | None = None
+        self._progress_at = 0.
+        self._last_hits = 0
+        self._last_select: Frame | None = None
+        self._selected_at = self._cast_at = -math.inf
+        self._retries = 0
+        self._expect: Frame | None = None
+        self._failures = 0
+        self._face = False
+        self._last_stop = -math.inf
+
+    def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
+        """Advance only once after a successfully released and observed input."""
+        if isinstance(action, Move):
+            self.nav.sent(frame, action, released, duration)
+        elif action.button == 7:
+            self.selections += 1
+            self._retries += 1
+            self._last_select = frame
+            self._selected_at = released
+            self._next = released + .32
+        elif action.button == 5:
+            self._last_stop = released
+            self._next = released + .35
+        elif action.button == 8:
+            self._used.add((frame.objective, frame.target))
+            self.interactions += 1
+            self._next = released + 1.
+        else:
+            self.casts += 1
+            self._expect, self._cast_at = frame, released
+            self._next = released + .25
+
+    def _feedback(self, frame: Frame, now: float) -> None:
+        goal = frame.objective, frame.done, frame.total
+        if goal != self._goal or frame.hits > self._last_hits:
+            # A late hit can arrive after a missed-shot timeout. Cancel
+            # any queued realignment even if the attempt has been retired.
+            self._failures, self._face, self._expect = 0, False, None
+            self._progress_at, self._goal = now, goal
+            self._last_hits = frame.hits
+            self._last_select, self._retries = None, 0
+        if now - self._progress_at >= 90:
+            raise Stop("no journal progress or combat response for 90 seconds")
+        if frame.target != self._last_target:
+            self._last_target, self._failures, self._face = frame.target, 0, False
+            self._expect = None
+            if frame.source >= Source.OBJECTIVE:
+                self._last_select, self._retries = None, 0
+        previous = self._expect
+        if previous is None:
+            return
+        if (frame.hits > previous.hits or frame.casting or frame.target_health < previous.target_health
+                or frame.done != previous.done or frame.objective != previous.objective):
+            self._expect, self._failures, self._face = None, 0, False
+        elif now - self._cast_at >= .84 and frame.action:
+            self._expect = None
+            self.missed += 1
+            self._failures += 1
+            self._face = True
+            if self._failures >= 4:
+                raise Stop("no response to four confirmed spell attempts")
+        elif now - self._cast_at >= 1.6 and not frame.action:
+            # A mobile target can move out of range during the cooldown.
+            # Allow a measured approach even without a previous hit.
+            self._expect = None
+
+    def _select(self, frame: Frame, now: float) -> Click | None:
+        if not frame.can_target or not frame.bound:
+            return None
+        last = self._last_select
+        # Do not repeatedly select the same wrong name. A new candidate,
+        # advancing counter or movement through the area permits another try.
+        if last and (last.source != frame.source or horizontal(last.position, frame.position) >= 5
+                     or (last.destination and frame.destination and
+                         horizontal(last.destination, frame.destination) >= 4)):
+            self._retries = 0
+        if self._retries >= 3 or now - self._selected_at < (2.5 if self._retries else .65):
+            return None
+        return Click(7, "select objective or engaged ally target")
+
+    def _engage(self, frame: Frame, now: float) -> Action | None:
+        if not frame.bound or not frame.destination or not frame.target_health:
+            return None
+        if self._expect:
+            return None
+        distance = math.dist(frame.position, frame.destination)
+        reach = max(1., frame.reach*.85)
+        if self._face and frame.action:
+            # A failed shot can be facing or cover. First estimate facing.
+            # On a second failure close some of the gap if it is safe.
+            step = self.nav.approach(frame, now, stop_at=distance if self._failures == 1
+                                     else min(4., reach), face=True)
+            if step:
+                return step
+            self._face = False
+        if frame.action:
+            return Click(frame.action, "interrupt" if frame.action == 6 else "use ready ability")
+        if distance > reach and frame.reach > 0:
+            return self.nav.approach(frame, now, stop_at=reach)
+        return None  # resource cost, cooldown or unavailable spell
+
+    def choose(self, frame: Frame, now: float) -> Action | None:
+        """Return a single current proposal. Poll again during any hold."""
+        self._feedback(frame, now)
+        if not self.nav.observe(frame, now) or now < self._next:
+            return None
+        if (not frame.quest or not frame.objective or frame.blocked or frame.casting
+                or frame.kind in (Kind.IDLE, Kind.CONFIRM)
+                or (frame.total and frame.done is not None and frame.done >= frame.total)):
+            return None
+        if frame.health < 55:
+            self._recovering = True
+        if frame.health >= 80:
+            self._recovering = False
+        if frame.health < 35 or self._recovering and not frame.combat:
+            return None
+        if frame.source == Source.INTERACTION:
+            if (frame.objective, frame.target) in self._used:
+                return None
+            choice = (Click(8, "interact with named NPC") if frame.action == 8 else
+                      self.nav.approach(frame, now, stop_at=2.4))
+        elif frame.source >= Source.OBJECTIVE:
+            choice = self._engage(frame, now)
+        elif frame.kind in _FIGHT or frame.kind == Kind.INTERACT:
+            choice = self._select(frame, now)
+            if not choice and not frame.combat:
+                # Stop close to an interaction marker. The client still
+                # has to publish progress. No blind world clicks here.
+                radius = 2. if frame.kind == Kind.INTERACT else min(8., max(2., frame.radius*.20))
+                if frame.source == Source.NEARBY:
+                    radius = max(2., frame.reach*.75)
+                choice = self.nav.approach(frame, now, stop_at=radius)
+        else:
+            return None
+        return choice if choice and permits(frame, choice) else None
