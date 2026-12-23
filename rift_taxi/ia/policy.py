@@ -23,7 +23,7 @@ class Click:
     reason: str
 
     def __post_init__(self) -> None:
-        if type(self.button) is not int or not 1 <= self.button <= 8:
+        if type(self.button) is not int or not 1 <= self.button <= 10:
             raise ValueError("unrecognized control")
 
 
@@ -39,6 +39,10 @@ def permits(frame: Frame, action: Action) -> bool:
         return False
     if isinstance(action, Click) and action.button == 5:
         return frame.can_stop and frame.combat and not frame.casting and not frame.target
+    if isinstance(action, Click) and action.button == 9:
+        return frame.recovery_ready
+    if isinstance(action, Click) and action.button == 10:
+        return frame.placement_ready
     if frame.casting or frame.health < 35:
         return False
     if frame.source == Source.ATTACKER and not frame.combat:
@@ -46,6 +50,13 @@ def permits(frame: Frame, action: Action) -> bool:
     if frame.source in (Source.OBJECTIVE, Source.ASSIST) and frame.kind not in _FIGHT:
         return False
     if isinstance(action, Move):
+        if frame.action in (9, 10):
+            return False
+        if frame.kind == Kind.TOOL and frame.source != Source.ATTACKER:
+            return frame.placement_site
+        if frame.kind == Kind.TRAVEL and frame.source != Source.ATTACKER:
+            return (frame.source == Source.MARKER and frame.destination is not None
+                    and not frame.combat and not frame.secure)
         return (frame.source != Source.NONE and frame.destination is not None
                 and (frame.kind in (*_FIGHT, Kind.INTERACT) or frame.source == Source.ATTACKER)
                 and (frame.kind != Kind.KILL or (frame.bound and frame.reach > 0))
@@ -78,6 +89,10 @@ class Pilot:
         self.selections = self.casts = self.missed = 0
         self.interactions = 0
         self._used: set[tuple[int, int]] = set()
+        self.heals = self.placements = 0
+        self._sites = []
+        self._last_heal = -math.inf
+        self._heal_attempts = 0
         self._recovering = False
         self._next = 0.
         self._last_target = 0
@@ -110,6 +125,15 @@ class Pilot:
             self._used.add((frame.objective, frame.target))
             self.interactions += 1
             self._next = released + 1.
+        elif action.button == 9:
+            self.heals += 1
+            self._heal_attempts += 1
+            self._last_heal = released
+            self._next = released + .35
+        elif action.button == 10:
+            self.placements += 1
+            self._sites.append((frame.objective, frame.destination))
+            self._next = released + 1.
         else:
             self.casts += 1
             self._expect, self._cast_at = frame, released
@@ -137,7 +161,7 @@ class Pilot:
         if (frame.hits > previous.hits or frame.casting or frame.target_health < previous.target_health
                 or frame.done != previous.done or frame.objective != previous.objective):
             self._expect, self._failures, self._face = None, 0, False
-        elif now - self._cast_at >= .84 and frame.action:
+        elif now - self._cast_at >= .84 and frame.action in (1, 2, 3, 4, 6):
             self._expect = None
             self.missed += 1
             self._failures += 1
@@ -205,6 +229,14 @@ class Pilot:
             self._recovering = True
         if frame.health >= 80:
             self._recovering = False
+            self._heal_attempts = 0
+        # Recovery has a separate budget per low-health episode. A
+        # repeated packet, missing response or partial heal cannot spend
+        # every combat tick on the same unsuccessful self-cast.
+        if frame.action == 9:
+            if frame.recovery_ready and self._heal_attempts < 2 and now-self._last_heal >= 4:
+                return Click(9, "use ready self-heal")
+            return None
         if frame.health < 35 or self._recovering and not frame.combat:
             return None
         if frame.source == Source.INTERACTION:
@@ -214,6 +246,18 @@ class Pilot:
                       self.nav.approach(frame, now, stop_at=2.4))
         elif frame.source >= Source.OBJECTIVE:
             choice = self._engage(frame, now)
+        elif frame.kind == Kind.TOOL:
+            if not frame.placement_site:
+                return None
+            # Placement is an attempt. Marker jitter and group credit
+            # cannot authorize spending the tool twice at the same site.
+            if any(goal == frame.objective and math.dist(point, frame.destination) <= 3.
+                   for goal, point in self._sites):
+                return None
+            choice = (Click(10, "use verified quest tool at point marker") if frame.placement_ready
+                      else self.nav.approach(frame, now, stop_at=2.2))
+        elif frame.kind == Kind.TRAVEL:
+            choice = self.nav.approach(frame, now, stop_at=1.8)
         elif frame.kind in _FIGHT or frame.kind == Kind.INTERACT:
             choice = self._select(frame, now)
             if not choice and not frame.combat:

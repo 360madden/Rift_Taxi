@@ -135,6 +135,21 @@ function taxi.distance(p,t)
     return math.sqrt((p.coordX-t.coordX)^2 + (p.coordY-t.coordY)^2 + (p.coordZ-t.coordZ)^2)
 end
 
+-- Attack and recovery controls use the same resource checks. A missing
+-- resource value cannot satisfy a positive cost.
+function taxi.affordable(s, a, why)
+    local p=s.player
+    if (a.focusMin and (not p.focus or p.focus < a.focusMin))
+        or (a.focusMax and (not p.focus or p.focus > a.focusMax)) then
+        why.resource = "focus"
+        return false
+    end
+    for key, field in pairs(resources) do
+        if positive(a[key]) and (p[field] or 0) < a[key] then why.resource = field return false end
+    end
+    return true
+end
+
 -- Each diagnostic describes an observed block. A target in nominal range
 -- may still be behind the player or terrain. Neither body yaw nor line of
 -- sight to arbitrary NPCs is generally exposed by the add-on API.
@@ -152,15 +167,7 @@ local function ready(s, slot, d, why)
         why.wait = math.min(why.wait or math.huge, a.currentCooldownRemaining)
         return false
     end
-    if (a.focusMin and (not p.focus or p.focus < a.focusMin))
-        or (a.focusMax and (not p.focus or p.focus > a.focusMax)) then
-        why.resource = "focus"
-        return false
-    end
-    for key, field in pairs(resources) do
-        if positive(a[key]) and (p[field] or 0) < a[key] then why.resource = field return false end
-    end
-    return not a.unusable
+    return taxi.affordable(s,a,why) and not a.unusable
 end
 
 -- A target cast is only guidance for a separately clicked secure button.

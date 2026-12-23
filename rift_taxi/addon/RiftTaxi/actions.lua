@@ -19,10 +19,10 @@ local function make(index)
     -- Keep Stop in its original position. An optional interrupt goes on
     -- a new row and never displaces a learned attack or takes its number.
     local utility=index>=6
-    local offset=({[6]=0,[7]=232,[8]=329})[index] or (index-1)*116
+    local offset=({[6]=0,[7]=232,[8]=329,[9]=0,[10]=260})[index] or (index-1)*116
     f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left+offset,
-        utility and top+170 or top+130)
-    local width=({[5]=58,[6]=230,[7]=95,[8]=77})[index] or 114
+        index>=9 and top+304 or utility and top+170 or top+130)
+    local width=({[5]=58,[6]=230,[7]=95,[8]=77,[9]=258,[10]=258})[index] or 114
     f:SetWidth(width)
     f:SetHeight(38)
     f:SetMouseMasking("full")
@@ -45,6 +45,53 @@ local function make(index)
     label:SetFontColor(.98,.99,1)
     label:SetMouseMasking("limited")
     return {frame=f, label=label}
+end
+
+-- Two independent controls below the grid. A harmless label or the
+-- player's regular attack row cannot authorize a different utility.
+-- Bind a stable heal outside combat even at full health so it can be
+-- used later when secure editing is locked. Never edit under lock.
+local extras={}
+local function bindUtility(index,p,a,prefix,safe)
+    local b=extras[index]
+    if not b and a and safe then
+        b=make(index)
+        b.label:SetHeight(36)
+        b.label:SetFontSize(12)
+        extras[index]=b
+    end
+    if not b then return false end
+    local same=a and b.id==a.id and b.name==a.name and b.owner==p.id
+        and b.shard==p.shard and b.player==p.name and b.calling==p.calling and b.role==p.role
+    if not same and safe and (b.id or a) then
+        b.frame:SetVisible(false)
+        b.id=nil
+        local command=a and "cast "..a.name or nil
+        if b.frame:EventMacroSet(Event.UI.Input.Mouse.Left.Click,command)~=false and a then
+            b.id,b.name,b.owner,b.shard,b.player,b.calling,b.role=
+                a.id,a.name,p.id,p.shard,p.name,p.calling,p.role
+            b.label:SetText(prefix..a.name)
+            b.frame:SetVisible(true)
+            same=true
+        end
+    end
+    return same and b.frame:GetVisible() or false
+end
+
+function taxi.syncUtilities(s,shown)
+    local safe=Inspect.System.Secure()==false
+    local heal,tool
+    local lockedHeal=not safe and extras[9] and extras[9].id
+    if s and shown then heal,tool=taxi.utilities(s,lockedHeal) end
+    local p=s and s.player
+    local recovery=bindUtility(9,p,heal,"Recover    ",safe)
+    local placement=bindUtility(10,p,tool,"Quest    ",safe)
+    if s then
+        s.heal=recovery and heal or nil
+        s.tool=placement and tool or nil
+        s.recoverReady=taxi.canRecover(s,s.heal)
+        s.toolReady=safe and taxi.canPlace(s,s.tool)
+    end
 end
 
 -- Keep observation and targeting distinct. A name can select an NPC, but
@@ -147,7 +194,7 @@ function taxi.sync(s, shown)
     end
     local p=s.player
     local owned=owner and owner.id==p.id and owner.name==p.name and owner.shard==p.shard
-        and owner.calling==p.calling
+        and owner.calling==p.calling and owner.role==p.role
     local sameInterrupt=interrupt==s.interrupt or (interrupt and s.interrupt
         and interrupt.id==s.interrupt.id and interrupt.name==s.interrupt.name)
     -- Buffs and mentoring can change damage estimates or cast time without

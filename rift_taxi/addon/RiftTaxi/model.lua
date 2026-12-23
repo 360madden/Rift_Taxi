@@ -148,6 +148,18 @@ function taxi.observe(s, saved)
         local prior = previous and (previous.quest or previous.personal)
         local continuing = prior and prior.domain==active.domain and prior.id==active.id
             and s.at-previous.at<=recent
+        -- A quest tool must be a new spell on the current role. Remember
+        -- only an in-session set of IDs, never a saved or different book.
+        -- No previous same-zone sample means no proof of a new grant.
+        if s.quest and previous and previous.player.role==s.player.role
+            and s.at-previous.at<=recent and not previous.ambiguous then
+            if continuing then
+                s.beforeQuest=previous.beforeQuest
+            elseif previous.abilities and next(previous.abilities) then
+                s.beforeQuest={}
+                for id in pairs(previous.abilities) do s.beforeQuest[id]=true end
+            end
+        end
         if continuing then
             s.contribution=previous.contribution
         else

@@ -292,8 +292,10 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
         finally:
             if driver:
                 result.update(actions=driver.actions, invalid=driver.invalid,
+                              observations=driver.observations.summary(),
                               selections=driver.pilot.selections, casts=driver.pilot.casts,
                               interactions=driver.pilot.interactions,
+                              heals=driver.pilot.heals, placements=driver.pilot.placements,
                               missed=driver.pilot.missed, recoveries=driver.pilot.nav.recoveries,
                               observedTravel=round(driver.pilot.nav.travelled, 3))
             try:

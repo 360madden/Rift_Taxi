@@ -81,6 +81,7 @@ taxi.installLink(card)
 local function waiting(msg)
     taxi.showLink(nil)
     taxi.syncTarget(nil,false)
+    taxi.syncUtilities(nil,false)
     taxi.invalidate()
     showSelectors(false)
     lines[1]:SetText("RIFT TAXI    |    Waiting")
@@ -115,7 +116,9 @@ local function draw(s)
     lines[5]:SetText("Live  "..seq.."    /    "..combat.."    /    "..stats)
     local index, hint = taxi.decide(s)
     local hold = taxi.hold(s)
-    if hold then
+    if s.recoverReady then
+        hint="Recover    /    "..s.heal.name
+    elseif hold then
         hint = hold
     elseif s.ambiguous then
         hint = "Waiting for a single active adventure"
@@ -126,6 +129,8 @@ local function draw(s)
         hint = "Ready to turn in    /    Visit the quest giver"
     elseif not o then
         hint = "Waiting for quest confirmation"
+    elseif s.toolReady then
+        hint="Quest    /    "..s.tool.name
     elseif not taxi.killSubject(o) and not taxi.targetReason(s,s.target) then
         hint = taxi.interaction(o,m)
     elseif s.nearby then
@@ -155,6 +160,7 @@ local function update()
     s.slots, s.eligible, s.interrupt = taxi.profile(s.abilities)
     s.bound = taxi.sync(s, card:GetVisible())
     taxi.syncTarget(s,card:GetVisible())
+    taxi.syncUtilities(s,card:GetVisible())
     draw(s)
     taxi.showLink(card:GetVisible() and s or nil,seq)
     if saved then

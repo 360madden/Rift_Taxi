@@ -20,6 +20,7 @@ local function kind(o)
     if not o or not o.description then return 6 end
     if taxi.killSubject(o) then return 1 end
     if taxi.interactSubject(o) then return 3 end
+    if taxi.travelObjective(o) then return 7 end
     local verb=o.description:lower():match("^%s*(%a+)")
     if verb=="defend" or verb=="survive" or verb=="protect" then return 2 end
     if verb=="escort" or verb=="follow" then return 4 end
@@ -61,7 +62,11 @@ function taxi.linkPacket(s,seq)
     elseif mark then
         source,dest=1,mark
     end
-    local packet={228,47,150}
+    -- Self-care and quest placement are distinct from a targeted attack.
+    -- A new magic byte prevents any older decoder from acting on them.
+    if o and s.recoverReady then action=9
+    elseif o and s.toolReady and source==1 then action=10 end
+    local packet={228,47,151}
     local function push(n,size)
         for i=size-1,0,-1 do packet[#packet+1]=math.floor(n/256^i)%256 end
     end
@@ -96,7 +101,7 @@ function taxi.linkPacket(s,seq)
     coord(dest and dest.z or 0)
     push(hp(p),1)
     push(hp(t),1)
-    push(q and kind(o) or 0,1)
+    push(q and (s.tool and 8 or kind(o)) or 0,1)
     push(source,1)
     push(action,1)
     push(taxi.hover or 0,1)
@@ -113,7 +118,8 @@ function taxi.linkPacket(s,seq)
     push(s.finished,1)
     push(math.min(255,mark and mark.radius or 0),1)
     local bound=q and (s.bound or (direct and (s.canTarget or s.interaction)))
-    push((bound and 1 or 0)+(s.canTarget and 2 or 0)+(s.canStop and 4 or 0),1)
+    push((bound and 1 or 0)+(s.canTarget and 2 or 0)+(s.canStop and 4 or 0)
+        +(s.heal and 8 or 0)+(s.tool and 16 or 0),1)
     push(taxi.linkEpoch,3)
     assert(#packet==76,"Invalid status length")
     local a,b=0,0

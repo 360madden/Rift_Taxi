@@ -10,7 +10,7 @@ from test_ia_guard import sample
 from test_ia_policy import combat, search
 from rift_taxi.ia.driver import Driver
 from rift_taxi.ia.guard import Guard, Scope, Stop
-from rift_taxi.ia.link import InvalidFrame
+from rift_taxi.ia.link import InvalidFrame, Kind
 from rift_taxi.ia.screen import Layout
 
 
@@ -94,6 +94,63 @@ class Plant:
 
 
 class DriverTests(unittest.TestCase):
+    def test_quest_counts_exclude_earlier_hits_and_the_following_quest(self):
+        p = Plant()
+        p.driver.tick()
+        p.tick(hits=26, named_hits=20, done=2, target=555)
+        p.tick(objective=0, done=None, total=None, action=0, target=0, source=0)
+        with self.assertRaises(Stop) as stop:
+            p.tick(quest=999, completed=222, finished=1, objective=777, hits=0, named_hits=0)
+        self.assertTrue(stop.exception.completed)
+        self.assertEqual(p.driver.observations.summary(), {
+            "samples": 3, "playerHits": 4, "objectiveHits": 3,
+            "distinctObjectiveTargets": 2, "lastDone": 2, "lastTotal": 6})
+
+    def test_reset_saturation_or_inconsistent_deltas_leave_hits_unknown(self):
+        for hits, named in ((20, 17), (65535, 30), (23, 20)):
+            p = Plant()
+            p.driver.tick()
+            p.tick(hits=hits, named_hits=named)
+            p.tick(hits=27, named_hits=21)
+            counts = p.driver.observations.summary()
+            self.assertIsNone(counts["playerHits"])
+            self.assertIsNone(counts["objectiveHits"])
+
+    def test_tool_must_reconfirm_the_same_site_and_progress_after_hover(self):
+        p = Plant()
+        p.frame = search(kind=Kind.TOOL, position=(0., 8., 0.), destination=(-2., 8., 0.),
+                         action=10, radius=0, controls=21, hover=0, done=0, total=3)
+        p.driver.tick()
+        p.tick()
+        p.tick(hover=10, destination=(2., 8., 0.))
+        p.tick(hover=10, done=1)
+        self.assertEqual(p.driver.actions, 0)
+        p.tick(hover=10)
+        self.assertEqual(p.driver.pilot.placements, 1)
+
+    def test_first_positive_hover_after_deadline_does_not_allow_input(self):
+        p = Plant()
+        p.hover()
+        for _ in range(9):
+            p.tick()
+        with self.assertRaisesRegex(Stop, "hover"):
+            p.tick(hover=2)
+        self.assertFalse(p.driver.actions or p.ledger)
+
+    def test_redrawn_recovery_reenters_only_when_stop_is_visible(self):
+        p = Plant()
+        p.frame = combat(health=32, controls=13, hover=0, action=9)
+        p.driver.tick()
+        p.tick()
+        for _ in range(4):
+            p.tick()
+        self.assertEqual(p.point, p.layout.control(5))
+        p.tick(hover=5)
+        self.assertEqual(p.point, p.layout.control(9))
+        p.tick(hover=9)
+        self.assertEqual(p.driver.pilot.heals, 1)
+        self.assertFalse(p.held or p.ledger)
+
     def test_redrawn_target_reenters_once_and_needs_new_hover(self):
         for resolves in (True, False):
             p = Plant()

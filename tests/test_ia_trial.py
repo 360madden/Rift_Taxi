@@ -73,6 +73,12 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(code, 0, result)
         self.assertTrue(result["completed"] and result["released"])
         self.assertEqual(result["actions"], 1)
+        # The quest event follows this click, but the game never
+        # attributed another hit. The earlier 22 hits predate the run.
+        evidence = result["observations"]
+        self.assertEqual((evidence["playerHits"], evidence["objectiveHits"]), (0, 0))
+        self.assertEqual(evidence["lastDone"], 1)
+        self.assertEqual(evidence["lastTotal"], 6)
         self.assertEqual(self.client.held, set())
         self.assertFalse(self.worker.call_args.kwargs["dry_run"])
         self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World"), 0)

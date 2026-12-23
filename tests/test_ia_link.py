@@ -12,7 +12,7 @@ from rift_taxi.ia.link import Frame, InvalidFrame, Kind, Source, checksum, finge
 
 def example(*, action=2):
     """A fresh kill quest, player at a known coordinate facing one selected NPC."""
-    packet = bytearray(b"\xe4\x2f\x96")
+    packet = bytearray(b"\xe4\x2f\x97")
     packet.append(1)
     for value, size in [(51, 2), (84416, 3), (fingerprint("Demo@World"), 4),
                         (72, 4), (111, 4), (222, 4), (333, 4), (444, 4), (0, 4)]:
@@ -76,3 +76,21 @@ class LinkTests(unittest.TestCase):
             read_grid(grid)
         with self.assertRaises(InvalidFrame):
             read_grid(grid[:-1])
+
+    def test_new_controls_require_distinct_evidence_even_with_a_valid_checksum(self):
+        heal = bytearray(example(action=9)[:-2])
+        heal[55], heal[60], heal[72] = 30, 9, 13
+        self.assertTrue(Frame.decode(heal + checksum(heal)).recovery_ready)
+        tool = bytearray(example(action=10)[:-2])
+        tool[3], tool[56], tool[57], tool[58], tool[60], tool[71], tool[72] = 0, 0, 8, 1, 10, 0, 16
+        tool[29:33] = bytes(4)
+        tool[46:55] = tool[37:46]
+        self.assertTrue(Frame.decode(tool + checksum(tool)).placement_ready)
+        for packet, bad in [(heal, [(55, 55), (55, 0), (72, 5), (3, 3), (2, 150)]),
+                            (tool, [(29, 1), (3, 1), (3, 128), (57, 3), (72, 0), (71, 9),
+                                    (55, 40), (58, 0), (47, 11), (2, 150)])]:
+            for i, value in bad:
+                changed = packet.copy()
+                changed[i] = value
+                with self.assertRaises(InvalidFrame, msg=str(i)):
+                    Frame.decode(changed + checksum(changed))

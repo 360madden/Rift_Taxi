@@ -31,7 +31,7 @@ class Layout:
 
     def __post_init__(self) -> None:
         if not .5 <= self.scale <= 2 or (self.width < round(914*self.scale)
-                                         or self.height < round(471*self.scale)):
+                                         or self.height < round(518*self.scale)):
             raise ValueError("unusable RIFT UI scale or client bounds")
 
     def _point(self, x: int, y: int) -> tuple[int, int]:
@@ -47,11 +47,12 @@ class Layout:
 
     def control(self, index: int) -> tuple[int, int]:
         """Centers only. Actual hover from the next client tick is mandatory."""
-        if type(index) is not int or not 1 <= index <= 8:
+        if type(index) is not int or not 1 <= index <= 10:
             raise ValueError("invalid Taxi control")
         if index <= 4:
             return self._point(449 + 116*(index-1), 325)
-        return self._point(*{5: (885, 325), 6: (507, 365), 7: (671, 365), 8: (759, 365)}[index])
+        return self._point(*{5: (885, 325), 6: (507, 365), 7: (671, 365), 8: (759, 365),
+                             9: (521, 499), 10: (781, 499)}[index])
 
     def on_link(self, point: tuple[int, int]) -> bool:
         """Inside the manual toggle, inset from adjacent Interact and Stop.

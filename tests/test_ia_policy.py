@@ -138,7 +138,7 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(permits(search(), Click(1, "cast")))
         self.assertFalse(permits(combat(), Click(7, "search")))
         with self.assertRaises(ValueError):
-            Click(9, "unknown")
+            Click(11, "unknown")
 
     def test_matching_interaction_waits_for_server_credit_and_never_attacks(self):
         pilot = Pilot()
@@ -174,3 +174,46 @@ class PolicyTests(unittest.TestCase):
                 self.assertIsNone(Pilot().choose(bystander, 1.))
                 self.assertFalse(permits(bystander, Click(2, "attack")))
             self.assertFalse(permits(replace(active, flags=0), Click(2, "attack")))
+
+    def test_self_heal_is_bounded_and_never_authorizes_an_attack(self):
+        p = Pilot()
+        hurt = search(action=9, health=30, controls=8, flags=129)
+        heal = p.choose(hurt, 1.)
+        self.assertEqual(heal.button, 9)
+        for other in (dict(health=0), dict(health=55), dict(flags=3), dict(controls=0),
+                      dict(flags=9), dict(quest=0), dict(action=1)):
+            self.assertFalse(permits(replace(hurt, **other), heal))
+        p.sent(hurt, heal, 1.05, .05)
+        self.assertIsNone(p.choose(hurt, 1.9))
+        again = p.choose(hurt, 6.)
+        self.assertEqual(again.button, 9)
+        p.sent(hurt, again, 6.05, .05)
+        self.assertIsNone(p.choose(hurt, 11.))
+        self.assertEqual((p.heals, p.casts), (2, 0))
+        self.assertIsNone(p.choose(search(health=76), 12.))
+        self.assertEqual(p.choose(search(health=81), 13.).button, 7)
+        self.assertEqual(p.choose(hurt, 14.).button, 9)
+
+    def test_travel_and_placement_require_distinct_points_and_wait_for_credit(self):
+        travel = search(kind=Kind.TRAVEL, controls=0)
+        self.assertIsInstance(Pilot().choose(travel, 1.), Move)
+        self.assertIsNone(Pilot().choose(replace(travel, destination=travel.position), 1.))
+        self.assertFalse(permits(travel, Click(7, "select")))
+        tool = replace(travel, kind=Kind.TOOL, radius=0, controls=16)
+        self.assertIsInstance(Pilot().choose(tool, 1.), Move)
+        for bad in (dict(destination=(20., 0., 3.)), dict(target=41), dict(flags=1),
+                    dict(controls=0), dict(radius=18), dict(health=50), dict(source=Source.NEARBY)):
+            self.assertIsNone(Pilot().choose(replace(tool, **bad), 1.))
+        p = Pilot()
+        close = replace(tool, destination=tool.position, action=10)
+        put = p.choose(close, 1.)
+        self.assertEqual(put.button, 10)
+        for bad in (dict(destination=tool.destination), dict(controls=0), dict(target=42),
+                    dict(flags=128), dict(action=1), dict(flags=1), dict(health=50)):
+            self.assertFalse(permits(replace(close, **bad), put))
+        p.sent(close, put, 1.1, .04)
+        self.assertIsNone(p.choose(close, 5.))
+        self.assertIsNone(p.choose(replace(close, done=2, destination=(17., -9., 3.)), 7.))
+        another = replace(close, done=2, position=(26., -9., 4.), destination=(26., -9., 3.))
+        self.assertEqual(p.choose(another, 9.).button, 10)
+        self.assertEqual((p.placements, p.casts), (1, 0))

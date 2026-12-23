@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Recovery and mixed objectives, 23 December 2026 UTC
+
+[c5ea10b passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51395990170). The next add-on is **0.6.0**. Deploy all nine files with the matching Python companion. Older grids fail admission. See [the live guide](LIVE_ADVENTURES.md#one-adventure-trial-on-windows) for launch, shutdown and per-action limits. Keep the general navigation backend disarmed.
+
+The active role determines the combat row and the optional self-heal. Travel and an explicitly identified new quest spell have separate gates. The mixed trial fixture covers an attack, healing, combat, resting, travel to two sites and delayed completion in a single run. Without credit it times out without a repeat placement. Packaged Lua and Python agree on eight decisions and ten button locations. The new trial summary separates group progress from observed player contribution. Replaying the existing three Dustwind logs yields 100, 62 and 117 frames with 0, 7 and 13 player objective hits. None of those files has been changed.
+
+There is no live evidence of a self-heal, placement, pickup or a continuous autonomous finish. The last supervised party has closed. Keep the character at Sanctum Watch unless a new live run is authorized. The next useful live evidence is one uninterrupted ordinary adventure with a fresh admission, a matching event, direct contribution and confirmed release. Never extend it to the following quest.
+
 ## Current character startup, 23 December 2026 UTC
 
 [4015254 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51393865786). The 0.5.2 add-on keeps the learned row available during linked non-kill objectives so combat lock cannot hide the only defense against an incoming attacker. A bystander, another player's target or an ended fight cannot trigger a defensive cast on a gathering goal. The [Windows launcher](LIVE_ADVENTURES.md#start-on-the-current-character) now supports explicit one-command activation on the foreground character and a separate preview with optional exact name checks. There is no queue or automatic restart. These startup and defense paths have fixture coverage. Keep them distinct from the preceding live receipt.

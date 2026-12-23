@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import IntEnum
+import math
 from typing import Iterable
 
-# 0.5.1 moved the Target button to make room for Interact. Reject older
+# 0.6.0 adds explicit recovery and quest-tool controls. Reject older
 # grids outright, even if they have a valid checksum and the same length.
-MAGIC = b"\xe4\x2f\x96"
+MAGIC = b"\xe4\x2f\x97"
 COLS, ROWS = 52, 4
 LENGTH = 78
 Point = tuple[float, float, float]
@@ -32,6 +33,8 @@ class Kind(IntEnum):
     ESCORT = 4
     UNKNOWN = 5
     CONFIRM = 6
+    TRAVEL = 7
+    TOOL = 8
 
 
 class Source(IntEnum):
@@ -126,6 +129,25 @@ class Frame:
     def can_stop(self) -> bool:
         return bool(self.controls & 4)
 
+    @property
+    def recovery_ready(self) -> bool:
+        """The add-on has matched a learned, available heal to its caster."""
+        return (self.action == 9 and bool(self.controls & 8) and 0 < self.health < 55
+                and not self.casting and bool(self.quest and self.objective))
+
+    @property
+    def placement_site(self) -> bool:
+        """A point marker for the specific newly granted ability, never an area."""
+        return (self.kind == Kind.TOOL and bool(self.controls & 16) and not self.target
+                and self.source == Source.MARKER and self.destination is not None
+                and self.destination[1] != 0 and self.radius <= 3 and self.health >= 55
+                and not (self.combat or self.casting or self.secure))
+
+    @property
+    def placement_ready(self) -> bool:
+        return (self.action == 10 and self.placement_site
+                and math.dist(self.position, self.destination) <= 3.)
+
     @classmethod
     def decode(cls, data: bytes) -> Frame:
         """Reject even a correctly checksummed but contradictory action."""
@@ -157,15 +179,19 @@ class Frame:
         )
         if (not all((result.actor, result.character, result.zone, result.epoch))
                 or result.health > 100 or result.target_health > 100
-                or result.hover > 8 or result.action not in (0, 1, 2, 3, 4, 6, 8)
-                or result.named_hits > result.hits or result.controls & ~7
+                or result.hover > 10 or result.action not in (0, 1, 2, 3, 4, 6, 8, 9, 10)
+                or result.named_hits > result.hits or result.controls & ~31
+                or bool(result.controls & 16) != (kind == Kind.TOOL)
+                or (result.controls & 24 and not result.objective)
+                or (result.action == 9 and not result.recovery_ready)
+                or (result.action == 10 and not result.placement_ready)
                 or (result.done is not None and result.total and result.done > result.total)
                 or bool(result.quest) != (kind != Kind.IDLE)
-                or (result.action and (not result.bound or not result.quest or not result.objective
+                or (0 < result.action < 9 and (not result.bound or not result.quest or not result.objective
                     or not result.target or source < Source.OBJECTIVE or not result.target_health))
                 or (source >= Source.OBJECTIVE and (not result.target or not result.quest))
                 or (source == Source.INTERACTION and (kind != Kind.INTERACT
-                    or result.combat or result.reach != 3 or result.action not in (0, 8)))
+                    or result.combat or result.reach != 3 or result.action not in (0, 8, 9)))
                 or (result.action == 8 and source != Source.INTERACTION)
                 or (source and not result.objective)):
             raise InvalidFrame("contradictory Taxi status")

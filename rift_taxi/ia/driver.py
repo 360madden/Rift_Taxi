@@ -12,8 +12,9 @@ from dataclasses import asdict
 from typing import Callable, Protocol
 
 from ..release_supervisor import ExternalReleaseSupervisor, active_release_reservation
+from .evidence import Observations
 from .guard import Guard, Stop
-from .link import Frame, InvalidFrame
+from .link import Frame, InvalidFrame, Kind
 from .navigation import Move
 from .policy import Action, Click, Pilot, permits
 from .screen import GridReader
@@ -40,6 +41,7 @@ class Driver:
         self.guard, self.screen, self.controls, self.worker = guard, screen, controls, worker
         self.clock, self.sleep, self.log = clock, sleep, log
         self.pilot = Pilot()
+        self.observations = Observations()
         self._pointer = screen.cursor()
         self._hover: tuple | None = None
         self._hover_start = 0.
@@ -80,7 +82,11 @@ class Driver:
                 deferred.append((self.clock(), frame))
             else:
                 self.log("frame", frame=asdict(frame))
-        return self.guard.accept(frame, self.clock())
+        # The raw log includes the terminal frame for investigation.
+        # Only the admitted quest may contribute to the summary.
+        confirmed = self.guard.accept(frame, self.clock())
+        self.observations.record(frame)
+        return confirmed
 
     def tick(self) -> None:
         """Do nothing on repeats, disagreement, or the first frame after loss."""
@@ -108,23 +114,27 @@ class Driver:
         Even a cursor already in the correct position needs another game
         sample confirming the same button, objective and selected unit.
         """
-        key = action.button, frame.objective, frame.target, frame.source
+        # A party member can advance the objective or consume a site
+        # during hover. The new location needs its own confirmation. A
+        # moving hostile still has an independent, stable target ID.
+        key = (action.button, frame.objective, frame.kind, frame.done, frame.total,
+               frame.target, frame.source, frame.destination if action.button == 10 else None)
         expected = self.screen.layout.control(action.button)
         if self._hover != key:
             self._hover, self._hover_start, self._reentered = key, now, False
             self._point(action.button, frame.sequence)
             return False
+        if now - self._hover_start > 1.:
+            raise Stop("Taxi control hover not confirmed")
         if self._pointer != expected:
             self._point(action.button, frame.sequence)
             return False
         if frame.hover != action.button:
-            if now - self._hover_start > 1.:
-                raise Stop("Taxi control hover not confirmed")
-            # Target and Interact are redrawn after combat. A stationary
+            # These controls can be redrawn after combat. A stationary
             # cursor can miss Cursor.In on the newly visible frame. Leave
             # once via a known control without pressing, then re-enter on
             # a fresh sample. Keep the original deadline and hover check.
-            if (action.button in (7, 8) and frame.can_stop and not frame.hover
+            if (action.button in (7, 8, 9, 10) and frame.can_stop and not frame.hover
                     and not self._reentered and now-self._hover_start >= .4):
                 self._reentered = True
                 self._point(5, frame.sequence)
@@ -159,6 +169,9 @@ class Driver:
                     return
                 self._accept(newer, deferred)
                 if (not permits(newer, action) or newer.objective != frame.objective
+                        or newer.kind != frame.kind or newer.total != frame.total
+                        or (frame.kind in (Kind.TRAVEL, Kind.TOOL)
+                            and newer.destination != frame.destination)
                         or newer.target != frame.target or newer.source != frame.source
                         or newer.combat != frame.combat or newer.done != frame.done
                         or newer.action != frame.action or newer.health < frame.health

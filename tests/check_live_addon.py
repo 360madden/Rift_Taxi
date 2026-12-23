@@ -1,0 +1,70 @@
+"""Check the packaged Lua add-on and Python controller as a pair, offline.
+
+Run python -I -B tests/check_live_addon.py LUPA_DIRECTORY [INSTALLED_WHEEL_DIR].
+CI uses the current interpreter's site-packages. The optional staging path
+serves isolated local wheel installs. Only the synthetic Lua test program
+is read from the checkout. No user data, UI, native inputs or network calls.
+"""
+import os
+from pathlib import Path
+import sys
+import sysconfig
+
+
+def main() -> None:
+    if not __debug__ or not sys.flags.isolated or len(sys.argv) not in (2, 3):
+        raise RuntimeError("use -I with assertions enabled, Lupa path and optional staging path")
+    installed = Path(sys.argv[2] if len(sys.argv) == 3 else sysconfig.get_path("purelib")).resolve()
+    harness = Path(__file__).resolve().with_name("live_addon.lua")
+    if installed == harness.parent.parent:
+        raise RuntimeError("use an installed wheel, not the checkout")
+    sys.path[:0] = [str(installed), str(Path(sys.argv[1]).resolve())]
+    from lupa.lua51 import LuaRuntime
+    import rift_taxi
+    from rift_taxi.ia.link import Frame, Kind, LENGTH, Source
+    from rift_taxi.ia.navigation import Move
+    from rift_taxi.ia.policy import Click, Pilot, permits
+    from rift_taxi.ia.screen import Layout
+
+    assert Path(rift_taxi.__file__).resolve().parent.parent == installed
+    os.chdir(installed)
+    # Execute the same entry points the game loads. Preserve the original
+    # packets including header, flags, byte order and checksum.
+    samples, frames = LuaRuntime().execute(
+        harness.read_text(encoding="utf-8") + "\nreturn samplesForPython,frames")
+    expected = {"search": 7, "interact": 8, "attack": 1, "defend": 1,
+                "recovery": 9, "tool": 10, "travel": "W", "complete": None}
+    assert set(samples.keys()) == set(expected)
+    for name, command in expected.items():
+        packet = samples[name]
+        assert len(packet) == LENGTH
+        frame = Frame.decode(bytes(packet[i] for i in range(1, LENGTH+1)))
+        action = Pilot().choose(frame, 1.)
+        if command is None:
+            assert action is None and frame.kind == Kind.IDLE and frame.finished and frame.completed
+        else:
+            assert permits(frame, action), (name, frame, action)
+            if isinstance(command, int):
+                assert isinstance(action, Click) and action.button == command, (name, frame, action)
+            else:
+                assert isinstance(action, Move) and action.key == command, (name, frame, action)
+        if name == "defend":
+            assert frame.source == Source.ATTACKER and frame.combat and frame.secure
+
+    # Confirm real button geometry on the UIParent, including the two
+    # controls below the grid. Python's centers must not land on the link.
+    layout = Layout(0, 0, 1920, 1080)
+    for number in range(1, 11):
+        control = frames[f"RiftTaxiAction{number}"]
+        center = layout.control(number)
+        assert abs(control.left + control.width/2-center[0]) <= 1
+        assert abs(control.top + control.height/2-center[1]) <= 1
+        assert not layout.on_link(center)
+    toggle, grid = frames.RiftTaxiLink, frames.RiftTaxiGrid
+    assert layout.on_link((toggle.left+toggle.width/2, toggle.top+toggle.height/2))
+    assert layout.grid == (grid.left, grid.top, grid.width, grid.height)
+    print(f"Packaged adventure link passed for {len(expected)} decisions and 10 controls")
+
+
+if __name__ == "__main__":
+    main()

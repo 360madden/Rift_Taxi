@@ -90,7 +90,7 @@ class StartTests(unittest.TestCase):
         for scale in (.5, .8, 1., 1.25, 2.):
             layout = Layout(-2200, 12, 2100, 1090, scale)
             self.assertTrue(layout.on_link((-2200+round(857*scale), 12+round(365*scale))))
-            self.assertFalse(any(layout.on_link(layout.control(i)) for i in range(1, 9)))
+            self.assertFalse(any(layout.on_link(layout.control(i)) for i in range(1, 11)))
 
     def test_selection_pins_both_active_window_and_process(self):
         with patch.object(trial, "Win32DesktopProbe") as probe, \

@@ -93,7 +93,7 @@ jobs:
       - name: Exercise packaged RIFT add-on with a simulated client
         run: |
           python -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/taxi-lua" lupa==2.9
-          python -I -B -c "import sys, os, pathlib, rift_taxi; sys.path.insert(0, os.environ['RUNNER_TEMP']+'/taxi-lua'); from lupa.lua51 import LuaRuntime; test=pathlib.Path('tests/live_addon.lua').read_text(); os.chdir(pathlib.Path(rift_taxi.__file__).parent.parent); LuaRuntime().execute(test)"
+          python -I -B tests/check_live_addon.py "$RUNNER_TEMP/taxi-lua"
       # Isolated mode excludes the checkout from sys.path, so successful
       # imports demonstrate package discovery rather than source-tree imports.
       - name: Check installed research modules and CLI help

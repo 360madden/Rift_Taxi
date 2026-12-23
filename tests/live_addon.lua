@@ -2,9 +2,12 @@
 -- This offline harness passes synthetic tables to the same functions that
 -- handle RIFT observations. Nothing in this file opens the game or a socket.
 local taxi = {}
+-- Optional values returned to the installed-wheel Python harness at
+-- the end of this chunk. Standalone Lua still runs every assertion.
+local samplesForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,model.lua,combat.lua,client.lua,actions.lua,link.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,model.lua,combat.lua,utility.lua,client.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
@@ -62,6 +65,7 @@ print("Live quest identity and transitions passed")
 -- Synthetic ability names prove the policy isn't keyed to a character,
 -- hotbar or calling. RIFT returns legacy id as well as a canonical idNew.
 loadModule("combat")
+loadModule("utility")
 local function attack(id, text)
     return {id=id, name="Example "..id, rangeMax=30, costEnergy=20,
         target="mob", description=text}
@@ -240,6 +244,11 @@ for _, k in ipairs({"SetPoint","SetWidth","SetHeight","SetMouseMasking","SetSecu
     methods[k] = function() end
 end
 function methods:SetText(text) self.text = text end
+function methods:SetPoint(anchor,parent,relative,x,y)
+    if anchor=="TOPLEFT" and relative=="TOPLEFT" then
+        self.left,self.top=(parent.left or 0)+x,(parent.top or 0)+y
+    end
+end
 function methods:SetWidth(width) self.width=width end
 function methods:SetHeight(height) self.height=height end
 function methods:SetWordwrap(enabled) self.wrap=enabled end
@@ -898,6 +907,7 @@ do
     selectButton.enter()
     tick()
     local packet=taxi.linkPacket(taxi.current,14)
+    samplesForPython.search=packet
     assert(packet[61]==7 and packet[59]==2 and packet[58]==1 and packet[60]==0)
     selectButton.leave()
     -- Defense has no enemy noun. A nearby, fully visible party member
@@ -943,6 +953,7 @@ do
     interact.enter()
     tick()
     local use=taxi.linkPacket(taxi.current,55)
+    samplesForPython.interact=use
     assert(use[58]==3 and use[59]==6 and use[60]==8 and use[61]==8)
     assert(not pick(taxi.current))
     captive.coordX=who.coordX+20
@@ -983,6 +994,7 @@ do
     ids["player.target.target"]=who.id
     tick()
     local response=taxi.linkPacket(taxi.current,72)
+    samplesForPython.defend=response
     assert(response[59]==4 and response[60]==1 and frames.RiftTaxiAction1.macro==fixed)
     assert(taxi.current.bound and frames.RiftTaxiAction1.visible)
     ids["player.target.target"]=nil
@@ -999,6 +1011,7 @@ do
     frames.RiftTaxiAction1.enter()
     tick()
     packet=taxi.linkPacket(taxi.current,17)
+    samplesForPython.attack=packet
     assert(packet[61]==1 and packet[59]==3 and packet[60]==1)
     assert(not selectButton.visible)
     frames.RiftTaxiAction1.leave()
@@ -1006,6 +1019,7 @@ do
     journal={}
     tick()
     packet=taxi.linkPacket(taxi.current,18)
+    samplesForPython.complete=packet
     assert(packet[71]==1 and packet[58]==0)
     assert(not taxi.targetCommand({name="Scout\nsay no"},"scouts"))
     assert(not taxi.targetCommand({name="Stray"},"scouts"))
@@ -1015,3 +1029,143 @@ do
     assert(not selectButton.visible)
 end
 print("Opt-in display, observed hover and safe target selection passed")
+
+-- An explicit, cost-checked self-heal gets a dedicated binding. Its
+-- availability cannot substitute for the identity of a hostile target.
+do
+    local heal={id="Aid",name="Quick Recovery",target=who.id,
+        description="Heals the caster for 200 to 235 health.",costEnergy=20}
+    who.combat,who.afk,who.pvp,who.healthMax,who.health,who.energy=nil,nil,nil,100,100,50
+    ids["player.target"]=nil
+    learned,details={A1=true,Aid=true},{A1=bolt,Aid=heal}
+    journal={q1=true}
+    frames.RiftTaxiLink.click()
+    local function status()
+        tick()
+        assert(taxi.current,frames.RiftTaxiLine2.text)
+        return taxi.linkPacket(taxi.current,91)
+    end
+    local before=status()
+    local button=frames.RiftTaxiAction9
+    assert(button.visible and button.macro=="cast Quick Recovery" and before[60]==0)
+    -- Rank in units of this character's health. A stronger heal that
+    -- targets somebody else or is unaffordable must not hide this one.
+    local other={id="Other",name="Vitality",target="ally",costEnergy=20,
+        description="Heals you for 2,500 health."}
+    learned.Other,details.Other=true,other
+    status()
+    assert(button.macro=="cast Quick Recovery","unrelated target hid self heal")
+    other.target,other.costEnergy=who.id,60
+    status()
+    assert(button.macro=="cast Quick Recovery","expensive heal hid usable heal")
+    other.costEnergy=10
+    other.description="Heals you for 25% of maximum health."
+    who.healthMax,who.health=2000,2000
+    status()
+    assert(button.macro=="cast Vitality","percentage should be 500 health")
+    other.currentCooldownRemaining=3
+    status()
+    assert(button.macro=="cast Quick Recovery","cooldown hid ready alternative")
+    other.currentCooldownRemaining=nil
+    who.healthMax,who.health=100,100
+    locked,who.combat,who.health=true,true,32
+    other.description="Heals you for 900 health."
+    assert(status()[60]==9 and button.macro=="cast Quick Recovery","lost locked heal")
+    learned.Other,details.Other=nil,nil
+    button.enter()
+    local hurt=status()
+    samplesForPython.recovery=hurt
+    assert(hurt[60]==9 and hurt[61]==9 and hurt[57]==0 and hurt[73]%16>=8)
+    for k,v in pairs({target="someone",name="Other",currentCooldownRemaining=3,unusable=true,
+        castingTime=1,costEnergy=88,costPlanarCharge=1,currentCooldownPaused=true,positioned=true,
+        description="Heals allies for 200 health.",channeled=true,passive=true}) do
+        local old=heal[k]
+        heal[k]=v
+        assert(status()[60]~=9,k)
+        heal[k]=old
+    end
+    who.health=55
+    assert(status()[60]==0)
+    who.health=44
+    assert(status()[60]==9)
+    local role=who.role
+    who.role="other role"
+    local changed=status()
+    assert(changed[60]~=9 and changed[73]%2==0,"stale role bindings")
+    who.role=role
+    learned.Twin,details.Twin=true,{id="Twin",name="QUICK RECOVERY",passive=true}
+    assert(status()[60]~=9,"ambiguous localized name")
+    learned.Twin,details.Twin=nil,nil
+    assert(status()[60]==9)
+    who.health=0
+    assert(status()[60]==0)
+    who.health,locked,who.combat=100,false,nil
+    button.leave()
+    journal={}
+    tick()
+    assert(not button.visible)
+    print("Self recovery checks actual self target, health, role, cost and lock")
+end
+
+-- Only a newly granted, unambiguous, non-positioned quest spell whose
+-- effect and name match a concrete tool may be offered at a point marker.
+do
+    local drill={id="Drill",name="Place Drill",description="Places a drill on volatile ground."}
+    local goal=q.objective[1]
+    local oldText,oldIndicators,oldY=goal.description,goal.indicator,who.coordY
+    who.coordY=8
+    local mark={x=who.coordX+2,y=who.coordY,z=who.coordZ}
+    goal.indicator={mark}
+    goal.description="Place a drill on volatile ground and pick up any gems found 0/8"
+    journal={q1=true}
+    learned.Drill,details.Drill=true,drill
+    local function packet()
+        tick()
+        assert(taxi.current,frames.RiftTaxiLine2.text)
+        return taxi.linkPacket(taxi.current,92)
+    end
+    local first=packet()
+    samplesForPython.tool=first
+    assert(first[58]==8 and first[59]==1 and first[60]==10 and first[73]>=16)
+    local button=frames.RiftTaxiAction10
+    assert(button.visible and button.macro=="cast Place Drill")
+    for k,v in pairs({target="mob",name="Soul Recall",description="Places a trap.",
+        currentCooldownRemaining=2,unusable=true,passive=true,positioned=true,costEnergy=1,
+        costPlanarCharge=1,stealthRequired=true,channeled=true}) do
+        local old=drill[k]
+        drill[k]=v
+        assert(packet()[60]~=10,k)
+        drill[k]=old
+    end
+    for k,v in pairs({radius=30,y=who.coordY+7,x=who.coordX+12}) do
+        local old=mark[k]
+        mark[k]=v
+        assert(packet()[60]~=10,k)
+        mark[k]=old
+    end
+    mark.y=nil
+    assert(packet()[60]~=10)
+    mark.y=0
+    assert(packet()[60]~=10)
+    mark.y=who.coordY
+    locked=true
+    assert(packet()[60]~=10)
+    locked=false
+    assert(packet()[60]==10)
+    -- An ability already present before the quest is not a new grant.
+    journal={}
+    tick()
+    journal={q1=true}
+    assert(packet()[60]~=10 and not button.visible)
+    goal.description="Travel to the eastern ridge"
+    assert(packet()[58]==7 and not button.visible)
+    samplesForPython.travel=packet()
+    goal.description="Go back to speak with a merchant"
+    assert(packet()[58]==5)
+    goal.description,goal.indicator,who.coordY=oldText,oldIndicators,oldY
+    learned.Drill,details.Drill=nil,nil
+    journal={}
+    frames.RiftTaxiLink.click()
+    tick()
+    print("Quest tool checks grant, identity, marker, constraints and travel classification")
+end

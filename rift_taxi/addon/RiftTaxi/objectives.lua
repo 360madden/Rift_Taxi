@@ -50,6 +50,20 @@ function taxi.interactSubject(obj)
     return subjectFor(obj,direct)
 end
 
+-- A placeable tool has an explicit verb and object. "Pick up" and "bring"
+-- do not license casting a spell. Only the first noun phrase is relevant
+-- even if the quest also describes a subsequent collection step.
+local placement={place=true,plant=true,deploy=true}
+function taxi.placeSubject(obj)
+    return subjectFor(obj,placement)
+end
+
+function taxi.travelObjective(obj)
+    local text=words(obj and obj.description)
+    return text:match("^travel to %a") or text:match("^go to %a")
+        or text:match("^move to %a") or text:match("^reach the %a")
+end
+
 -- Only compare whole words. The extra family rule applies to a plural
 -- request, with one prefix (Roaming Leatherback) or an age suffix
 -- (Leatherback Calf). "Leatherback Hunter" is a different creature.
@@ -184,6 +198,9 @@ local cues={
     escort="Escort the group and stay close", defend="Defend the marked area",
     protect="Protect the named objective", survive="Stay alive until the timer ends",
     travel="Travel to the next marker", go="Go to the next marker",
+    move="Move to the named location", reach="Reach the named location",
+    place="Place the quest tool at the indicated site", plant="Plant the quest item at the site",
+    deploy="Deploy the quest tool at the indicated site",
     bring="Bring the items to the named NPC", ["return"]="Return to the named NPC"
 }
 function taxi.interaction(obj,mark)
