@@ -187,7 +187,8 @@ def _practice(request, data):
     from rift_taxi.adventure_practice import practice
     from rift_taxi.route_plan import validate_plan
 
-    if set(request) != {"schema","mode","plan"} or request["mode"] not in ("solo","group"):
+    if (set(request) != {"schema","mode","plan"}
+            or request["mode"] not in ("solo","group","pursuit","pursuit-group")):
         raise TraceError("invalid adventure practice request")
     plan = validate_plan(request["plan"])
     if plan["intent"] != "travel" or any(p["action"] != "travel" for p in plan["points"]):
@@ -224,7 +225,12 @@ def _practice(request, data):
         return True
 
     path = [list(sample["xyz"]) for sample in report["samples"]]
-    session = practice(path, zones.pop(), request["mode"], clear)
+    if request["mode"] in ("pursuit","pursuit-group"):
+        from rift_taxi.adventure_pursuit import pursue
+
+        session = pursue(path, zones.pop(), request["mode"], surface)
+    else:
+        session = practice(path, zones.pop(), request["mode"], clear)
     # Avoid copying the full trajectory twice. Keep map identities for
     # checkedTrace even if a survey changed after the window was opened.
     keys = ("treeSha256", "boundsSha256", "waterReviewY", *SURVEY_KEYS)
