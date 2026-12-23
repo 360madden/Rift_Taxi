@@ -144,10 +144,15 @@ async function checkTrips(page,desktop){
   if(desktop&&survey){
     const before=await text("title");
     await select("Guard post practice");
-    for(const [mode,expected] of [["group","2 kills · 6 strikes · 1 group credit"],["solo","3 kills · 7 strikes"]]){
+    assert.equal(await el("practice-mode").inputValue(),"pursuit-group");
+    for(const [mode,expected] of [
+      ["pursuit-group","2 kills · 5 strikes · 1 group credit"],["pursuit","3 kills · 7 strikes"],
+      ["group","2 kills · 6 strikes · 1 group credit"],["solo","3 kills · 7 strikes"]
+    ]){
       await el("practice-mode").selectOption(mode);
       await click("practice-run");
       await el("practice-end").waitFor({state:"visible",timeout:65000});
+      assert.equal(await el("practice-key").count(),Number(mode.startsWith("pursuit")));
       assert.ok(await el("apply").isDisabled());
       await click("practice-end");
       assert.equal(await text("trip-title"),"Adventure complete");

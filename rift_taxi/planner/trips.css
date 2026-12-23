@@ -100,6 +100,11 @@ button.trip-pin:hover,.trip-pin.actor{color:var(--mint);border-color:var(--mint)
 #practice-mode{width:auto;min-width:128px;background:#10191f;border:1px solid #42505b;padding:0 8px;border-radius:6px;color:#dceae7}
 #practice-run{background:var(--mint);border-color:var(--mint);color:#102320;font-weight:600}
 #practice-end{color:var(--mint)}
+#practice-key{position:absolute;bottom:8px;left:10px;display:flex;align-items:center;gap:12px;padding:5px 8px;background:#0b151ce6;border:1px solid #435863;border-radius:6px;color:#dceae7;font-size:11px;pointer-events:none}
+#practice-key span{display:flex;gap:5px;align-items:center}
+#practice-key span:before{content:"";width:14px;border-top:2px solid var(--mint)}
+#practice-key .trail:before{border-top:2px dashed #cee0e8}
+#practice-key .boulder:before{width:8px;height:8px;border:1px solid #ff9583;border-radius:50%;background:#ff95835c}
 dialog:has(#practice-back:not([hidden])) #apply{display:none}
 @media(max-width:740px){
   #practice-tools span{display:none}

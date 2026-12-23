@@ -53,10 +53,14 @@
         '<div id="trip-playback" hidden></div>'+
       '</div>'+
     '</div>'+
-    '<div id="practice-tools" hidden><span>Simulated mobs on a checked trail</span>'+
+    '<div id="practice-tools" hidden><span>Offline hunt · Simulated mobs</span>'+
       '<button type="button" id="practice-back" hidden>Back to replay</button>'+
-      '<select id="practice-mode" aria-label="CPU practice mode"><option value="group">Group credit</option>'+
-      '<option value="solo">Solo</option></select><button type="button" id="practice-run">Run CPU</button></div>'+
+      '<select id="practice-mode" aria-label="CPU practice mode">'+
+        '<optgroup label="Off-route pursuit"><option value="pursuit-group">Moving mobs · Group</option>'+
+        '<option value="pursuit">Moving mobs · Solo</option></optgroup>'+
+        '<optgroup label="On the trail"><option value="group">Stationary · Group</option>'+
+        '<option value="solo">Stationary · Solo</option></optgroup></select>'+
+      '<button type="button" id="practice-run">Run CPU</button></div>'+
     '<div id="trip-bottom"><label><input id="trip-extend" type="checkbox"> Add to current route</label>'+
       '<span class="spacer"></span><button type="button" id="trip-fight" hidden>With fight</button>'+
       '<button type="button" id="trip-unguided" hidden>Try without guides</button>'+
@@ -116,7 +120,7 @@
     });
     if(capture)samples.unshift({doc:capture,name:capture.name,zone:"Imported replay",external:true});
     let zone=null,stops=[],preset=null,tab=section,activeSample=null,replay=null;
-    let points=[],marks=[],look=[],frame=null,disposed=false,warnings=new Set();
+    let points=[],marks=[],look=[],frame=null,disposed=false,warnings=new Set(),pursuit=null;
     dialog("Plan a trip",layout,()=>{
       if($("apply").disabled)throw Error("Choose a place first.");
       const addition=tab==="adventure"?replay.leg():stops;
@@ -139,7 +143,7 @@
       if(disposed||frame!==null)return;
       frame=requestAnimationFrame(()=>{
         frame=null;
-        if(!disposed&&root.isConnected)map.draw({points,warnings});
+        if(!disposed&&root.isConnected)map.draw({points,warnings,pursuit});
       });
     }
     const map=createAtlas(canvas,data,requestDraw,{mini:true});
@@ -181,14 +185,14 @@
         anchor.style.left=x+"px";anchor.style.top=y+"px";markers.prepend(anchor);
       }
     }
-    function preview(route,pins=[],bounds=route.map(plane),warn=false){
+    function preview(route,pins=[],bounds=route.map(plane),warn=false,overlay=null){
       // A short tree example benefits from a close view of the trunk
       // under the avoided straight line. Keep regular overviews uncluttered.
       map.layers.treeSample=tab==="routes"&&(trees.has(preset)||preset?.treeTrial===true)&&!extend();
       warnings=new Set();
       for(let i=1;i<route.length;i++)
         if(warn||route[i-1].xyz[1]===null||route[i].xyz[1]===null)warnings.add(i-1);
-      points=route;marks=pins;look=bounds;layoutMap();
+      points=route;marks=pins;look=bounds;pursuit=overlay;layoutMap();
     }
     const observer=new ResizeObserver(layoutMap);
     observer.observe(canvas);
