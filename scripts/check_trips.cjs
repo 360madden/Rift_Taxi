@@ -162,6 +162,50 @@ async function checkTrips(page,desktop){
     }
     await click("practice-back");assert.ok(await el("practice-end").count()===0);
     assert.ok(await el("apply").isEnabled());
+    // Regular quests reuse the checked trails. Walk every displayed change
+    // in order so an early boss, a skipped credit or an extra IA regroup
+    // cannot hide behind a correct summary. Seeking also stops autoplay.
+    await click("trip-quests");
+    assert.equal(await rows.count(),9+island);
+    await select("Guard post practice");
+    assert.equal(await el("quest-mode").inputValue(),"wolves");
+    assert.equal(await el("quest-progress").inputValue(),"0");
+    assert.ok(await el("practice-mode").isHidden());
+    assert.ok(await el("practice-back").isHidden());
+    for(const [mode,credited,progress,summary] of [
+      ["wolves","0",["Wolves 0/3","Wolves 1/3","Wolves 2/3","Wolves 3/3"],"4 kills · 9 strikes"],
+      ["raiders","1",["Raiders 1/2","Raiders 2/2"],"2 kills · 5 strikes"],
+      ["wolves","4",["Wolves 3/3"],"0 kills · 0 strikes"]
+    ]){
+      await el("quest-mode").selectOption(mode);
+      await el("quest-progress").selectOption(credited);
+      await click("practice-run");
+      await el("practice-end").waitFor({state:"visible",timeout:65000});
+      assert.ok(await el("practice-key").isVisible());
+      assert.ok(await el("apply").isDisabled());
+      const changes=await el("adventure-seek").evaluate(seek=>{
+        const observed=[];
+        for(let i=0;i<=Number(seek.max);i++){
+          seek.value=String(i);
+          seek.dispatchEvent(new Event("input"));
+          const counts=Array.from(document.querySelectorAll("#objective-progress span"),s=>s.textContent);
+          if(counts.join()!==observed.at(-1)?.join())observed.push(counts);
+        }
+        return observed;
+      });
+      const boss=mode==="wolves"?"Alpha":"Chief";
+      const expected=credited==="4"?[]:progress.map(label=>[label,boss+" 0/1"]);
+      expected.push([progress.at(-1),boss+" 1/1"]);
+      assert.deepEqual(changes,expected);
+      assert.equal(await text("trip-title"),"Quest complete");
+      assert.ok((await text("trip-safety")).includes(summary));
+      assert.equal(await page.locator("#objective-progress .done").count(),2);
+      assert.equal(await text("title"),before);
+    }
+    await click("trip-adventure");await select("Guard post practice");
+    assert.ok(await el("quest-mode").isHidden());
+    assert.ok(await el("practice-mode").isVisible());
+    assert.equal(await el("practice-key").count(),0);
   }
   if(island){
     await select("Farhall via Ember Watch");

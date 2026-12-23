@@ -1973,10 +1973,14 @@
     if(running)return;
     closeLayers();cancelDrag();
     TaxiTrips.open({data,directory,dialog,icon,current:plan,newPoint,imported,section,capture,views,viewSurvey,locationWarning,
-      practice:desktop?async(plan,mode)=>{
-        const result=await window.taxiRunOffline(JSON.stringify({schema:"taxi.adventure-practice/1",plan,mode}));
+      practice:desktop?async(plan,mode,credited)=>{
+        const request=credited===undefined?{schema:"taxi.adventure-practice/1",plan,mode}:
+          {schema:"taxi.quest-practice/1",plan,mode,credited};
+        const result=await window.taxiRunOffline(JSON.stringify(request));
         const trace=checkedTrace(result);
         if(trace.schema!=="taxi.practice-result/1"||trace.mode!==mode)throw Error("Unexpected practice result.");
+        if(credited!==undefined&&(trace.quest?.id!==mode||trace.credited!==credited))
+          throw Error("Unexpected quest progress.");
         return trace;
       }:null,
       commit({name,zone,points,extend,original}){
