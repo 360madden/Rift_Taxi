@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Unrequested movement, 23 December 2026 UTC
+
+[89b3daf passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51409334993) after the Windows path correction. The next controller change stops on more than 0.45 units of displacement from rest during admission, worker startup or ordinary idle frames. Only an actual movement hold and its settling observations update that reference. A reservation, attack or lost capture cannot explain movement. The same 0.6.2 add-on is installed on disk.
+
+Replaying all 279 recorded Dustwind frames through the motion check with the recorded 22 movement inputs showed no idle violation. Six old steps started before the current settling rules would have allowed them. The replay used the recorded start of each step to evaluate the next one independently. It does not establish continuous success, prove what moved the character after shutdown or monitor a closed controller. The last live state remains the verified return to Sanctum Watch.
+
 ## Windows adventure launcher, 23 December 2026 UTC
 
 The [first launcher build](https://github.com/360madden/Rift_Taxi/actions/runs/51408466432) passed both Linux jobs. The Windows launcher test compared a short TEMP path with its expanded spelling. Reproduced locally with the Windows short path and confirmed that all nine launcher tests pass after resolving the test path. The fixture now supplies a path with a parent segment to exercise normalization on every host. No runtime behavior changed in this correction.

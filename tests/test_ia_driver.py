@@ -94,6 +94,68 @@ class Plant:
 
 
 class DriverTests(unittest.TestCase):
+    def test_uncommanded_movement_between_hover_and_down_cancels_the_cast(self):
+        p = Plant()
+        p.hover()
+        x, y, z = p.frame.position
+        with self.assertRaisesRegex(Stop, "uncommanded movement"):
+            p.tick(hover=2, position=(x, y, z+.63))
+        # It was safe to point. The action is never reserved or pressed.
+        self.assertEqual([event for event, _ in p.events], ["point"])
+        self.assertFalse(p.held or p.ledger or p.driver.actions)
+
+    def test_a_reservation_alone_never_explains_translation(self):
+        p = Plant()
+        p.frame = search(controls=5)
+        p.driver.tick()
+        original = p.reserve
+
+        def changed(key):
+            ack = original(key)
+            x, y, z = p.frame.position
+            p.frame = sample(p.frame, position=(x+.6, y, z))
+            return ack
+
+        p.reserve = changed
+        with self.assertRaisesRegex(Stop, "uncommanded movement"):
+            p.tick()
+        self.assertEqual(p.events, [("reserve", "W"), ("clear", "W")])
+        self.assertFalse(p.ledger or p.held or p.driver.actions)
+
+    def test_no_creeping_during_idle_frames_or_across_a_brief_capture_gap(self):
+        p = Plant()
+        p.frame = combat(action=0)
+        p.driver.tick()
+        x, y, z = p.frame.position
+        p.tick(position=(x+.02, y, z))
+        p.tick(position=(x+.18, y, z))
+        p.paused = True
+        p.tick()
+        p.paused = False
+        p.tick(position=(x+.36, y, z))
+        with self.assertRaisesRegex(Stop, "uncommanded movement"):
+            p.tick(position=(x+.54, y, z))
+        self.assertFalse(p.events or p.ledger)
+
+    def test_a_settled_walk_never_licenses_subsequent_motion_while_idle(self):
+        p = Plant()
+        p.frame = search(controls=5)
+        x, y, z = p.frame.position
+        p.driver.tick()
+        p.tick()
+        self.assertEqual(p.events, [(event, "W") for event in ("reserve","down","up","clear")])
+        # Delayed positions immediately after release are expected. The
+        # destination and combat state can change while we are waiting.
+        p.tick(position=(x+.72, y, z), flags=2)
+        p.tick(position=(x+1., y, z))
+        p.tick()
+        self.assertAlmostEqual(p.driver.pilot.nav.travelled, 1.)
+        p.tick(position=(x+1.01, y, z))
+        with self.assertRaisesRegex(Stop, "uncommanded movement"):
+            p.tick(position=(x+1., y-.55, z), flags=0)
+        self.assertEqual(p.driver.actions, 1)
+        self.assertFalse(p.held or p.ledger)
+
     def test_disarmed_completion_observation_rejects_unrelated_or_stale_credit(self):
         for bad in ({}, {"actor": 333}, {"zone": 444}, {"completed": 999},
                     {"finished": 2}, {"flags": 32}, {"health": 0}, {"position": (0., 0., 0.)}):

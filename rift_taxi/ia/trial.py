@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import json
+import math
 import ntpath
 import sys
 import time
@@ -32,7 +33,7 @@ from ..win32_input import Win32ScanSender
 from ..win32_mouse import Win32MouseSender
 from .driver import Driver
 from .guard import Guard, Scope, Stop
-from .link import Frame, InvalidFrame, fingerprint
+from .link import Frame, InvalidFrame, Point, fingerprint
 from .navigation import ApproachStop
 from .screen import GridReader
 
@@ -101,7 +102,8 @@ def _json(path: Path, data: dict) -> None:
         json.dump(data, output, indent=2, sort_keys=True, allow_nan=False)
 
 
-def _preview(screen: GridReader, pointer: tuple[int, int] | None = None) -> Frame:
+def _preview(screen: GridReader, pointer: tuple[int, int] | None = None, *,
+             stationary: Point | None = None) -> Frame:
     """Obtain two consecutive advancing observations of the same scene."""
     end = time.monotonic()+2.
     previous = None
@@ -113,6 +115,14 @@ def _preview(screen: GridReader, pointer: tuple[int, int] | None = None) -> Fram
         except InvalidFrame:
             previous = None
         else:
+            # A read-only observation can follow a moving player. An
+            # active launch must start at rest, including the interval
+            # between the operator's click and the identity recheck.
+            if pointer is not None:
+                if stationary is None:
+                    stationary = frame.position
+                elif not math.dist(stationary, frame.position) <= Guard.max_idle_displacement:
+                    raise Stop("uncommanded movement during preview")
             if (previous and Scope.from_frame(previous) == Scope.from_frame(frame)
                     and (frame.sequence-previous.sequence) % 65536 == 1
                     and 0 < (frame.clock-previous.clock) % 2**24 <= 25):
@@ -269,7 +279,8 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                 # the operator released the toggle even across rehashing
                 # and reopening the screen. Separate previews are inert.
                 pointer = screen.cursor() if launch_pointer is None else launch_pointer
-                frame = _preview(screen, pointer)
+                stationary = tuple(proof["frame"]["position"]) if launch_pointer is not None else None
+                frame = _preview(screen, pointer, stationary=stationary)
                 if (Scope.from_frame(frame) != scope or frame.blocked or not frame.health
                         or frame.finished != scope.finished):
                     raise Stop("preview no longer matches an available player and adventure")

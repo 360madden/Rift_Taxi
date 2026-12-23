@@ -76,7 +76,8 @@ class Driver:
             raise Stop("slow display capture")
         return frame
 
-    def _accept(self, frame: Frame, deferred: list | None = None) -> bool:
+    def _accept(self, frame: Frame, deferred: list | None = None, *,
+                holding_move: bool = False) -> bool:
         if frame != self._observed:
             self._observed = frame
             if deferred is not None:
@@ -85,7 +86,8 @@ class Driver:
                 self.log("frame", frame=asdict(frame))
         # The raw log includes the terminal frame for investigation.
         # Only the admitted quest may contribute to the summary.
-        confirmed = self.guard.accept(frame, self.clock())
+        confirmed = self.guard.accept(frame, self.clock(),
+                                      step_in_progress=holding_move or self.pilot.nav.settling)
         self.observations.record(frame)
         return confirmed
 
@@ -205,7 +207,7 @@ class Driver:
                 newer = self._read()
                 if newer is None:
                     return
-                self._accept(newer, deferred)
+                self._accept(newer, deferred, holding_move=True)
                 if (not permits(newer, action) or newer.objective != frame.objective
                         or newer.kind != frame.kind or newer.total != frame.total
                         or newer.following != frame.following

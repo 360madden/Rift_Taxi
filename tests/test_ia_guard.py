@@ -43,6 +43,24 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(Stop):
                 guard.accept(sample(self.first, 2), 10.2)
 
+    def test_motion_requires_actual_steps_and_never_licenses_a_jump_or_takeover(self):
+        guard = self.new()
+        x, y, z = self.first.position
+        guard.accept(self.first, 10.)
+        step = sample(self.first, position=(x+.7, y, z))
+        self.assertTrue(guard.accept(step, 10.1, step_in_progress=True))
+        self.assertTrue(guard.accept(sample(step), 10.2))
+        with self.assertRaisesRegex(Stop, "uncommanded movement") as result:
+            guard.accept(sample(step, 2, position=(x+1.25, y, z),
+                                completed=222, finished=1), 10.3)
+        self.assertFalse(result.exception.completed)
+        with self.assertRaisesRegex(Stop, "uncommanded movement"):
+            guard.accept(sample(step, 3), 10.4, step_in_progress=True)
+        guard = self.new()
+        guard.accept(self.first, 10.)
+        with self.assertRaisesRegex(Stop, "unexpected displacement"):
+            guard.accept(sample(self.first, position=(x, y, z+12)), 10.1, step_in_progress=True)
+
     def test_new_event_settles_only_the_bound_quest(self):
         for completed in (0, 222, 444):
             guard = self.new()

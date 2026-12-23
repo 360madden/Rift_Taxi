@@ -141,6 +141,22 @@ class TrialTests(unittest.TestCase):
         self.assertFalse(result["completed"])
         self.assertFalse(result["admitted"])
 
+    def test_ongoing_movement_during_startup_cannot_admit_a_stationary_run(self):
+        self.observe()
+        x, y, z = self.initial.position
+
+        def wait(*args, **options):
+            frame = self.client.read()
+            self.client.read = lambda: sample(frame, position=(x+.7, y, z))
+            options["check_startup"]()
+            return nullcontext(self.client)
+
+        self.worker.side_effect = wait
+        self.assertEqual(self.invoke("--trial", self.path, "--current-character", "--seconds", 1), 1)
+        result = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertIn("uncommanded movement", result["reason"])
+        self.assertFalse(result["admitted"] or result["actions"] or self.client.events)
+
     def test_driver_construction_does_not_rebase_the_operator_pointer(self):
         self.observe()
         driver = trial.Driver
@@ -225,6 +241,20 @@ class TrialTests(unittest.TestCase):
                 patch.object(trial, "_await_link"), patch.object(trial, "_switch_delay"):
             def during_recheck(*args, **kwargs):
                 self.client.point = (901, 601)
+                return self.pin
+
+            self.inspect.side_effect = during_recheck
+            self.assertNotEqual(self.invoke("--start-current", self.path), 0)
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+        self.assertFalse(self.client.events)
+
+    def test_moving_the_player_during_the_same_launch_cancels_before_sender_creation(self):
+        x, y, z = self.initial.position
+        with patch.object(trial, "_select_desktop", return_value=self.pin), \
+                patch.object(trial, "_await_link"), patch.object(trial, "_switch_delay"):
+            def during_recheck(*args, **kwargs):
+                self.initial = replace(self.initial, position=(x, y, z-.65))
                 return self.pin
 
             self.inspect.side_effect = during_recheck

@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .link import Frame, fingerprint
+from .link import Frame, Point, fingerprint
 
 
 class Stop(RuntimeError):
@@ -65,6 +65,10 @@ class Guard:
     """
 
     max_age = .35
+    # Same tolerance as translation under a turn. Bind this to a fixed
+    # point rather than the preceding sample, so a slow walk cannot hide
+    # behind many individually small changes or a short capture gap.
+    max_idle_displacement = .45
 
     def __init__(self, scope: Scope, character: str | Frame, *, start: float, seconds: float):
         scope.require(character)
@@ -75,6 +79,7 @@ class Guard:
         self.scope = scope
         self.deadline = start + seconds
         self.last: Frame | None = None
+        self._stationary: Point | None = None
         self.last_change = self._now = start
         self._confirm = True
         self._terminal: Stop | None = None
@@ -97,7 +102,7 @@ class Guard:
         self.check(now)
         self._confirm = True
 
-    def accept(self, frame: Frame, now: float) -> bool:
+    def accept(self, frame: Frame, now: float, *, step_in_progress: bool = False) -> bool:
         """Return True once per new, confirmed status. Raise Stop on loss."""
         self.check(now)
         s = self.scope
@@ -116,6 +121,13 @@ class Guard:
                 self.stop("add-on clock or sequence discontinuity")
             if math.dist(frame.position, previous.position) > 2 + elapsed*.24:
                 self.stop("unexpected displacement")
+        # Only an actual movement hold and its validated settling samples
+        # move the reference. A reservation, hover, spell or progress event
+        # cannot excuse movement. The large-jump check still applies above.
+        if self._stationary is None or step_in_progress:
+            self._stationary = frame.position
+        elif math.dist(frame.position, self._stationary) > self.max_idle_displacement:
+            self.stop("uncommanded movement while controls were idle")
         if frame.finished != s.finished:
             if (previous is not None and frame.completed == s.quest
                     and frame.finished == (s.finished+1) % 256):

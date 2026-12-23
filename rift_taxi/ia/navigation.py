@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .guard import Stop
+from .guard import Guard, Stop
 from .link import Frame, Point, Source
 
 _RADIUS = 210.
@@ -80,6 +80,11 @@ class Navigator:
         self.travelled = 0.
         self.recoveries = 0
 
+    @property
+    def settling(self) -> bool:
+        """An issued movement still needs its post-release measurements."""
+        return self._pending is not None
+
     def sent(self, frame: Frame, move: Move, released: float, duration: float) -> None:
         """Record only an accepted and released move, using actual held time."""
         if self._pending or not 0 < duration <= .52:
@@ -110,7 +115,7 @@ class Navigator:
             raise ApproachStop("unsafe grade or fall")
         if pending.move.key == "W" and moved > .6 + 12*duration:
             raise ApproachStop("implausible speed for a walking approach")
-        if pending.move.key != "W" and moved > .45:
+        if pending.move.key != "W" and moved > Guard.max_idle_displacement:
             raise ApproachStop("movement during a turn, check strafe bindings")
 
         # W-up can precede the last reported translation by several game
