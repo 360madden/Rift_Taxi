@@ -146,8 +146,12 @@ def _try_turns(first, raw, settings):
 
 def _try_tree(first, raw, plan, surface, settings):
     """Give a blocked direct trip a fresh departure on the same terrain."""
+    # A completed local correction can rejoin before the next trunk or
+    # low limb. Keep that whole trace in standardModel. Never restart a
+    # correction that failed before settling back on the original leg.
     if (first["status"] != "blocked" or not first["reason"].startswith("mapped obstacle tree ")
-            or first["rejoins"] or not first["releasedAtEnd"] or first["settledStops"]
+            or any("settledAt" not in leg for leg in first["rejoins"])
+            or not first["releasedAtEnd"] or first["settledStops"]
             or first.get("routeIssue")):
         return None
     start, end = (point["xyz"] for point in plan["points"])

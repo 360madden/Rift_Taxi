@@ -57,6 +57,25 @@ class TreePreflightTests(unittest.TestCase):
         self.assertEqual([e["state"] for e in model["events"] if e["state"].startswith("rejoin")],
                          ["rejoining", "rejoined"])
 
+    def test_second_tree_after_a_completed_rejoin_needs_a_new_departure(self):
+        # The local corridor clears the cedar. A wider fir blocks the
+        # remaining leg, so only a fresh approach can round both trees.
+        raw, data = trial(extent=.7, destination=14)
+        data["treeMesh"]["bodies"].append(dict(id="fir", faces=[[0,1,2],[1,2,3]],
+            vertices=[[-3.75,-2,11],[3.75,-2,11],[-3.75,4,11],[3.75,4,11]]))
+        result = prototype_run.run(raw, data)
+        first, fresh = result["standardModel"], result["model"]
+        self.assertEqual(first["reason"], "mapped obstacle tree fir")
+        self.assertLess(first["rejoins"][0]["settledAt"], first["elapsedSeconds"])
+        self.assertFalse(first["settledStops"])
+        self.assertTrue(first["releasedAtEnd"])
+        self.assertEqual(first["planSha256"], fresh["planSha256"])
+        self.assertEqual(fresh["status"], "arrived")
+        self.assertEqual(fresh["settledStops"], [1])
+        self.assertEqual(fresh["samples"][0]["xyz"], first["samples"][0]["xyz"])
+        self.assertTrue(fresh["rejoins"][0]["preplanned"])
+        self.assertGreater(_travel(fresh, RouteSurface(data), dry=True), 14.)
+
     def test_no_detour_for_occupied_stop_missing_banks_or_unverified_survey(self):
         raw, holes = trial()
         holes["terrain"][0]["invalidCells"] = [row*14+c for row in range(10) for c in (5,8)]
