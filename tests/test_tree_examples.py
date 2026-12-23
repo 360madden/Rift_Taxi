@@ -71,6 +71,20 @@ class ExerciseTests(unittest.TestCase):
         self.install()
         self.assertEqual(examples.examples(self.data, RouteSurface(deepcopy(self.data))), [])
 
+    def test_pinned_crossing_replayed_on_newer_surface_without_original_guides(self):
+        from scripts import replay_tree_crossings
+
+        self.install()
+        self.data["eastSha256"] = "2"*64
+        self.surface = RouteSurface(self.data)
+        self.assertEqual(len(self.load()), 1)
+        case = dict(self.row, endpoints=self.row["path"][::2],
+                    direct=dict(forward="blocked", reverse="automatic bypass"))
+        result = replay_tree_crossings.replay(self.data, self.surface, {"forest": [case]})
+        self.assertEqual(result["failures"], [])
+        self.assertEqual((result["directions"], result["recovered"], result["preserved"]), (2, 1, 1))
+        self.assertLessEqual(result["worstMissXZ"], .30)
+
     def test_contact_and_both_directions_required_no_implicit_extra_bypass(self):
         for change in (dict(bodyId="other"), dict(contactSteps=3),
                        dict(path=[[0,10,0], [0,10,3], [0,10,12]])):

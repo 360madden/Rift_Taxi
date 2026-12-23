@@ -10,7 +10,6 @@ import json
 import math
 
 from rift_taxi import route_plan
-from rift_taxi.adventure_layers import SURVEY_KEYS
 from rift_taxi.contracts import TraceError, _read_bounded, _strict_json
 from rift_taxi.route_editor import _map
 from rift_taxi.route_surface import RouteSurface
@@ -24,7 +23,14 @@ _TILES = ("zone-trees-1182-04-tiles.json", "ec9ac444d35c726c7a866ec0b72aeb258536
 _SCHEMA = "taxi.tree-examples/1"
 _LIMIT = 64 << 10
 _OFFLINE = dict(gameInputSent=False, executionEligible=False, worldCollisionVerified=False)
-_MAPS = ("mapSha256", "treeSha256", "boundsSha256", *SURVEY_KEYS)
+# The source reports are immutable snapshots of these specific layers.
+# Additional surveys are checked at replay by _pair on the current surface.
+_MAPS = ("mapSha256", "treeSha256", "boundsSha256", "adventureSha256",
+         "regionSha256", "linkSha256", "hubSha256", "passageSha256",
+         "landmarkSha256", "islandSha256", "outlineSha256", "linkOutlineSha256",
+         "hubOutlineSha256", "passageOutlineSha256", "landmarkOutlineSha256",
+         "islandOutlineSha256", "seamTrunksSha256", "landmarkSeamTrunksSha256",
+         "islandSeamTrunksSha256", "obsidianSha256")
 
 
 def _read(path, pin, size, data):
