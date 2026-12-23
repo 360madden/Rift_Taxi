@@ -10,23 +10,21 @@ import json
 import math
 
 from rift_taxi import route_plan
+from rift_taxi.adventure_layers import SURVEY_KEYS
 from rift_taxi.contracts import TraceError, _read_bounded, _strict_json
 from rift_taxi.route_editor import _map
 from rift_taxi.route_surface import RouteSurface
 from scripts import adventure_links, adventure_trails, check_zone_trees
 
 
-SOURCE = check_zone_trees.LAYERS / "tree-examples.json"
-SHA256 = "d9784845ba9db7ffe75e81039802c5dd0d185241c5e725a82d849c646ab86e6d"
-_MAIN = ("zone-trees-1182-07-main.json", "bc90978f82787cce3eb1d53035d0318973598ef62ad2a7aeb2c9f3d3c6d2a40c")
-_TILES = ("zone-trees-1182-03-tiles.json", "a75939b6f85a14cc9b78f4d30231402f68217d503c9b503b174c8947a17aa1fe")
+SOURCE = check_zone_trees.LAYERS / "tree-examples-islands.json"
+SHA256 = "834fbb0958ca27c317eb3522ae95f49b687ed2840f2f5249a60b43238efab2fb"
+_MAIN = ("zone-trees-1182-08-main.json", "05af05206f5d02a2ac26167961bff111403481ee14ef434b18a65baf5cbfc0a1")
+_TILES = ("zone-trees-1182-04-tiles.json", "ec9ac444d35c726c7a866ec0b72aeb2585360ee581ddbcfea6fcd6b1e1f58b23")
 _SCHEMA = "taxi.tree-examples/1"
 _LIMIT = 64 << 10
 _OFFLINE = dict(gameInputSent=False, executionEligible=False, worldCollisionVerified=False)
-_MAPS = ("mapSha256", "treeSha256", "boundsSha256", "adventureSha256", "regionSha256",
-         "linkSha256", "hubSha256", "passageSha256", "landmarkSha256", "outlineSha256",
-         "linkOutlineSha256", "hubOutlineSha256", "passageOutlineSha256", "landmarkOutlineSha256",
-         "seamTrunksSha256", "landmarkSeamTrunksSha256")
+_MAPS = ("mapSha256", "treeSha256", "boundsSha256", *SURVEY_KEYS)
 
 
 def _read(path, pin, size, data):
