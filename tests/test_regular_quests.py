@@ -84,6 +84,49 @@ class RegularQuestTests(unittest.TestCase):
             self.assertEqual((result["status"],result["kills"],result["strikes"]),("complete",0,0))
             self.assertTrue(all(e["counts"]==[total,1] and e["target"] is None for e in result["events"]))
 
+    def test_adventure_chain_requires_both_journals_and_confirmed_interactions(self):
+        # Use the desktop request, including the actual terrain rehearsal.
+        # The group supplies one scout and the second cache independently.
+        for mode, kills, objects in (("chain", 3, ["cache-1","cache-2","beacon"]),
+                                     ("chain-group", 2, ["cache-1","beacon"])):
+            with self.subTest(mode=mode):
+                req = dict(schema="taxi.adventure-practice/1", mode=mode, plan=self.plan)
+                model = run(json.dumps(req).encode(), self.data)["model"]
+                events = model["events"]
+                self.assertEqual((model["status"], model["kills"]), ("complete", kills))
+                self.assertEqual(model["groupCredits"], 2 if mode=="chain-group" else 0)
+                self.assertTrue(model["releasedAtEnd"] and model["questComplete"])
+                self.assertFalse(model["gameInputSent"] or model["executionEligible"])
+                self.assertEqual([e["questId"] for e in events if e["state"]=="complete"],
+                                 ["practice-patrol", "signal"])
+                end = next(i for i,e in enumerate(events) if e["state"]=="complete")
+                self.assertEqual(events[end]["counts"], [2,1,1])
+                self.assertEqual(events[end]["update"], "regroup")
+                self.assertIsNone(events[end]["selected"])
+                self.assertFalse(events[end]["combat"])
+                self.assertEqual(events[end]["index"], events[end+1]["index"])
+                self.assertEqual(events[end]["routeIndex"], events[end+1]["routeIndex"])
+                self.assertEqual(model["path"][events[end]["index"]:],
+                                 model["route"][events[end]["routeIndex"]:])
+                tail = events[end+1:]
+                self.assertEqual([e["objectId"] for e in tail if e["action"]=="interact"], objects)
+                self.assertEqual([e["counts"] for e in tail if e["update"]], [[1,0],[2,0],[2,1]])
+                self.assertEqual(tail[0]["counts"], [0,0])
+                for i, e in enumerate(tail):
+                    self.assertEqual(e["questId"], "signal")
+                    self.assertIsNone(e["target"])
+                    self.assertIsNone(e["selected"])
+                    self.assertNotIn(e["action"], ("select","attack"))
+                    if e["action"]=="interact":
+                        self.assertTrue(e["released"])
+                        self.assertEqual(e["waypoint"], model["path"][e["index"]])
+                        wait, ack = tail[i+1:i+3]
+                        self.assertEqual((wait["action"],wait["counts"]), ("wait",e["counts"]))
+                        self.assertEqual((ack["index"],ack["update"]), (e["index"],"interaction"))
+                self.assertEqual(events[-1]["counts"], [2,1])
+                self.assertEqual(events[-1]["routeIndex"],len(model["route"])-1)
+                self.assertTrue(all(a["time"] < b["time"] for a,b in pairwise(events)))
+
     def test_request_cannot_inject_progress_events_or_change_domain(self):
         for changes in (dict(mode="group"),dict(credited=True),dict(credited=-1),dict(credited=1.0),
                         dict(credited=5),dict(mode="raiders",credited=4),dict(credited="1"),

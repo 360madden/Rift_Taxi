@@ -160,6 +160,36 @@ async function checkTrips(page,desktop){
       assert.equal(await page.locator("#objective-progress .done").count(),3);
       assert.equal(await text("title"),before);
     }
+    // Seek across the journal change in both directions. At the rally
+    // point only the first quest is complete, even though all rows are green.
+    for(const mode of ["chain-group","chain"]){
+      await el("practice-mode").selectOption(mode);
+      await click("practice-run");
+      await el("practice-end").waitFor({state:"visible",timeout:65000});
+      const stages=await el("adventure-seek").evaluate(seek=>{
+        const titles=[],actions=[];
+        for(let i=0;i<=Number(seek.max);i++){
+          seek.value=String(i);
+          seek.dispatchEvent(new Event("input"));
+          const title=document.getElementById("trip-title").textContent;
+          if(title!==titles.at(-1))titles.push(title);
+          const note=document.getElementById("trip-safety").textContent;
+          if(/^(Collecting supplies|Lighting the beacon|Group collected)/.test(note))actions.push(note);
+        }
+        return {titles,actions};
+      });
+      assert.deepEqual(stages.titles.slice(-4),["Patrol complete","Collect signal supplies",
+        "Light the beacon","Adventure complete"]);
+      assert.equal(stages.actions.filter(s=>s==="Collecting supplies").length,mode==="chain"?2:1);
+      assert.equal(stages.actions.at(-1),"Lighting the beacon");
+      assert.match(await text("trip-details"),/2\/2 · Signal for help/);
+      assert.match(await text("trip-safety"),/2 quests/);
+      assert.deepEqual(await page.locator("#objective-progress .done").allTextContents(),["Supplies 2/2","Beacon 1/1"]);
+      await el("adventure-seek").press("Home");
+      assert.match(await text("trip-details"),/1\/2 · Road patrol/);
+      assert.equal(await el("practice-restart").count(),0);
+      assert.equal(await text("title"),before);
+    }
     await click("practice-back");assert.ok(await el("practice-end").count()===0);
     assert.ok(await el("apply").isEnabled());
     // Regular quests reuse the checked trails. Walk every displayed change
@@ -200,6 +230,24 @@ async function checkTrips(page,desktop){
       assert.equal(await text("trip-title"),"Quest complete");
       assert.ok((await text("trip-safety")).includes(summary));
       assert.equal(await page.locator("#objective-progress .done").count(),2);
+      if(mode==="wolves"&&credited==="0"){
+        // Restart from the very first confirmed kill. The worker must
+        // re-run the trail without fighting the credited wolf again.
+        await el("adventure-seek").evaluate(seek=>{
+          for(let i=0;i<=Number(seek.max);i++){
+            seek.value=String(i);seek.dispatchEvent(new Event("input"));
+            if(document.getElementById("practice-restart").textContent==="Restart at 1/4")break;
+          }
+        });
+        assert.equal(await text("practice-restart"),"Restart at 1/4");
+        await click("practice-restart");
+        await el("practice-end").waitFor({state:"visible",timeout:65000});
+        assert.equal(await el("quest-progress").inputValue(),"1");
+        assert.deepEqual(await page.locator("#objective-progress span").allTextContents(),["Wolves 1/3","Alpha 0/1"]);
+        await click("practice-end");
+        assert.equal(await text("trip-title"),"Quest complete");
+        assert.match(await text("trip-safety"),/3 kills · 7 strikes/);
+      }
       assert.equal(await text("title"),before);
     }
     await click("trip-adventure");await select("Guard post practice");

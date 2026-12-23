@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## Two-quest Instant Adventures and regular quest restarts on LEGION
+
+Use `C:\work\Rift_Taxi` on `research/journey-automation-reporting`, [PR 9](https://github.com/360madden/Rift_Taxi/pull/9). The previous regular quest checkpoint `fbf4c56` passed the three jobs in run 51344106068. Keep this work offline. The scenarios are synthetic and the terrain surveys stay private.
+
+Open **Zones → Instant Adventures → Guard post practice → Two quests · Group → Run CPU**. After two scout credits and the captain, the first journal waits for regroup at the trail departure. The second journal requires two supplies and a beacon. A teammate supplies one scout and one cache. Solo requires all kills and all three interactions. Only a later update can credit an interaction. A stale or regressed journal, wrong zone, missing object or missing credit cannot produce a successful rehearsal. See `rift_taxi/adventure_signal.py`.
+
+Under **Zones → Quests**, seek to a decision and choose **Restart at 1/4** to replay the trail from its start with only the confirmed quota. The old target, combat and movement state are discarded. This is a simulated restart, with no live journal persistence.
+
+The rebuilt desktop passed startup, the full isolated browser workflow and Ember Watch replay through the beacon and a partial wolf restart. All 1,609 Python and 165 Node tests passed. Local replays passed 90 regular quest cases and all six IA modes across 10 trails in eight zones (60 runs). The private scripts are `artifacts/route-planner/qa/quests-batch.py --all` and `artifacts/route-planner/qa/check-chain.py`. See the [planner guide](OFFLINE_PLANNER.md).
+
 ## Regular kill quests on LEGION
 
 Continue in `C:\work\Rift_Taxi` on `research/journey-automation-reporting` ([PR 9](https://github.com/360madden/Rift_Taxi/pull/9)). This work belongs to RiftTaxi. Leave RiftReader2 and the live game untouched. The user wants practical offline progress, parallel work and verified commits. The last verified Instant Adventure build is `e45ac71`.

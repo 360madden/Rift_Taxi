@@ -10,7 +10,7 @@ import math
 
 from .adventure_combat import Combat
 from .adventure_objectives import resolve
-from .adventure_practice import RULES, _frame
+from .adventure_practice import RULES, _frame, _regroup
 from .adventure_search import ATTACK_RANGE, SIGHT_RANGE, select
 from .contracts import TraceError
 from .pursuit_path import Ground
@@ -144,11 +144,15 @@ def pursue(route, zone, mode, surface):
     The objective feed changes independently of combat and can cancel a
     chase while the old target is alive, selected and moving.
     """
-    if mode not in ("pursuit","pursuit-group"):
+    if mode not in ("pursuit","pursuit-group","chain","chain-group"):
         raise TraceError("unknown pursuit mode")
     roster = dict(first=("Scout 1","scout",0),second=("Scout 2","scout",1),
                   boss=("Captain","captain",2))
-    return _run(route,zone,mode,surface,roster)
+    patrol = _run(route,zone,mode,surface,roster)
+    if mode in ("chain", "chain-group") and patrol["status"] == "complete":
+        from .adventure_signal import continue_chain
+        continue_chain(patrol, zone)
+    return patrol
 
 
 def pursue_quest(route, zone, mode, surface, credited=0):
@@ -165,6 +169,9 @@ def pursue_quest(route, zone, mode, surface, credited=0):
 def _run(route, zone, mode, surface, roster, journal=None, credited=0):
     """Drive one simulated world. Only the journal chooses the next search site."""
     areas,blockers = ([],[]) if journal and journal.site is None else sites(surface,route)
+    # The two-quest exercise rallies at the captain's trail departure.
+    # Leave the remaining surveyed samples for the supply and signal run.
+    rally = areas[2].anchor if mode in ("chain","chain-group") else len(route)-1
     ground = Ground(surface,blockers)
     hunter = Hunter(ground,rules=journal.quest.rules,domain="regular") if journal else Hunter(ground)
     walked, events = [route[0]], []
@@ -190,9 +197,9 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0):
             stage = counts[0]+counts[1]
             if stage == 3:
                 stage = None
-                if at == len(route)-1 and excursion is None:
-                    counts[2] = 1
-            markers = [areas[min(counts[0],1)].marker, areas[2].marker, route[-1]]
+                if at == rally and excursion is None:
+                    update = _regroup(counts, released, selected, tick < busy_until) or update
+            markers = [areas[min(counts[0],1)].marker, areas[2].marker, route[rally]]
             frame = _frame(zone,[pos,*markers],0,tick,[1,2,3],counts,tick<busy_until)
         if excursion is None and stage is not None and at == areas[stage].anchor:
             excursion = stage
@@ -216,12 +223,16 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0):
                 reply = dict(finished,state="releasing",reason="destination",action="release")
             else:
                 reply = finished
+        if (not journal and at == rally and excursion is None and reply["action"] == "move"
+                and reply["objective"]["state"] == "travel"):
+            reply.update(action="release", state="releasing", reason="at-rally-point")
         token,action = reply["targetId"],reply["action"]
         obj,choice = reply["objective"],reply["choice"]
         movement = reply["move"]
         phase = ("rejoin" if returning else "trail" if not hunting else
                  "chase" if choice["targetId"] or token else "scan")
         event = dict(time=frame["time"],index=len(walked)-1,routeIndex=at,task=obj["objectiveId"],
+                     questId=obj["questId"],
                      state=reply["state"],action=action,reason=reply["reason"],counts=counts.copy(),
                      target=token,selected=selected,update=update,combat=frame["combat"],
                      visible=[m["id"] for m in visible],positions={m["id"]:m["xyz"] for m in visible},
@@ -242,7 +253,7 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0):
                 if movement and movement[-1] == route[at]:
                     excursion = None
             elif not hunting:
-                end = areas[stage].anchor if stage is not None else len(route)-1
+                end = areas[stage].anchor if stage is not None else rally
                 after = min(at+10,end)
                 movement = route[at+1:after+1]
                 at = after
@@ -253,7 +264,7 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0):
             released, idle = False, 0
             # Credit from another group member as we pursue the second
             # scout. No defeated mob, fake strike or arrival is needed.
-            if (mode == "pursuit-group" and stage == 1 and phase == "chase"
+            if (mode in ("pursuit-group","chain-group") and stage == 1 and phase == "chase"
                     and selected and not group and math.dist(pos,route[at]) > 7):
                 credit = (tick+1,0,"group")
                 group += 1
@@ -289,5 +300,6 @@ def _run(route, zone, mode, surface, roster, journal=None, credited=0):
     if journal:
         result.update(quest=journal.info,credited=credited,questComplete=journal.site is None)
     else:
-        result["markers"].append(len(route)-1)
+        result["markers"].append(rally)
+        result["questComplete"] = status == "complete"
     return result

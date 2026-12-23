@@ -77,6 +77,18 @@ TASKS = (("scouts", "Defeat scouts", 2), ("leader", "Defeat the captain", 1),
          ("join", "Regroup at the destination", 1))
 
 
+def _regroup(counts, released, selected, combat):
+    """World observation at the rally point, after the last movement.
+
+    Arrival with movement still active leaves the objective open. The
+    controller must release and wait for a later stationary observation.
+    """
+    if counts == [2,1,0] and released and selected is None and not combat:
+        counts[2] = 1
+        return "regroup"
+    return None
+
+
 def _frame(zone, path, at, tick, markers, counts, combat):
     """Report only unlocked tasks. The group can change one during combat."""
     objectives = []
@@ -145,8 +157,8 @@ def practice(path, zone, mode, clear):
             _, task, update = credit
             counts[task] += 1
             credit = None
-        if at == len(path)-1 and counts[:2] == [2,1]:
-            counts[2] = 1
+        if at == len(path)-1:
+            update = _regroup(counts, released, selected, tick < busy_until) or update
         frame = _frame(zone, path, at, tick, markers, counts, tick < busy_until)
         visible = [m for m in mobs if math.dist(m["xyz"], path[at]) <= 20]
 
@@ -160,9 +172,11 @@ def practice(path, zone, mode, clear):
         reply = actor.step(frame, visible, at, selected=selected, reachable=reachable,
                            released=released, ready=tick >= ready_at, melee_clear=clear)
         obj, choice = reply["objective"], reply["perception"]
+        if at == len(path)-1 and obj["state"] == "travel" and reply["action"] == "move":
+            reply.update(action="release", state="releasing", reason="at-rally-point")
         action, token = reply["action"], reply["targetId"]
         target = next((m for m in visible if m["id"] == token), None)
-        event = dict(time=frame["time"], index=at, task=obj["objectiveId"], counts=counts.copy(),
+        event = dict(time=frame["time"], index=at, questId=QUEST, task=obj["objectiveId"], counts=counts.copy(),
                      state=reply["state"], action=action, reason=reply["reason"],
                      target=token, selected=selected, update=update, combat=frame["combat"],
                      visible=[m["id"] for m in visible if m["alive"]], scan=choice["reason"],
@@ -213,6 +227,7 @@ def practice(path, zone, mode, clear):
             event["reason"] = "no-progress"
             break
     return dict(status=status, mode=mode, kills=kills, groupCredits=group, strikes=strikes,
+                questComplete=status == "complete",
                 releasedAtEnd=events[-1]["released"] and events[-1]["action"] != "move",
                 events=events, path=path, markers=markers,
                 mobs=[dict(id=m["id"], name=m["name"], index=positions[m["id"]]) for m in mobs])

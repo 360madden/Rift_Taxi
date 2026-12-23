@@ -196,7 +196,7 @@ def _practice(request, data):
             raise TraceError("invalid quest practice request")
         mission(request["mode"],request["credited"])
     elif (set(request) != {"schema","mode","plan"}
-            or request["mode"] not in ("solo","group","pursuit","pursuit-group")):
+            or request["mode"] not in ("solo","group","pursuit","pursuit-group","chain","chain-group")):
         raise TraceError("invalid adventure practice request")
     plan = validate_plan(request["plan"])
     if plan["intent"] != "travel" or any(p["action"] != "travel" for p in plan["points"]):
@@ -237,7 +237,7 @@ def _practice(request, data):
         from rift_taxi.adventure_pursuit import pursue_quest
 
         session = pursue_quest(path, zones.pop(), request["mode"], surface, request["credited"])
-    elif request["mode"] in ("pursuit","pursuit-group"):
+    elif request["mode"] in ("pursuit","pursuit-group","chain","chain-group"):
         from rift_taxi.adventure_pursuit import pursue
 
         session = pursue(path, zones.pop(), request["mode"], surface)

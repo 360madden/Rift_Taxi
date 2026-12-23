@@ -70,6 +70,8 @@
       '<select id="practice-mode" aria-label="CPU practice mode">'+
         '<optgroup label="Off-route pursuit"><option value="pursuit-group">Moving mobs · Group</option>'+
         '<option value="pursuit">Moving mobs · Solo</option></optgroup>'+
+        '<optgroup label="Patrol, supplies and beacon"><option value="chain-group">Two quests · Group</option>'+
+        '<option value="chain">Two quests · Solo</option></optgroup>'+
         '<optgroup label="On the trail"><option value="group">Stationary · Group</option>'+
         '<option value="solo">Stationary · Solo</option></optgroup></select>'+
       '<button type="button" id="practice-run">Run CPU</button></div>'+
@@ -455,7 +457,11 @@
       const plan=plans.get(item);
       const run=$("practice-run"),back=$("practice-back"),mode=$("practice-mode");
       $("practice-tools").hidden=!plan||(!practice&&!quest);
-      $("practice-note").textContent=practice?"Offline hunt · Simulated mobs":"Open the desktop planner to run this quest.";
+      mode.onchange=()=>{
+        $("practice-note").textContent=!practice?"Open the desktop planner to run this quest.":
+          !quest&&mode.value.startsWith("chain")?"Offline · Patrol, supplies and beacon":"Offline hunt · Simulated mobs";
+      };
+      mode.onchange();
       questMode.parentElement.hidden=credit.parentElement.hidden=!quest;
       mode.hidden=quest;
       back.hidden=true;back.onclick=quest?null:()=>loadReplay(item);
@@ -474,7 +480,14 @@
         try{
           const result=await (quest?practice(plan,questMode.value,Number(credit.value)):practice(plan,mode.value));
           if(key!==request||disposed||!root.isConnected||!modal.open)return;
-          replay=TaxiPractice.show({result,preview,icon,zone:item.zone});
+          // A restart rehearses the trail anew. Carry over only the
+          // observed count, never a selected mob, strike or route index.
+          const onRestart=quest?done=>{
+            if(key!==request||disposed||!modal.open||run.disabled)return;
+            credit.value=String(done);
+            run.click();
+          }:null;
+          replay=TaxiPractice.show({result,preview,icon,zone:item.zone,onRestart});
         }catch(error){
           if(key!==request||disposed||!root.isConnected||!modal.open)return;
           if(quest)loadQuest(item);else loadReplay(item);

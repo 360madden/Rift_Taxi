@@ -18,25 +18,40 @@
     {id:"leader",label:"Captain",name:"Defeat the captain",total:1},
     {id:"join",label:"Regroup",name:"Regroup",total:1}
   ];
+  const signal=[
+    {id:"supplies",label:"Supplies",name:"Collect signal supplies",total:2},
+    {id:"beacon",label:"Beacon",name:"Light the beacon",total:1}
+  ];
   function highlights(events){
     const stride=Math.max(1,Math.ceil(events.length/32));
     // Credit can interrupt movement. Keep each local maneuver, including
     // the first observation on the trail after a rejoin or an abandoned chase.
     return events.filter((e,i)=>!i||i===events.length-1||e.action!=="move"||e.update||
       e.phase!==events[i-1].phase||maneuver(e)||e.detour||events[i-1].detour||
-      e.state!==events[i-1].state||e.task!==events[i-1].task||
+      e.questId!==events[i-1].questId||e.state!==events[i-1].state||e.task!==events[i-1].task||
       e.scan!==events[i-1].scan||e.state==="approach"||i%stride===0);
   }
   function describe(e,name,result){
     const quest=result?.quest,objective=quest?.objectives.find(o=>o.id===e.task);
+    if(e.state==="complete"){
+      if(result.completedQuests&&e.questId==="practice-patrol")return "Regrouped · Next quest: Signal for help";
+      return (result.completedQuests?result.completedQuests.length+" quests · ":"")+
+        result.kills+(result.kills===1?" kill":" kills")+" · "+result.strikes+" strikes"+
+        (result.groupCredits?" · "+result.groupCredits+(result.groupCredits===1?" group credit":" group credits"):"")+
+        " · Reached destination";
+    }
+    if(e.questId==="signal"){
+      if(e.update==="group")return "Group collected the remaining supplies · Heading to the beacon";
+      if(e.update==="interaction")return e.task==="beacon"?"Supplies ready · Heading to the beacon":"Supplies credited · Finding the next cache";
+      if(e.action==="interact")return e.task==="beacon"?"Lighting the beacon":"Collecting supplies";
+      if(e.action==="move")return e.task==="beacon"?"Heading to the beacon":"Heading to the supply cache";
+    }
     if(quest&&e.update==="kill")return "Kill credited · "+(objective?.name||"All objectives complete");
     if(e.update==="group")return "Group finished the scouts · "+(e.phase?"Ending pursuit":"Dropping the old target");
     if(e.update==="kill")return "Kill credited · "+(e.task==="join"?"Regrouping":e.task==="leader"?"Finding the captain":"Finding the next scout");
     if(e.action==="attack")return name+" · Strike "+e.strikes+(e.health?" · "+e.health+" HP left":" · Defeated");
     if(e.action==="select")return "Targeting "+name;
     if(e.action==="release")return "Stopping movement";
-    if(e.state==="complete")return result.kills+(result.kills===1?" kill":" kills")+" · "+result.strikes+" strikes"+
-      (result.groupCredits?" · 1 group credit":"")+" · Reached destination";
     if(e.action==="move"&&e.phase){
       const prefix=e.detour?"Detour · ":"";
       if(e.phase==="rejoin")return prefix+"Rejoining the trail";
@@ -57,12 +72,14 @@
       "Paused · "+e.reason.replaceAll("-"," ");
   }
 
-  function show({result,preview,icon,zone}){
+  function show({result,preview,icon,zone,onRestart}){
     const events=highlights(result.events),path=result.path;
     const pursuit=result.route?{route:result.route,blockers:result.blockers||[]}:null;
-    const mode={solo:"CPU solo",group:"CPU with group",pursuit:"Solo pursuit","pursuit-group":"Group pursuit"};
+    const mode={solo:"CPU solo",group:"CPU with group",pursuit:"Solo pursuit","pursuit-group":"Group pursuit",
+      chain:"Solo","chain-group":"Group"};
     const mobs=new Map(result.mobs.map(m=>[m.id,m]));
-    const quest=result.quest,tasks=quest?quest.objectives:adventure;
+    const quest=result.quest,chain=result.mode==="chain"||result.mode==="chain-group";
+    const restart=quest&&onRestart;
     const box=$("trip-playback");
     let key;
     if(pursuit){
@@ -77,6 +94,7 @@
       '<button id="adventure-prev" type="button" class="icon" aria-label="Previous decision">'+icon("chevron")+'</button>'+
       '<input id="adventure-seek" type="range" min="0" step="1" aria-label="CPU decision">'+
       '<button id="adventure-next" type="button" class="icon" aria-label="Next decision">'+icon("chevron")+'</button>'+
+      (restart?'<button id="practice-restart" type="button" title="Restart the trail with only these confirmed kills"></button>':'')+
       '<button type="button" id="practice-end">Result</button></div>';
     const play=$("adventure-play"),seek=$("adventure-seek"),last=events.length-1;
     seek.max=String(last);
@@ -84,7 +102,17 @@
     const caption=()=>{play.innerHTML=icon(timer?"pause":"play")+(timer?"Pause":index===last?"Replay":"Play")};
     function stop(){clearTimeout(timer);timer=null;caption()}
     function draw(){
-      const e=events[index],pos=path[e.index],task=tasks.findIndex(o=>o.id===e.task),target=mobs.get(e.target);
+      const e=events[index],pos=path[e.index],second=e.questId==="signal";
+      // Derive the journal from this observation on every seek. Jumping
+      // back over a quest change must also restore the old quota labels.
+      const tasks=quest?quest.objectives:second?signal:adventure;
+      const task=tasks.findIndex(o=>o.id===e.task),target=mobs.get(e.target);
+      if(restart){
+        const done=e.counts.reduce((sum,n)=>sum+n,0);
+        const total=tasks.reduce((sum,o)=>sum+o.total,0);
+        $("practice-restart").textContent="Restart at "+done+"/"+total;
+        $("practice-restart").onclick=()=>{stop();onRestart(done)};
+      }
       const ended=index===last,failed=ended&&result.status!=="complete";
       seek.value=String(index);
       $("adventure-next").disabled=ended;
@@ -92,8 +120,10 @@
       $("practice-end").disabled=ended;
       const title=$("trip-title"),note=$("trip-safety");
       title.title=title.textContent=failed?"Practice stopped":ended?(quest?"Quest complete":"Adventure complete"):
+        chain&&e.state==="complete"?"Patrol complete":
         tasks[task]?.name||(quest?"Continuing route":"Regroup");
-      $("trip-details").textContent=[zone,quest?quest.name:mode[result.mode],e.time+" s",
+      const chapter=chain?(second?"2/2 · Signal for help":"1/2 · Road patrol"):"";
+      $("trip-details").textContent=[zone,chapter,quest?quest.name:mode[result.mode],e.time+" s",
         e.combat?"In combat":""].filter(Boolean).join(" · ");
       note.textContent=failed?"Stopped · "+e.reason.replaceAll("-"," "):describe(e,target?.name,result);
       note.classList.toggle("caution",failed);
@@ -133,6 +163,7 @@
         const trail=result.route||path;
         const goal=e.waypoint||(onward?trail.at(-1):trail[result.markers[task]]);
         pins.push({xy:xy(goal),label:e.phase==="rejoin"?"Rejoin":onward?"Destination":
+          second?(e.task==="beacon"?"Beacon":"Supplies"):
           e.task==="join"?"Group":"Search area",type:"goal"});
       }
       if(pursuit){

@@ -40,14 +40,18 @@ Each quest has a kill quota followed by a leader. Watch the counters change when
 
 Choose a starting count to skip credited kills. For example, choose **3/3 wolves** to hunt only the alpha, or **All kills credited** to follow the route without a fight. This choice sets the initial state for one practice run. It does not read or save progress in RIFT. Both quests use synthetic encounters on the local survey.
 
+To repeat a quest after an interruption, pause the replay or drag the slider to the decision you want. **Restart at 2/4** starts the trail again with two kills credited. The fraction includes the leader. A defeated wolf with credit still pending does not count. The new run starts at the trailhead with no selected target. Changing quests resets the starting count.
+
 ## Practice changing objectives
 
 In the desktop planner, choose **Zones → Instant Adventures**, pick **Ember Watch practice** and press **Run CPU**. The run uses the checked Talos Landing to Atia trail. The route and current draft stay unchanged. **Guard post practice** is a shorter example.
 
 - **Moving mobs · Group** starts a search off the trail. The dashed line shows the trail and the solid line shows where the CPU walked. A teammate finishes the scouts during the second chase. Watch the CPU stop, clear the old target, rejoin the trail and head for the captain.
 - **Moving mobs · Solo** requires both scout kills and the captain. A friendly scout and a hostile with a misleading name test target selection. The CPU checks the species ID and waits for the selected target to be confirmed. It only strikes while stationary and within four units of a clear target.
+- **Two quests · Solo** runs **Road patrol** followed by **Signal for help**. The group rallies on the trail after the captain. The CPU waits for movement to stop and combat to end before it starts the next quest. It collects two supplies and lights the beacon at the destination. Each interaction needs a usable object at the correct stop and a later journal update.
+- **Two quests · Group** lets a teammate finish the scouts and collect the second supply cache. Watch the CPU change objectives mid-chase and again on its way to the second cache. The CPU still has to light the beacon. A missing interaction credit stops the exercise after five simulated seconds.
 - The **Stationary** options keep the hunt on the trail. In **Stationary · Group**, group credit arrives during the second fight.
-- **Result** jumps to the end. Pause or scrub to inspect the search, targeting, hits, objective credit and regrouping. **Back to replay** returns to the original observations. **Preview both legs** remains available separately for route editing.
+- **Result** jumps to the end. Pause or scrub to inspect the search, targeting, hits, objective credit and regrouping. In a two-quest run the journal switches at **Patrol complete**. Look for **Adventure complete** and **Beacon 1/1** at the end. **Back to replay** returns to the original observations. **Preview both legs** remains available separately for route editing.
 
 The terrain comes from local surveys. Quest rules, patrols, health, boulders and group updates are simulated. The CPU looks for eligible mobs within 20 units and keeps the chase within 40 units of the objective marker. It checks for obstacles, steep slopes and missing ground on the way out and back. It can stop if it runs out of safe search paths. Imported adventure recordings have no verified mob identities and remain replay-only.
 

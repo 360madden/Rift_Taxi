@@ -18,6 +18,9 @@ class PracticeTests(unittest.TestCase):
         self.assertEqual(run["status"], "complete")
         self.assertTrue(run["releasedAtEnd"])
         self.assertEqual(rows[-1]["counts"], [2,1,1])
+        self.assertEqual(rows[-2]["counts"], [2,1,0])
+        self.assertEqual(rows[-2]["action"], "release")
+        self.assertEqual(rows[-1]["update"], "regroup")
         self.assertEqual(rows[-1]["index"], len(self.path)-1)
         self.assertEqual(run["kills"], 3)
         self.assertEqual([e["target"] for e in rows if e["action"] == "select"],

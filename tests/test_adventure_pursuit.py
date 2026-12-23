@@ -69,6 +69,15 @@ class PursuitTests(unittest.TestCase):
             self.assertGreater(len(tracked),2)
         self.assertFalse(any(e["target"] in ("bystander","decoy") for e in events))
 
+    def test_regroup_waits_for_release_after_arrival(self):
+        # Arrival alone must leave regroup pending until the world observes
+        # a stationary actor. Only a later journal row may close the quest.
+        events = pursue(self.route, "west", "pursuit", self.surface)["events"]
+        arrival = next(e for e in events if e["routeIndex"] == len(self.route)-1)
+        self.assertEqual((arrival["counts"], arrival["action"]), ([2,1,0], "release"))
+        self.assertEqual(events[-1]["update"], "regroup")
+        self.assertTrue(events[-1]["released"])
+
     def test_group_change_interrupts_moving_chase_before_next_strike(self):
         report = pursue(self.route,"west","pursuit-group",self.surface)
         events = report["events"]

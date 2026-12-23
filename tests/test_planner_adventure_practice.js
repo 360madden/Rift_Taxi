@@ -129,7 +129,9 @@ test("regular kill credit advances the objective before the CPU reaches its dest
   const result={mode:quest.id,quest,events,path,route,mobs:[{id:"second",name:"Wolf"}],
     status:"complete",kills:2,strikes:5};
   let pins;
-  const replay=TaxiPractice.show({result,preview:(_,marks)=>{pins=marks},icon:()=>"",zone:"Test"});
+  const restarts=[];
+  const replay=TaxiPractice.show({result,preview:(_,marks)=>{pins=marks},icon:()=>"",zone:"Test",
+    onRestart:credit=>restarts.push(credit)});
   const progress=()=>nodes["objective-progress"].children.map(row=>[row.textContent,row.className]);
   const next=()=>nodes["adventure-next"].onclick();
   assert.match(nodes["trip-details"].textContent,/Thin the pack/);
@@ -137,7 +139,13 @@ test("regular kill credit advances the objective before the CPU reaches its dest
   next();
   assert.deepEqual(progress(),[["Wolves 2/3","active"],["Alpha 0/1",""]]);
   assert.match(nodes["trip-safety"].textContent,/Wolf.*Defeated/);
+  // A defeat is still pending. Only the next observed journal row
+  // supplies the third kill to a new run.
+  assert.equal(nodes["practice-restart"]?.textContent,"Restart at 2/4");
+  nodes["practice-restart"].onclick();
   next();
+  nodes["practice-restart"].onclick();
+  assert.deepEqual(restarts,[2,3]);
   assert.equal(nodes["trip-title"].textContent,"Defeat the alpha");
   assert.deepEqual(progress(),[["Wolves 3/3","done"],["Alpha 0/1","active"]]);
   next();
@@ -151,9 +159,54 @@ test("regular kill credit advances the objective before the CPU reaches its dest
   assert.equal(nodes["trip-title"].textContent,"Quest complete");
   assert.deepEqual(progress(),[["Wolves 3/3","done"],["Alpha 1/1","done"]]);
   assert.equal(nodes["trip-safety"].textContent,"2 kills · 5 strikes · Reached destination");
+  assert.equal(nodes["practice-restart"].textContent,"Restart at 4/4");
   nodes["adventure-seek"].value="0";
   nodes["adventure-seek"].oninput();
   assert.deepEqual(progress(),[["Wolves 2/3","active"],["Alpha 0/1",""]]);
+  assert.equal(nodes["practice-restart"].textContent,"Restart at 2/4");
+  replay.dispose();
+});
+
+test("a completed patrol opens a new journal and the beacon needs interaction credit",t=>{
+  const nodes=dialog(t);
+  const route=[[0,900,0],[2,900,0],[5,900,0]];
+  const frame={index:1,phase:"trail",time:1,task:null,state:"complete",action:"wait",target:null,
+    positions:{},questId:"signal",counts:[2,0],waypoint:route[2]};
+  const events=[
+    {...frame,index:0,questId:"practice-patrol",counts:[2,1,1],update:"regroup"},
+    {...frame,state:"interacting",task:"supplies",action:"interact",counts:[0,0],objectId:"cache-1",waypoint:route[1]},
+    {...frame,state:"travel",task:"supplies",action:"move",counts:[1,0],update:"interaction"},
+    {...frame,state:"travel",task:"beacon",action:"move",update:"group"},
+    {...frame,index:2,state:"interacting",task:"beacon",action:"interact",objectId:"beacon"},
+    {...frame,index:2,state:"awaiting-progress",task:"beacon"},
+    {...frame,index:2,counts:[2,1],update:"interaction"}
+  ];
+  const result={mode:"chain-group",events,path:route,route,mobs:[],status:"complete",groupCredits:2,
+    interactions:2,kills:2,strikes:5,completedQuests:["practice-patrol","signal"]};
+  let pins;
+  const replay=TaxiPractice.show({result,preview:(_,marks)=>{pins=marks},icon:()=>"",zone:"Test"});
+  const progress=()=>nodes["objective-progress"].children.map(row=>row.textContent);
+  const next=()=>nodes["adventure-next"].onclick();
+  assert.equal(nodes["trip-title"].textContent,"Patrol complete");
+  assert.deepEqual(progress(),["Scouts 2/2","Captain 1/1","Regroup 1/1"]);
+  next();
+  assert.match(nodes["trip-details"].textContent,/2\/2.*Signal for help/);
+  assert.match(nodes["trip-safety"].textContent,/Collecting/);
+  assert.deepEqual(progress(),["Supplies 0/2","Beacon 0/1"]);
+  next();next();
+  assert.match(nodes["trip-safety"].textContent,/Group.*supplies/);
+  assert.ok(pins.some(p=>p.label==="Beacon"));
+  next();
+  assert.match(nodes["trip-safety"].textContent,/Lighting/);
+  next();
+  assert.deepEqual(progress(),["Supplies 2/2","Beacon 0/1"]);
+  assert.match(nodes["trip-safety"].textContent,/Waiting for objective credit/);
+  next();
+  assert.equal(nodes["trip-title"].textContent,"Adventure complete");
+  assert.match(nodes["trip-safety"].textContent,/2 quests.*2 group credits/);
+  assert.deepEqual(progress(),["Supplies 2/2","Beacon 1/1"]);
+  nodes["adventure-seek"].value="0";nodes["adventure-seek"].oninput();
+  assert.equal(nodes["trip-title"].textContent,"Patrol complete");
   replay.dispose();
 });
 

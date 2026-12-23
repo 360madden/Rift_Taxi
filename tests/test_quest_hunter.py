@@ -74,6 +74,22 @@ class QuestHunterTests(unittest.TestCase):
         self.assertEqual(self.tick(3, "boss")["action"], "clear")
         self.assertEqual(self.tick(4)["state"], "travel")
 
+    def test_switch_during_chase_releases_and_clears_even_for_the_same_species_and_token(self):
+        # Both journals accept this exact hound. A changed quest ID still
+        # requires a fresh selection, including after switching back.
+        self.hound["xyz"] = [42,900,30]
+        self.rules["ridge","pack"] = ("wolf","hound")
+        self.assertEqual(self.tick(0)["action"], "select")
+        self.assertTrue(self.tick(1, "dog")["move"])
+        self.quest["id"] = "ridge"
+        self.assertEqual(self.tick(2, "dog", released=False)["action"], "release")
+        self.assertEqual(self.tick(3, "dog")["action"], "clear")
+        self.assertEqual(self.tick(4)["action"], "select")
+        self.quest["id"] = "valley"
+        self.pack["done"] = 2
+        self.assertEqual(self.tick(5, "dog")["action"], "clear")
+        self.assertEqual(self.tick(6)["targetId"], "boss")
+
     def test_rule_loss_and_stale_time_revoke_pending_selection(self):
         self.assertEqual(self.tick(0)["action"], "select")
         self.assertEqual(self.tick(0, "dog")["reason"], "stale-frame")
