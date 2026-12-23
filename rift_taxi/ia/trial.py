@@ -1,11 +1,15 @@
 """Run a local preview, then optionally one supervised RIFT adventure.
 
-    python -m rift_taxi.ia --pid PID --observe NEW_FOLDER
+    python -m rift_taxi.ia --start-current NEW_FOLDER --seconds 300
+
+Or use a separate read-only preview and trial.
+
+    python -m rift_taxi.ia --observe NEW_FOLDER
     python -m rift_taxi.ia --trial NEW_FOLDER --character Name@Shard --seconds 300
 
 Run on the game machine with an unobstructed foreground client, ordinary
 W/A/D bindings, no active text field, clear terrain and the opt-in grid.
-Only --trial can create senders, reposition the cursor and issue inputs.
+Only --trial and --start-current can create senders and issue inputs.
 Hold F12 or create NEW_FOLDER/STOP to interrupt. Private JSON receipts are
 exclusive and contain process and location information. No game memory,
 network, admin rights or external dependencies are used.
@@ -32,8 +36,8 @@ from .link import Frame, InvalidFrame, fingerprint
 from .screen import GridReader
 
 
-class WindowsControls:
-    """Own only W/A/D and the primary mouse button. Never type or send text."""
+class InputState:
+    """Read-only checks for cancellation and the operator's launch gesture."""
 
     # Detect common user takeovers including Esc, Enter, Tab, slash, movement
     # modifiers, the secondary mouse button and either Windows key. Do not
@@ -44,15 +48,13 @@ class WindowsControls:
     def __init__(self, stop: Path):
         self.stop_file = stop
         self.keys = Win32KeySnapshot()
-        self.keyboard = Win32ScanSender()
-        self.mouse = Win32MouseSender()
         self._read = ctypes.WinDLL("user32", use_last_error=True).GetAsyncKeyState
         self._read.argtypes, self._read.restype = [ctypes.c_int], ctypes.c_short
         self._stopped = bool(self._read(0x7B) & 0x8000)
 
     def pressed(self) -> set[str]:
         result = {k for k, down in self.keys.snapshot().items() if down}
-        if self.mouse.left_pressed():
+        if self._read(0x01) & 0x8000:
             result.add("MOUSE_LEFT")
         return result
 
@@ -63,6 +65,15 @@ class WindowsControls:
                 or any(self._read(vk) & 0x8000 for vk in self._manual)):
             self._stopped = True
         return self._stopped
+
+
+class WindowsControls(InputState):
+    """Own only W/A/D and the primary mouse button. Never type or send text."""
+
+    def __init__(self, stop: Path):
+        super().__init__(stop)
+        self.keyboard = Win32ScanSender()
+        self.mouse = Win32MouseSender()
 
     def position(self, x: int, y: int) -> bool:
         return self.mouse.position_cursor(x, y)
@@ -108,24 +119,92 @@ def _preview(screen: GridReader) -> Frame:
     raise Stop("no stable Taxi status, check IA link and UI scale")
 
 
-def observe(args: argparse.Namespace) -> int:
-    """Default operation is read-only. No native input object is constructed."""
+def _select_desktop(args: argparse.Namespace) -> DesktopCandidate:
+    """Discover only the current foreground client unless explicitly pinned."""
     if args.pin:
         pin = json.loads(args.pin.read_text(encoding="utf-8"))
         pin.setdefault("observed_monotonic_s", 0.)
-        desktop = _check_desktop(DesktopCandidate(**pin))
-    elif args.pid:
-        api = Win32DesktopProbe()
-        process = api.process(args.pid)
-        if ntpath.basename(process.executable_path).casefold() != "rift_x64.exe":
-            raise ValueError("PID is not RIFT")
-        desktop = inspect_desktop(process.pid, api=api,
-                                  expected_executable_path=process.executable_path,
-                                  expected_executable_sha256=sha256_file(process.executable_path),
-                                  expected_start_utc_ticks=process.start_utc_ticks)
-    else:
-        raise ValueError("observation requires --pin or --pid")
+        return _check_desktop(DesktopCandidate(**pin))
+    api = Win32DesktopProbe()
+    pid, hwnd = api.foreground_owner() if args.pid is None else (args.pid, None)
+    if pid <= 0:
+        raise ValueError("invalid RIFT PID")
+    process = api.process(pid)
+    if ntpath.basename(process.executable_path).casefold() != "rift_x64.exe":
+        raise ValueError("the selected foreground process is not RIFT")
+    return inspect_desktop(pid, api=api, expected_window_handle=hwnd,
+                           expected_executable_path=process.executable_path,
+                           expected_executable_sha256=sha256_file(process.executable_path),
+                           expected_start_utc_ticks=process.start_utc_ticks)
+
+
+def _switch_delay(path: Path) -> None:
+    """Give the operator time to switch from a terminal to the intended game.
+
+    There is exactly one foreground lookup afterwards. A wrong window
+    cancels the command instead of waiting for the next login or switch.
+    """
+    print("Switch to RIFT within 5 seconds. Leave IA link off. In 5 to 30 seconds, "
+          "click IA link once to start this adventure. Hold F12 to stop.", flush=True)
+    end = time.monotonic()+5
+    while time.monotonic() < end:
+        if (path/"STOP").exists():
+            raise Stop("cancelled before foreground check")
+        time.sleep(.05)
+
+
+def _await_link(screen: GridReader, path: Path) -> None:
+    """Observe one deliberate click from the operator before acquiring input.
+
+    A grid already visible at startup cannot start play. A click outside
+    the toggle, a drag, timeout or loss of the foreground cancels. A real
+    live grid and two advancing samples are independently required next.
+    """
+    state = InputState(path/"STOP")
+    deadline = time.monotonic()+25
+    held = None
+    saw_off = False
+    if state.pressed():
+        raise Stop("release controls before starting the link")
+    while time.monotonic() < deadline:
+        screen.verify()
+        if state.stopping():
+            raise Stop("launch cancelled")
+        keys = state.pressed()
+        if keys or held is not None:
+            if not saw_off:
+                raise Stop("click started before checking the IA link")
+            if (keys - {"MOUSE_LEFT"} or not screen.over_link()
+                    or held is not None and time.monotonic()-held > 1.5):
+                raise Stop("expected a single IA link click")
+            if not keys:
+                return
+            if held is None:
+                held = time.monotonic()
+        else:
+            try:
+                screen.read()
+            except InvalidFrame:
+                # Absence of a grid can mean the link is off or obscured.
+                # It is never sufficient to arm. The gesture and a real,
+                # fresh, stable packet are both required afterwards.
+                saw_off = True
+            else:
+                raise Stop("turn off the existing IA link before launching")
+        time.sleep(.012)
+    raise Stop("no IA link click during launch window")
+
+
+def observe(args: argparse.Namespace) -> int:
+    """Capture a single read-only preview. No native sender is constructed."""
+    path = args.start_current or args.observe
+    if args.start_current:
+        path.mkdir(parents=True, exist_ok=False)
+        _switch_delay(path)
+    desktop = _select_desktop(args)
     with GridReader(desktop, args.ui_scale) as screen:
+        if args.start_current:
+            _await_link(screen, path)
         frame = _preview(screen)
         screen.verify()
         if args.character and fingerprint(args.character) != frame.character:
@@ -133,30 +212,38 @@ def observe(args: argparse.Namespace) -> int:
         proof = dict(desktop=asdict(desktop), layout=asdict(screen.layout),
                      scope=asdict(Scope.from_frame(frame)), observed=time.monotonic(),
                      frame=asdict(frame))
-    args.observe.mkdir(parents=True, exist_ok=False)
-    _json(args.observe/"admission.json", proof)
+    if not args.start_current:
+        path.mkdir(parents=True, exist_ok=False)
+    _json(path/"admission.json", proof)
     print(json.dumps(proof["frame"], sort_keys=True))
     return 0
 
 
-def _admit(path: Path, character: str, seconds: int) -> tuple[dict, Scope, DesktopCandidate]:
+def _admit(path: Path, character: str | None, seconds: int, *,
+           current: bool = False) -> tuple[dict, Scope, DesktopCandidate]:
     """Limit the preview to the same local clock epoch and a new run directory."""
-    if not character or not 1 <= seconds <= 600:
-        raise ValueError("--trial requires --character Name@Shard and 1..600 seconds")
+    if (current is not True and not character) or (current and character is not None):
+        raise ValueError("select either --character Name@Shard or --current-character")
+    if type(seconds) is not int or not 1 <= seconds <= 600:
+        raise ValueError("trial duration must be 1..600 seconds")
     if (path/"trial").exists() or (path/"STOP").exists():
         raise Stop("preview already consumed or stopped")
     proof = json.loads((path/"admission.json").read_text(encoding="utf-8"))
     scope = Scope(**proof["scope"])
-    scope.require(character)
+    # Cross-check receipt fields for inconsistency. The file cannot
+    # grant authority by itself. Recheck against fresh samples in execute.
+    scope.require(Frame(**proof["frame"]))
+    if not current:
+        scope.require(character)
     if not 0 <= time.monotonic()-proof["observed"] <= 90:
         raise Stop("preview has expired")
     desktop = _check_desktop(DesktopCandidate(**proof["desktop"]))
     return proof, scope, desktop
 
 
-def execute(path: Path, character: str, seconds: int) -> int:
+def execute(path: Path, character: str | None, seconds: int, *, current: bool = False) -> int:
     """Explicitly armed, single-use execution with a private verification trail."""
-    proof, scope, desktop = _admit(path, character, seconds)
+    proof, scope, desktop = _admit(path, character, seconds, current=current)
     out = path/"trial"
     out.mkdir(exist_ok=False)
     result = dict(completed=False, released=False, foreground=False, actions=0)
@@ -185,7 +272,7 @@ def execute(path: Path, character: str, seconds: int) -> int:
                         start = time.monotonic()
                         if not 0 <= start-proof["observed"] <= 90:
                             raise Stop("preview expired during worker startup")
-                        guard = Guard(scope, character, start=start, seconds=seconds)
+                        guard = Guard(scope, frame if current else character, start=start, seconds=seconds)
                         driver = Driver(guard, screen, controls, worker, log)
                         log("start", scope=asdict(scope), deadline=guard.deadline)
                         while True:
@@ -225,19 +312,31 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--observe", type=Path, metavar="NEW_DIRECTORY")
     mode.add_argument("--trial", type=Path, metavar="PREVIEW_DIRECTORY",
                       help="Enable real movement and mouse input for the observed IA")
+    mode.add_argument("--start-current", type=Path, metavar="NEW_DIRECTORY",
+                      help="Switch to RIFT, then click IA link once to start real input on this character")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--pin", type=Path, help="Expected desktop JSON for observation")
     source.add_argument("--pid", type=int, help="Explicit RIFT process for observation")
     parser.add_argument("--ui-scale", type=float, default=1.)
-    parser.add_argument("--character", help="Exact Character@Shard, mandatory for a trial")
+    owner = parser.add_mutually_exclusive_group()
+    owner.add_argument("--character", help="Pin an exact Character@Shard")
+    owner.add_argument("--current-character", action="store_true",
+                       help="Bind --trial to the exact player and actor from the preview")
     parser.add_argument("--seconds", type=int, default=300, help="Wall time bound, maximum 600")
     args = parser.parse_args(argv)
     try:
+        if args.current_character and not args.trial:
+            raise ValueError("--current-character applies only to --trial")
+        if args.start_current:
+            if not 1 <= args.seconds <= 600:
+                raise ValueError("trial duration must be 1..600 seconds")
+            observe(args)
+            return execute(args.start_current, args.character, args.seconds, current=args.character is None)
         if args.observe:
             return observe(args)
-        if args.pin or args.pid or args.ui_scale != 1.:
+        if args.pin or args.pid is not None or args.ui_scale != 1.:
             raise ValueError("the trial must use its existing preview settings")
-        return execute(args.trial, args.character, args.seconds)
+        return execute(args.trial, args.character, args.seconds, current=args.current_character)
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         print(f"RIFT Taxi: {exc}", file=sys.stderr)
         return 2

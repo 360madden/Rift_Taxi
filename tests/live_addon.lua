@@ -967,6 +967,31 @@ do
     tick()
     assert(not interact.visible)
     interact.leave()
+    -- A non-kill adventure can draw aggro. A row hidden before secure
+    -- combat starts cannot be made visible until combat ends. The real
+    -- link must preserve the ready row but never attack a bystander.
+    original.description="Place a drill on volatile ground and pick up any gems found 0/8"
+    ids["player.target"]=nil
+    tick()
+    assert(taxi.current.bound and frames.RiftTaxiAction1.visible, "prebind defensive row")
+    local fixed=frames.RiftTaxiAction1.macro
+    assert(not taxi.current.canTarget and not pick(taxi.current))
+    ids["player.target"]=mob.id
+    locked,who.combat,mob.combat=true,true,true
+    tick()
+    assert(not pick(taxi.current) and taxi.linkPacket(taxi.current,71)[60]==0)
+    ids["player.target.target"]=who.id
+    tick()
+    local response=taxi.linkPacket(taxi.current,72)
+    assert(response[59]==4 and response[60]==1 and frames.RiftTaxiAction1.macro==fixed)
+    assert(taxi.current.bound and frames.RiftTaxiAction1.visible)
+    ids["player.target.target"]=nil
+    tick()
+    assert(not pick(taxi.current) and taxi.linkPacket(taxi.current,73)[60]==0)
+    locked,who.combat,mob.combat=false,nil,nil
+    ids["player.target"]=nil
+    tick()
+    print("Non-kill IA prebinds defensive controls without authorizing bystander combat")
     Inspect.Unit.List=function() return {near=false} end
     original.description=goal
     ids["player.target"]=mob.id

@@ -40,12 +40,28 @@ Use matching add-on and Python versions from 0.5.1 onward. The grid version chan
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
-The first command below reads the client and creates a new local directory. Replace the example process ID and identity with the current foreground client's values. For an existing exact desktop receipt, substitute `--pin path/to/desktop.json` for `--pid`. The optional `--ui-scale` is RIFT's UI scale as a ratio. Run the second command only after independently checking the scene, quest and character. The preview expires after 90 seconds and can be consumed only once.
+#### Start on the current character
+
+With 0.5.2, leave **IA link** off and run the command below on the game machine. Use a fresh output directory each time. This command enables real input after the launch gesture.
 
 ```powershell
-python -m rift_taxi.ia --pid 12345 --observe artifacts/ia-preview
-python -m rift_taxi.ia --trial artifacts/ia-preview --character "Name@Shard" --seconds 300
+python -m rift_taxi.ia --start-current artifacts/ia-run-01 --seconds 300
 ```
+
+Switch to the intended RIFT window within five seconds. The companion checks that foreground window once. Between five and thirty seconds after launch, click the center of **IA link** and release there. Leave the mouse alone after the click. A link that was already on, another foreground app, a click outside the toggle or a changed actor cancels launch. The companion verifies the current character, actor, link, zone and active adventure twice before handing off to the controller. An optional `--character "Name@Shard"` adds an exact name check.
+
+Taxi detects the character from the current game session and reads the active role's book. It does not need a per-character configuration. If the player switches characters, use a new launch after arrival. The driver never transfers control across logins. A linked adventure keeps the learned row available before combat even during a non-kill objective. For those objectives, an unrelated hostile qualifies only while actually attacking the player.
+
+#### Preview before starting
+
+For a separate read-only check, enable the link first. The first command reads the foreground RIFT client and creates a new local directory. The second command enables real input. Run it from a launcher that keeps RIFT in the foreground, only after checking the scene, quest and character. The preview expires after 90 seconds and can be consumed only once. `--current-character` requires the exact actor observed during the preview.
+
+```powershell
+python -m rift_taxi.ia --observe artifacts/ia-preview
+python -m rift_taxi.ia --trial artifacts/ia-preview --current-character --seconds 300
+```
+
+For an explicit process, add `--pid 12345` or `--pin path/to/desktop.json` to observation or one-command startup. For a nondefault game UI scale, add `--ui-scale` with the scale ratio to the same command. To require an exact name in a two-step trial, replace `--current-character` with `--character "Name@Shard"`.
 
 The trial binds one process, window, add-on session, actor, zone and IA. It stops on the matching completion event, adventure loss, death, stale observations, a safety limit or the wall clock limit of at most 600 seconds. It never queues or chains adventures. Review group departure and return in RIFT. The private preview contains an admission record. Its `trial` directory contains observation and action events, the independent release ledger and a summary. Keep raw files out of Git. Click counts measure attempts. Review the game's confirmed quest event, objective counters and attributed damage separately.
 

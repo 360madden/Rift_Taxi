@@ -53,6 +53,16 @@ class Layout:
             return self._point(449 + 116*(index-1), 325)
         return self._point(*{5: (885, 325), 6: (507, 365), 7: (671, 365), 8: (759, 365)}[index])
 
+    def on_link(self, point: tuple[int, int]) -> bool:
+        """Inside the manual toggle, inset from adjacent Interact and Stop.
+
+        This is deliberately separate from control(). The driver can
+        observe an operator's click here but cannot issue one itself.
+        """
+        left, top = self._point(805, 350)
+        right, bottom = self._point(909, 380)
+        return left <= point[0] < right and top <= point[1] < bottom
+
 
 def decode_pixels(layout: Layout, pixels: bytes | bytearray) -> Frame:
     """Sample away from cell edges. DIB rows are naturally aligned at 32 bpp."""
@@ -149,6 +159,12 @@ class GridReader:
         point = wt.POINT()
         _require(self._u.GetCursorPos(ct.byref(point)))
         return point.x, point.y
+
+    def over_link(self) -> bool:
+        """Require RIFT itself to own the actual manual click position."""
+        pt = self.cursor()
+        return (self.layout.on_link(pt)
+                and self._u.WindowFromPoint(wt.POINT(*pt)) == self.pin.window_handle)
 
     def verify(self, control: int = 0) -> None:
         """Check the desktop immediately before capture and before any input."""

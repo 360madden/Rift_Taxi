@@ -13,7 +13,7 @@
 
 *A standalone, destination-driven navigation project for the RIFT MMORPG.*
 
-[**In-game quests and Instant Adventures**](docs/LIVE_ADVENTURES.md) · Detect the active character, follow a watched quest or active adventure, and select attacks from the learned ability book.
+[**In-game quests and Instant Adventures**](docs/LIVE_ADVENTURES.md) · Detect the active character, follow a watched quest or active adventure, and select attacks from the learned ability book. The optional [one-adventure Windows companion](docs/LIVE_ADVENTURES.md#start-on-the-current-character) can move, select and fight on the foreground character during a supervised trial.
 
 [**Design and preview a route offline**](docs/OFFLINE_PLANNER.md) · Draw travel legs, required stops and fight areas on a local map, then save a portable route file.
 

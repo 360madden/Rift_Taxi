@@ -35,9 +35,17 @@ class Scope:
     def from_frame(cls, frame: Frame) -> Scope:
         return cls(frame.character, frame.actor, frame.zone, frame.epoch, frame.quest, frame.finished)
 
-    def require(self, character: str) -> None:
-        """A guessed player name or an empty quest cannot arm a captured scene."""
-        if (not isinstance(character, str) or character.count("@") != 1
+    def require(self, character: str | Frame) -> None:
+        """Require either the exact name or a matching live frame for this scope.
+
+        In current-character mode a new observation must match the preview
+        on all six fields, including the client actor and link session. An
+        omitted name, a character tag alone or an idle frame never qualifies.
+        """
+        if isinstance(character, Frame):
+            if Scope.from_frame(character) != self or character.blocked or not character.health:
+                raise ValueError("current player or adventure no longer matches the preview")
+        elif (not isinstance(character, str) or character.count("@") != 1
                 or any(not p or p.strip() != p for p in character.split("@"))
                 or not character.isprintable() or fingerprint(character) != self.character):
             raise ValueError("require the observed Character@Shard")
@@ -58,7 +66,7 @@ class Guard:
 
     max_age = .35
 
-    def __init__(self, scope: Scope, character: str, *, start: float, seconds: float):
+    def __init__(self, scope: Scope, character: str | Frame, *, start: float, seconds: float):
         scope.require(character)
         if type(seconds) not in (int, float) or not 1 <= seconds <= 600:
             raise ValueError("duration must be 1..600 seconds")

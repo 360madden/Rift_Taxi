@@ -41,6 +41,10 @@ def permits(frame: Frame, action: Action) -> bool:
         return frame.can_stop and frame.combat and not frame.casting and not frame.target
     if frame.casting or frame.health < 35:
         return False
+    if frame.source == Source.ATTACKER and not frame.combat:
+        return False
+    if frame.source in (Source.OBJECTIVE, Source.ASSIST) and frame.kind not in _FIGHT:
+        return False
     if isinstance(action, Move):
         return (frame.source != Source.NONE and frame.destination is not None
                 and (frame.kind in (*_FIGHT, Kind.INTERACT) or frame.source == Source.ATTACKER)

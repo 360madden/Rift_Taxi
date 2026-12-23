@@ -17,6 +17,7 @@ from test_ia_driver import Plant
 from test_ia_guard import sample
 from rift_taxi.ia import trial
 from rift_taxi.ia.link import Kind, Source
+from rift_taxi.ia.guard import Stop
 from rift_taxi.win32_identity import DesktopCandidate
 
 
@@ -84,6 +85,53 @@ class TrialTests(unittest.TestCase):
         self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World",
                                         "--seconds", 700), 0)
         self.worker.assert_not_called()
+
+    def test_explicit_current_character_binds_the_previewed_actor(self):
+        # Neither a fixed character name nor an idle/old preview may
+        # follow a changed login from observation to the first action.
+        self.observe()
+        self.assertNotEqual(self.invoke("--trial", self.path), 0)
+        self.worker.assert_not_called()
+        self.assertEqual(self.invoke("--trial", self.path, "--current-character"), 0)
+        self.assertEqual(self.worker.call_count, 1)
+
+    def test_current_character_rejects_an_actor_change_even_with_same_name(self):
+        self.observe()
+        self.initial = replace(self.initial, actor=self.initial.actor+1)
+        self.assertNotEqual(self.invoke("--trial", self.path, "--current-character"), 0)
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+
+    def test_automatic_admission_checks_original_preview_fields(self):
+        self.observe()
+        ticket = self.path/"admission.json"
+        data = json.loads(ticket.read_text())
+        data["frame"]["actor"] += 1
+        ticket.write_text(json.dumps(data))
+        self.assertNotEqual(self.invoke("--trial", self.path, "--current-character"), 0)
+        self.worker.assert_not_called()
+
+    def test_single_command_uses_only_the_operator_selected_foreground(self):
+        # The read-only stage must verify a new link gesture on the same
+        # client. The action stage still refreshes the preview and owner.
+        with patch.object(trial, "_select_desktop", return_value=self.pin) as select, \
+                patch.object(trial, "_await_link") as activate, \
+                patch.object(trial, "_switch_delay"):
+            self.assertEqual(self.invoke("--start-current", self.path, "--seconds", 5), 0)
+        select.assert_called_once()
+        activate.assert_called_once()
+        self.assertEqual(self.worker.call_count, 1)
+        self.assertTrue((self.path/"admission.json").is_file())
+        self.assertTrue((self.path/"trial"/"result.json").is_file())
+
+    def test_cancelled_launch_never_falls_through_to_trial(self):
+        with patch.object(trial, "_select_desktop", return_value=self.pin), \
+                patch.object(trial, "_await_link", side_effect=Stop("cancelled")), \
+                patch.object(trial, "_switch_delay"):
+            self.assertNotEqual(self.invoke("--start-current", self.path), 0)
+        self.worker.assert_not_called()
+        self.assertFalse(self.client.events)
+        self.assertFalse((self.path/"admission.json").exists())
 
     def test_no_admission_for_personal_or_idle_state(self):
         self.initial = replace(self.initial, quest=0, objective=0, kind=Kind.IDLE,

@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## Current character startup, 23 December 2026 UTC
+
+[4015254 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51393865786). The 0.5.2 add-on keeps the learned row available during linked non-kill objectives so combat lock cannot hide the only defense against an incoming attacker. A bystander, another player's target or an ended fight cannot trigger a defensive cast on a gathering goal. The [Windows launcher](LIVE_ADVENTURES.md#start-on-the-current-character) now supports explicit one-command activation on the foreground character and a separate preview with optional exact name checks. There is no queue or automatic restart. These startup and defense paths have fixture coverage. Keep them distinct from the preceding live receipt.
+
 ## Dustwind Howlers on LEGION, 23 December 2026 UTC
 
 [079be3c passed CI](https://github.com/360madden/Rift_Taxi/actions/runs/51390164110). One supervised group trial then exercised the 0.5.1 add-on and the Windows companion. See [the encounter report](LIVE_ADVENTURES.md#dustwind-howlers-23-december-utc). The first two segments used that revision. The third added the pointer re-entry correction. Confirmed group quest, 20 objective hits, 21,006 damage, three distinct targets, 32/32 released actions. There were two supervised restarts in the same adventure. None of the three driver results independently confirmed a finish. The cooldown and movement changes after the encounter have offline coverage. A new synthetic dune encounter finished in all 540 tested variations of speed, heading and response delay.

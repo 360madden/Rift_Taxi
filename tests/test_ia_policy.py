@@ -164,3 +164,13 @@ class PolicyTests(unittest.TestCase):
         pilot.choose(search(), 1.)
         with self.assertRaises(Stop):
             pilot.choose(search(), 130.)
+
+    def test_active_defense_during_a_non_combat_objective(self):
+        for kind in (Kind.INTERACT, Kind.UNKNOWN):
+            active = combat(kind=kind, flags=129, source=Source.ATTACKER)
+            self.assertEqual(Pilot().choose(active, 1.).button, 2)
+            for source in (Source.ASSIST, Source.OBJECTIVE):
+                bystander = replace(active, source=source)
+                self.assertIsNone(Pilot().choose(bystander, 1.))
+                self.assertFalse(permits(bystander, Click(2, "attack")))
+            self.assertFalse(permits(replace(active, flags=0), Click(2, "attack")))

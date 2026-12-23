@@ -3,7 +3,7 @@ Name = "RIFT Taxi"
 Description = "Live character, ability, quest and Instant Adventure guidance"
 Author = "RIFT Taxi"
 Email = "rift-taxi@localhost"
-Version = "0.5.1"
+Version = "0.5.2"
 Environment = "4.4"
 SavedVariables = { RiftTaxiJournal = "character" }
 RunOnStartup = { "objectives.lua", "model.lua", "combat.lua", "client.lua", "actions.lua", "link.lua", "panel.lua" }
