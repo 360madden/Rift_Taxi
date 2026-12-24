@@ -1,28 +1,43 @@
 # Offline movement review
 
-For a quick check, run `python taxi.py ia practice --scenario movement` from the repository root. It uses the local driver and an in-memory body, display, clock and release worker. There is no game input, model API or desktop controller.
+Run `python taxi.py ia practice --scenario movement` for the CLI report. The local driver uses a simulated body, display, clock and release worker. No game, desktop controller or model API is involved.
 
-## Build the optional 3D viewer
+## Watch a run
 
-Use Python 3.11 or later, Node.js and npm. From the repository root, run the following in PowerShell.
+Open `taxi-motion.html` from the portable bundle in a WebGL 2 browser. The page contains its own code, sample data, models and textures. It works from disk without a server, network, Node installation or game client. If the display stays blank, check the browser's hardware acceleration setting.
+
+1. Start with **Continuous** and **Chase**. The camera follows the current controller. The highlighted keys show the inputs at the playhead.
+2. Choose **Compare** to put the earlier short steps beside the continuous run, or **Short steps** to play the baseline alone. Both runs share a clock. The shorter run settles at the end while the other finishes. Switch layouts at any time to keep the same playback position up to the end of the selected run.
+3. Use **Side** to watch the boots, **Close** to inspect the stride and **Overhead** for the route. The brighter ribbon shows distance covered. Drag horizontally to orbit, vertically to zoom, or use the wheel. Double-click the view to reset the camera.
+4. Drag the timeline to pause and seek. Pick a playback rate or use the repeat button to loop one course. The corner button hides the controls for an unobstructed view. Reduced-motion settings start playback paused.
+
+With focus outside a form control, use **Space** to play or pause, **←** and **→** to step by 0.1 seconds, **C** to cycle cameras, **F** to hide or show the controls and **R** to rewind. **Escape** always restores the controls.
+
+## Read the comparison
+
+| Synthetic course | Speed (units/s) | Turn response (rad/s) |
+|---|---:|---:|
+| Three bends | 6.4 | π |
+| Fast turns | 7.8 | 4.5 |
+| Reversed keys | 4.9 | −2.5 |
+
+The two controllers on a course receive the same guide, key bindings and simulated response. They observe quantized positions at 10 Hz. Neither sees the simulated body's heading or speed directly. The baseline declines continuous movement extensions. **W presses**, **W held** and the colored timeline strips cover the time from first key down to last key up. Speed estimates use 212 ms of horizontal travel. The body can finish moving after release.
+
+The highlands, archer and equipment are original. The two generated texture sheets supply the ground, stone, bark and oak leaves. The viewer builds the trail from relative profiles and invents the surroundings. The 17-bone rig uses distance along the track for the stride. During foot contact the hips adjust to keep the supporting boot planted on the visible triangle without stretching the leg. Scenery can shorten the camera's line of sight. It has no effect on poses supplied by the controller or on route choice.
+
+This is a visualization of movement timing and steering. It cannot validate in-game animation, character facing, collision clearance, combat or quest credit. Private recordings and game files stay outside the distribution.
+
+## Build and test
+
+Use Python 3.11 or later, Node.js 20 or later and npm from the repository root. On Windows, run the following in PowerShell.
 
 ```powershell
 npm.cmd ci --prefix scripts/motion_preview --ignore-scripts --no-audit --no-fund
+npm.cmd test --prefix scripts/motion_preview
+python -B -m unittest discover -s tests -p test_ia_motion_preview.py
 python -B -m scripts.motion_preview.build
 ```
 
-The first command installs the pinned development packages. The second runs both controllers on each synthetic course and writes `artifacts/taxi-motion.html`. Open that file in a WebGL 2 browser. The page is self-contained and runs offline. Neither npm nor the viewer is part of Taxi's Python installation. Use `--output NAME.html` to select a different file. Rebuilding replaces the chosen output.
+The install step gets the pinned development dependencies. The Node tests check surface interpolation against ray hits, camera clearance, skin weights, fixed leg lengths, foot contact on slopes and curves, and deterministic seeking. The separate Python tests check motion and timing without Node. The builder rejects incomplete simulations and unpaired key events. It writes `artifacts/taxi-motion.html` by default. Use `--output NAME.html` to select another file. A rebuild replaces the selected output.
 
-## Compare the runs
-
-- **Three bends** follows a guide at 6.4 units per second. **Fast turns** uses 7.8 units per second and a 4.5 radian per second turn. **Reversed keys** swaps the turn response and reduces travel speed to 4.9 units per second.
-- Both panels receive the same guide, speed, controls and quantized 10 Hz position feed for their own run. Short steps declines continuous movement. The other panel runs the current controller. Neither can read the simulated body's heading or speed directly.
-- Watch **W presses**, **W held** and the two timeline strips. The percentages and strips refer to each approach from the first DOWN to the last UP. Displayed speed estimates horizontal movement over a 212 ms window. The body can finish moving after key release.
-- Choose **Chase**, **Side** or **Overhead**. Drag to orbit, scroll to zoom and double-click to reset. The overhead ribbon brightens along each traveled path.
-- Drag the timeline to pause and seek. With focus outside a control, use Space for play or pause, the arrow keys to step by 0.1 seconds, C for the camera and R for replay. The loop button repeats one approach. Playback pauses initially for reduced-motion settings.
-
-The character and landscape are original. The gait uses distance traveled, planted feet and a two-segment leg solver. The viewer builds a rolling meadow around relative sample heights. It illustrates timing and steering. It cannot reproduce the RIFT engine's gait, collision handling, body yaw or terrain.
-
-## Verification
-
-Run `python -B -m unittest discover -s tests -p test_ia_motion_preview.py` for data and timing checks without Node. The builder refuses an unsuccessful simulation or an unpaired key. Private gameplay recordings, terrain data and game assets stay outside the source bundle. For the movement and release rules see [Live Adventures](../../docs/LIVE_ADVENTURES.md#checking-continuous-movement).
+Neither the viewer nor its development tools are required by the installed Python runtime. See [Live Adventures](../../docs/LIVE_ADVENTURES.md#checking-continuous-movement) for movement and release rules.

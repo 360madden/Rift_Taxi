@@ -1,267 +1,344 @@
-// A small original meadow, shared by both cameras. The paired tracks
-// supply only relative grade and trail alignment. Nothing in this file
-// reads a map or supplies physics, controls or data back to Taxi.
+// A rolling upland built around the two relative movement profiles. The
+// grade along a run is informed by its positions. All surrounding land,
+// objects and distant mountains are original visual geometry only.
 import * as T from 'three';
+import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
+import {material,foliage} from './surfaces.js';
+import {camp} from './waystation.js';
+import {valley,heightSampler} from './terrain.js';
+export {prepareSurfaces} from './surfaces.js';
 
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const mix = (a, b, f) => a + (b - a) * f;
-const sq = x => x * x;
-const color = n => new T.Color(n);
-
-// A repeatable scene also makes time scrubbing and screenshots comparable.
+const {sin,cos,PI}=Math, TAU=PI*2;
 function randomSource(seed) {
   return () => {
-    seed = (1664525 * seed + 1013904223) >>> 0;
-    return seed / 4294967296;
+    seed=(1664525*seed+1013904223)>>>0;
+    return seed/4294967296;
   };
 }
 
-// A column of trail samples per unit of forward travel. This is a
-// display approximation near the runner, with invented hills beyond it.
-function meadow({tracks, range}) {
-  const start = -19, end = Math.ceil(range) + 40, columns = [];
-  for (let f = start; f <= end; ++f) {
-    const lines = tracks.map(({rows}) => {
-      let best = Infinity, point;
-      for (const p of rows) {
-        const diff = Math.abs(-p[3]-f);
-        if (diff < best) { best = diff; point = p; }
-      }
-      return {x:point[1], y:point[2]};
-    });
-    const [a,b] = lines.sort((i,j) => i.x-j.x);
-    const t = clamp((f + Math.min(...tracks.map(t => t.rows.at(-1)[3]))) / 20, 0, 1);
-    const mid = (a.x+b.x) / 2 * (1-t) + t * 2.5*Math.sin(f*.2);
-    columns.push([mid, 2.1 + (b.x-a.x)*.52*(1-t), a.x, a.y, b.x, b.y]);
+function hillside(scene,land) {
+  // Denser triangles near the feet and gravel. Far vertices cover the
+  // mountain skyline without paying that density over the entire valley.
+  const {height,road,edge,range}=land;
+  const nx=216, nz=Math.ceil(range*2.4)+172;
+  const geo=new T.PlaneGeometry(1,1,nx,nz);
+  const pos=geo.attributes.position, uv=geo.attributes.uv, tones=[];
+  function axis(n,inside) {
+    const v=Math.abs(n), extra=Math.max(0,v-inside);
+    return Math.sign(n)*(v*.355+extra*extra*.036);
   }
-  const line = (f, i=0) => {
-    const pos = clamp(f, start, end-.001)-start, row = Math.floor(pos);
-    return mix(columns[row][i], columns[row+1][i], pos-row);
-  };
-  const height = (x,z) => {
-    const f = -z, dist = Math.abs(x-line(f));
-    const a = line(f,2), b = line(f,4);
-    const t = clamp((x-a+.4)/(b-a+.8),0,1);
-    const grade = mix(line(f,3), line(f,5), t);
-    const rugged = clamp((dist - line(f,1) + .3)*.102,0,1);
-    const hill = (2.1 + Math.sin(x*.239 - z*.071)*1.73 + Math.cos(z*.26+x*.083)*1.1
-                    + Math.sin(x*.39+z*.35)*.4 + Math.cos(x*.57)*.38);
-    const far = Math.max(0,dist-14) * (.28+.17*Math.sin(z*.19+x*.072));
-    return grade + (hill*rugged*rugged) + far + .035*Math.sin(x*1.1+z*.9);
-  };
-  const edge = (x,z) => Math.abs(x-line(-z))-line(-z,1)+.25*Math.sin(z*1.4+x);
-  return {height, edge, line, end, start};
-}
-
-function landscape(scene, ground, rand) {
-  const {start,end,height,edge} = ground;
-  const nx = 154, nz = (end-start)*2;
-  const geo = new T.PlaneGeometry(77, end-start, nx, nz);
-  geo.rotateX(-Math.PI/2);
-  const p = geo.getAttribute('position'), colors = [];
-  for (let i=0; i<p.count; i++) {
-    const x = p.getX(i), z = p.getZ(i)-(start+end)/2, y = height(x,z);
-    p.setXYZ(i,x,y,z);
-    const meadow = color(0x749345).lerp(color(0xa7b848),
-      .46+.28*Math.sin(x*1.49-z*.6)+.20*Math.cos(z*1.24+x*.1));
-    const path = color(0xab815a).lerp(color(0xd2af74),.4+.25*Math.cos(x*2+z*.41)+rand()*.26);
-    const distance = edge(x,z);
-    const fade = clamp(.7+distance*.4+rand()*.32,0,1);
-    const c = path.lerp(meadow,fade).multiplyScalar(.78+rand()*.22);
-    colors.push(c.r,c.g,c.b);
+  for(let i=0;i<pos.count;i++) {
+    const x=axis(i%(nx+1)-nx*.5,51);
+    const z=axis(Math.floor(i/(nx+1))-nz*.5,nz*.5-56)-range*.5;
+    const y=height(x,z);
+    pos.setXYZ(i,x,y,z);
+    uv.setXY(i,edge(x,z),road(x,z));
+    const shade=.87+.105*sin(.39*x+.15*z)+.084*cos(.22*x-.18*z);
+    tones.push(shade,shade*.972,shade*.94);
   }
-  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  geo.setAttribute('color',new T.Float32BufferAttribute(tones,3));
   geo.computeVertexNormals();
-  const floor = new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,roughness:1}));
-  floor.receiveShadow = true;
-  scene.add(floor);
+  const slope=new T.Mesh(geo,material('slope'));
+  slope.receiveShadow=true;
+  scene.add(slope);
+  land.height=heightSampler(pos,nx,nz);
 }
 
-// Each mesh family costs one draw call, even for thousands of tufts.
-// Instance matrices include the world transform. The static world is
-// shared for both passes and rebuilt only on a course change.
-function forest(scene, terrain, rand, range) {
-  const {line,edge,height} = terrain;
-  const base = new T.Object3D(), groups = new Map();
-  const shapes = {
-    wood: new T.CylinderGeometry(.75,1,1,7),
-    boulder: new T.DodecahedronGeometry(1),
-    leaf: new T.IcosahedronGeometry(1,0),
-    bush: new T.IcosahedronGeometry(1,1),
-    needle: new T.ConeGeometry(1,1,9),
-    board: new T.BoxGeometry(),
-    sprig: new T.ConeGeometry(1,1,3),
-  };
-  function add(shape, tint, x,y,z, a,b,c, pitch=0, yaw=0, roll=0) {
-    base.position.set(x,y,z);
-    base.rotation.set(pitch,yaw,roll);
-    base.scale.set(a,b,c);
-    base.updateMatrix();
-    if (!groups.has(shape)) groups.set(shape,[]);
-    groups.get(shape).push([base.matrix.clone(),color(tint)]);
+// Batch repeated meshes and limit shadow work on distant trees. Instance
+// matrices live in world space. No scene objects persist across courses.
+class Instances {
+  constructor(scene,geometry,shader,cast=true,receive=true) {
+    this.scene=scene;
+    this.geometry=geometry;
+    this.shader=shader;
+    this.cast=cast;
+    this.receive=receive;
+    this.items=[];
+    this.tmp=new T.Object3D();
   }
-  const choose = list => list[Math.floor(rand()*list.length)];
-  const grass = [0x6b922a,0x759941,0x98ad2d,0x97bc42,0xb9b73a,0x608939,0xb3c253];
-  const stone = [0x8d8f83,0x6c7876,0x70787c,0x858a83,0xb0a28a];
-  const birch = [0x639044,0x688f2c,0xa9b63d,0x94a83c,0x608b3d];
-  const pine = [0x22514b,0x256153,0x30705b,0x448462];
-  const bark = [0x754d36,0x5b3b2b,0x674733];
-  const fall = [0xd6a437,0xe19a2c,0xc06328,0xeebc45];
-
-  for (let i=0; i<500; i++) {
-    const z = 14-rand()*(range+46), side=rand()<.5?-1:1;
-    const x = line(-z)+side*(8.7+rand()*24);
-    if (edge(x,z) < 6 || (z>-5 && edge(x,z)<10)) continue;
-    const y = height(x,z), h = 3+rand()*8;
-    const trunk = choose(bark);
-    if (rand()<.51) {
-      add('wood',trunk,x,y+h*.25-.45,z,h*.026,h*.64,h*.026);
-      for (let j=0; j<4; j++) {
-        const w = h*(.24-.035*j);
-        add('needle',pine[j],x,y+h*(.41+.145*j),z,w,h*.44,w,0,rand()*6.28);
-      }
-    } else {
-      const tone = rand()<.27?fall:birch;
-      add('wood',trunk,x,y+h*.24-.3,z,h*.036,h*.70,h*.036,.07,0,.04);
-      for (let j=0; j<6; j++) {
-        const theta = j*2.4;
-        const r = j===5?0:h*(.11+.09*rand());
-        const dy = h*(.66+.04*j);
-        const tx = x+r*Math.cos(theta), tz = z+r*Math.sin(theta);
-        add('wood',trunk,(x+tx)*.5,y+dy*.83,(z+tz)*.5,h*.015,dy*.43,h*.015,
-            Math.sin(theta)*.52,0,-Math.cos(theta)*.52);
-        add('bush',choose(tone),tx,y+dy,tz,h*.24,h*(.15+rand()*.09),h*.24,rand()*.1,theta,.2*rand());
-      }
-    }
+  add(x,y,z,w,h,d,shade,rx=0,ry=0,rz=0) {
+    const o=this.tmp;
+    o.position.set(x,y,z);
+    o.rotation.set(rx,ry,rz,'YXZ');
+    o.scale.set(w,h,d);
+    o.updateMatrix();
+    this.items.push([o.matrix.clone(),new T.Color(shade)]);
   }
-  // Groups of weathered rocks and shrubs leave a wide clear camera path.
-  for (let i=0;i<540;i++) {
-    const z = 10-rand()*(range+37), x = line(-z)+(rand()-.5)*43;
-    if (edge(x,z)<1.8) continue;
-    const h = height(x,z), size = (.23+rand()**2*2.1)*clamp((edge(x,z)-1)*.19,.12,1);
-    const rock = rand()<.58;
-    add(rock?'boulder':'leaf',choose(rock?stone:birch),x,h+size*.17,z,
-        size,size*(.65+rand()*.41),size*.94,.22,rand()*3,.12);
-  }
-  for (let i=0;i<12600;i++) {
-    const z = 7-rand()*(range+15), x = line(-z)+(rand()-.5)*24, r = edge(x,z);
-    const y = height(x,z), a = rand(), w = .022 + a*.055;
-    if (r < -.78) {
-      if (rand()<.15) add('boulder',choose([0x9b805b,0xc5ac85,0xc8b58d]),x,y+.009,z,
-                         w*1.6,w*.36,w*1.1,0,rand()*6);
-      continue;
-    }
-    const h = (.09 + a*.24)*clamp(r+1,.3,1);
-    const tint = choose(grass);
-    add('sprig',tint,x,y+h*.4,z,w,h,w,0,rand()*3,(rand()-.5)*.95);
-    if (i%3===0) {
-      add('sprig',choose(grass),x+.06,y+h*.33,z+.02,w*.73,h*.87,w*.71,.17,0,-.59);
-      add('sprig',choose(grass),x-.06,y+h*.3,z-.04,w*.64,h*.8,w,.1,0,.55);
-    }
-    if (r>.05 && rand()<.07) {
-      add('leaf',choose([0xffdf85,0xfff4d8,0xc185ee,0xffb05b]),x,y+h,z,.056,.06,.06);
-    }
-  }
-  // Low roadside rails give the side camera a fixed speed reference.
-  for (const sign of [-1,1]) {
-    let last = null;
-    for (let f=5;f<range+7;f+=3) {
-      if ((Math.floor((f+sign*5)/16)%2)===1) { last=null; continue; }
-      const x = line(f)+sign*(line(f,1)+3.3), y = height(x,-f);
-      add('board',0x76523c,x,y+.49,-f,.19,1.28,.17,.036,.03,-.08);
-      add('board',0xe5b969,x,y+1.04,-f,.21,.09,.2);
-      if (last) {
-        const midX=(x+last.x)/2, midY=(y+last.y)/2;
-        for (const v of [.4,.85]) add('board',0x9b7252,midX,midY+v,-f+1.5,.11,.13,
-          Math.hypot(x-last.x,y-last.y,3)+.05,Math.atan2(y-last.y,3),Math.atan2(last.x-x,3));
-      }
-      last={x,y};
-    }
-  }
-  // A distant gateway is an original landmark for orientation.
-  const gate = range+2;
-  const y = height(0,-gate);
-  for (const s of [-1,1]) {
-    add('board',0x7b838a,s*4,y+3,-gate,2,7,2.5);
-    for (const h of [.4,5.9]) {
-      add('board',0xb5ad91,s*4,y+h,-gate,2.6,.6,3);
-    }
-    add('needle',0x334457,s*4,y+7.4,-gate,2.1,3.2,2.1,0,.3);
-    add('board',0x176b72,s*4,y+4,-gate+1.34,.98,3.1,.04);
-    add('board',0xecca79,s*4,y+4.45,-gate+1.38,.49,.49,.03,0,0,.785);
-  }
-  add('board',0x9b978a,0,y+5.85,-gate,8.8,1.1,1.7);
-  add('board',0xb9b18d,0,y+6.38,-gate,9.4,.25,2.3);
-
-  // Distant irregular ridges, partially snow capped.
-  for (let i=0;i<75;i++) {
-    const a=Math.PI*2*i/75, r=69+rand()*24;
-    const x=Math.sin(a)*r, z=Math.cos(a)*r-range*.46;
-    const h=12+rand()*25, w=10+rand()*17;
-    add('needle',choose([0x768aa6,0x698794,0x8a98a8]),x,h*.5-4,z,w,h,w*.87,.05,a);
-    if (h>23) add('needle',0xf2f3e9,x,h*.88-3.8,z,w*.255,h*.25,w*.222,.05,a);
-  }
-  for (const [name, list] of groups) {
-    const mat = new T.MeshLambertMaterial();
-    const obj = new T.InstancedMesh(shapes[name],mat,list.length);
-    list.forEach(([m,c],i) => { obj.setMatrixAt(i,m); obj.setColorAt(i,c); });
-    obj.castShadow = name!=='sprig' && name!=='leaf';
-    obj.receiveShadow = true;
-    scene.add(obj);
+  finish() {
+    if(!this.items.length) return;
+    const batch=new T.InstancedMesh(this.geometry,this.shader,this.items.length);
+    this.items.forEach(([m,c],i)=>{batch.setMatrixAt(i,m);batch.setColorAt(i,c)});
+    batch.castShadow=this.cast;
+    batch.receiveShadow=this.receive;
+    this.scene.add(batch);
+    return batch;
   }
 }
 
-function atmosphere(scene) {
-  scene.background = color(0xaddbeb);
-  scene.fog = new T.FogExp2(0xc9e0ea,.017);
-  const sky = new T.Mesh(new T.SphereGeometry(185,32,24),new T.ShaderMaterial({
-    side:T.BackSide, depthWrite:false,
-    vertexShader: `
-      varying vec3 dir;
-      void main() {
-        dir=(modelMatrix*vec4(position,1.)).xyz-cameraPosition;
+// Displace a welded mesh rather than moving unrelated face vertices,
+// preserving shared edges as the sides are worn into a blocky outcrop.
+function cragGeometry(seed,lod=2) {
+  const source=new T.IcosahedronGeometry(1,lod);
+  source.deleteAttribute('uv');
+  source.deleteAttribute('normal');
+  const geo=mergeVertices(source);
+  source.dispose();
+  const pos=geo.attributes.position;
+  const facet=n=>Math.sign(n)*Math.pow(Math.abs(n),.69);
+  for(let i=0;i<pos.count;i++) {
+    const [x,y,z]=[pos.getX(i),pos.getY(i),pos.getZ(i)];
+    const n=1+.085*sin(x*11+y*6+z*15+seed)+.056*cos(x*25-19*z+seed);
+    pos.setXYZ(i,(facet(x)*n+.18*y)*(1-.14*y),
+      facet(y)*n+.074*sin(14*x-z*16+seed),facet(z)*n*(1-.18*y));
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+function boulders(scene,land,rnd) {
+  const {range,line,edge,height}=land;
+  const sets=[1,2,3].map(k=>new Instances(scene,cragGeometry(17*k,k),material('stone')));
+  const tint=()=>new T.Color(.8,.82,.84).multiplyScalar(.65+.48*rnd());
+  for(const s of [-1,1]) {
+    // Large strata slope toward the valley, with irregular broken crowns.
+    for(let f=-21; f<range+57; f+=2.4+rnd()*5.4) {
+      const offset=24.5+7*sin(.106*f+s)+rnd()*8;
+      // Leave a generous turning circle and a gap for the roadside
+      // awning. Avoiding overlap here also keeps the opening shot clear.
+      const r=3.7+4.2*rnd(),radius=r*1.58;
+      const margin=land.extent(s,f,radius+3)+radius+(f<13?11.8:9.1);
+      const x=s*Math.max(offset,margin,s>0&&f>7&&f<34?land.tentX+12:0);
+      const y=height(x,-f);
+      land.obstacles.push({x,z:-f,radius,top:y+r*1.74});
+      sets[2].add(x,y-.35,-f,r,r*(.84+.78*rnd()),r*1.41,tint(),.13-.26*rnd(),rnd()*.29,-s*.21);
+    }
+    for(let i=0;i<130;i++) {
+      const f=-13+(range+58)*rnd();
+      let x=line(f)+s*(5.8+19*rnd());
+      const size=.2+Math.pow(rnd(),2)*2.2;
+      if(edge(x,-f)<3 || (f<9 && Math.abs(x)<14) ||
+          land.clearing(x,-f)<3+size)continue;
+      // Keep the normal side-camera corridor open on either track.
+      if(size>.55) {
+        const clearance=6.12+land.extent(s,f,size*1.42+2.2)+size*1.42;
+        x=s*Math.max(clearance,s*x);
+      }
+      const y=height(x,-f);
+      if(size>.55)land.obstacles.push({x,z:-f,radius:size*1.42,top:y+size*.91});
+      sets[1].add(x,y-size*.17,-f,size*1.18,size*.71,size,tint(),.26,rnd()*TAU,.24*rnd());
+    }
+  }
+  for(let j=0;j<2200;j++) {
+    const z=9-rnd()*(range+26), x=line(-z)+(rnd()-.5)*17;
+    const a=edge(x,z), w=.02+.083*rnd()**3;
+    if(a < -.15 || a > .3 && rnd() < .52) continue;
+    sets[0].add(x,height(x,z)-.012,z,w*1.23,w*.49,w,tint(),.21,rnd()*TAU,.21);
+  }
+  sets.forEach(g=>g.finish());
+}
+
+function orchard(scene,land,rnd) {
+  const {height,line,range}=land;
+  const trunk=new Instances(scene,new T.CylinderGeometry(.64,1,1,10),material('oak'));
+  const arm=new Instances(scene,new T.CylinderGeometry(.49,1,1,6),material('oak'));
+  const leafMesh=new T.PlaneGeometry(1,1,3,3);
+  const pos=leafMesh.attributes.position;
+  for(let i=0;i<pos.count;i++) {
+    // Shallow arched fans around each branch have an under- and upper side.
+    const x=pos.getX(i), y=pos.getY(i);
+    pos.setZ(i,.091-.38*x*x-.22*y*y);
+  }
+  leafMesh.computeVertexNormals();
+  const sprays=new Instances(scene,leafMesh,foliage());
+  const horizon=new Instances(scene,leafMesh,foliage(),false,false);
+  const pale=0xd1c8b5;
+  const vector=(...a)=>new T.Vector3(...a);
+  const up=vector(0,1,0);
+  function branch(group,a,b,r) {
+    const dir=b.clone().sub(a), midpoint=a.clone().lerp(b,.51);
+    const obj=group.tmp;
+    obj.scale.set(r,dir.length()*1.14,r);
+    obj.position.copy(midpoint);
+    obj.quaternion.setFromUnitVectors(up,dir.normalize());
+    obj.updateMatrix();
+    group.items.push([obj.matrix.clone(),new T.Color(pale)]);
+  }
+  function fan(group,pos,size,az,brightness) {
+    const c=new T.Color(.87,1,.86).multiplyScalar(brightness);
+    group.add(pos.x,pos.y,pos.z,size*1.11,size,size,c,.25+rnd()*1.24,az,-.84+rnd()*1.68);
+  }
+  function tree(x,z,h,far=false) {
+    const y=height(x,z);
+    const root=vector(x,y-.55,z), girth=h*(far ? .047:.064);
+    if(!far)land.obstacles.push({x,z,radius:1.8*girth,top:y+h*.76});
+    const mid=vector(x+.066*h,y+h*.28,z-.047*h), fork=vector(x-.022*h,y+h*.59,z-.084*h);
+    branch(trunk,root,mid,girth);
+    branch(trunk,mid,fork,girth*.72);
+    if(!far) {
+      for(let i=0;i<7;i++) {
+        const a=TAU*i/7, d=h*.115;
+        const foot=vector(x+d*cos(a),0,z+d*sin(a));
+        foot.y=height(foot.x,foot.z)-.173;
+        branch(arm,mid.clone().lerp(root,.53),foot,girth*.54);
+      }
+    }
+    const arms=far?5:9;
+    for(let i=0;i<arms;i++) {
+      const a=i*2.4+.31*rnd(), u=cos(a), v=sin(a);
+      const top=i===0;
+      const radius=top ? .085:.14+.21*rnd();
+      const origin=mid.clone().lerp(fork,top?1:.2+.8*rnd());
+      const tip=vector(x+u*radius*h,y+h*(top ? .971:.655+.216*rnd()),z+v*radius*h);
+      const knuckle=origin.clone().lerp(tip,.57);
+      knuckle.y-=h*.089;
+      knuckle.x+=v*h*.063;
+      branch(arm,origin,knuckle,girth*.49);
+      branch(arm,knuckle,tip,girth*.289);
+      if(!far) {
+        const side=tip.clone().add(vector(.117*h*v,-.111*h,-.12*h*u));
+        branch(arm,knuckle,side,girth*.18);
+        fan(sprays,side,h*.31,a,.73);
+      }
+      for(let j=0;j<(far?4:8);j++) {
+        const angle=j*2.4+a, d=h*rnd()*.135;
+        const loc=tip.clone().add(vector(d*sin(angle),h*(rnd()-.53)*.142,d*cos(angle)));
+        fan(far?horizon:sprays,loc,h*(far ? .60:.32+rnd()*.142),angle,(.55+rnd()*.49)*(top?1.24:1));
+      }
+    }
+  }
+  // Keep room around the origin as the initial facing can be nearly
+  // perpendicular to the road. The camera must be able to follow it.
+  for(const side of [-1,1]) {
+    for(let z=16;z>-range-30;z-=11+rnd()*16) {
+      const f=-z, x=line(f)+side*((f<8?16:10)+12*rnd());
+      if(land.clearing(x,z)>4.6)tree(x,z,8.2+6.9*rnd());
+    }
+    for(let i=0;i<47;i++) {
+      const z=20-rnd()*(range+100);
+      tree(side*(31+rnd()*45),z,6+10*rnd(),true);
+    }
+  }
+  for(let i=0;i<20;i++)tree((rnd()-.5)*69,-range-29-rnd()*29,8+rnd()*7,true);
+  // Low gorse clusters break up the transition into the open grass.
+  for(let i=0;i<240;i++){
+    const f=-9+rnd()*(range+36), x=line(f)+(rnd()-.5)*38;
+    if(land.edge(x,-f)<3.4 || land.clearing(x,-f)<3.35 || f<8 && Math.abs(x)<11)continue;
+    const y=height(x,-f);
+    const sz=.7+1.64*rnd();
+    for(let j=0;j<7;j++) fan(sprays,vector(x,y+sz*.16,-f),sz,j*2.4,.69+.24*rnd());
+  }
+  [trunk,arm,sprays,horizon].forEach(set=>set.finish());
+}
+function pasture(scene,land,rnd) {
+  const {height,edge,line,range}=land;
+  // Tapered bent blades share a single geometry. Diffuse variation down
+  // each blade keeps the base in the shadow of its neighbours.
+  const vertices=[], tones=[];
+  for(let i=0;i<6;i++) {
+    const angle=i*2.4, x=.19*cos(angle), z=.19*sin(angle), h=.49+.51*rnd();
+    const w=.053+.048*rnd(), dx=sin(angle)*w, dz=cos(angle)*w;
+    vertices.push(x-dx,-.12,z+dz,x+dx,-.12,z-dz,x*3,h,z*3);
+    tones.push(.39,.4,.3,.41,.46,.34,1.3,1.22,.77);
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
+  geo.setAttribute('color',new T.Float32BufferAttribute(tones,3));
+  geo.computeVertexNormals();
+  const m=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
+  const grass=new Instances(scene,geo,m,false);
+  const flower=new Instances(scene,new T.IcosahedronGeometry(1,0),new T.MeshLambertMaterial(),false);
+  for(let i=0;i<15600;i++){
+    const f=-16+rnd()*(range+35),x=line(f)+(rnd()-.5)*37;
+    const margin=edge(x,-f);
+    if(margin<-.36 || land.clearing(x,-f)<1.8 || margin<.35 && rnd()<.7) continue;
+    const g=.52+.29*cos(x*.47+f*.76)+.26*sin(x*2.1+f*.44);
+    const h=.065+.325*rnd()**1.4*g;
+    const y=height(x,-f);
+    const c=new T.Color(0x617133).lerp(new T.Color(0xc2aa54),rnd()*.71);
+    grass.add(x,y,-f,.185,h,.18,c,0,rnd()*TAU);
+    if(rnd()<.025 && g>.6) flower.add(x,y+h*.67,-f,.033,.022,.03,
+      [0xe3c277,0xd8d4e8,0xad85bd,0xefc65c][i%4]);
+  }
+  grass.finish();
+  flower.finish();
+}
+
+function sky(scene) {
+  scene.background=new T.Color(0xafd0ed);
+  scene.fog=new T.FogExp2(0xa0b1c8,.0119);
+  const dome=new T.Mesh(new T.SphereGeometry(224,32,16),new T.ShaderMaterial({
+    side:T.BackSide,depthWrite:false,
+    vertexShader:`
+      varying vec3 bearing;
+      void main(){
+        bearing=(modelMatrix*vec4(position,1.)).xyz-cameraPosition;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
-    fragmentShader: `
-      varying vec3 dir;
+    fragmentShader:`
+      varying vec3 bearing;
+      float hashSky(vec2 v){
+        vec3 q=fract(vec3(v.xyx)*vec3(.1031,.1099,.0927));
+        q+=dot(q,q.zyx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      float wisps(vec2 p) {
+        vec2 i=floor(p),u=fract(p);u=u*u*(3.-2.*u);
+        return mix(mix(hashSky(i),hashSky(i+vec2(1.,0.)),u.x),
+                   mix(hashSky(i+vec2(0.,1.)),hashSky(i+vec2(1.)),u.x),u.y);
+      }
       void main() {
-        vec3 n=normalize(dir);
-        vec3 c=mix(vec3(.93,.89,.74),vec3(.115,.51,.86),smoothstep(-.06,.54,n.y));
-        c+=vec3(.35,.24,.09)*pow(max(dot(n,normalize(vec3(-.55,.34,-.85))),0.),13.);
+        vec3 n=normalize(bearing);
+        vec2 p=n.xz/(max(.0,n.y)+.17);
+        float haze=wisps(p*2.)*.47+wisps(p*4.3)*.29+wisps(p*9.1)*.15+wisps(p*21.)*.09;
+        vec3 c=mix(vec3(.52,.624,.74),vec3(.125,.276,.47),smoothstep(-.05,.52,n.y));
+        c=mix(c,vec3(.89,.868,.82),smoothstep(.5,.87,haze)*.61*smoothstep(.0,.26,n.y));
+        float sun=max(dot(n,normalize(vec3(-.59,.49,-.745))),0.);
+        c+=vec3(.62,.54,.34)*pow(sun,11.)+vec3(.89,.84,.75)*pow(sun,422.);
         gl_FragColor=vec4(c,1.);
         #include <colorspace_fragment>
       }`
   }));
-  sky.renderOrder = -5;
-  scene.add(sky);
-  const sun = new T.DirectionalLight(0xffe4bc,2.25);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024,1024);
-  sun.shadow.normalBias=.031;
-  sun.shadow.bias=-.00026;
-  Object.assign(sun.shadow.camera,{left:-13,right:13,top:13,bottom:-13,near:.5,far:70});
+  dome.renderOrder=-4;
+  scene.add(dome);
+  const sun=new T.DirectionalLight(0xffeaca,2.35);
+  sun.castShadow=true;
+  sun.shadow.mapSize.set(1536,1536);
+  sun.shadow.normalBias=.021;
+  sun.shadow.bias=-.00021;
+  Object.assign(sun.shadow.camera,{left:-16,right:16,top:16,bottom:-16,near:.5,far:86});
   sun.shadow.camera.updateProjectionMatrix();
-  scene.add(sun, sun.target, new T.HemisphereLight(0xe2f3ff,0xd6ad84,1.7));
-  return (x,y,z) => {
-    sun.position.set(x-13,y+21,z-9);
-    sun.target.position.set(x,y,z);
+  scene.add(sun,sun.target,new T.HemisphereLight(0xe1eeff,0xcfb385,1.51));
+  const bounce=new T.DirectionalLight(0xc3d9ff,.67);
+  bounce.position.set(4,2,7);
+  scene.add(bounce);
+  return (x,y,z)=>{
+    // Center the detailed shadow region on the subject and the view ahead.
+    sun.position.set(x-21,y+30,z-17);
+    sun.target.position.set(x,y,z-4);
   };
 }
 
-export function createWorld(course, seed) {
-  const scene = new T.Scene();
-  const rnd = randomSource(seed);
-  const terrain = meadow(course);
-  landscape(scene,terrain,rnd);
-  forest(scene,terrain,rnd,course.range);
-  const illuminate = atmosphere(scene);
-  return {scene,terrain,illuminate};
+export function createWorld(course,seed) {
+  const scene=new T.Scene(), rnd=randomSource(seed), terrain=valley(course);
+  hillside(scene,terrain);
+  boulders(scene,terrain,rnd);
+  orchard(scene,terrain,rnd);
+  pasture(scene,terrain,rnd);
+  const light=sky(scene);
+  const shimmer=camp(scene,terrain,rnd);
+  return {scene,terrain,illuminate(x,y,z,sec){
+    light(x,y,z);
+    shimmer(sec);
+  }};
 }
 
 export function dispose(scene) {
   const used = new Set();
   scene.traverse(mesh => {
     if (mesh.isInstancedMesh) mesh.dispose();
+    if (mesh.skeleton && !used.has(mesh.skeleton)) {
+      mesh.skeleton.dispose();
+      used.add(mesh.skeleton);
+    }
     if (mesh.shadow) mesh.shadow.dispose();
     for (const part of [mesh.geometry,mesh.material]) {
       if (part && !used.has(part)) {

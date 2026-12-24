@@ -37,7 +37,7 @@ python taxi.py status
 
 These commands work with RIFT closed. Practice uses the same adventure policy in a simulated encounter. The [quick start](docs/QUICKSTART.md) covers the optional Windows window, read-only preview, one supervised run, stop controls and private history. The installed `rift-taxi` command and `python -m rift_taxi` offer the same interface.
 
-The movement scenario follows an escort through three bends and reports forward presses, time held, running turns and final distance. The [optional 3D comparison](scripts/motion_preview/README.md) plays short steps and the continuous controller side by side on the same synthetic course.
+The movement scenario follows an escort through three bends and reports forward presses, time held, running turns and final distance. The [offline 3D viewer](scripts/motion_preview/README.md) opens behind the runner on a highland trail. Choose **Compare** to see short steps beside continuous movement or **Side** to check foot placement.
 
 Use `python taxi.py install-addon` to install the bundled add-on locally. For an upgrade, `python taxi.py install-addon --update` saves a backup before replacing changed Taxi files. Reload the game UI after an update.
 

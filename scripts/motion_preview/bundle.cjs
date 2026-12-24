@@ -7,6 +7,9 @@ const read = p => fs.readFileSync(p, 'utf8');
 const js = require(path.join(modules, 'esbuild')).buildSync({
   entryPoints: [path.join(__dirname, 'player.js')],
   nodePaths: [modules], write: false, bundle: true, minify: true,
+  // Keep the two original surface textures in the page. Playback from
+  // disk has no path resolution, local server or external requests.
+  loader: {'.png': 'dataurl'},
   target: 'es2020', platform: 'browser', format: 'iife',
 }).outputFiles[0].text;
 const page = read('index.html')

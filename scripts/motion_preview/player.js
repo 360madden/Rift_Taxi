@@ -1,8 +1,9 @@
 // Single-page offline playback. The display consumes static JSON only.
 // Time, distance and key state are independently recoverable when seeking.
 import * as T from 'three';
-import {createWorld, dispose} from './world.js';
+import {createWorld, dispose, prepareSurfaces} from './world.js';
 import {runner} from './runner.js';
+import {trajectory,follow} from './playback.js';
 
 const $ = id => document.getElementById(id);
 const scenarios = JSON.parse($('data').textContent);
@@ -17,34 +18,6 @@ const metric = t => {
   const total = holds.reduce((sum,[a,b])=>sum+b-a,0);
   return {holds,total,duty:total/t.span};
 };
-
-function trajectory(track) {
-  // Angle unwrap and a cumulative horizontal odometer. Interpolation
-  // cannot advance a stationary sample. Distinct, repeated positions are
-  // important here as visible evidence of pauses in the old approach.
-  const list=[];
-  for (const [t,x,y,z,bearing] of track.rows) {
-    const last=list.at(-1);
-    const dh=last ? bearing-last.h : 0;
-    const h=last ? last.h+Math.atan2(Math.sin(dh),Math.cos(dh)) : bearing;
-    const s=last ? last.s+Math.hypot(x-last.x,z-last.z) : 0;
-    list.push({t,x,y,z,h,s});
-  }
-  function interpolate(key,u) {
-    if (u<=list[0][key]) return list[0];
-    if (u>=list.at(-1)[key]) return list.at(-1);
-    let left=0, right=list.length-1;
-    while (right-left>1) {
-      const mid=(left+right)>>1;
-      if (list[mid][key]<=u) left=mid;
-      else right=mid;
-    }
-    const a=list[left], b=list[right], part=(u-a[key])/(b[key]-a[key]);
-    const read = k=>a[k]+(b[k]-a[k])*part;
-    return {t:read('t'),x:read('x'),y:read('y'),z:read('z'),h:read('h'),s:read('s')};
-  }
-  return {sample:t=>interpolate('t',t),byDistance:s=>interpolate('s',s),...track};
-}
 
 function HUD(panel) {
   panel.append($('panel').content.cloneNode(true));
@@ -81,7 +54,7 @@ function information(scenario) {
   $('summary').innerHTML=label+' · <span>'+left+' forward presses</span> → <span>'+right+
     (right===1?' press':' presses')+'</span>';
   $('note').textContent=scenario.recorded
-    ? 'Original rig and scenery. Recorded facing is estimated. Simulated speed, turning and targeting are modeled.'
+    ? 'Original 3D scene. Recorded facing is estimated from travel. The continuous approach is simulated.'
     : 'Both runs use the same synthetic guide. Colored bars show forward holds. No game input.';
   document.title='RIFT Taxi · '+(scenario.recorded?'Recorded movement':'Offline rehearsal');
 }
@@ -92,6 +65,7 @@ let duration=0, t=0, playing=false, rate=1, dirty=true, rotate=0, zoom=1;
 let previous=performance.now();
 const camera = new T.PerspectiveCamera(41,1,.06,275);
 const view=$('view'), play=$('play'), loop=$('loop'), scrub=$('scrub');
+const layout=$('layout'), main=document.querySelector('main');
 const repeating=()=>loop.getAttribute('aria-pressed')==='true';
 
 function label(i) {
@@ -129,6 +103,31 @@ function ribbon(path,color) {
   };
 }
 
+function visible(i) {
+  return layout.value==='split' || (layout.value==='solo' ? i===1 : i===0);
+}
+
+// When a single runner finishes, advance immediately after its settling
+// samples. The split view waits for the slower approach at the same rate.
+function relayout() {
+  main.dataset.layout=layout.value;
+  duration=Math.max(...paths.filter((_,i)=>visible(i)).map(p=>p.span))+.5;
+  for(let j=0;j<2;j++) {
+    rows[j].replaceChildren();
+    if(!visible(j)) continue;
+    for (const [a,b] of metric(paths[j]).holds) {
+      const tick=document.createElement('i');
+      tick.style.left=100*a/duration+'%';
+      tick.style.width=100*(b-a)/duration+'%';
+      rows[j].append(tick);
+    }
+  }
+  t=Math.min(t,duration);
+  scrub.max=duration;
+  $('end').textContent=ftime(duration);
+  dirty=true;
+}
+
 function choose(i) {
   index=i;
   const s=scenarios[i];
@@ -139,22 +138,11 @@ function choose(i) {
   pose=runner(world.scene);
   paths=s.tracks.map(trajectory);
   trails=paths.map((p,i)=>ribbon(p,i?0x0a8880:0xd2591e));
-  duration=Math.max(...paths.map(p=>p.span))+.5;
   Array.from($('scenes').children).forEach((b,n)=>b.setAttribute('aria-pressed',String(n===index)));
-  for(let j=0;j<2;j++) {
-    hud[j].reset(paths[j],j===0,s.recorded);
-    rows[j].replaceChildren();
-    for (const [a,b] of metric(paths[j]).holds) {
-      const tick=document.createElement('i');
-      tick.style.left=100*a/duration+'%';
-      tick.style.width=100*(b-a)/duration+'%';
-      rows[j].append(tick);
-    }
-  }
+  layout.querySelector('[value=prior]').textContent=s.recorded?'Earlier run':'Short steps';
+  for (let j=0;j<2;j++) hud[j].reset(paths[j],j===0,s.recorded);
   information(s);
-  scrub.max=duration;
-  $('end').textContent=ftime(duration);
-  dirty=true;
+  relayout();
   previous=performance.now();
 }
 
@@ -163,21 +151,11 @@ function choose(i) {
 function frame(path,sec,aspect,index) {
   const {terrain,illuminate}=world;
   const p=pose(path,sec,terrain);
-  const {x,y,z}=p;
-  const h=[-.41,-.23,-.12,0,.1,.18,.29].reduce((v,dt)=>v+path.sample(sec+dt).h,0)/7;
-  const side=view.value==='side', top=view.value==='trail';
-  trails.forEach((set,i)=>set(top && i===index,p.s));
-  const a=(side?Math.PI*.47:top?0:h*.82)+rotate;
-  const dist=(top?5.6:side?5.05:5.56)*zoom*(aspect<.8?1.1:1);
-  const cx=x-Math.sin(a)*dist,cz=z+Math.cos(a)*dist;
-  const above=top?14*zoom:side?1.67:2.54;
-  camera.fov=top?51:side?36:39;
-  camera.aspect=aspect;
-  camera.updateProjectionMatrix();
-  camera.position.set(cx,Math.max(y+above,terrain.height(cx,cz)+1),cz);
-  const lead=top ? .8 : side ? .23 : .87;
-  camera.lookAt(x+Math.sin(h)*lead,y+(top ? .5 : side ? 1.11 : 1.2),z-Math.cos(h)*lead);
-  illuminate(x,y,z);
+  trails.forEach((set,i)=>set(view.value==='trail' && i===index,p.s));
+  follow(camera,path,sec,terrain,p,{
+    aspect,view:view.value,split:layout.value==='split',rotate,zoom
+  });
+  illuminate(p.x,p.y,p.z,sec);
   return p.speed;
 }
 
@@ -190,6 +168,7 @@ function draw() {
   }
   renderer.setScissorTest(true);
   panels.forEach((panel,i)=>{
+    if(!visible(i)) return;
     const r=panel.getBoundingClientRect();
     const x=r.left-rect.left,y=rect.bottom-r.bottom;
     renderer.setViewport(x,y,r.width,r.height);
@@ -238,13 +217,28 @@ function controls() {
   $('reset').onclick=()=>{ t=0; dirty=true; previous=performance.now(); };
   $('speed').onchange=e=>rate=Number(e.target.value);
   loop.onclick=()=>loop.setAttribute('aria-pressed',String(!repeating()));
+  layout.onchange=relayout;
+  const focus=$('focus');
+  focus.onclick=()=>{
+    const active=main.classList.toggle('focused');
+    main.classList.toggle('touch',matchMedia('(pointer: coarse)').matches);
+    focus.setAttribute('aria-pressed',String(active));
+    focus.title=active?'Show controls (Esc)':'Hide controls (F)';
+    focus.setAttribute('aria-label',active?'Show controls':'Hide controls');
+    focus.blur();
+    dirty=true;
+  };
   view.onchange=()=>{ rotate=0; zoom=1; dirty=true; };
   scrub.oninput=()=>{ pause(true); t=Number(scrub.value); dirty=true; };
   window.addEventListener('keydown',e=>{
+    if(e.code==='Escape' && main.classList.contains('focused')) {
+      focus.click(); return;
+    }
     if (e.target.matches('select,button,input') || e.ctrlKey || e.altKey || e.metaKey) return;
     switch(e.code) {
       case 'Space':play.click();break;
       case 'KeyR':$('reset').click();break;
+      case 'KeyF':focus.click();break;
       case 'KeyC':view.selectedIndex=(view.selectedIndex+1)%view.length;view.onchange();break;
       case 'ArrowRight':case 'ArrowLeft':
         pause(true); t=clamp(t+(e.code==='ArrowRight' ? .1 : -.1),0,duration);dirty=true;break;
@@ -280,7 +274,8 @@ function failure() {
   $('error').textContent='The 3D view needs a browser with WebGL 2. Turn on hardware acceleration, then reopen the file.';
   pause(true);
 }
-try {
+async function start() {
+  await prepareSurfaces();
   renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
   renderer.setPixelRatio(Math.min(1.5,devicePixelRatio));
   renderer.shadowMap.enabled=true;
@@ -290,9 +285,12 @@ try {
   controls();
   choose(0);
   draw();
+  $('stage').setAttribute('aria-busy','false');
   pause(matchMedia('(prefers-reduced-motion: reduce)').matches);
   requestAnimationFrame(tick);
-} catch(err) {
+}
+
+start().catch(err=>{
   failure();
   console.error(err);
-}
+});

@@ -1,8 +1,18 @@
 # Current RIFT Taxi handoff
 
+## Offline highland movement review, 24 December 2026 UTC
+
+[a90e2de passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51493910623). The next change only affects the optional viewer and documentation. No game input, UI reload, client files, add-on changes or new live claims. **The five-minute live allowance was exhausted before this work.** Keep the live receipt and the private motion tracks separate from public builds.
+
+On LEGION open `artifacts/highlands-20261224/RIFT-Taxi-Highlands.html` or the matching 1080p60 MP4. The earlier motion JSON is byte-identical in the new page. Choose **Compare** for the earlier positions and new simulated approach. **F** hides the controls. The [source build](../scripts/motion_preview/README.md) and portable HTML include only the three synthetic profiles. They run offline with no dependency on sibling repositories. The skinned archer, gear, camp, landscape and two generated texture sheets are original. The trail follows relative sample heights. Camera clearance and foot placement only affect visualization.
+
+**Read-only asset inventory.** See `artifacts/highlands-20261224/asset-inventory.md` for the three checkouts, history, scope and file counts. RiftAssetDumper has two exported terrain OBJs. RiftWorld has six-tile terrain, bridge geometry and skinned butterfly effects. Telara Fly contains animation loaders and Unity and SteamVR examples. No matching RIFT player skeleton with locomotion clips was confirmed. The AMD desktop was unavailable. Nothing was imported from these repositories. The [integration boundaries](INTEGRATION_CONTRACTS.md) still apply.
+
+**Local verification.** Windows passed 1,848 tests. All 163 runtime files matched the previously checked wheel. Run `npm.cmd test --prefix scripts/motion_preview` after installing the pinned development dependencies. The geometry checks include 1,071 surface samples, 68 foot contacts on flat, graded and curved tracks, bone lengths, pose repeatability and camera clearance. Private checks covered 64,624 camera and track combinations for solid obstructions and framing. Both HTML builds passed offline Chrome playback, resizing, seeking and WebGL recovery with no external requests. The silent video decoded all 2,318 frames. Verify the branch's hosted run against its exact revision before release.
+
 ## Continuous IA movement, 24 December 2026 UTC
 
-[93773c6 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51486555787). Resume from this section for the subsequent motion work. **The extra five-minute live allowance has been used.** No more game input or UI reload occurred during this change. The last verified return and unchanged 0.6.5 add-on are described below. Check current state again before any separately authorized live work.
+[93773c6 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51486555787). **The extra five-minute live allowance has been used.** No more game input or UI reload occurred during this change. The last verified return and unchanged 0.6.5 add-on are described below. Check current state again before any separately authorized live work.
 
 Run `python taxi.py ia practice --scenario movement`. The local controller follows a guide through three bends. In the default simulation it holds W continuously, steers 15 times, stops inside 4.5 units and releases all controls. The [optional original 3D viewer](../scripts/motion_preview/README.md) compares the current driver with the same policy limited to short steps. See [movement and release rules](LIVE_ADVENTURES.md#checking-continuous-movement). Leave autorun off. The worker can release W independently, but it has no observation or reset for the game's autorun toggle.
 

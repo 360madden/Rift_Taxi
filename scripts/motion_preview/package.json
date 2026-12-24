@@ -1,9 +1,11 @@
 {
   "name": "rift-taxi-motion-preview",
   "private": true,
+  "type": "module",
   "description": "Optional offline viewer build tools only",
   "scripts": {
-    "build": "python -B build.py"
+    "build": "python -B build.py",
+    "test": "node check.mjs"
   },
   "devDependencies": {
     "esbuild": "0.25.11",

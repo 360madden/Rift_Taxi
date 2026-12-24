@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>RIFT Taxi · Motion review</title>
 <style>__CSS__</style>
 </head>
@@ -19,12 +19,22 @@
       <div><strong>RIFT TAXI</strong><h1>Motion review</h1></div>
     </div>
     <nav id="scenes" aria-label="Approach"></nav>
-    <span class="local"><span></span> Offline</span>
+    <div class="local"><span></span> Offline
+      <select id="layout" aria-label="Playback layout">
+        <option value="solo">Continuous</option>
+        <option value="split">Compare</option>
+        <option value="prior">Earlier run</option>
+      </select>
+    </div>
   </header>
-  <section id="stage" aria-label="Movement comparison">
+  <section id="stage" aria-label="Movement comparison" aria-busy="true">
     <canvas id="world" aria-label="Animated comparison on original terrain"></canvas>
     <div class="panel prior"></div>
     <div class="panel current"></div>
+    <div id="loading" role="status">Preparing the highlands…</div>
+    <button id="focus" class="icon" title="Hide controls (F)" aria-label="Hide controls" aria-pressed="false">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></svg>
+    </button>
     <div id="error" role="alert" hidden></div>
   </section>
   <section class="transport" aria-label="Playback">
@@ -45,7 +55,8 @@
       <option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
     </select>
     <select id="view" aria-label="View" title="Camera (C)">
-      <option value="chase">Chase</option><option value="side">Side</option>
+      <option value="chase">Chase</option><option value="close">Close</option>
+      <option value="side">Side</option>
       <option value="trail">Overhead</option>
     </select>
     <button id="loop" class="icon" title="Repeat this approach" aria-label="Repeat this approach" aria-pressed="false">

@@ -14,7 +14,9 @@ python taxi.py status
 
 The first command shows the short guide. Practice shows the local controller working through a blocked path, two enemies, a self-heal and a rescue. Compare the hit distances and total travel between ranged and melee. To see how it handles missing quest credit, run `python taxi.py ia practice --scenario missing-credit`. This deliberately ends with exit code 1. Simulations send no game input and create no adventure history.
 
-**Check movement** with `python taxi.py ia practice --scenario movement`. Taxi follows a simulated guide through three bends using position updates ten times per second. Look for one forward press, turns while running and confirmed release at the end. The percentage is the share of the first-to-last forward interval with W down. Add `--json` for exact counts and simulated hold times. For a visual comparison, see the optional [offline viewer](../scripts/motion_preview/README.md) in the source repository.
+**Check movement** with `python taxi.py ia practice --scenario movement`. Taxi follows a simulated guide through three bends using position updates ten times per second. Look for one forward press, turns while running and confirmed release at the end. The percentage is the share of the first-to-last forward interval with W down. Add `--json` for exact counts and simulated hold times.
+
+**Watch the run** by opening `taxi-motion.html` from the portable bundle. Choose **Compare** for a side-by-side view, **Side** to check footwork or **Overhead** to follow the trail. Drag the timeline to pause. The corner button hides controls and Escape brings them back. See the [offline viewer guide](../scripts/motion_preview/README.md) for the optional source build.
 
 Use `python taxi.py commands` to browse the full index, `python taxi.py commands route` to search it or `python taxi.py help ia start` to inspect a command. A spelling suggestion never runs a command for you.
 
