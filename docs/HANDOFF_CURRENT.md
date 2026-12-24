@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Foot contact and stride, 24 December 2026 UTC
+
+[036dc9a passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51543497401). The follow-up corrects a visual issue with foot placement in that build. Ankle positions held steady, but boots rotated around their ankles through turns. Some sole vertices went through the trail on uneven ground. The viewer now holds the whole planted boot steady, fits its pitch and roll to the surface, checks clearance at the sole and anticipates grade changes before contact. A small bend at full extension avoids a snap at the knee. All track data, the controller and the live test limit are unchanged.
+
+On LEGION use the current `artifacts/highlands-20261224/RIFT-Taxi-Highlands.html`, the updated `RIFT-Taxi-Highlands-Stride.mp4` or the matched `RIFT-Taxi-Stride-Comparison.mp4` in the same folder. The comparison uses the same simulated track on both sides. It shows the change in animation only. The prior video remains available under its original name.
+
+After installing the pinned [viewer dependencies](../scripts/motion_preview/README.md), `npm.cmd test --prefix scripts/motion_preview` checks 126 controlled foot plants plus a stop on uneven ground. The private 240 Hz comparison checked all 120 sole vertices on 91,650 boot poses across both documents, including the repeated synthetic course. It found 8,054 poses with ground penetration in the prior rig and zero in this revision. The same 64,624 camera cases, offline browser checks and 1,848 Windows tests passed. These numbers describe sampled visualization geometry. They do not qualify physical movement or actual game collision. Check the exact pushed revision against its own hosted run.
+
 ## Offline highland movement review, 24 December 2026 UTC
 
 [a90e2de passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51493910623). The next change only affects the optional viewer and documentation. No game input, UI reload, client files, add-on changes or new live claims. **The five-minute live allowance was exhausted before this work.** Keep the live receipt and the private motion tracks separate from public builds.

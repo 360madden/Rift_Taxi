@@ -23,7 +23,7 @@ With focus outside a form control, use **Space** to play or pause, **←** and *
 
 The two controllers on a course receive the same guide, key bindings and simulated response. They observe quantized positions at 10 Hz. Neither sees the simulated body's heading or speed directly. The baseline declines continuous movement extensions. **W presses**, **W held** and the colored timeline strips cover the time from first key down to last key up. Speed estimates use 212 ms of horizontal travel. The body can finish moving after release.
 
-The highlands, archer and equipment are original. The two generated texture sheets supply the ground, stone, bark and oak leaves. The viewer builds the trail from relative profiles and invents the surroundings. The 17-bone rig uses distance along the track for the stride. During foot contact the hips adjust to keep the supporting boot planted on the visible triangle without stretching the leg. Scenery can shorten the camera's line of sight. It has no effect on poses supplied by the controller or on route choice.
+The highlands, archer and equipment are original. The two generated texture sheets supply the ground, stone, bark and oak leaves. The viewer builds the trail from relative profiles and invents the surroundings. The 17-bone rig uses distance along the track for the stride. The runner anticipates slopes at landing and push-off. Each supporting boot keeps its direction through turns. The viewer fits the heel, toe and sides to the visible ground, checks clearance at every sole vertex and keeps some knee flexion at full reach. Scenery can shorten the camera's line of sight. It has no effect on poses supplied by the controller or on route choice.
 
 This is a visualization of movement timing and steering. It cannot validate in-game animation, character facing, collision clearance, combat or quest credit. Private recordings and game files stay outside the distribution.
 
@@ -38,6 +38,6 @@ python -B -m unittest discover -s tests -p test_ia_motion_preview.py
 python -B -m scripts.motion_preview.build
 ```
 
-The install step gets the pinned development dependencies. The Node tests check surface interpolation against ray hits, camera clearance, skin weights, fixed leg lengths, foot contact on slopes and curves, and deterministic seeking. The separate Python tests check motion and timing without Node. The builder rejects incomplete simulations and unpaired key events. It writes `artifacts/taxi-motion.html` by default. Use `--output NAME.html` to select another file. A rebuild replaces the selected output.
+The install step gets the pinned development dependencies. The Node tests check surface interpolation against ray hits, camera clearance, skin weights, fixed leg lengths, whole-sole stability, stops on uneven ground, stride speed on curves and repeatability after seeking. The separate Python tests check motion and timing without Node. The builder rejects incomplete simulations and unpaired key events. It writes `artifacts/taxi-motion.html` by default. Use `--output NAME.html` to select another file. A rebuild replaces the selected output.
 
 Neither the viewer nor its development tools are required by the installed Python runtime. See [Live Adventures](../../docs/LIVE_ADVENTURES.md#checking-continuous-movement) for movement and release rules.

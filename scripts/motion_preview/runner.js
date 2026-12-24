@@ -10,8 +10,19 @@ const vec=(...p)=>new T.Vector3(...p);
 const clamp=(x,l=0,h=1)=>Math.min(h,Math.max(l,x));
 const mix=(a,b,u)=>a+(b-a)*u;
 const smooth=u=>u*u*(3-2*u);
-const down=vec(0,-1,0);
-const upper=.48, lower=.47, reach=upper+lower-.0001;
+const down=vec(0,-1,0), up=vec(0,1,0);
+const upper=.48, lower=.47;
+// Leave 16 degrees of knee flexion at maximum extension. The solver
+// approaches a singularity as the two segments straighten completely.
+const reach=Math.sqrt(upper**2+lower**2+2*upper*lower*cos(16*PI/180));
+
+// A quadratic join with continuous first derivative instead of a hard
+// clamp. A zero width selects the exact limit during weight-bearing.
+function softLimit(value,limit,width) {
+  if(value<=limit-width)return value;
+  if(value>=limit+width)return limit;
+  return value-(value-limit+width)**2/(4*width);
+}
 
 function joint(parent,x=0,y=0,z=0) {
   const obj=new T.Group();
@@ -330,7 +341,10 @@ function clothes(limb,skin,m) {
   oval(knee,m.leather,[0,.004,-.068],[.067,.062,.026]);
   mesh(foot,contour([[-.101,.08,.149,-.062],[-.065,.079,.158,-.071],[-.034,.074,.127,-.045],
     [.016,.064,.086,.004],[.093,.063,.067,.012]],24),m.dark);
-  mesh(foot,contour([[-.119,.081,.151,-.062],[-.103,.083,.159,-.066],[-.091,.081,.153,-.067]],24),m.sole);
+  const sole=mesh(foot,contour([[-.119,.081,.151,-.062],[-.103,.083,.159,-.066],
+    [-.091,.081,.153,-.067]],24),m.sole);
+  sole.name='boot sole';
+  limb.support=sole.geometry.attributes.position;
   oval(foot,m.leather,[0,-.079,-.168],[.066,.035,.067]);
   sleeve(foot,m.leather,.041,.024,.069,.081,.004);
   if(s===1) {
@@ -373,9 +387,9 @@ function combineEquipment(bones) {
 
 // A forward pole keeps the knee flexing toward the trail, even when the
 // heel rises behind the hips. Clamp reach instead of stretching bones.
-function solveLeg({hip,knee,foot}, target, pitch) {
+function solveLeg({hip,knee,foot},target,rotation,swing) {
   const direction=target.sub(hip.position);
-  const d=clamp(direction.length(),.14,reach);
+  const d=softLimit(Math.max(.14,direction.length()),reach,swing*.062);
   direction.normalize();
   const along=(upper*upper+d*d-lower*lower)/(2*d);
   const pole=vec(0,0,-1);
@@ -386,16 +400,15 @@ function solveLeg({hip,knee,foot}, target, pitch) {
   hip.quaternion.setFromUnitVectors(down,bend.normalize());
   const inv=hip.quaternion.clone().invert();
   knee.quaternion.setFromUnitVectors(down,shin.applyQuaternion(inv));
-  foot.quaternion.copy(knee.quaternion).invert().multiply(inv);
-  foot.rotateX(pitch);
+  foot.quaternion.copy(knee.quaternion).invert().multiply(inv).multiply(rotation);
 }
 
 // Swing phases are normalized within the non-contact part of the gait.
 // Forward reach, height and foot pitch follow through heel recovery,
 // knee lift, extension and landing. The stance uses a world-space plant.
 const swingKnots = [
-  [0,-.46,.0,.0],[.14,-.736,.25,-.98],[.31,-.597,.49,-1.23],
-  [.53,.008,.393,-.72],[.76,.548,.211,-.15],[.908,.618,.069,.123],[1,.46,0,0]
+  [0,-.46,.0,.0],[.14,-.714,.249,-.77],[.292,-.531,.43,-1.19],
+  [.55,.002,.305,-.72],[.76,.548,.171,-.15],[.908,.618,.069,.123],[1,.46,0,0]
 ];
 function swing(u) {
   let n=1;
@@ -403,8 +416,66 @@ function swing(u) {
   const a=swingKnots[n-1], b=swingKnots[n], d=b[0]-a[0];
   const prev=swingKnots[Math.max(n-2,0)], next=swingKnots[Math.min(n+1,swingKnots.length-1)];
   const t=clamp((u-a[0])/d), h=smooth(t);
-  return [1,2,3].map(i=> mix(a[i],b[i],h)
-    +t*(1-t)*d*((1-t)*(b[i]-prev[i])/(b[0]-prev[0])-t*(next[i]-a[i])/(next[0]-a[0])));
+  // Ease the pitch into and out of a planted boot with zero angular
+  // velocity. Keep the lift rate for clearing the ground at push-off.
+  return [1,2,3].map(i=>{
+    const start=prev===a&&i===3?0:(b[i]-prev[i])/(b[0]-prev[0]);
+    const end=next===b&&i===3?0:(next[i]-a[i])/(next[0]-a[0]);
+    return mix(a[i],b[i],h)+t*(1-t)*d*((1-t)*start-t*end);
+  });
+}
+
+// Freeze the boot's bearing as well as its ankle during stance. Fit
+// heel-to-toe pitch and cross-slope roll in that fixed frame. The ankle
+// is then raised only enough for the actual sole to clear the rendered
+// triangles, even on a break in the slope or when settling into idle.
+function fitBoot(ground,support,x,z,bearing,heading,pitch,landing) {
+  const co=cos(bearing),si=sin(bearing);
+  const sample=(out,forward)=>ground.height(x+out*co+forward*si,z+out*si-forward*co);
+  const grade=(sample(0,.18)-sample(0,-.07))/.25;
+  const bank=(sample(.078,.045)-sample(-.078,.045))/.156;
+  const tilt=pitch+landing*clamp(Math.atan(grade),-.54,.54);
+  const roll=landing*clamp(Math.atan(bank*cos(tilt)),-.48,.48);
+  const rotation=new T.Quaternion().setFromEuler(new T.Euler(tilt,-bearing,roll,'YXZ'));
+  const pt=vec();
+  const height=ground.height(x,z)+.124;
+  // A small clearance avoids coplanar faces without adding height to
+  // the airborne foot. Support coordinates are local to the foot bone.
+  let floor=-Infinity;
+  for(let i=0;i<support.count;i++) {
+    pt.fromBufferAttribute(support,i).applyQuaternion(rotation);
+    floor=Math.max(floor,ground.height(x+pt.x,z+pt.z)-pt.y);
+  }
+  rotation.premultiply(new T.Quaternion().setFromAxisAngle(up,heading));
+  return {rotation,height,floor:floor+.002};
+}
+
+// Account for the height available at the next strike and push-off.
+// A grade can exhaust leg reach at either edge of contact. Waiting for
+// that frame would yank the hips down. Spread each necessary reduction
+// over the surrounding half stride, looking up poses by distance alone.
+function anticipate(path,ground,s,side,stride,contact) {
+  const shift=side===1?.5:0;
+  const center=(Math.round(s/stride-shift)+shift)*stride;
+  const half=stride*contact*.5, span=stride*.25;
+  if(Math.abs(s-center)>=half+span)return 0;
+  const step=path.byDistance(center);
+  const fx=step.x+side*.094*cos(step.h),fz=step.z+side*.094*sin(step.h);
+  const footY=ground.height(fx,fz)+.124;
+  let adjustment=0;
+  for(const sign of [-1,1]){
+    const end=center+half*sign;
+    const w=1-Math.abs(s-end)/span;
+    if(w<=0)continue;
+    const p=path.byDistance(end);
+    const lateral=side*.091+.019*cos(tau*end/stride);
+    const dx=fx-p.x-lateral*cos(p.h),dz=fz-p.z-lateral*sin(p.h);
+    const available=footY-ground.height(p.x,p.z)+Math.sqrt(Math.max(0,reach**2-dx*dx-dz*dz));
+    // Keep a little flex in reserve. Fine adjustments use the actual
+    // planted sole after rotation. Flat stretches need no correction.
+    adjustment+=smooth(w)*clamp(available-.925,-.128,0);
+  }
+  return adjustment;
 }
 
 export function runner(scene) {
@@ -443,7 +514,10 @@ export function runner(scene) {
     const cycle=tau*(phase-contact*.5);
     const drive=sin(cycle);
     const dip=cos(2*cycle);
-    let lift=mix(1.057+.0035*cos(3.1*time),.92-.041*dip,run);
+    let lift=mix(1.057+.0035*cos(3.1*time),.903-.032*dip,run);
+    const correction=run*(anticipate(path,ground,s,-1,stride,contact)+
+      anticipate(path,ground,s,1,stride,contact));
+    lift+=correction;
     const targets=[];
     const co=cos(h), si=sin(h);
     root.position.set(x,surface,z);
@@ -461,7 +535,7 @@ export function runner(scene) {
       shoulder.rotation.set(mix(-.139,-.217+.907*pump,run),side*.105,side*(.149+.067*run));
       elbow.rotation.set(mix(.282,1.193+.173*pump,run),side*.17,-side*.058);
       limb.wrist.rotation.set(.046*run,side*.188,-side*.084);
-      let forward, rise, pitch, across=side*.094;
+      let forward, rise, pitch, across=side*.094, bearing=h;
       // Carry the actual contact point a little way into either end of
       // swing. A constant local stride would snap sideways on a tight bend.
       const u=clamp((ph-contact)/(1-contact));
@@ -470,6 +544,7 @@ export function runner(scene) {
       if (planted>0) {
         const offset=contact*.5-ph+(u>.5?1:0);
         const footfall=path.byDistance(s+offset*stride);
+        bearing=mix(h,footfall.h,planted*run);
         const dx=footfall.x-x+side*.094*cos(footfall.h);
         const dz=footfall.z-z+side*.094*sin(footfall.h);
         across=mix(across,dx*co+dz*si,planted);
@@ -478,27 +553,30 @@ export function runner(scene) {
       across=mix(side*.124,across,run);
       forward=mix(side*.055,forward,run);
       const worldX=x+across*co+forward*si, worldZ=z+across*si-forward*co;
-      const grade=ground.height(worldX,worldZ)-surface;
-      const toe=ground.height(worldX+si*.16,worldZ-co*.16);
-      const heel=ground.height(worldX-si*.07,worldZ+co*.07);
-      const tilt=clamp(Math.atan2(toe-heel,.23),-.43,.43);
       const landing=1-smooth(clamp(rise/.15))*run;
       const pivot=Math.abs(turning)*.024*(1-run)*Math.max(0,side*cos(time*16));
-      const target=vec(across-pelvis.position.x,.124+grade+run*rise+pivot,-forward);
-      targets.push({limb,target,angle:pitch*run+tilt*landing});
+      const boot=fitBoot(ground,limb.support,worldX,worldZ,bearing,h,pitch*run,landing);
+      // Through recovery the swinging foot follows the hips more than
+      // the ground below it. Following a descending surface all the way
+      // through the stride would drive the trailing knee up too sharply.
+      const airborne=smooth(clamp(rise/.255))*run;
+      const carry=airborne*(.67*correction+.7*(surface+.124-boot.height));
+      const height=Math.max(boot.floor,boot.height+run*rise+pivot+carry);
+      const target=vec(across-pelvis.position.x,height-surface,-forward);
+      targets.push({limb,target,rotation:boot.rotation,swing:1-landing});
       // Find the tallest possible pelvis common to both feet. Uphill
       // push-off and downhill landing can otherwise pull a planted boot
       // out of position when the solver hits its fixed reach. Keep
       // recovery free to bend, and ease the constraint into swing.
       const horizontalSq=(target.x-limb.hip.position.x)**2+forward**2;
       const ceiling=target.y+Math.sqrt(Math.max(0,reach**2-horizontalSq));
-      const relief=.22*smooth(clamp(rise/.16))*run;
-      lift=Math.min(lift,ceiling+relief);
+      const relief=Math.min(.32,2.15*rise)*run;
+      lift=softLimit(lift,ceiling+relief,.045);
     }
     pelvis.position.y=lift;
-    for(const {limb,target,angle} of targets) {
+    for(const {limb,target,rotation,swing} of targets) {
       target.y-=lift;
-      solveLeg(limb,target,angle);
+      solveLeg(limb,target,rotation,swing);
     }
     return {...p,speed,y:surface};
   };

@@ -66,6 +66,24 @@ for(const mesh of meshes) {
   }
 }
 
+// Contact means the whole sole is stationary in world space. An
+// ankle-only check misses a toe sliding around that pivot in a turn.
+// Use the actual mesh vertices, including the outside of the heel.
+const soles=feet.map(id=>{
+  const boot=bone(id+'boot');
+  const sole=boot.children.find(o=>o.name==='boot sole');
+  // Keep the checks on the actual mesh even if its detail level changes.
+  assert.ok(sole?.isMesh,'missing boot sole');
+  const pos=sole.geometry.attributes.position;
+  return Array.from({length:pos.count},(_,i)=>new T.Vector3().fromBufferAttribute(pos,i));
+});
+function contacts(index,land) {
+  const transform=bone(feet[index]+'boot').matrixWorld;
+  const points=soles[index].map(v=>v.clone().applyMatrix4(transform));
+  const gap=Math.min(...points.map(p=>p.y-land.height(p.x,p.z)));
+  return {gap,points};
+}
+
 // Analytic length-parametrized line or circular bend, including grades.
 // Each planted boot must remain above the original point on the ground
 // even when the runner has turned away by the end of a contact.
@@ -78,21 +96,34 @@ function checkRun(speed,grade,bend) {
   const land={height:(x,z)=>-grade*z};
   const step=3.79, contact=.244;
   const anchors=[null,null];
-  let slip=0,vertical=0,plants=0;
+  let slip=0,vertical=0,plants=0,soleSlide=0,lowest=Infinity;
+  const previous=[null,null];
+  let longest=0,kneeRate=0,bounce=0,priorLift;
   for(let i=0;i<900;i++) {
     const t=1+i/240;
     const {s}=pose(path,t,land);
     scene.updateMatrixWorld(true);
+    const lift=bone('hips').position.y;
+    if(i)bounce=Math.max(bounce,240*Math.abs(lift-priorLift));
+    priorLift=lift;
     for(const [index,id] of feet.entries()) {
       const hip=locate(id+'thigh'), knee=locate(id+'shin'), boot=locate(id+'boot');
       assert.ok(Math.abs(hip.distanceTo(knee)-.48)<1e-8);
       assert.ok(Math.abs(knee.distanceTo(boot)-.47)<1e-8);
+      longest=Math.max(longest,hip.distanceTo(boot));
+      if(i)kneeRate=Math.max(kneeRate,240*knee.distanceTo(previous[index]));
+      previous[index]=knee;
+      const {gap,points}=contacts(index,land);
+      lowest=Math.min(lowest,gap);
       if((s/step+contact/2+index/2)%1>contact) {
         anchors[index]=null;
         continue;
       }
-      if(!anchors[index]) {anchors[index]=boot;plants++;}
-      slip=Math.max(slip,boot.distanceTo(anchors[index]));
+      if(!anchors[index]) {anchors[index]={boot,points};plants++;}
+      slip=Math.max(slip,boot.distanceTo(anchors[index].boot));
+      for(let j=0;j<points.length;j++) {
+        soleSlide=Math.max(soleSlide,points[j].distanceTo(anchors[index].points[j]));
+      }
       vertical=Math.max(vertical,Math.abs(boot.y-land.height(boot.x,boot.z)-.124));
     }
   }
@@ -106,11 +137,33 @@ function checkRun(speed,grade,bend) {
   const before=snapshot(2.89);
   snapshot(3.707);
   assert.deepEqual(snapshot(2.89),before);
-  assert.ok(slip<.001 && vertical<.001,JSON.stringify({speed,grade,bend,slip,vertical}));
+  assert.ok(slip<.001 && soleSlide<.001 && vertical<.001 && lowest>=0,
+      JSON.stringify({speed,grade,bend,slip,soleSlide,vertical,lowest}));
+  // A near-straight two-link chain is singular. Check the high-speed
+  // touchdown on both slants so a fix for slipping does not introduce
+  // a locked knee or an abrupt change in pelvis height.
+  assert.ok(longest<.945 && kneeRate<speed*2.35 && bounce<speed*.55,
+      JSON.stringify({speed,grade,bend,longest,kneeRate,bounce}));
   return plants;
 }
 
 let count=0;
-for(const args of [[6.4,0,0],[7.8,.2,0],[4.9,-.2,0],[6.4,.16,.34],[7.8,-.12,-.41]])
-  count+=checkRun(...args);
-console.log('Verified skin weights, fixed leg lengths, repeatable seeking and',count,'foot plants.');
+const runs=[
+  [6.4,0,0],[7.8,.2,0],[4.9,-.2,0],[6.4,.16,.34],[7.8,-.12,-.41],
+  [6.4,.22,.23],[6.4,-.21,-.31],[7.8,-.20,0],[7.8,0,.41],
+];
+for(const args of runs)count+=checkRun(...args);
+// Recovery into idle used to put one edge of the boot through the
+// ground on a cross-slope. Include a slightly uneven patch under a toe.
+const stopped=trajectory({rows:[[0,0,0,0,0],[1,0,0,-6.4,0],[2,0,0,-6.4,0]]});
+const bank={height:(x,z)=>.29*x+.076*z+.016*Math.cos(x*19+z*12)};
+for(let i=0;i<=120;i++) {
+  pose(stopped,.75+i/240,bank);
+  scene.updateMatrixWorld(true);
+  for(const index of [0,1]) {
+    const {gap}=contacts(index,bank);
+    assert.ok(gap>=0,'boot underground on uneven ground');
+    if(i===120)assert.ok(gap<=.01,'floating foot after stop');
+  }
+}
+console.log('Verified mesh contact, skin weights, fixed leg lengths, repeatable seeking and',count,'foot plants.');
