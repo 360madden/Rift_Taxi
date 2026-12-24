@@ -114,7 +114,7 @@ function taxi.linkPacket(s,seq)
     for _,a in ipairs(s.slots) do
         if not a.finisher then reach=math.max(reach,a.reach) end
     end
-    local direct=o and taxi.interactSubject(o) and not reason
+    local direct=o and not s.tool and taxi.interactSubject(o) and not reason
     push(direct and 3 or math.min(255,reach),1)
     count(o and o.countDone)
     count(o and o.count)
@@ -123,9 +123,12 @@ function taxi.linkPacket(s,seq)
     push(s.finished,1)
     push(math.min(255,mark and mark.radius or 0),1)
     local bound=q and (s.bound or (direct and (s.canTarget or s.interaction)))
+    -- A direct subject is distinct from a weapon with three units of
+    -- reach. This flag never substitutes for a live target or hover.
     push((bound and 1 or 0)+(s.canTarget and 2 or 0)+(s.canStop and 4 or 0)
         +(s.heal and 8 or 0)+(s.tool and 16 or 0)
-        +(source==2 and s.nearby.escort and 32 or 0)+(both and 64 or 0),1)
+        +(source==2 and s.nearby.escort and 32 or 0)+(both and 64 or 0)
+        +(direct and 128 or 0),1)
     push(taxi.linkEpoch,3)
     assert(#packet==76,"Invalid status length")
     local a,b=0,0

@@ -38,6 +38,8 @@ If the add-on is missing or out of date, **Preview** and **Run one IA** show a s
 3. In RIFT, turn **IA link** on. Run `python taxi.py ia preview` and switch to RIFT within five seconds. Keep the grid visible and clear. Use `--delay 10` for a longer switch or `--scale 80` for an 80% game UI scale. This is the in-game percentage, independent of Windows scaling.
 4. Check the health, objective and shared progress. A valid sample can show the source of a target or marker, observed reach and an available ability slot, interrupt, heal, interaction or tool. The in-game panel has the actual names. The preview identifies blockers such as AFK, open services or multiple adventures. Turn **IA link** off again before a separate start.
 
+For a large search area, **to edge** shows how far you are from its boundary. An amber message identifies an unrecognized task or a missing interaction target. A combat bar can be ready even when the objective is unsupported. If the game only offers scenery, leave the group or take over outside the trial.
+
 Taxi reads the active player's learned abilities through RIFT's add-on APIs. Leave **Character** blank to use the foreground player. To restrict a preview or start to one character, add `--character 'Name@Shard'`. Changing characters, zones or link sessions during a run stops it. Start a fresh preview on the new character.
 
 Inside the game, use `/rifttaxi status` for the full text behind shortened labels. `/rifttaxi next` and `/rifttaxi auto` change which watched quest the panel follows. `/rifttaxi help` lists all panel commands. These commands cannot start gameplay.
@@ -64,6 +66,8 @@ python taxi.py ia last --json
 
 `ia last RUN_ID` selects a previous attempt. `ia last --folder 'D:\Taxi\older-attempt'` reads a folder containing `trial/result.json`. The history distinguishes a group event, personal hits, late credit and release. Shared progress alone cannot establish individual damage or uninterrupted autonomous completion.
 
-Use `--json` on `status` or a specific `ia` command for a single document. Exit code 0 means the command succeeded, 1 means a run or simulation stopped without confirmed completion and 2 means a command or setup error. A successful history lookup can describe a failed run. Check the result fields before acting.
+When available, **start** and **last count** show the first and last shared objective readings. They can refer to different stages. If the game reports credit without any controller input, Taxi marks the run unsuccessful. An attack attempt does not prove damage.
+
+Use `--json` on `status` or a specific `ia` command for a single document. Exit code 0 means the command succeeded, 1 means a run or simulation fell short of its success checks and 2 means a command or setup error. A successful history lookup can describe a failed run. Check the result fields before acting.
 
 Keep receipts private. Source runs live under `artifacts/ia-runs` and wheel installations use `~/.rift-taxi/ia-runs`. They can contain process, character and location data. Practice never writes a run.

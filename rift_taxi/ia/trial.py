@@ -38,6 +38,7 @@ from .driver import Driver
 from .guard import Guard, Scope, Stop
 from .link import Frame, InvalidFrame, Point, fingerprint
 from .navigation import ApproachStop
+from .policy import unsupported_objective
 from .screen import GridReader
 
 
@@ -334,6 +335,8 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                 if (Scope.from_frame(frame) != scope or frame.blocked or not frame.health
                         or frame.finished != scope.finished):
                     raise Stop("preview no longer matches an available player and adventure")
+                if reason := unsupported_objective(frame):
+                    raise Stop(reason)
                 if launcher_lost is not None and launcher_lost.is_set():
                     raise Stop("launcher disconnected before admission")
                 controls = WindowsControls(path/"STOP", launcher_lost)
@@ -413,7 +416,8 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                 result["desktopError"] = str(exc)
             _json(out/"result.json", result)
             print(json.dumps(result, sort_keys=True))
-    return 0 if result["completed"] and result["released"] and result["foreground"] else 1
+    return 0 if (result["completed"] and result["actions"] > 0
+                 and result["released"] and result["foreground"]) else 1
 
 
 def main(argv: list[str] | None = None) -> int:

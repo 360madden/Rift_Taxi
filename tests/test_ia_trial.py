@@ -93,6 +93,17 @@ class TrialTests(unittest.TestCase):
                                         "--seconds", 700), 0)
         self.worker.assert_not_called()
 
+    def test_unrecognized_objective_does_not_arm_for_group_credit(self):
+        self.initial = replace(self.initial, kind=Kind.UNKNOWN, source=Source.MARKER,
+                               action=0, target=0, controls=5, radius=200, done=0, total=10)
+        self.observe()
+        self.assertEqual(self.invoke("--trial", self.path, "--current-character", "--seconds", 1), 1)
+        data = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertIn("unrecognized objective", data["reason"].lower())
+        self.assertFalse(data["admitted"])
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+
     def test_console_preview_requires_live_frames_without_creating_a_reusable_receipt(self):
         with patch.object(trial, "_select_desktop", return_value=self.pin):
             current = trial.read_current(.8)

@@ -94,6 +94,21 @@ class CommandTests(unittest.TestCase):
         self.assertIsNone(json.loads(invoke("ia", "preview", "--json")[1])["control"])
         self.session.start.assert_not_called()
 
+    def test_preview_separates_unrecognized_tasks_from_bound_combat_slots(self):
+        for kind, reach, message in ((Kind.UNKNOWN, 35, "unrecognized objective"),
+                                     (Kind.INTERACT, 3, "verified target")):
+            self.read_current.return_value = combat(flags=0, kind=kind, source=Source.MARKER,
+                action=0, controls=133 if kind == Kind.INTERACT else 5, target=0, radius=200,
+                reach=reach, done=0, total=10,
+                position=(0., 20., 0.), destination=(245., 12., 0.))
+            data = json.loads(invoke("ia", "preview", "--json")[1])
+            self.assertTrue(data["bound"])
+            self.assertIn(message, data["objectiveNote"].lower())
+            self.assertEqual(data["areaDistance"], 45)
+            self.assertIn(message, invoke("ia", "preview")[1].lower())
+            self.assertIn("45", invoke("ia", "preview")[1])
+        self.session.start.assert_not_called()
+
     def test_ctrl_c_requests_stop_once_and_waits_for_the_real_receipt(self):
         self.session.poll.side_effect = [KeyboardInterrupt, None, launcher.Message("Run stopped", "inputs released")]
         code, text, _ = invoke("ia", "start", "--seconds", "30")

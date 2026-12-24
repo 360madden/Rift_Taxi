@@ -78,6 +78,23 @@ def check_encounters(start):
         assert pilot.heals == (2 if profile[-1] else 0)
         facts = p.driver.observations.summary()
         assert (facts["objectiveHits"], facts["distinctObjectiveTargets"]) == (4, 2)
+    # No Light Home showed an area 245 units away with radius 200.
+    # Exercise both possible API outcomes without assuming which world
+    # objects RIFT will actually report to its public unit interface.
+    for form in ("units", "objects"):
+        p = Paired(start(*profiles[0], form))
+        assert p.frame.named_interaction and p.frame.done == 0 and p.frame.total == 10
+        result = p.run()
+        pilot = p.driver.pilot
+        assert pilot.casts == 0
+        if form == "units":
+            assert result.completed, (str(result), p.x, p.frame)
+            assert p.game.receipt() == 0
+            assert (pilot.interactions, pilot.selections) == (10, 10)
+        else:
+            assert not result.completed and "interaction target" in str(result)
+            assert 45 <= p.x < 55 and not pilot.interactions and not pilot.selections
+    print("Paired dousing task passed for ten named units and an unavailable-object stop")
     # The game swaps actors in the middle of W. The incoming player
     # must receive neither a follow-up click nor another movement edge.
     p = Paired(start(*profiles[1]), switch=True)

@@ -197,6 +197,12 @@ class WindowTests(TestCase):
                                                         blockedReason="Multiple Instant Adventures"))
         self.assertIn("Multiple", title+detail)
         self.assertNotIn("Slot 3", detail)
+        title, detail = self.window.preview_message(dict(data, objective="unknown",
+            objectiveNote="Unrecognized objective.", areaDistance=45, targetSource="marker", control=None))
+        self.assertIn("Unrecognized", detail)
+        self.assertIn("45", detail)
+        self.assertNotIn("Controls bound", detail)
+        self.assertLessEqual(len(detail.splitlines()), 3)
 
     def test_preview_blocked_and_unreadable_are_visually_distinct_from_a_usable_sample(self):
         ui = self.window

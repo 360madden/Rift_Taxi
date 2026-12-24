@@ -67,6 +67,18 @@ class LinkTests(unittest.TestCase):
             with self.assertRaises(InvalidFrame, msg=str(index)):
                 Frame.decode(bad + checksum(bad))
 
+    def test_named_interaction_flag_is_not_inferred_from_weapon_range(self):
+        data = bytearray(example(action=0)[:-2])
+        data[3], data[57], data[58], data[61], data[72] = 0, 3, 1, 3, 133
+        self.assertTrue(Frame.decode(data + checksum(data)).named_interaction)
+        for position, value in ((57, 1), (61, 35), (58, 3), (58, 4), (58, 5)):
+            bad = data.copy()
+            bad[position] = value
+            with self.assertRaises(InvalidFrame):
+                Frame.decode(bad + checksum(bad))
+        data[72] = 5
+        self.assertFalse(Frame.decode(data + checksum(data)).named_interaction)
+
     def test_grid_order_and_uncertain_colors(self):
         data = example()
         grid = cells(data)

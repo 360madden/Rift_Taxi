@@ -15,9 +15,9 @@ from typing import Callable, Protocol
 from ..release_supervisor import ExternalReleaseSupervisor, active_release_reservation
 from .evidence import Observations
 from .guard import Guard, Stop
-from .link import Frame, InvalidFrame, Kind
+from .link import Frame, InvalidFrame, Kind, Source
 from .navigation import Move
-from .policy import Action, Click, Pilot, permits
+from .policy import Action, Click, Pilot, permits, unsupported_objective
 from .screen import GridReader
 
 
@@ -97,6 +97,8 @@ class Driver:
         frame = self._read()
         if frame is None or not self._accept(frame):
             return
+        if reason := unsupported_objective(frame):
+            raise Stop(reason)
         now = self.clock()
         action = self.pilot.choose(frame, now)
         if action is None:
@@ -211,8 +213,9 @@ class Driver:
                 if (not permits(newer, action) or newer.objective != frame.objective
                         or newer.kind != frame.kind or newer.total != frame.total
                         or newer.following != frame.following
-                        or (frame.kind in (Kind.TRAVEL, Kind.TOOL)
-                            and newer.destination != frame.destination)
+                        or ((frame.source == Source.MARKER or frame.kind in (Kind.TRAVEL, Kind.TOOL))
+                            and (newer.destination != frame.destination or newer.radius != frame.radius
+                                 or newer.named_interaction != frame.named_interaction))
                         or newer.target != frame.target or newer.source != frame.source
                         or newer.combat != frame.combat or newer.done != frame.done
                         or newer.action != frame.action or newer.health < frame.health

@@ -31,6 +31,13 @@ Action = Move | Click
 _FIGHT = (Kind.KILL, Kind.DEFEND, Kind.ESCORT)
 
 
+def unsupported_objective(frame: Frame) -> str | None:
+    """Combat bindings alone do not qualify a non-combat task."""
+    if frame.quest and frame.kind == Kind.UNKNOWN and not frame.combat:
+        return "Unrecognized objective. Taxi cannot perform this task."
+    return None
+
+
 def permits(frame: Frame, action: Action) -> bool:
     """Final independent check on the most recent frame, before any down."""
     if (frame.blocked or not frame.health or not frame.quest or not frame.objective
@@ -93,6 +100,7 @@ class Pilot:
         self.selections = self.casts = self.missed = 0
         self.interactions = 0
         self._used: set[tuple[int, int]] = set()
+        self._waiting_for_unit: float | None = None
         self.heals = self.placements = 0
         self._sites: list[tuple[int, Point, int | None]] = []
         self._last_heal = -math.inf
@@ -117,6 +125,7 @@ class Pilot:
 
     def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
         """Advance only once after a successfully released and observed input."""
+        self._waiting_for_unit = None
         if isinstance(action, Move):
             self.nav.sent(frame, action, released, duration)
         elif action.button == 7:
@@ -251,11 +260,21 @@ class Pilot:
     def choose(self, frame: Frame, now: float) -> Action | None:
         """Return a single current proposal. Poll again during any hold."""
         self._feedback(frame, now)
+        # Group progress can advance indefinitely while our own character
+        # has no usable target. Allow time for the rotating unit scan but
+        # never keep a motionless search alive on other players' counters.
+        complete = frame.total and frame.done is not None and frame.done >= frame.total
+        if (frame.kind != Kind.INTERACT or not frame.objective or complete
+                or frame.combat or frame.casting):
+            self._waiting_for_unit = None
+        elif self._waiting_for_unit is None:
+            self._waiting_for_unit = now
+        elif now - self._waiting_for_unit >= 30:
+            raise Stop("no usable interaction target for 30 seconds")
         if not self.nav.observe(frame, now) or now < self._next:
             return None
         if (not frame.quest or not frame.objective or frame.blocked or frame.casting
-                or frame.kind in (Kind.IDLE, Kind.CONFIRM)
-                or (frame.total and frame.done is not None and frame.done >= frame.total)):
+                or frame.kind in (Kind.IDLE, Kind.CONFIRM) or complete):
             return None
         if frame.health < 55:
             self._recovering = True
@@ -310,7 +329,7 @@ class Pilot:
                 radius = 2. if frame.kind == Kind.INTERACT else min(8., max(2., frame.radius*.20))
                 if frame.source == Source.NEARBY:
                     radius = max(2., frame.reach*.75)
-                choice = self.nav.approach(frame, now, stop_at=radius)
+                choice = self.nav.approach(frame, now, stop_at=radius, search_area=True)
         else:
             return None
         return choice if choice and permits(frame, choice) else None

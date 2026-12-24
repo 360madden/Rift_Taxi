@@ -89,8 +89,9 @@ def preview_message(data: dict) -> tuple[str, str]:
              if data["done"] is not None and data["total"] else "")
     control = "Controls bound" if data["bound"] else "Controls unavailable"
     summary = commands.preview_context(data)
+    note = data.get("objectiveNote") or control+". Turn IA link off before starting."
     return (f"{data['objective'].title()} objective{count}",
-            state+"\n"+summary+"\n"+control+". Turn IA link off before starting.")
+            state+"\n"+summary+"\n"+note)
 
 
 class Window:
@@ -609,7 +610,7 @@ class Window:
                 try:
                     data = self.future.result()
                     label, detail = preview_message(data)
-                    color = (self.amber if data["blocked"] or not data["health"]
+                    color = (self.amber if data["blocked"] or not data["health"] or data.get("objectiveNote")
                              else self.green if data["active"] else self.blue)
                 except (OSError, RuntimeError, ValueError) as error:
                     label, detail, color = "Could not read IA link", runs.clean(str(error)), self.red

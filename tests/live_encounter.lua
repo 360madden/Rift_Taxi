@@ -2,7 +2,7 @@
 -- event handlers and UI frames as live_addon.lua. Model the effects of
 -- actual bound macros. No script strings are evaluated, no real controls
 -- are used, and no state is read from a RIFT installation.
-local function beginEncounter(name,calling,spell,reach,resource,recovery)
+local function beginEncounter(name,calling,spell,reach,resource,recovery,barrels)
     local me=player("actor-"..name)
     me.name,me.calling,me.availability,me.role=name,calling,"full",1
     me.coordX,me.coordY,me.coordZ,me.health=0,8,0,100
@@ -23,6 +23,16 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
         indicator={{x=58,y=8,z=0,radius=1},{x=70,y=8,z=0,radius=1}}}
     local quest={id="adventure-"..name,domain="instant",name="The hill camp",
         objective={[1]=kill,[4]=rescue,[8]=deploy}}
+    local douse
+    if barrels then
+        -- Both variants have a distant area and lookalikes. Only one
+        -- exposes the actual implement as a living, unowned unit.
+        douse={description="Douse bonfires of mutant hunters using nearby water barrels",
+            count=10,countDone=0,indicator={{x=245,y=9,z=0,radius=200}}}
+        quest.objective={[1]=douse}
+        spawn("wrong","Water Barrel Guard",45,"friendly")
+        spawn("bonfire","Bonfire",46,"friendly")
+    end
     local attack={id="specific-"..name,name=spell,rangeMax=reach,description="Deals 50 damage."}
     attack["cost"..resource:sub(1,1):upper()..resource:sub(2)]=5
     local abilities={[attack.id]=attack}
@@ -70,9 +80,13 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
         -- outer loop. Every grid cell uses the real frame's display color.
         now=now+.11
         me.coordX=x
+        if barrels=="units" and x>=45 and douse.countDone<douse.count then
+            local id="barrel"..douse.countDone
+            if not world[id] then spawn(id,"Water Barrel",55+4*douse.countDone,"friendly") end
+        end
         attack.target=selected
         if finishAt and now>=finishAt then
-            if deploy.countDone==0 then
+            if not douse and deploy.countDone==0 then
                 deploy.countDone,finishAt=1,nil
             else
                 handlers.complete(nil,{[quest.id]=true})
@@ -95,7 +109,19 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
         assert(hovered and hovered.visible and not complete,"click on missing control")
         local command=assert(hovered.macro)
         if hovered.click then hovered.click() end
-        if command=="targetexact Sentry" then
+        if barrels then
+            local id="barrel"..douse.countDone
+            local barrel=assert(world[id],"barrel not in the unit list")
+            if command=="targetexact Water Barrel" then
+                selected=id
+            elseif command=="interact" then
+                assert(selected==id and math.abs(me.coordX-barrel.coordX)<=3)
+                douse.countDone,selected,world[id]=douse.countDone+1,nil,nil
+                if douse.countDone==douse.count then finishAt=now+.55 end
+            else
+                error("unexpected action for water barrels: "..command)
+            end
+        elseif command=="targetexact Sentry" then
             assert(not locked and kill.countDone<2)
             selected=kill.countDone==0 and "first" or "second"
         elseif command=="cast "..spell then
@@ -142,10 +168,15 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery)
     end
     local function changeActor() me.id,me.name="other-actor","Other" end
     local function receipt()
-        assert(complete and not active and kill.countDone==2 and rescue.countDone==1)
+        assert(complete and not active)
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
-        assert(entry.objectiveHits==4 and entry.learnedDamage==200)
+        if barrels then
+            assert(douse.countDone==10 and entry.hits==0)
+        else
+            assert(kill.countDone==2 and rescue.countDone==1)
+            assert(entry.objectiveHits==4 and entry.learnedDamage==200)
+        end
         if hovered then hovered.leave() end
         return entry.hits
     end

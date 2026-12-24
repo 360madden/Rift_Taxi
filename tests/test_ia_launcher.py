@@ -118,6 +118,17 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("0 player hits", message.detail)
         self.assertFalse(self.session.busy)
 
+    def test_no_input_does_not_promote_group_progress_to_a_successful_run(self):
+        data = dict(completed=True, released=True, foreground=True, admitted=True, actions=0,
+                    observations=dict(playerHits=0, objectiveHits=0, firstDone=3, firstTotal=10,
+                                      lastDone=9, lastTotal=10))
+        for code in (0, 1):
+            report = launcher.outcome(data, code)
+            self.assertFalse(report.success)
+            self.assertIn("no input", report.title.lower())
+            self.assertIn("3/10", report.detail)
+            self.assertIn("9/10", report.detail)
+
     def test_failures_and_late_events_never_appear_as_success(self):
         cases = [
             (dict(completed=False, lateQuestEvent=True, released=True, foreground=True), "late"),

@@ -21,8 +21,9 @@ from time import sleep as pause
 
 from ..console import Terminal, program
 from . import installation, launcher, runs, trial
-from .link import Frame
-from .policy import Click, permits
+from .link import Frame, Kind, Source
+from .navigation import area_distance
+from .policy import Click, permits, unsupported_objective
 
 
 class Options(argparse.ArgumentParser):
@@ -241,6 +242,8 @@ def preview_context(data: dict) -> str:
               "attacker": "Attacker", "assist": "Ally's target", "interaction": "Interaction",
               "escort": "Escort"}.get(data.get("targetSource"), "No target")
     fields = [source]
+    if data.get("areaDistance") is not None:
+        fields.append(f"{data['areaDistance']} to edge" if data["areaDistance"] else "Inside area")
     if data.get("reach"):
         fields.append(f"Reach {data['reach']}")
     if data.get("control"):
@@ -254,7 +257,14 @@ def preview_data(args):
     if args.character and trial.fingerprint(args.character) != frame.character:
         raise ValueError("The active character does not match --character. Check the name and shard.")
     objective = frame.kind.name.lower() if frame.quest else "idle"
+    gap = area_distance(frame)
+    note = unsupported_objective(frame)
+    if (frame.kind == Kind.INTERACT and frame.source in (Source.NONE, Source.MARKER)
+            and not frame.combat):
+        note = ("Waiting for a verified target. A marker alone cannot be used." if frame.named_interaction
+                else "No named interaction. The marker provides guidance only.")
     return dict(objective=objective, health=frame.health, blocked=frame.blocked,
+                objectiveNote=note, areaDistance=math.ceil(gap) if gap is not None else None,
                 active=bool(frame.quest), combat=frame.combat, bound=frame.bound,
                 blockedReason=_blocked_reason(frame), control=_reported_control(frame),
                 reach=frame.reach if frame.objective else None,
@@ -278,7 +288,10 @@ def _preview(args, term):
         elif data["active"]:
             summary["Adventure"] = data["objective"].title()
             summary["Observed"] = preview_context(data)
-            summary["Controls"] = "Bound" if data["bound"] else "Unavailable"
+            if data["objectiveNote"]:
+                summary["Check"] = data["objectiveNote"]
+            else:
+                summary["Controls"] = "Bound" if data["bound"] else "Unavailable"
         else:
             summary["Adventure"] = "No active Instant Adventure"
         if data["done"] is not None and data["total"]:

@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass
 
 from .guard import Guard, Stop
-from .link import Frame, Point, Source
+from .link import Frame, Kind, Point, Source
 
 _RADIUS = 210.
 _HEIGHT = 24.
@@ -29,6 +29,39 @@ class ApproachStop(Stop):
 
 def horizontal(start: Point, end: Point) -> float:
     return math.hypot(end[0]-start[0], end[2]-start[2])
+
+
+def area_distance(frame: Frame) -> float | None:
+    """Horizontal gap to an area. The byte value 255 can be saturated."""
+    if frame.source == Source.MARKER and frame.destination and 0 < frame.radius < 255:
+        return max(0., horizontal(frame.position, frame.destination)-frame.radius)
+    return None
+
+
+def _area_entry(frame: Frame, origin: Point) -> Point | None:
+    """A search point eight units inside a distant circle on the admission bearing.
+
+    The center may lie beyond our local scene. Never substitute the near
+    edge for a point, travel, escort, unknown task or placement. Keep the
+    entry fixed across steps and detours, even after the center comes into
+    range. An area does not prove the presence of any usable unit.
+    """
+    center = frame.destination
+    gap = area_distance(frame)
+    if (center is None or gap is None or gap == 0 or frame.radius <= 8
+            or frame.combat or frame.secure or not frame.bound
+            or not (frame.kind in (Kind.KILL, Kind.DEFEND) or frame.named_interaction)):
+        return None
+    distance = horizontal(origin, center)
+    length = distance-frame.radius+8.
+    if (not 0 < length <= _RADIUS or not center[1]
+            or abs(center[1]-origin[1]) > min(_HEIGHT, max(4., .45*length))):
+        return None
+    # The center's elevation is a filter. It cannot describe the ground
+    # at the rim. Use the existing unknown-height marker convention here.
+    fraction = length/distance
+    return (origin[0]+(center[0]-origin[0])*fraction, 0.,
+            origin[2]+(center[2]-origin[2])*fraction)
 
 
 def _angle(delta: float) -> float:
@@ -173,7 +206,7 @@ class Navigator:
         return True
 
     def approach(self, frame: Frame, now: float, *, stop_at: float,
-                 face: bool = False) -> Move | None:
+                 face: bool = False, search_area: bool = False) -> Move | None:
         """Aim at the latest eligible location, and step only as far as needed.
 
         face allows a short direction measurement after a rejected in-range
@@ -183,6 +216,12 @@ class Navigator:
         dest, pos = frame.destination, frame.position
         if self._pending or not dest or not frame.objective or frame.casting:
             return None
+        if (search_area and frame.source == Source.MARKER and self._origin is not None
+                and horizontal(self._origin, dest) > _RADIUS):
+            dest = _area_entry(frame, self._origin)
+            if dest is None:
+                return None
+            stop_at = 2.
         distance = horizontal(pos, dest)
         if distance > _RADIUS or distance < .8 or (distance <= stop_at and not face):
             return None

@@ -1141,6 +1141,37 @@ do
     tick()
     assert(not interact.visible)
     interact.leave()
+    -- The object of "douse" is the fire, but the named control is
+    -- the water barrel. A map area alone must never be clickable.
+    do
+        original.description="Douse bonfires of mutant hunters using nearby water barrels 0/10"
+        ids["player.target"]=nil
+        tick()
+        assert(taxi.interactSubject(original)=="water barrels","dousing implement not recognized")
+        local area=taxi.linkPacket(taxi.current,58)
+        assert(area[58]==3 and area[62]==3 and area[73]>=128 and not interact.visible and not selectButton.visible)
+        assert(taxi.interaction(original):find("water barrels",1,true))
+        captive.name="Water Barrel"
+        for _=1,4 do tick() end
+        assert(selectButton.visible and selectButton.macro=="targetexact Water Barrel")
+        ids["player.target"]="captive"
+        tick()
+        assert(interact.visible and not pick(taxi.current) and taxi.linkPacket(taxi.current,59)[60]==8)
+        for _,name in ipairs({"Mutant Hunter","Bonfire","Water Barrel Guard","Ancient Water Barrel"}) do
+            captive.name=name
+            tick()
+            assert(not interact.visible and not pick(taxi.current),name)
+        end
+        captive.name="Water Barrel"
+        for _,label in ipairs({"Douse the flames", "Use water barrels on the fires",
+                "Douse bonfires using nearby water barrels or spells", "Kill water barrels",
+                "Douse the camp using nearby explosives"}) do
+            assert(not taxi.interactSubject({description=label}),label)
+        end
+        captive.name="Captive Scout"
+        original.description="Use a bomb on the captive scout"
+        tick()
+    end
     -- A non-kill adventure can draw aggro. A row hidden before secure
     -- combat starts cannot be made visible until combat ends. The real
     -- link must preserve the ready row but never attack a bystander.

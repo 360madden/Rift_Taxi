@@ -201,6 +201,7 @@ class DriverTests(unittest.TestCase):
         self.assertTrue(stop.exception.completed)
         self.assertEqual(p.driver.observations.summary(), {
             "samples": 3, "playerHits": 4, "objectiveHits": 3,
+            "firstDone": 1, "firstTotal": 6,
             "distinctObjectiveTargets": 2, "lastDone": 2, "lastTotal": 6})
 
     def test_reset_saturation_or_inconsistent_deltas_leave_hits_unknown(self):
@@ -247,6 +248,23 @@ class DriverTests(unittest.TestCase):
         p.tick(hover=9)
         self.assertEqual(p.driver.pilot.heals, 1)
         self.assertFalse(p.held or p.ledger)
+
+    def test_search_step_stops_on_a_different_marker_radius_or_subject(self):
+        for changes in (dict(radius=120), dict(controls=5), dict(destination=(240., 12., 0.))):
+            p = Plant()
+            p.frame = search(kind=Kind.INTERACT, source=Source.MARKER, controls=133, reach=3,
+                             position=(0., 20., 0.), destination=(245., 12., 0.), radius=200)
+            p.driver.tick()
+
+            def change():
+                p.hook = lambda: None
+                p.frame = sample(p.frame, **changes)
+
+            p.hook = change
+            p.tick()
+            self.assertLess(p.t, 1.18, changes)
+            self.assertEqual([e[0] for e in p.events], ["reserve", "down", "up", "clear"])
+            self.assertFalse(p.held or p.ledger)
 
     def test_guide_loss_cancels_a_step_even_if_a_marker_is_visible(self):
         p = Plant()

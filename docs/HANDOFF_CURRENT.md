@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## No Light Home and area entry, 24 December 2026 UTC
+
+[e2d71c1 passed all hosted checks](https://github.com/360madden/Rift_Taxi/actions/runs/51473329084). The user requested a fresh bounded IA test on Albania. A fresh check on LEGION matched the build and the UI reloaded from 0.6.2 to 0.6.3. Taxi matched the specified character, reported 50 learned abilities and read 36 idle samples with 17 distinct updates. A dry release worker shut down with an empty ledger.
+
+Setup entered Eastern Holdings for **No Light Home**. At 0/10, the journal asked for nearby water barrels. The 0.6.3 grid reported an unknown task with a marker 245.28 horizontal units away and radius 200. No controller was started. Group counts reached 5/10 without personal participation. RIFT flagged inactivity and removed the character from the group. The return teleport led back to the exact starting position in Sanctum of the Vigil, at full health, with no IA. The link was disabled. Preserve these observations as setup evidence only. Private files are in `artifacts/live-ia-20261224-0045` on LEGION. The landing admission SHA-256 is `d17f1b251c80eed43809d87cc203e42ccf6982f5b17029e419f91a4003ba3dff`.
+
+Version 0.6.4 introduces a named interaction flag, a bounded search near the edge of a distant area and a 30-second interaction wait independent of group counts. Unsupported tasks outside combat stop before arming. Group credit with zero actions cannot pass a run. See [live constraints](LIVE_ADVENTURES.md#dousing-objectives). The Windows suite passed 1,805 tests. The isolated installed wheel passed all 720 variations and the paired add-on tests including ten simulated barrel units and a separate stop when no units appeared. Both private ability books and the 38 IA journal changes replayed successfully. Real barrel visibility, full autonomy and general route following remain unverified at this checkpoint.
+
 ## Preview and installation verification, 24 December 2026 UTC
 
 [c6acf70 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51471837308), including the packaged 720-case verification. On LEGION the installer updated only the three changed add-on files. All nine files matched 0.6.3 afterward and all nine originals matched the local 0.6.2 backup. The companion window and original windowless shortcut passed the hidden setup checks. No reload or game input occurred. The last in-game evidence predates this install. A later live check must first verify that the new version is actually loaded.

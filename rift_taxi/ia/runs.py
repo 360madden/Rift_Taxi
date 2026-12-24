@@ -53,7 +53,8 @@ def _metrics(data: dict) -> dict[str, int]:
     answer = {}
     for source, keys in (
         (data, ("actions", "selections", "casts", "interactions", "heals", "placements", "recoveries")),
-        (data.get("observations", {}), ("playerHits", "objectiveHits", "lastDone", "lastTotal")),
+        (data.get("observations", {}), ("playerHits", "objectiveHits", "firstDone", "firstTotal",
+                                        "lastDone", "lastTotal")),
     ):
         if not isinstance(source, dict):
             raise ValueError("Unexpected run metrics.")
@@ -63,7 +64,8 @@ def _metrics(data: dict) -> dict[str, int]:
                 if type(value) is not int or not 0 <= value < 2**32:
                     raise ValueError("Invalid run count.")
                 answer[key] = value
-    for part, total in (("objectiveHits", "playerHits"), ("lastDone", "lastTotal")):
+    for part, total in (("objectiveHits", "playerHits"), ("firstDone", "firstTotal"),
+                        ("lastDone", "lastTotal")):
         if total in answer and answer.get(part, 0) > answer[total]:
             raise ValueError("Conflicting run counts.")
     return answer
@@ -96,11 +98,15 @@ def outcome(data: dict, code: int) -> Message:
                        stats=stats)
     hits = stats.get("playerHits")
     parts = ["Player hits unknown" if hits is None else f"{hits} player hit" + ("" if hits == 1 else "s")]
+    if "firstDone" in stats and stats.get("firstTotal"):
+        parts.append(f"start {stats['firstDone']}/{stats['firstTotal']}")
     if "lastDone" in stats and stats.get("lastTotal"):
         parts.append(f"last count {stats['lastDone']}/{stats['lastTotal']}")
     parts.append("inputs released")
     detail = "  /  ".join(parts)
     late = data.get("lateQuestEvent")
+    if data.get("completed") is True and not late and stats.get("actions") == 0:
+        return Message("Group credit only  /  No input from Taxi", detail, stats=stats)
     if code == 0 and data.get("completed") is True and not late and "actions" in stats:
         return Message("Group quest confirmed", detail, True, stats=stats)
     title = "Run stopped  /  Group credit arrived late" if late else "Run stopped"

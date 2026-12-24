@@ -46,8 +46,17 @@ end
 -- on X", "Buy X" and "Bring X to Y" require different actions.
 local direct={free=true, rescue=true, release=true, activate=true,
     talk=true, speak=true, aid=true}
+-- A dousing task names the fires first. Only look for the specific
+-- implement when the journal actually calls for nearby water barrels.
+-- An arbitrary "using ..." clause could name an item or spell instead.
+local function dousingSubject(obj)
+    if not obj or type(obj.description)~="string" then return end
+    local label=obj.description:gsub("%d+%s*/%s*%d+%s*%.?%s*$","")
+    local text=words(label):gsub(" using the nearby "," using nearby ")
+    return text:match("^douse .+ using nearby (water barrels?)$")
+end
 function taxi.interactSubject(obj)
-    return subjectFor(obj,direct)
+    return subjectFor(obj,direct) or dousingSubject(obj)
 end
 
 -- A placeable tool has an explicit verb and object. "Pick up" and "bring"
@@ -224,6 +233,7 @@ function taxi.interaction(obj,mark)
     local text = words(obj.description)
     local verb = text:match("^%a+")
     local action=cues[verb] or "Follow the quest tracker"
+    if dousingSubject(obj) then action="Use the nearby water barrels" end
     if text:match("^learn about .+ from .+") then action=cues.talk end
     if mark and mark.radius and mark.radius>0 then
         if mark.distance>mark.radius then

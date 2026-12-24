@@ -16,6 +16,7 @@ class Observations:
         self._samples = self._hits = self._objective_hits = 0
         self._targets: set[int] = set()
         self._valid = True
+        self._first: Frame | None = None
         self._last: Frame | None = None
         self._goal: Frame | None = None
 
@@ -24,6 +25,10 @@ class Observations:
         if before == frame:
             return
         self._samples += 1
+        # Keep the initial admitted reading, even if it lacks a count.
+        # A later objective at zero cannot prove we joined at the start.
+        if before is None:
+            self._first = frame
         if frame.source == Source.OBJECTIVE and frame.target:
             self._targets.add(frame.target)
         # A quest can briefly have no open objectives just before the
@@ -50,6 +55,8 @@ class Observations:
             "playerHits": self._hits if valid else None,
             "objectiveHits": self._objective_hits if valid else None,
             "distinctObjectiveTargets": len(self._targets),
+            "firstDone": self._first.done if self._first and self._first.objective else None,
+            "firstTotal": self._first.total if self._first and self._first.objective else None,
             "lastDone": self._goal.done if self._goal else None,
             "lastTotal": self._goal.total if self._goal else None,
         }
