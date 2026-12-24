@@ -32,7 +32,7 @@ class Message:
     stats: dict[str, int] = field(default_factory=dict)
 
     def report(self, path: Path) -> dict:
-        return dict(id=path.name, title=self.title, detail=self.detail, success=self.success,
+        return dict(id=clean(path.name), title=self.title, detail=self.detail, success=self.success,
                     releaseUnknown=self.release_unknown, stats=self.stats)
 
 
@@ -94,8 +94,8 @@ def outcome(data: dict, code: int) -> Message:
         stats = _metrics(data)
     except ValueError:
         return uncertain()
-    if any(type(data[key]) is not bool for key in
-           ("admitted", "completed", "lateQuestEvent", "released", "foreground") if key in data):
+    flags = ("admitted", "completed", "lateQuestEvent", "released", "foreground", "combatAtCompletion")
+    if any(type(data[key]) is not bool for key in flags if key in data):
         return uncertain()
     reason = clean(data.get("reason"))
     if data.get("admitted") is False:
@@ -120,6 +120,8 @@ def outcome(data: dict, code: int) -> Message:
         parts.append("kill steps unverified")
     parts.append("inputs released")
     detail = "  /  ".join(parts)
+    if data.get("combatAtCompletion"):
+        detail += "\nRIFT reported combat at the finish. Check before teleporting."
     late = data.get("lateQuestEvent")
     if data.get("completed") is True and not late and stats.get("actions") == 0:
         return Message("Group credit only  /  No input from Taxi", detail, stats=stats)
@@ -152,18 +154,37 @@ def _invalid(value):
     raise ValueError("Non-finite number in run record.")
 
 
-def record(path: Path) -> dict:
-    """Bound even a growing receipt. Do not open devices or follow links."""
-    if not _plain(path):
-        raise ValueError("Expected an ordinary run file.")
-    with path.open("rb") as stream:
-        payload = stream.read(LIMIT+1)
+def _decode(payload: bytes) -> dict:
     if len(payload) > LIMIT:
         raise ValueError("Oversized run record.")
     data = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique, parse_constant=_invalid)
     if not isinstance(data, dict):
         raise ValueError("Expected a run record.")
     return data
+
+
+def record(path: Path) -> dict:
+    """Bound even a growing receipt. Do not open devices or follow links."""
+    if not _plain(path):
+        raise ValueError("Expected an ordinary run file.")
+    with path.open("rb") as stream:
+        return _decode(stream.read(LIMIT+1))
+
+
+def records(path: Path):
+    """Stream a bounded trial log with the same checks as a single receipt."""
+    if not _plain(path):
+        raise ValueError("Expected an ordinary trial log.")
+    # At most ten minutes of 10 Hz publication and 600 issued inputs.
+    with path.open("rb") as stream:
+        for _ in range(24_000):
+            line = stream.readline(LIMIT+1)
+            if not line:
+                return
+            if not line.endswith(b"\n") or stream.tell() > 16*1024*1024:
+                break
+            yield _decode(line)
+    raise ValueError("Incomplete or oversized trial log.")
 
 
 def directory(run_id: str) -> Path:

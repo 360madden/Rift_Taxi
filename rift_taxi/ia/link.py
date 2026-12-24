@@ -189,31 +189,36 @@ class Frame:
             count(62), count(64), integer(66, 2), integer(68, 2),
             data[70], data[71], data[72], integer(73, 3),
         )
-        if (not all((result.actor, result.character, result.zone, result.epoch))
-                or result.health > 100 or result.target_health > 100
-                or result.hover > 10 or result.action not in (0, 1, 2, 3, 4, 6, 8, 9, 10)
-                or result.named_hits > result.hits
-                or (result.controls & 128 and (not result.named_interaction or not result.objective
+        return result.validated()
+
+    def validated(self) -> Frame:
+        """Apply the same action consistency checks to live and recorded frames."""
+        kind, source = self.kind, self.source
+        if (not all((self.actor, self.character, self.zone, self.epoch))
+                or self.health > 100 or self.target_health > 100
+                or self.hover > 10 or self.action not in (0, 1, 2, 3, 4, 6, 8, 9, 10)
+                or self.named_hits > self.hits
+                or (self.controls & 128 and (not self.named_interaction or not self.objective
                     or source not in (Source.NONE, Source.MARKER, Source.NEARBY, Source.INTERACTION)
-                    or result.action not in (0, 8, 9)))
-                or (result.controls & 64 and (result.action == 9 or not result.recovery_ready))
-                or (result.following and (kind != Kind.ESCORT or source != Source.NEARBY
-                    or result.can_target or result.combat or result.action not in (0, 9)))
-                or bool(result.controls & 16) != (kind == Kind.TOOL)
-                or (result.controls & 24 and not result.objective)
-                or (result.action == 9 and not result.recovery_ready)
-                or (result.action == 10 and not result.placement_ready)
-                or (result.done is not None and result.total and result.done > result.total)
-                or bool(result.quest) != (kind != Kind.IDLE)
-                or (0 < result.action < 9 and (not result.bound or not result.quest or not result.objective
-                    or not result.target or source < Source.OBJECTIVE or not result.target_health))
-                or (source >= Source.OBJECTIVE and (not result.target or not result.quest))
+                    or self.action not in (0, 8, 9)))
+                or (self.controls & 64 and (self.action == 9 or not self.recovery_ready))
+                or (self.following and (kind != Kind.ESCORT or source != Source.NEARBY
+                    or self.can_target or self.combat or self.action not in (0, 9)))
+                or bool(self.controls & 16) != (kind == Kind.TOOL)
+                or (self.controls & 24 and not self.objective)
+                or (self.action == 9 and not self.recovery_ready)
+                or (self.action == 10 and not self.placement_ready)
+                or (self.done is not None and self.total and self.done > self.total)
+                or bool(self.quest) != (kind != Kind.IDLE)
+                or (0 < self.action < 9 and (not self.bound or not self.quest or not self.objective
+                    or not self.target or source < Source.OBJECTIVE or not self.target_health))
+                or (source >= Source.OBJECTIVE and (not self.target or not self.quest))
                 or (source == Source.INTERACTION and (kind != Kind.INTERACT
-                    or result.combat or result.reach != 3 or result.action not in (0, 8, 9)))
-                or (result.action == 8 and source != Source.INTERACTION)
-                or (source and not result.objective)):
+                    or self.combat or self.reach != 3 or self.action not in (0, 8, 9)))
+                or (self.action == 8 and source != Source.INTERACTION)
+                or (source and not self.objective)):
             raise InvalidFrame("contradictory Taxi status")
-        return result
+        return self
 
 
 def read_grid(colors: Iterable[tuple[int, int, int]]) -> Frame:

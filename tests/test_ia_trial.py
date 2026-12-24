@@ -158,6 +158,7 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(self.invoke("--trial", self.path, "--current-character"), 0)
         data = json.loads((self.path/"trial"/"result.json").read_text())
         self.assertEqual(data["observations"]["killStepsWithHits"], 1)
+        self.assertIs(data["combatAtCompletion"], False)
         self.assertEqual(self.worker.call_count, 1)
 
     def test_user_activity_during_release_worker_startup_cancels_all_input(self):

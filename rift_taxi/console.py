@@ -31,7 +31,7 @@ START = {
     "ia preview": "Read the character and objective. No game input.",
     "ia start": "Play one adventure with real input on Windows.",
     "ia stop": "Request a stop for an unfinished run.",
-    "ia last": "Review the result, hits and input release.",
+    "ia last": "Review a run. Use --verify to check its logs offline.",
     "ia history": "List recent runs and their IDs.",
     "ui": "Open the optional Windows launcher.",
 }

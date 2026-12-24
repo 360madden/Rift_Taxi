@@ -403,6 +403,8 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
             result.update(reason=f"{type(exc).__name__}: {exc}")
         finally:
             if driver:
+                if result["completed"] and driver.observations.combat_at_completion is not None:
+                    result["combatAtCompletion"] = driver.observations.combat_at_completion
                 result.update(actions=driver.actions, invalid=driver.invalid,
                               observations=driver.observations.summary(completed=result["completed"]),
                               selections=driver.pilot.selections, casts=driver.pilot.casts,

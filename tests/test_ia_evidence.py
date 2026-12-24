@@ -115,6 +115,14 @@ class KillStepTests(unittest.TestCase):
             data = dict(completed=True, released=True, foreground=True, actions=1, casts=1, observations=stats)
             self.assertFalse(outcome(data, 0).success)
 
+    def test_combat_on_the_last_tick_warns_without_requesting_more_actions(self):
+        data = dict(completed=True, released=True, foreground=True, actions=5, combatAtCompletion=True)
+        result = outcome(data, 0)
+        self.assertTrue(result.success)
+        self.assertIn("combat", result.detail.lower())
+        self.assertIn("teleport", result.detail.lower())
+        self.assertFalse(outcome(dict(data, combatAtCompletion=1), 0).success)
+
     def test_only_a_single_remaining_count_can_be_closed_by_the_event(self):
         data = dict(completed=True, released=True, foreground=True, actions=3, casts=2,
                     observations=dict(firstDone=0, firstTotal=4, lastDone=1, lastTotal=4,

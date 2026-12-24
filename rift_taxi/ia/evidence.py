@@ -52,6 +52,19 @@ class _KillSteps:
             self.done = frame.done
         return True
 
+    def confirm(self, event: Frame) -> None:
+        """Check the final time bound and a possible same-tick target clear."""
+        if not self.hit:
+            return
+        target, at = self.hit
+        if event.blocked or not event.health or (event.clock-at) % 2**24 > 400:
+            self.hit = None
+        elif not event.quest and not event.objective and event.kind == Kind.IDLE:
+            # RIFT can drop the quest and clear the selected NPC together.
+            # The selected unit is still sampled independently of the quest.
+            # A different NPC or the same live one cannot confirm a clear.
+            self.cleared = event.target in (0, target) and event.target_health == 0
+
     def matched(self, completed: bool) -> int:
         # RIFT frequently removes the objective at N-1 before publishing
         # Event.Quest.Complete. Only the bound in-run event can close it.
@@ -71,12 +84,23 @@ class Observations:
         self._goal: Frame | None = None
         self._steps: _KillSteps | None = None
         self._counted_kill = False
+        self.combat_at_completion: bool | None = None
 
     def released_cast(self, frame: Frame) -> None:
         """Called only after a released spell button and cleared lease."""
         if (self._steps and frame == self._last and frame.source == Source.OBJECTIVE
                 and frame.target and frame.action in (1, 2, 3, 4, 6) and frame.hover == frame.action):
             self._steps.cast = frame
+
+    def confirm(self, event: Frame) -> None:
+        """Only after Guard accepts the matching event during the trial.
+
+        Quest counters can be reset or already belong to another adventure.
+        Never record this as an active sample or use it to supply a hit.
+        """
+        self.combat_at_completion = event.combat
+        if self._steps:
+            self._steps.confirm(event)
 
     def record(self, frame: Frame) -> None:
         before = self._last

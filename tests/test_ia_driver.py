@@ -205,6 +205,50 @@ class DriverTests(unittest.TestCase):
             "distinctObjectiveTargets": 2, "lastDone": 2, "lastTotal": 6,
             "killStepsWithHits": 0})
 
+    def _finish_on_clear(self, *, elapsed=1, earlier_clear=False, hit=True, **changes):
+        # A channel is still hitting the third target in the last quest
+        # sample. The next update can be both the first clear and the event.
+        p = Plant()
+        p.frame = combat(hover=0, done=2, total=3, hits=0, named_hits=0)
+        p.hover()
+        p.tick(hover=2)
+        self.assertEqual(p.driver.pilot.casts, 1)
+        p.tick(action=0, flags=131, hits=int(hit), named_hits=int(hit), target_health=4)
+        for n in range(1, elapsed):
+            p.tick(**(dict(target=0, target_health=0, source=Source.MARKER) if earlier_clear else {}))
+        terminal = dict(quest=0, objective=0, kind=Kind.IDLE, source=Source.NONE, flags=129,
+                        target=0, target_health=0, hits=0, named_hits=0, done=None, total=None,
+                        action=0, destination=None, completed=222, finished=1)
+        terminal.update(changes)
+        with self.assertRaises(Stop) as stop:
+            p.tick(**terminal)
+        self.assertFalse(p.ledger or p.held)
+        self.assertEqual(p.driver.actions, 1)
+        self.assertEqual(p.driver.observations.summary()["killStepsWithHits"], 0)
+        return p.driver.observations.summary(completed=stop.exception.completed)
+
+    def test_clear_on_bound_event_closes_one_hit_step_without_importing_reset_counters(self):
+        evidence = self._finish_on_clear()
+        self.assertEqual(evidence["killStepsWithHits"], 1)
+        self.assertEqual((evidence["lastDone"], evidence["lastTotal"]), (2, 3))
+        self.assertEqual((evidence["playerHits"], evidence["objectiveHits"]), (1, 1))
+        self.assertEqual(evidence["samples"], 4)
+
+    def test_completion_frame_cannot_supply_a_hit_or_borrow_the_next_quest(self):
+        for case in (dict(completed=778), dict(actor=90), dict(finished=2), dict(health=0),
+                     dict(flags=4), dict(hit=False, hits=30, named_hits=29),
+                     dict(target=444, target_health=3), dict(target=888),
+                     dict(quest=999, kind=Kind.KILL, objective=777, hits=5, named_hits=5)):
+            with self.subTest(case=case):
+                self.assertEqual(self._finish_on_clear(**case)["killStepsWithHits"], 0)
+
+    def test_final_hit_freshness_includes_the_completion_tick(self):
+        for early in (True, False):
+            for ticks, expected in ((40, 1), (41, 0)):
+                with self.subTest(earlier_clear=early, ticks=ticks):
+                    result = self._finish_on_clear(elapsed=ticks, earlier_clear=early)
+                    self.assertEqual(result["killStepsWithHits"], expected)
+
     def test_reset_saturation_or_inconsistent_deltas_leave_hits_unknown(self):
         for hits, named in ((20, 17), (65535, 30), (23, 20)):
             p = Plant()

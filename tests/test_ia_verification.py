@@ -1,0 +1,169 @@
+"""Recheck a recorded encounter locally. Never accept the result file alone."""
+from dataclasses import asdict
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from test_console import invoke
+from test_ia_guard import sample
+from test_ia_policy import combat
+from rift_taxi.ia.guard import Scope
+from rift_taxi.ia.link import Kind, Source
+
+
+class CheckRunTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)/"old run"
+        self.trial = self.root/"trial"
+        self.trial.mkdir(parents=True)
+        self.frames = []
+        self.ledger = [dict(event="ready", pid=91238, dryRun=False, monotonicSeconds=9.99)]
+        self.frame = combat(hover=0, flags=0, done=0, total=2, hits=0, named_hits=0)
+        self.scope = asdict(Scope.from_frame(self.frame))
+        self.save(self.root/"admission.json", dict(scope=self.scope, observed=9.,
+                  desktop=dict(pid=91238, foreground=True), frame=asdict(self.frame)))
+        self.events = [dict(event="start", at=10., deadline=70., scope=self.scope)]
+        self.tick()
+        for i in (1, 2):
+            self.tick(hover=0, source=Source.OBJECTIVE, target=443+i, target_health=100,
+                      destination=(25., -9., 14.), action=2, flags=0)
+            self.events.append(dict(event="point", at=self.at+.01, button=2, sequence=self.frame.sequence))
+            self.tick(hover=2)
+            self.spell()
+            self.tick(action=0, flags=131, hits=i, named_hits=i, target_health=4)
+            if i == 1:
+                self.tick(source=Source.MARKER, done=1, target=0, target_health=0, flags=0)
+                self.tick()  # still inside the post-release cooldown
+        self.tick(quest=0, objective=0, kind=Kind.IDLE, source=Source.NONE, target=0, target_health=0,
+                  destination=None, flags=129, hits=0, named_hits=0, done=None, total=None,
+                  finished=1, completed=self.scope["quest"])
+        self.command("stop", None, self.at+.01, [], stopped=True)
+        status = self.ledger[-1]["status"]
+        self.ledger.append(dict(event="stop", monotonicSeconds=self.at+.02, **status))
+        self.events.append(dict(event="stop", at=self.at+.03, status=status, released=True))
+        # The older reporter missed a clear on the same update as completion.
+        self.result = dict(admitted=True, foreground=True, completed=True, lateQuestEvent=False,
+                           released=True, actions=2, casts=2, invalid=0, selections=0, heals=0,
+                           placements=0, interactions=0, recoveries=0, observedTravel=0., missed=0,
+                           observations=dict(samples=9, firstDone=0, firstTotal=2, lastDone=1,
+                                             lastTotal=2, playerHits=2, objectiveHits=2,
+                                             distinctObjectiveTargets=2, killStepsWithHits=1))
+        self.flush()
+
+    def save(self, path, data):
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def tick(self, **fields):
+        self.at = 10.+.1*len(self.frames)
+        self.frame = sample(self.frame, **fields)
+        frame = asdict(self.frame)
+        self.frames.append(frame)
+        self.events.append(dict(event="frame", at=self.at, frame=frame))
+
+    def command(self, action, key, when, held, *, stopped=False):
+        status = dict(possibleHeld=held, stopped=stopped, releaseAttempts=[],
+                      deadlineMonotonicSeconds=when+.7 if held else None,
+                      reason="explicit-stop" if stopped else None, gameResponseVerified=False)
+        self.ledger.append(dict(event="command", monotonicSeconds=when, action=action, key=key, status=status))
+
+    def spell(self):
+        n = self.frame.sequence
+        self.events.append(dict(event="proposal", at=self.at+.01, sequence=n,
+                                action=dict(button=2, reason="use ready ability")))
+        self.command("reserve", "MOUSE_LEFT", self.at+.012, ["MOUSE_LEFT"])
+        self.command("clear", "MOUSE_LEFT", self.at+.063, [])
+        self.events.append(dict(event="released", at=self.at+.065, key="MOUSE_LEFT",
+                                button=2, duration=.045, sequence=n, reason="use ready ability"))
+
+    def flush(self):
+        for key, rows in (("events", self.events), ("release", self.ledger)):
+            (self.trial/(key+".jsonl")).write_text("".join(json.dumps(r)+"\n" for r in rows),
+                                                   encoding="utf-8")
+        self.save(self.trial/"result.json", self.result)
+
+    def check(self, *args):
+        return invoke("ia", "last", "--folder", str(self.root), "--verify", *args)
+
+    def test_replays_without_modifying_private_files_or_opening_the_game(self):
+        def snapshot():
+            return {p:p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+        before = snapshot()
+        with patch("rift_taxi.ia.trial.inspect_desktop", side_effect=AssertionError), \
+             patch("rift_taxi.ia.trial.WindowsControls", side_effect=AssertionError):
+            code, out, err = self.check("--json")
+            self.assertEqual(code, 0, (out, err))
+            data = json.loads(out)
+            self.assertEqual(data["run"]["stats"]["killStepsWithHits"], 1)
+            reviewed = data["verification"]
+            self.assertEqual(reviewed["killStepsWithHits"], 2)
+            self.assertTrue(reviewed["allKillStepsMatched"])
+            self.assertTrue(reviewed["combatAtCompletion"])
+            self.assertEqual(reviewed["releasedInputs"], 2)
+            self.assertEqual(reviewed["seconds"], .93)
+            self.assertNotIn("91238", out)
+            self.assertNotIn("actor", out)
+            code, out, err = self.check()
+            self.assertEqual(code, 0, err)
+            self.assertIn("2/2", out)
+            self.assertIn("combat", out.lower())
+            self.assertNotIn("solo", out.lower())
+        self.assertEqual(before, snapshot())
+
+    def reject(self):
+        code, out, err = self.check("--json")
+        self.assertNotEqual(code, 0, out)
+        self.assertNotIn("verification", json.loads(out))
+        self.assertNotIn("91238", out+err)
+
+    def test_missing_and_inconsistent_receipts_fail_closed(self):
+        for obj, key, value in (
+                (self.result, "released", False), (self.result, "actions", 42),
+                (self.result, "lateQuestEvent", True), (self.result, "completed", False),
+                (self.result, "combatAtCompletion", False),
+                (self.result["observations"], "objectiveHits", 1),
+                (self.frames[3], "actor", 91238), (self.frames[1], "clock", 0),
+                (self.frames[1], "position", [5, 5, 5]), (self.frames[1], "hits", True),
+                (self.frames[2], "hover", 0), (self.frames[2], "action", 1),
+                (self.frames[-1], "completed", 91238), (self.frames[-1], "finished", 7),
+                (self.ledger[0], "dryRun", True), (self.ledger[0], "pid", 60),
+                (self.ledger[1], "key", "W"), (self.ledger[2]["status"], "possibleHeld", ["W"]),
+                (self.ledger[1]["status"], "deadlineMonotonicSeconds", 10.24),
+                (self.ledger[-1], "stopped", False), (self.events[0], "deadline", 10.5),
+                (self.events[-1], "released", False)):
+            with self.subTest(field=key, change=value), patch.dict(obj, {key:value}):
+                self.flush()
+                self.reject()
+        self.flush()
+        (self.trial/"release.jsonl").unlink()
+        self.reject()
+
+    def test_cannot_upgrade_a_failed_or_missing_launcher_exit(self):
+        self.save(self.root/"launch.json", dict(seconds=60))
+        self.reject()
+        self.save(self.root/"exit.json", dict(code=1))
+        self.reject()
+
+    def test_truncation_trailing_records_and_malformed_rows_never_grant_verification(self):
+        for filename in ("events.jsonl", "release.jsonl"):
+            path = self.trial/filename
+            original = path.read_bytes()
+            for other in (original[:100], original+original, original+b'{"x":1,"x":2}\n',
+                          b"0"*18000, b"[[]]\n", b"\xff\n"):
+                with self.subTest(filename=filename, length=len(other)):
+                    path.write_bytes(other)
+                    self.reject()
+            path.write_bytes(original)
+
+    def test_unmatched_last_target_remains_partial_even_with_a_confirmed_group_finish(self):
+        self.frames[-1].update(target=445, target_health=4)
+        self.flush()
+        code, out, err = self.check("--json")
+        self.assertEqual(code, 0, (out, err))
+        check = json.loads(out)["verification"]
+        self.assertEqual(check["killStepsWithHits"], 1)
+        self.assertFalse(check["allKillStepsMatched"])

@@ -118,6 +118,10 @@ In 0.6.4 Taxi recognizes instructions to douse fires using nearby water barrels.
 
 ## Evidence
 
+Run `python taxi.py ia last --verify` to cross-check an uninterrupted completion against the admission, frame log and independent release ledger. Add a run ID or `--folder` to select a different attempt. Verification reads local files and uses the decision policy without opening RIFT or sending inputs. It checks the character and quest, advancing clocks, command eligibility, original proposals, released controls, observed hits and the matching in-run event. A managed launch also needs a successful child exit. Missing evidence or a decision incompatible with the installed policy can prevent verification. Local files cannot authenticate themselves or exclude help from another player.
+
+The original report and the offline check are separate. With `--json`, look under `verification`. A true `allKillStepsMatched` requires zero at preview and first sample plus a match at every step of one counted kill objective. Partial coverage is false. Other objectives lack this comparison. The check never rewrites the files.
+
 For a single counted kill objective, `killStepsWithHits` measures advances preceded by a released attack, a matching direct hit and the target clearing or reaching zero health. Each step needs a different eligible NPC. The counter must advance by exactly one. An in-run completion can supply the last increment when only one remained. The hit must be within four seconds of the cast and the counter within four seconds of the hit. A reset makes the measurement unknown. Mixed objectives and earlier receipts omit it.
 
 Zero or unknown coverage for a measured kill objective returns exit code 1 even when the game confirms the group event. Partial coverage can confirm participation. To evaluate a full run, check for a zero starting count, all steps with hits, the matching quest event, confirmed input release and no manual help. Shared counters cannot identify who dealt the final blow.
@@ -157,6 +161,14 @@ The driver sent no further input. **Drilling for Gems** appeared automatically. 
 The ordinary IA started at 0/5 in Cape Jule. RIFT scaled a level 33 rogue to 52. With 0.6.4 the local companion chose all 28 inputs, including 19 forward steps, four turns and five unsuccessful Target clicks. The character reached a rock face. After a slide the companion stopped at 13.38 seconds with no held inputs, no casts and no progress. No completion event occurred. The party was left and the return teleport restored the original position at full health.
 
 The 0.6.5 navigator diverges from that recording before the slide. The paired test now exercises both turn conventions, five synthetic creatures and healing on a modeled ridge. These checks do not establish that the game exposes the same enemies or that the detour works on that map.
+
+### Den of Danger, 24 December UTC
+
+After initial travel to Freemarch, the 0.6.5 companion on Windows ran continuously from 0/3 to the matching quest event in 109.19 seconds. It moved, targeted, used a level-scaled rogue's learned attacks and defended against two attackers. There were 37 direct hits on the three Wolf Dens (11, 13, 13) and 20 defensive hits. The saved journal confirmed 57 hits and 4,434 damage. All 106 decisions matched their release records. There was no operator steering, selection or combat during the quest.
+
+The last active sample showed 2/3 with 4% health remaining on the third den. RIFT cleared the target and confirmed the quest together in the next update. The original report matched two steps. Rechecking that same recording now matches all three. The terminal update can confirm a target clear only on an idle quest grid, within the original hit window. It contributes no new hits or counters. The shared event cannot prove final blows.
+
+The driver stopped while the game still reported combat. The group was left without pursuing the next adventure. During cleanup an operator cleared an attacker with one shot after the return teleport was refused. The return restored the starting spot at full health. Joining, initial travel, safe departure and return were outside the controller. This one completion does not establish general navigation, unattended recovery after shutdown or other adventure types.
 
 ## Developer verification
 

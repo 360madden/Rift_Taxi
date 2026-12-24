@@ -86,8 +86,13 @@ class Driver:
                 self.log("frame", frame=asdict(frame))
         # The raw log includes the terminal frame for investigation.
         # Only the admitted quest may contribute to the summary.
-        confirmed = self.guard.accept(frame, self.clock(),
-                                      step_in_progress=holding_move or self.pilot.nav.settling)
+        try:
+            confirmed = self.guard.accept(frame, self.clock(),
+                                          step_in_progress=holding_move or self.pilot.nav.settling)
+        except Stop as stop:
+            if stop.completed:
+                self.observations.confirm(frame)
+            raise
         self.observations.record(frame)
         return confirmed
 

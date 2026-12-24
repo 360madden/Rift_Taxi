@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Den of Danger, 24 December 2026 UTC
+
+[305d75d passed all hosted checks](https://github.com/360madden/Rift_Taxi/actions/runs/51483321706). The explicitly authorized additional attempt on Albania is **closed**. The installed 0.6.5 add-on reloaded on LEGION. After joining and initial travel, the local companion completed **Den of Danger** from 0/3 to the matching quest event with no agent game input during the run. See [the live result, reporting fix and post-run combat](LIVE_ADVENTURES.md#den-of-danger-24-december-utc). The character returned to the exact pre-join spot in Sanctum of the Vigil at level 33 and full health, out of the party, link off. The journal persisted across reload. There is no remaining live test allowance.
+
+Keep the original files private. Run `python taxi.py ia last --verify --folder artifacts/live-ia-20261224-0045/field02` on LEGION. The 1,046 active samples and matching terminal update include no invalid frames. The original result records two matched steps. The offline check recognizes all three even though the last sampled counter remains 2/3. The events SHA-256 is `cca49d44b41740b1aef22edd16b79c3d65e240e18f2669cffecd2c95bc575f6b`. The release ledger SHA-256 is `07628fee840dd23eb24a7b2684650d5a3dd5606c9f302ddf00e0e45de1a0dae3`.
+
+The user observed repeated stops. Three approaches from first movement DOWN to last UP took 36.19 seconds in total. The 52 forward presses lasted 17.195 seconds combined, a 47.5% forward duty ratio. Six stationary turns, no running turns. Improve continuity using fresh position feedback and independent release. Measure changes offline and keep physical claims limited to the recorded build.
+
 ## Back to the Ashes, 24 December 2026 UTC
 
 [ceb8051 passed all hosted jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51479425474). After a UI reload, the 0.6.4 add-on and release worker passed read-only checks. The same character started **Back to the Ashes** at 0/5. After arrival the Windows companion alone chose movement and targeting. It stopped after 13.38 seconds on a rock face. The 131 frames showed zero hits, casts or journal progress and full health. All 28 inputs had matching independent reservations and clearances. The party was left and the return teleport restored the exact starting position, with the link off. No completion. Keep the original evidence private in `artifacts/live-ia-20261224-0045/field01` on LEGION. The events SHA-256 is `ef80e6d3aa7a9dd783bebe025cc4d9a64bf5a238d093bcebb2ae280a4f252ee5`.

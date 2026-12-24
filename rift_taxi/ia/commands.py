@@ -100,6 +100,8 @@ def options(argv: list[str]) -> argparse.Namespace:
         source.add_argument("run_id", nargs="?", metavar="RUN_ID", help="full ID from ia history")
         if command == "last":
             source.add_argument("--folder", type=Path, help="read an older run folder without importing it")
+            parser.add_argument("--verify", action="store_true",
+                                help="check a completed run against recorded frames and releases offline")
     if command == "history":
         parser.add_argument("--limit", type=int, default=5, help="show 1 to 50 runs (default 5)")
     args = parser.parse_args(rest)
@@ -140,6 +142,19 @@ def _show(report: dict | None, term: Terminal, *, compact=False):
         term.rows({name: str(counts[k]) for k, name in zip(fields, names) if k in counts})
 
 
+def _show_verification(check: dict, term: Terminal) -> None:
+    term.heading("Offline verification")
+    fields = {"Elapsed": f"{check['seconds']:.2f} seconds",
+              "Inputs": f"{check['releasedInputs']} decisions and releases matched"}
+    if check["allKillStepsMatched"] is not None:
+        fields["Kill steps"] = f"{check['killStepsWithHits']}/{check['firstTotal']} with direct hits"
+        fields["Coverage"] = ("From zero through the quest event" if check["allKillStepsMatched"]
+                              else "Partial evidence")
+    term.rows(fields)
+    if check["combatAtCompletion"]:
+        term.line("RIFT reported combat at the finish. Check before teleporting.", indent=2)
+
+
 def _review(args, term: Terminal) -> dict:
     """Only sanitized counts and result text cross into the human or JSON report."""
     if args.command == "history":
@@ -164,11 +179,21 @@ def _review(args, term: Terminal) -> dict:
         path = next(runs.recent(), None)
     last = runs.read_run(path).report(path) if path else None
     if args.command == "last":
+        data = {"run": last}
+        if args.verify:
+            from .audit import verify
+            if not path:
+                raise ValueError("No saved run to verify.")
+            data["verification"] = verify(path)
         if not args.json:
+            if args.verify:
+                term.heading("Original report")
             _show(last, term)
+            if args.verify:
+                _show_verification(data["verification"], term)
             if not last:
                 term.line(f"Older attempts   {program()} ia last --folder RUN_FOLDER", indent=2)
-        return {"run": last}
+        return data
     directory = args.addon or installation.addon_directory()
     setup = installation.inspect_addon(directory)
     version = installation.version()
