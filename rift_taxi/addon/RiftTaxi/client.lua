@@ -151,6 +151,22 @@ local function guidePosition(s,t,id,spec)
     end
 end
 
+-- A batch can be a second old by the time the next target click is
+-- ready. Recheck only its winner between scans. The unit can move, die,
+-- change ownership or cease to be relevant to the current objective.
+local function candidate(s,t,id,spec)
+    if type(t)~="table" or t.id~=id or t.zone~=s.player.zone then return end
+    if type(spec)=="string" and (Inspect.Unit.Lookup(spec)~=id
+        or Inspect.Unit.Lookup(spec..".owner")) then return end
+    if taxi.targetReason(s,t)~="objective" and not (taxi.linkEpoch and taxi.interactTarget(s,t)) then
+        return
+    end
+    local d=taxi.distance(s.player,t)
+    if d and d<=120 then
+        return {id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,spec=spec}
+    end
+end
+
 local function findCandidate(s, cache)
     local list = Inspect.Unit.List()
     if type(list)~="table" then return end
@@ -174,17 +190,14 @@ local function findCandidate(s, cache)
                 if best then return end
                 best=guide
             end
-        elseif request[id] and type(t)=="table" and t.id==id and t.zone==s.player.zone
-            and (taxi.targetReason(s,t)=="objective" or (taxi.linkEpoch and taxi.interactTarget(s,t))) then
+        elseif request[id] then
             -- An unaddressable NPC (false specifier) may still be useful
             -- to look for. Owner and ability target checks run independently
             -- on the real selection before showing any attack suggestion.
-            local spec=list[id]
-            local owner=type(spec)=="string" and Inspect.Unit.Lookup(spec..".owner")
-            local d=taxi.distance(s.player,t)
-            if not owner and d and d<=120 and (not best or d<best.distance
-                or (d==best.distance and id<best.id)) then
-                best={id=id, name=t.name, distance=d, x=t.coordX,y=t.coordY,z=t.coordZ}
+            local found=candidate(s,t,id,list[id])
+            if found and (not best or found.distance<best.distance
+                or (found.distance==best.distance and id<best.id)) then
+                best=found
             end
         end
     end
@@ -237,6 +250,13 @@ function taxi.findNearby(s)
         search.at=s.at
         local ok, result=pcall(findCandidate,s,search)
         search.best=ok and result or nil
+    elseif not guide and search.best then
+        local best=search.best
+        if best.assist then
+            search.best=assistCandidate(s)
+        else
+            search.best=candidate(s,detail(Inspect.Unit.Detail,best.id),best.id,best.spec)
+        end
     end
     if guide then
         local best=search.best

@@ -404,7 +404,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
         finally:
             if driver:
                 result.update(actions=driver.actions, invalid=driver.invalid,
-                              observations=driver.observations.summary(),
+                              observations=driver.observations.summary(completed=result["completed"]),
                               selections=driver.pilot.selections, casts=driver.pilot.casts,
                               interactions=driver.pilot.interactions,
                               heals=driver.pilot.heals, placements=driver.pilot.placements,
@@ -417,6 +417,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
             _json(out/"result.json", result)
             print(json.dumps(result, sort_keys=True))
     return 0 if (result["completed"] and result["actions"] > 0
+                 and result["observations"].get("killStepsWithHits", 1)
                  and result["released"] and result["foreground"]) else 1
 
 

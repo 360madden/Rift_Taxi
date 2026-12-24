@@ -108,9 +108,12 @@ function taxi.targetCommand(nearby,subject)
     local name=nearby and nearby.name or subject
     if type(name)~="string" or #name>64 or not name:match("^[%a][%a%d '%-]*$") then return end
     if nearby then
-        if nearby.assist or taxi.matches(subject,name) then return "targetexact "..name end
+        if nearby.assist or taxi.matches(subject,name) or taxi.familyName(subject,name) then
+            return "targetexact "..name
+        end
         return
     end
+    if taxi.creatureFamily(subject) then return end
     -- A partial name is a discovery fallback when the client does not
     -- list a matching unit. It must never authorize casting by itself.
     if #name>4 and not name:match("ss$") then name=name:gsub("s$","") end

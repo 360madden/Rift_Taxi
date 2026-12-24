@@ -202,7 +202,8 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(p.driver.observations.summary(), {
             "samples": 3, "playerHits": 4, "objectiveHits": 3,
             "firstDone": 1, "firstTotal": 6,
-            "distinctObjectiveTargets": 2, "lastDone": 2, "lastTotal": 6})
+            "distinctObjectiveTargets": 2, "lastDone": 2, "lastTotal": 6,
+            "killStepsWithHits": 0})
 
     def test_reset_saturation_or_inconsistent_deltas_leave_hits_unknown(self):
         for hits, named in ((20, 17), (65535, 30), (23, 20)):

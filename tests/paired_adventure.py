@@ -2,14 +2,19 @@
 
 Called only by check_live_addon.py. The Lua side owns the clocked journal,
 UI events and spell book. Only RGB samples cross to the real driver. This
-test never calls a Windows sender or RIFT. The course is a straight path.
+test never calls a Windows sender or RIFT. The terrain and heading are
+private to the plant. Taxi has only its status grid and elapsed time.
 """
+import math
+
 from test_ia_driver import Plant
 from rift_taxi.ia.guard import Guard, Scope, Stop
 from rift_taxi.ia.link import fingerprint, read_grid
 
 
 class Paired(Plant):
+    keys = ("W", "MOUSE_LEFT")
+
     def __init__(self, game, switch=False):
         super().__init__()
         self.game, self.switch = game, switch
@@ -18,14 +23,21 @@ class Paired(Plant):
         self.driver.guard = Guard(Scope.from_frame(self.frame), self.frame, start=self.t, seconds=80)
 
     def _render(self):
-        values = self.game.render(self.x)
+        values = self.game.render(*self.coordinates())
         self.frame = read_grid(tuple(values[i].to_bytes(3, "big")) for i in range(1, 209))
+
+    def coordinates(self):
+        return self.x, 8., 0.
+
+    def advance(self, seconds):
+        if "W" in self.held:
+            self.x += 6*seconds
 
     def elapse(self, seconds):
         before = int(self.t/.11)
         super().elapse(seconds)
+        self.advance(seconds)
         if "W" in self.held:
-            self.x += 6*seconds
             if self.switch:
                 self.game.changeActor()
                 self.switch = False
@@ -38,7 +50,7 @@ class Paired(Plant):
         return super().position(x, y)
 
     def send(self, key, down):
-        assert key in ("W", "MOUSE_LEFT")
+        assert key in self.keys
         ok = super().send(key, down)
         if key == "MOUSE_LEFT" and not down:
             self.game.click()
@@ -54,6 +66,29 @@ class Paired(Plant):
             assert [k for e, k in self.events if e == "down"] == [k for e, k in self.events if e == "up"]
             return stop
         raise AssertionError("no terminal event in paired encounter")
+
+
+class Ridge(Paired):
+    keys = ("W", "A", "D", "MOUSE_LEFT")
+
+    def __init__(self, game, rate):
+        self.heading, self.z, self.rate = -2.1, 0., rate
+        self.furthest = 0.
+        super().__init__(game)
+
+    def coordinates(self):
+        x, z = self.x, self.z
+        ramp = max(0., min(x-10., 26.-x, 5., (13.-abs(z))*.5))
+        return x, 8.+.13*x+.5*ramp, z
+
+    def advance(self, seconds):
+        if "W" in self.held:
+            self.x += math.cos(self.heading)*6.4*seconds
+            self.z += math.sin(self.heading)*6.4*seconds
+            assert not (17.6 <= self.x < 22 and abs(self.z) < 5.), "ran into the rock face"
+            self.furthest = max(self.furthest, abs(self.z))
+        if "A" in self.held or "D" in self.held:
+            self.heading += self.rate*seconds*(1 if "D" in self.held else -1)
 
 
 def check_encounters(start):
@@ -95,6 +130,19 @@ def check_encounters(start):
             assert not result.completed and "interaction target" in str(result)
             assert 45 <= p.x < 55 and not pilot.interactions and not pilot.selections
     print("Paired dousing task passed for ten named units and an unavailable-object stop")
+    for rate in (3.14, -2.4):
+        p = Ridge(start(*profiles[0][:-1], True, "ridge"), rate)
+        assert p.frame.done == 0 and p.frame.total == 5 and not p.frame.can_target
+        result = p.run()
+        assert result.completed, (result, p.frame)
+        assert p.game.receipt() == 10 and p.furthest > 5
+        pilot = p.driver.pilot
+        assert (pilot.casts, pilot.selections, pilot.heals, pilot.nav.recoveries) == (10, 5, 5, 1)
+        summary = p.driver.observations.summary()
+        assert summary["firstDone"] == 0 and summary["firstTotal"] == 5
+        assert summary["distinctObjectiveTargets"] == 5 and summary["objectiveHits"] == 10
+        assert p.driver.observations.summary(completed=result.completed)["killStepsWithHits"] == 5
+    print("Paired ridge passed from zero to five targets with healing and both turn conventions")
     # The game swaps actors in the middle of W. The incoming player
     # must receive neither a follow-up click nor another movement edge.
     p = Paired(start(*profiles[1]), switch=True)

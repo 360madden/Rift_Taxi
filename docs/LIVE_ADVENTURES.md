@@ -39,7 +39,7 @@ An optional **Interrupt** button appears separately when the character knows a r
 
 Unknown ability effects, ambiguous spell names, passive effects, manual ground targeting and recognized splash or movement abilities are excluded. The classifier uses English effect descriptions and can miss valid attacks. It does not determine a full rotation for every specialization. A secure lock freezes bindings. When changing roles in combat, wait for the new profile to bind outside combat. The status line is guidance, and a previously bound secure button can still be visible when no suggestion is available. The panel cannot steer, choose rewards, operate world objects or guarantee an encounter.
 
-### Optional IA link in 0.5.0
+### Optional IA link
 
 **IA link** enables a visible, one-way status grid for the Windows companion. It starts off after each UI load. Click the red button to turn it off. Enabling the display alone sends no game input. Keep other UI elements and the pointer off the grid. A failed checksum, ambiguous color or stale sequence cancels the observation. The link uses only the add-on's public observations. It includes short identity tags and position, so treat captures as private. Tags correlate observations within a session and provide no authentication.
 
@@ -49,7 +49,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.6.3 add-on** and the companion from the same package. Update all nine add-on files, including `utility.lua`, and reload the UI before enabling the link. The companion rejects pre-0.6 grids. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.6.5 add-on** and the companion from the same package. Update all nine add-on files, including `utility.lua`, and reload the UI before enabling the link. The companion rejects pre-0.6 grids. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
@@ -106,11 +106,21 @@ The trial binds one process, window, add-on session, actor, zone and IA. It stop
 * **Interactions** use a distinct, nearby non-hostile NPC with a strict match to a supported objective such as freeing a captive. The driver permits one interaction per objective and unit. It cannot click arbitrary scenery, choose a dialogue response or spend money. Unsupported item, ground-target, escort and defense mechanics can require intervention. Moving to a marker does not finish the quest.
 * **Input release** uses a separate process with a per-session mutex and a 700 ms lease. Each key or left button has its own reservation. A refused or unobserved release retains emergency coverage. OS key state and the game accepting a spell are independent observations. This does not arm general-purpose navigation.
 
+### Steep approaches and creature groups
+
+On an open kill or defense objective, Taxi can try a short traverse after two settled uphill steps on similar bearings. It requires a valid area containing the player, room to move sideways and enough remaining travel budget. A changed marker, nearby unit, combat or a new objective ends the detour. There are at most two traverses in a run. Unsettled movement, unsafe grades, falls and unexpected displacement still stop the trial.
+
+When an IA requests a two-word family followed by “Creatures”, Taxi waits for an actual visible hostile with those two words and a single noun. Both actors must be inside the same objective circle. The target button uses the observed exact name. A new scan rechecks the candidate between batches, and selecting a same-name unit cannot transfer the previous one's eligibility. This rule can miss enemies with unrelated names. It cannot tell whether a particular mob will award credit.
+
 ### Dousing objectives
 
 In 0.6.4 Taxi recognizes instructions to douse fires using nearby water barrels. It searches only for an exact, eligible unit and requires an in-range selection and confirmed hover to interact. A bonfire, hostile hunter or generic location cannot trigger that interaction. If RIFT represents barrels as scenery only, the driver cannot use them. After 30 seconds with no input while seeking an interaction, the search stops even when group counts keep rising. A full counter still waits for the quest event. An unrecognized task outside combat prevents admission.
 
 ## Evidence
+
+For a single counted kill objective, `killStepsWithHits` measures advances preceded by a released attack, a matching direct hit and the target clearing or reaching zero health. Each step needs a different eligible NPC. The counter must advance by exactly one. An in-run completion can supply the last increment when only one remained. The hit must be within four seconds of the cast and the counter within four seconds of the hit. A reset makes the measurement unknown. Mixed objectives and earlier receipts omit it.
+
+Zero or unknown coverage for a measured kill objective returns exit code 1 even when the game confirms the group event. Partial coverage can confirm participation. To evaluate a full run, check for a zero starting count, all steps with hits, the matching quest event, confirmed input release and no manual help. Shared counters cannot identify who dealt the final blow.
 
 The add-on counts confirmed adventures from a matching `Event.Quest.Complete` for the current player, shard and zone. A journal counter, disappearance, temporary loss of observations or simulated result alone cannot produce a confirmed finish. The last sampled counter can lag the event. Taxi preserves that value. Personal turn-ins only count for the current guided quest and have a separate session log. A missed event leaves the completion unconfirmed.
 
@@ -141,6 +151,12 @@ The next supervised ordinary IA on build 1185 used the 0.5.1 add-on and the Wind
 Three separately admitted segments were needed. A steep uphill step ended the first. A missing hover on a redrawn Target button ended the second. The third used the tested pointer recovery twice, then stopped on a displacement check during cooldown. The completion event arrived about 0.09 seconds after the final recorded sample. The result of each segment remains stopped. The 279 recorded samples span 28.55 seconds of active trials. All 32 inputs had matching releases. Twenty W presses totaled 5.59 seconds, about 19.6% of active time. The observed X/Z path totaled 36.62 units. A and D each turned once, with no simultaneous forward input.
 
 The driver sent no further input. **Drilling for Gems** appeared automatically. Movement, combat and party progress continued with the driver closed and are excluded from Taxi's results. The operator left the group, took the return teleport and reloaded at Sanctum Watch. The same character was at full health, level 33, with no active IA and the link off. The corrected cooldown, terrain and settling behavior has been tested offline. This encounter still needs a continuous live run to verify autonomous completion.
+
+### Back to the Ashes, 24 December UTC
+
+The ordinary IA started at 0/5 in Cape Jule. RIFT scaled a level 33 rogue to 52. With 0.6.4 the local companion chose all 28 inputs, including 19 forward steps, four turns and five unsuccessful Target clicks. The character reached a rock face. After a slide the companion stopped at 13.38 seconds with no held inputs, no casts and no progress. No completion event occurred. The party was left and the return teleport restored the original position at full health.
+
+The 0.6.5 navigator diverges from that recording before the slide. The paired test now exercises both turn conventions, five synthetic creatures and healing on a modeled ridge. These checks do not establish that the game exposes the same enemies or that the detour works on that map.
 
 ## Developer verification
 

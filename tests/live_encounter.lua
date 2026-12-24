@@ -2,7 +2,9 @@
 -- event handlers and UI frames as live_addon.lua. Model the effects of
 -- actual bound macros. No script strings are evaluated, no real controls
 -- are used, and no state is read from a RIFT installation.
-local function beginEncounter(name,calling,spell,reach,resource,recovery,barrels)
+local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
+    local ridge=mode=="ridge"
+    local barrels=mode=="units" or mode=="objects"
     local me=player("actor-"..name)
     me.name,me.calling,me.availability,me.role=name,calling,"full",1
     me.coordX,me.coordY,me.coordZ,me.health=0,8,0,100
@@ -24,7 +26,16 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,barrels
     local quest={id="adventure-"..name,domain="instant",name="The hill camp",
         objective={[1]=kill,[4]=rescue,[8]=deploy}}
     local douse
-    if barrels then
+    if ridge then
+        kill.description="Kill Ember Crest Creatures in the hollow"
+        kill.count=5
+        kill.indicator={{x=112,y=31.9375,z=0,radius=120}}
+        quest.objective={[1]=kill}
+        spawn("player","Ember Crest Soldier",6,"hostile")
+        world.player.player=true
+        spawn("ally","Ember Crest Soldier",7,"friendly")
+        spawn("similar","Ember Crested Soldier",9,"hostile")
+    elseif barrels then
         -- Both variants have a distant area and lookalikes. Only one
         -- exposes the actual implement as a living, unowned unit.
         douse={description="Douse bonfires of mutant hunters using nearby water barrels",
@@ -75,18 +86,28 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,barrels
     frames.RiftTaxiLink.click()
     active=true
 
-    local function render(x)
+    local families={"Sentry","Ravager","Guardian","Archer","Stalker"}
+    local function render(x,y,z)
         -- Keep the publication clock independent of the driver's 23 ms
         -- outer loop. Every grid cell uses the real frame's display color.
         now=now+.11
-        me.coordX=x
-        if barrels=="units" and x>=45 and douse.countDone<douse.count then
+        me.coordX,me.coordY,me.coordZ=x,y,z
+        if ridge and x>=32 and kill.countDone<kill.count then
+            -- The client exposes a different unit after each kill.
+            -- Give no class, name or location information to Python.
+            local id="creature"..kill.countDone
+            if not world[id] then
+                local at=48+12*kill.countDone
+                spawn(id,"Ember Crest "..families[kill.countDone+1],at,"hostile")
+                world[id].coordY,world[id].coordZ=8+.13*at,kill.countDone%2==0 and 3 or -3
+            end
+        elseif mode=="units" and x>=45 and douse.countDone<douse.count then
             local id="barrel"..douse.countDone
             if not world[id] then spawn(id,"Water Barrel",55+4*douse.countDone,"friendly") end
         end
         attack.target=selected
         if finishAt and now>=finishAt then
-            if not douse and deploy.countDone==0 then
+            if not (douse or ridge) and deploy.countDone==0 then
                 deploy.countDone,finishAt=1,nil
             else
                 handlers.complete(nil,{[quest.id]=true})
@@ -121,12 +142,17 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,barrels
             else
                 error("unexpected action for water barrels: "..command)
             end
+        elseif ridge and command:match("^targetexact ") then
+            local id="creature"..kill.countDone
+            assert(not locked and world[id] and command=="targetexact "..world[id].name)
+            selected=id
         elseif command=="targetexact Sentry" then
             assert(not locked and kill.countDone<2)
             selected=kill.countDone==0 and "first" or "second"
         elseif command=="cast "..spell then
             local unit=assert(world[selected])
-            assert(unit.relation=="hostile" and math.abs(unit.coordX-me.coordX)<=reach)
+            local squared=(unit.coordX-me.coordX)^2+(unit.coordY-me.coordY)^2+(unit.coordZ-me.coordZ)^2
+            assert(unit.relation=="hostile" and squared<=reach^2)
             assert(me[resource]>=5 and me.health>=35)
             me[resource]=me[resource]-5
             handlers.damage(nil,{caster=me.id,target=selected,damage=50,abilityNew=attack.id})
@@ -139,6 +165,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,barrels
                 locked,me.combat,selected=false,false,nil
                 if recovery=="blocked" then me.health=100 end
                 kill.countDone=kill.countDone+1
+                if ridge and kill.countDone==kill.count then finishAt=now+.55 end
             end
         elseif command=="cast Self Care" then
             assert(recovery and locked)
@@ -171,7 +198,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,barrels
         assert(complete and not active)
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
-        if barrels then
+        if ridge then
+            assert(kill.countDone==5 and entry.objectiveHits==10 and entry.learnedDamage==500)
+        elseif barrels then
             assert(douse.countDone==10 and entry.hits==0)
         else
             assert(kill.countDone==2 and rescue.countDone==1)

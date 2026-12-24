@@ -1,0 +1,132 @@
+"""Kill-counter correlations never certify a personal kill or a solo run."""
+import unittest
+from dataclasses import replace
+
+from test_ia_guard import sample
+from test_ia_policy import combat
+from rift_taxi.ia.evidence import Observations
+from rift_taxi.ia.link import Kind, Source
+from rift_taxi.ia.runs import outcome
+
+
+def opponent(**kwargs):
+    return replace(combat(done=0, total=2, hover=2, hits=0, named_hits=0), **kwargs)
+
+
+def cleared(f, **kwargs):
+    return sample(f, source=Source.MARKER, action=0, target=0, target_health=0, **kwargs)
+
+
+class KillStepTests(unittest.TestCase):
+    def test_matching_event_may_supply_only_the_last_pending_step(self):
+        obs = Observations()
+        a = opponent(clock=2**24-5)
+        obs.record(a)
+        obs.released_cast(a)
+        b = sample(a, hits=1, named_hits=1)
+        obs.record(b)
+        c = cleared(b, done=1)
+        obs.record(c)
+        d = sample(c, source=Source.OBJECTIVE, target=555, target_health=100, action=2)
+        obs.record(d)
+        obs.released_cast(d)
+        e = cleared(d, hits=3, named_hits=3, objective=0, kind=Kind.CONFIRM,
+                    done=None, total=None)
+        obs.record(e)
+        self.assertEqual(obs.summary()["killStepsWithHits"], 1)
+        self.assertEqual(obs.summary(completed=True)["killStepsWithHits"], 2)
+        self.assertEqual(obs.summary()["killStepsWithHits"], 1)
+        self.assertEqual(obs.summary(completed=True)["lastDone"], 1)
+
+    def test_unrelated_hit_unreleased_cast_counter_jump_and_stale_target_are_insufficient(self):
+        for case in ("defense", "no cast", "wrong", "stale", "jump", "no hit", "still alive"):
+            with self.subTest(case=case):
+                obs = Observations()
+                a = opponent(source=Source.ATTACKER if case == "defense" else Source.OBJECTIVE)
+                obs.record(a)
+                if case != "no cast":
+                    obs.released_cast(a)
+                if case == "wrong":
+                    a = sample(a, target=987)
+                    obs.record(a)
+                if case == "stale":
+                    a = sample(a, tick=100)
+                    obs.record(a)
+                hit = 0 if case == "no hit" else 1
+                stage = sample if case == "still alive" else cleared
+                obs.record(stage(a, hits=hit, named_hits=hit, done=2 if case == "jump" else 1))
+                self.assertEqual(obs.summary(completed=True)["killStepsWithHits"], 0)
+
+    def test_one_recipient_does_not_cover_two_increments(self):
+        obs = Observations()
+        a = opponent()
+        obs.record(a)
+        for i in range(1, 3):
+            obs.released_cast(a)
+            b = cleared(a, done=i, hits=i, named_hits=i)
+            obs.record(b)
+            if i == 1:
+                a = sample(b, target=a.target, target_health=100, source=Source.OBJECTIVE, action=2)
+                obs.record(a)
+        self.assertEqual(obs.summary(completed=True)["killStepsWithHits"], 1)
+
+    def test_unknown_counters_changed_stages_and_damage_resets_have_no_comparison(self):
+        for fields in (dict(kind=Kind.INTERACT), dict(total=None), dict(done=None),
+                       dict(objective=987), dict(total=4), dict(done=0), dict(hits=0)):
+            with self.subTest(fields=fields):
+                obs = Observations()
+                a = opponent(done=1, hits=1, named_hits=1)
+                obs.record(a)
+                obs.released_cast(a)
+                obs.record(sample(a, **fields))
+                self.assertIsNone(obs.summary(completed=True).get("killStepsWithHits"))
+
+    def test_group_credit_and_coverage_have_different_labels(self):
+        stats = dict(firstDone=0, firstTotal=2, lastDone=1, lastTotal=2,
+                     playerHits=6, objectiveHits=4, distinctObjectiveTargets=2,
+                     killStepsWithHits=2)
+        data = dict(completed=True, released=True, foreground=True, admitted=True,
+                    actions=8, casts=4, observations=stats)
+        report = outcome(data, 0)
+        self.assertTrue(report.success)
+        self.assertIn("2/2", report.detail)
+        self.assertIn("group", report.title.lower())
+        self.assertNotIn("solo", report.title.lower())
+        stats.update(killStepsWithHits=1, firstDone=1)
+        self.assertIn("1/2", outcome(data, 0).detail)
+        stats.update(killStepsWithHits=0, playerHits=0, objectiveHits=0)
+        for code in (0, 1):
+            self.assertFalse(outcome(data, code).success)
+            self.assertIn("group", outcome(data, code).title.lower())
+        stats.update(killStepsWithHits=2)
+        self.assertFalse(outcome(data, 0).success, "impossible progress evidence")
+
+    def test_lost_counter_or_reset_cannot_fall_back_to_a_legacy_success(self):
+        for change in (dict(done=0), dict(total=None), dict(hits=0, named_hits=0),
+                       dict(hits=65535, named_hits=65535)):
+            o = Observations()
+            a = opponent(done=1, hits=4, named_hits=4)
+            o.record(a)
+            o.released_cast(a)
+            o.record(sample(a, **change))
+            stats = o.summary(completed=True)
+            self.assertIn("killStepsWithHits", stats)
+            self.assertIsNone(stats["killStepsWithHits"])
+            data = dict(completed=True, released=True, foreground=True, actions=1, casts=1, observations=stats)
+            self.assertFalse(outcome(data, 0).success)
+
+    def test_only_a_single_remaining_count_can_be_closed_by_the_event(self):
+        data = dict(completed=True, released=True, foreground=True, actions=3, casts=2,
+                    observations=dict(firstDone=0, firstTotal=4, lastDone=1, lastTotal=4,
+                                      playerHits=4, objectiveHits=3, distinctObjectiveTargets=2,
+                                      killStepsWithHits=2))
+        self.assertFalse(outcome(data, 0).success)
+        data["observations"].update(lastDone=2)
+        self.assertTrue(outcome(data, 0).success)
+
+    def test_mixed_goals_do_not_extrapolate_a_kill_count_to_the_whole_encounter(self):
+        o = Observations()
+        a = opponent()
+        o.record(a)
+        o.record(sample(a, kind=Kind.INTERACT, objective=999))
+        self.assertNotIn("killStepsWithHits", o.summary(completed=True))

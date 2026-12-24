@@ -94,6 +94,35 @@ function taxi.matches(subject, name)
     return family and #family >= 5 and plural(subject, family) or false
 end
 
+-- "Kill X Y Creatures" describes a group. Require two full words and
+-- one further noun on the actual NPC. Never search by either word alone.
+function taxi.creatureFamily(subject)
+    return subject and subject:match("^(%a%a%a+ %a%a%a+) creatures$")
+end
+
+function taxi.familyName(subject,name)
+    local family=taxi.creatureFamily(subject)
+    return family and words(name):match("^"..family.." %a%a%a+$")~=nil
+end
+
+local function familyTarget(s,t,subject)
+    local p=s.player
+    if not (s.quest and s.quest.domain=="instant" and t.relation=="hostile"
+            and t.zone==p.zone and taxi.familyName(subject,t.name)
+            and type(p.coordX)=="number" and type(p.coordZ)=="number"
+            and type(t.coordX)=="number" and type(t.coordZ)=="number"
+            and type(t.coordY)=="number") then return false end
+    -- Both actors have to be in the SAME current objective circle.
+    -- Validate the real selection again, even after an exact-name macro.
+    for _,m in pairs(s.objective.indicator or {}) do
+        if type(m)=="table" and type(m.x)=="number" and type(m.z)=="number"
+            and type(m.radius)=="number" and m.radius>0 and m.radius<255
+            and (p.coordX-m.x)^2+(p.coordZ-m.z)^2<=m.radius^2
+            and (t.coordX-m.x)^2+(t.coordZ-m.z)^2<=m.radius^2 then return true end
+    end
+    return false
+end
+
 function taxi.defenseObjective(o)
     return o and defense[words(o.description):match("^%a+")] or false
 end
@@ -139,8 +168,12 @@ function taxi.targetReason(s, t)
     -- A named objective often fights back. Preserve that stronger evidence
     -- and label unrelated defensive or assist suggestions separately.
     local subject=taxi.killSubject(s.objective)
-    if t.tagged ~= "other" and taxi.matches(subject, t.name) then
-        return "objective"
+    if t.tagged ~= "other" then
+        if s.quest and taxi.creatureFamily(subject) then
+            if familyTarget(s,t,subject) then return "objective" end
+        elseif taxi.matches(subject, t.name) then
+            return "objective"
+        end
     end
     if not s.quest or not s.objective or t.relation~="hostile" or t~=s.target then return end
     if s.attacker then return "attacker" end
@@ -167,7 +200,7 @@ function taxi.openObjective(s,q)
         if not done then
             -- Only compare the actual named goal here. An assist or an
             -- attacker does not select an unrelated journal entry.
-            local match = taxi.targetReason({player=s.player,objective=o},s.target) == "objective"
+            local match = taxi.targetReason({player=s.player,objective=o,quest=s.quest},s.target) == "objective"
             if not chosen or (match and not matched) or (match==matched and earlier(i,index)) then
                 chosen, index, matched = o, i, match
             end

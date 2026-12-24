@@ -1031,6 +1031,100 @@ do
     -- actively fighting a hostile NPC is usable for selection only.
     local goal=taxi.current.objective.description
     local original=q.objective[taxi.current.index]
+    -- A plural creature category is not the literal name to target.
+    -- The label comes from the field. The NPC names are synthetic.
+    do
+        local oldMarkers, oldList, oldName = original.indicator, Inspect.Unit.List, mob.name
+        local oldX,oldY,oldZ=mob.coordX,mob.coordY,mob.coordZ
+        local x, y, z = who.coordX, who.coordY, who.coordZ
+        local mark={x=x+11, z=z, y=y, radius=20}
+        original.description="Kill Flame Borne Creatures in the Scoria Pit 0/5"
+        original.indicator={[4]=mark}
+        Inspect.Unit.List=function() return {} end
+        tick()
+        assert(not selectButton.visible and not taxi.current.canTarget, "no literal category macro")
+        local creature=visible("fire","Flame-Borne Ravager",x+8)
+        creature.relation,creature.coordY,creature.coordZ="hostile",y,z
+        seen.fire=creature
+        Inspect.Unit.List=function() return {fire=false} end
+        now=now+1
+        tick()
+        assert(selectButton.visible and selectButton.macro=="targetexact Flame-Borne Ravager")
+        assert(taxi.linkPacket(taxi.current,70)[59]==2)
+        creature.coordX=x+90
+        tick()
+        assert(not selectButton.visible and not taxi.current.nearby,"cancel stale category selection")
+        creature.coordX=x+8
+        now=now+1
+        tick()
+        assert(selectButton.visible)
+        creature.health=0
+        tick()
+        assert(not selectButton.visible and not taxi.current.nearby,"dead candidate")
+        creature.health=100
+        mob.name,mob.coordX,mob.coordY,mob.coordZ=creature.name,x+8,y,z
+        ids["player.target"]="mob"
+        tick()
+        local function objective()
+            local packet=taxi.linkPacket(taxi.current,71)
+            return packet[59]==3 and taxi.targetReason(taxi.current,taxi.current.target)=="objective"
+        end
+        assert(objective(),"hostile family member under a valid indicator")
+        -- A same-name selection does not inherit the scan's eligibility.
+        for key,bad in pairs({coordX=x+40,coordZ=z+40,zone="elsewhere",tagged="other",
+                name="Flame Borneal Warden",health=0,player=true,pvp=true,
+                availability="partial",relation="friendly",blocked=true}) do
+            local old=mob[key]
+            mob[key]=bad
+            tick()
+            assert(not objective() and not pick(taxi.current),key)
+            mob[key]=old
+        end
+        for _,name in ipairs({"Flame", "Borne Ravager", "Ancient Flame Borne",
+                "Flame Borne Ravager Keeper", "Scoria Pit", "Flame Borne's Pet"}) do
+            mob.name=name
+            tick()
+            assert(not objective(),name)
+        end
+        mob.name,mob.relation=creature.name,nil
+        tick()
+        assert(not objective(),"neutral creature")
+        mob.relation="hostile"
+        ids["player.target.owner"]="someone"
+        tick()
+        assert(not objective(),"pet")
+        ids["player.target.owner"]=nil
+        tick()
+        assert(objective(),"eligibility returns only after a fresh check")
+        for _,radius in ipairs({0,255,-10,"20"}) do
+            mark.radius=radius
+            assert(not taxi.targetReason(taxi.current,taxi.current.target))
+        end
+        mark.radius=20
+        original.indicator={mark,{x=x+40,z=z,radius=3}}
+        mark.radius=6
+        mob.coordX=x+40
+        tick()
+        assert(not objective(),"separate circles")
+        mob.coordX=x+8
+        mark.radius=20
+        original.indicator=nil
+        tick()
+        assert(not objective(),"no area")
+        original.indicator={mark}
+        for _,label in ipairs({"Kill creatures", "Kill Borne Creatures in camp",
+                "Defend Flame Borne Creatures", "Free Flame Borne Creatures",
+                "Kill Scouts near Flame Borne Creatures"}) do
+            original.description=label
+            tick()
+            assert(not objective(),label)
+        end
+        original.description,original.indicator=goal,oldMarkers
+        mob.coordX,mob.coordY,mob.coordZ=oldX,oldY,oldZ
+        mob.name,ids["player.target"],seen.fire=oldName,nil,nil
+        Inspect.Unit.List=oldList
+        tick()
+    end
     original.description="Defend the camp"
     seen.ally=visible("ally","Member",4)
     seen.ally.player,seen.ally.combat=true,true

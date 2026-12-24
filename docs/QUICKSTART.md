@@ -68,6 +68,8 @@ python taxi.py ia last --json
 
 When available, **start** and **last count** show the first and last shared objective readings. They can refer to different stages. If the game reports credit without any controller input, Taxi marks the run unsuccessful. An attack attempt does not prove damage.
 
+For a counted kill objective, look for **kill steps with hits**. A result of 5/5 means five distinct targets had direct hit evidence followed by matching progress. Check that the start was 0/5 and the group quest was confirmed in the same run. Zero matched steps or an unreliable measurement fails the run. Mixed objectives may have no such comparison. The game's shared event alone cannot establish solo credit.
+
 Use `--json` on `status` or a specific `ia` command for a single document. Exit code 0 means the command succeeded, 1 means a run or simulation fell short of its success checks and 2 means a command or setup error. A successful history lookup can describe a failed run. Check the result fields before acting.
 
 Keep receipts private. Source runs live under `artifacts/ia-runs` and wheel installations use `~/.rift-taxi/ia-runs`. They can contain process, character and location data. Practice never writes a run.

@@ -53,8 +53,9 @@ def _metrics(data: dict) -> dict[str, int]:
     answer = {}
     for source, keys in (
         (data, ("actions", "selections", "casts", "interactions", "heals", "placements", "recoveries")),
-        (data.get("observations", {}), ("playerHits", "objectiveHits", "firstDone", "firstTotal",
-                                        "lastDone", "lastTotal")),
+        (data.get("observations", {}), ("playerHits", "objectiveHits", "distinctObjectiveTargets",
+                                        "firstDone", "firstTotal", "lastDone", "lastTotal",
+                                        "killStepsWithHits")),
     ):
         if not isinstance(source, dict):
             raise ValueError("Unexpected run metrics.")
@@ -68,6 +69,16 @@ def _metrics(data: dict) -> dict[str, int]:
                         ("lastDone", "lastTotal")):
         if total in answer and answer.get(part, 0) > answer[total]:
             raise ValueError("Conflicting run counts.")
+    if "killStepsWithHits" in answer:
+        steps = answer["killStepsWithHits"]
+        first, total = answer.get("firstDone"), answer.get("firstTotal")
+        last = answer.get("lastDone", -1)
+        final = data.get("completed") is True and not data.get("lateQuestEvent") and last+1 == total
+        if (first is None or not total or answer.get("lastTotal") != total
+                or not first <= last <= total or steps > last-first+int(final)
+                or any(steps > answer.get(k, 0)
+                       for k in ("objectiveHits", "distinctObjectiveTargets", "casts", "actions"))):
+            raise ValueError("Contradictory kill evidence.")
     return answer
 
 
@@ -102,11 +113,18 @@ def outcome(data: dict, code: int) -> Message:
         parts.append(f"start {stats['firstDone']}/{stats['firstTotal']}")
     if "lastDone" in stats and stats.get("lastTotal"):
         parts.append(f"last count {stats['lastDone']}/{stats['lastTotal']}")
+    measured = "killStepsWithHits" in data.get("observations", {})
+    if "killStepsWithHits" in stats:
+        parts.append(f"{stats['killStepsWithHits']}/{stats['firstTotal']} kill steps with hits")
+    elif measured:
+        parts.append("kill steps unverified")
     parts.append("inputs released")
     detail = "  /  ".join(parts)
     late = data.get("lateQuestEvent")
     if data.get("completed") is True and not late and stats.get("actions") == 0:
         return Message("Group credit only  /  No input from Taxi", detail, stats=stats)
+    if data.get("completed") is True and not late and measured and not stats.get("killStepsWithHits"):
+        return Message("Group quest confirmed  /  Kill contribution unverified", detail, stats=stats)
     if code == 0 and data.get("completed") is True and not late and "actions" in stats:
         return Message("Group quest confirmed", detail, True, stats=stats)
     title = "Run stopped  /  Group credit arrived late" if late else "Run stopped"

@@ -49,9 +49,17 @@ class TrialTests(unittest.TestCase):
         self.client.frame = replace(self.client.frame, flags=0, hover=2)
         self.started = time.monotonic()
         self.initial = self.client.frame
+        self.hit_after_cast = False
+        self.confirm_at = None
         def read():
             n = int((time.monotonic()-self.started)*10)
             if any(e[0]=="up" for e in self.client.events):
+                if self.hit_after_cast:
+                    if self.confirm_at is None:
+                        self.confirm_at = n+1
+                    if n < self.confirm_at:
+                        return sample(self.initial, n+1, done=2, named_hits=18, hits=23,
+                                      target=0, target_health=0, source=Source.MARKER, action=0)
                 return sample(self.initial, n+1, completed=222, finished=1, quest=999)
             return sample(self.initial, n)
         self.client.read = read
@@ -70,7 +78,7 @@ class TrialTests(unittest.TestCase):
         self.observe()
         code = self.invoke("--trial", self.path, "--character", "Demo@World", "--seconds", 4)
         result = json.loads((self.path/"trial"/"result.json").read_text())
-        self.assertEqual(code, 0, result)
+        self.assertEqual(code, 1, result)  # shared event without a direct hit
         self.assertTrue(result["admitted"])
         self.assertTrue(result["completed"] and result["released"])
         self.assertEqual(result["actions"], 1)
@@ -78,6 +86,7 @@ class TrialTests(unittest.TestCase):
         # attributed another hit. The earlier 22 hits predate the run.
         evidence = result["observations"]
         self.assertEqual((evidence["playerHits"], evidence["objectiveHits"]), (0, 0))
+        self.assertEqual(evidence["killStepsWithHits"], 0)
         self.assertEqual(evidence["lastDone"], 1)
         self.assertEqual(evidence["lastTotal"], 6)
         self.assertEqual(self.client.held, set())
@@ -142,10 +151,13 @@ class TrialTests(unittest.TestCase):
     def test_explicit_current_character_binds_the_previewed_actor(self):
         # Neither a fixed character name nor an idle/old preview may
         # follow a changed login from observation to the first action.
+        self.hit_after_cast = True
         self.observe()
         self.assertNotEqual(self.invoke("--trial", self.path), 0)
         self.worker.assert_not_called()
         self.assertEqual(self.invoke("--trial", self.path, "--current-character"), 0)
+        data = json.loads((self.path/"trial"/"result.json").read_text())
+        self.assertEqual(data["observations"]["killStepsWithHits"], 1)
         self.assertEqual(self.worker.call_count, 1)
 
     def test_user_activity_during_release_worker_startup_cancels_all_input(self):
@@ -248,6 +260,7 @@ class TrialTests(unittest.TestCase):
     def test_single_command_uses_only_the_operator_selected_foreground(self):
         # The read-only stage must verify a new link gesture on the same
         # client. The action stage still refreshes the preview and owner.
+        self.hit_after_cast = True
         with patch.object(trial, "_select_desktop", return_value=self.pin) as select, \
                 patch.object(trial, "_await_link") as activate, \
                 patch.object(trial, "_switch_delay"):

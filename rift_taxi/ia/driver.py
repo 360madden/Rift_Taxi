@@ -284,4 +284,6 @@ class Driver:
                 self.log("released", key=key, button=control, sequence=frame.sequence,
                          duration=round(released-start, 5), reason=action.reason)
         if released is not None:
+            if control in (1, 2, 3, 4, 6):
+                self.observations.released_cast(frame)
             self.pilot.sent(frame, action, released, released-start)

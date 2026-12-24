@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Back to the Ashes, 24 December 2026 UTC
+
+[ceb8051 passed all hosted jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51479425474). After a UI reload, the 0.6.4 add-on and release worker passed read-only checks. The same character started **Back to the Ashes** at 0/5. After arrival the Windows companion alone chose movement and targeting. It stopped after 13.38 seconds on a rock face. The 131 frames showed zero hits, casts or journal progress and full health. All 28 inputs had matching independent reservations and clearances. The party was left and the return teleport restored the exact starting position, with the link off. No completion. Keep the original evidence private in `artifacts/live-ia-20261224-0045/field01` on LEGION. The events SHA-256 is `ef80e6d3aa7a9dd783bebe025cc4d9a64bf5a238d093bcebb2ae280a4f252ee5`.
+
+Version 0.6.5 attempts bounded lateral movement on consecutive settled climbs, avoids literal targeting of a two-word creature family, rechecks candidate eligibility and reports participation in a counted kill objective. The installed navigator matched 16 prior movement choices, then turned at 10.09 seconds instead of pressing forward again. A synthetic ridge run covered all five targets with two turn conventions. The modeled enemies are examples. The field run did not identify the actual NPC names. See [evidence requirements](LIVE_ADVENTURES.md#evidence). Further trials require a fresh foreground scene, explicit test scope and a new observation.
+
 ## No Light Home and area entry, 24 December 2026 UTC
 
 [e2d71c1 passed all hosted checks](https://github.com/360madden/Rift_Taxi/actions/runs/51473329084). The user requested a fresh bounded IA test on Albania. A fresh check on LEGION matched the build and the UI reloaded from 0.6.2 to 0.6.3. Taxi matched the specified character, reported 50 learned abilities and read 36 idle samples with 17 distinct updates. A dry release worker shut down with an empty ledger.

@@ -80,11 +80,38 @@ class Move:
 
 
 @dataclass(frozen=True)
+class _Area:
+    """The same stationary search area must support every offset step."""
+    objective: int
+    kind: Kind
+    center: Point
+    radius: int
+
+    @classmethod
+    def search(cls, frame: Frame) -> _Area | None:
+        if (frame.source == Source.MARKER and frame.destination
+                and frame.kind in (Kind.KILL, Kind.DEFEND) and frame.objective
+                and frame.bound and frame.reach and 16 <= frame.radius < 255
+                and not (frame.blocked or frame.secure or frame.combat or frame.casting)
+                and horizontal(frame.position, frame.destination) < frame.radius):
+            return cls(frame.objective, frame.kind, frame.destination, frame.radius)
+        return None
+
+
+@dataclass(frozen=True)
+class _Bypass:
+    area: _Area
+    point: Point
+    limit: float
+
+
+@dataclass(frozen=True)
 class _Pending:
     origin: Point
     move: Move
     released: float
     duration: float
+    area: _Area | None
 
 
 class Navigator:
@@ -100,6 +127,9 @@ class Navigator:
         self._pending: _Pending | None = None
         self._rest: tuple[float, Point] | None = None
         self._slope = False
+        self._rise: tuple[_Area, float, float, float] | None = None
+        self._bypass: _Bypass | None = None
+        self._bypasses = 0
         self._course: float | None = None
         self._changed: tuple[float, float] | None = None
         self._rate = math.pi  # initial hypothesis in rad/s, never a pose
@@ -122,8 +152,55 @@ class Navigator:
         """Record only an accepted and released move, using actual held time."""
         if self._pending or not 0 < duration <= .52:
             raise Stop("unresolved or excessively delayed movement")
-        self._pending = _Pending(frame.position, move, released, duration)
+        self._pending = _Pending(frame.position, move, released, duration, _Area.search(frame))
         self._rest = None
+
+    def _climb(self, area: _Area, pos: Point, course: float, moved: float, rise: float) -> None:
+        """Use two aligned, settled uphill steps to leave a steepening approach.
+
+        A short W can gain less than the absolute fall threshold on each
+        sample yet lead straight into a wall. Try a short traverse across
+        the measured incline while still on stable ground. Neither a unit
+        nor the journal's center moves to this point.
+        """
+        previous = self._rise
+        self._rise = area, course, moved, rise
+        if not previous:
+            return
+        prior, bearing, run, gain = previous
+        # Weight by displacement. A first step can straddle level and
+        # sloped ground, and the next is shorter on purpose.
+        if (prior != area or abs(_angle(bearing-course)) > .30
+                or (rise <= .5*moved and gain <= .5*run) or gain+rise <= .45*(run+moved)):
+            return
+        if self._bypass or self._bypasses >= 2 or self.recoveries >= 5:
+            raise ApproachStop("persistent climb across search area")
+        if self._origin is None:
+            raise ApproachStop("no admission point for terrain recovery")
+        desired = math.atan2(area.center[2]-pos[2], area.center[0]-pos[0])
+        side = 1 if _angle(desired-course) >= 0 else -1
+        # If the approach is already off its original line, continue
+        # around the same flank. Cutting back across the line can spend
+        # the whole traverse just returning to the foot of the obstacle.
+        axis = math.atan2(area.center[2]-self._origin[2], area.center[0]-self._origin[0])
+        offset = ((pos[2]-self._origin[2])*math.cos(axis)
+                  - (pos[0]-self._origin[0])*math.sin(axis))
+        if abs(offset) > 1. and abs(_angle(axis-course)) < math.pi/3:
+            side = 1 if offset > 0 else -1
+        width = 10. + self._bypasses*5.
+        for sign in (side, -side):
+            # A little back from perpendicular keeps the probe off the
+            # uphill line. Re-measure every turn, including reversed keys.
+            angle = course + sign*math.radians(96)
+            point = pos[0]+width*math.cos(angle), pos[1], pos[2]+width*math.sin(angle)
+            if (horizontal(point, self._origin) < _RADIUS-1.
+                    and horizontal(point, area.center) < area.radius-1.):
+                self._bypass = _Bypass(area, point, self.travelled+width+5.)
+                self._bypasses += 1
+                self.recoveries += 1
+                self._rise = None
+                return
+        raise ApproachStop("no room to turn across search area")
 
     def observe(self, frame: Frame, now: float) -> bool:
         """Wait at least one publication interval after releasing a control.
@@ -134,6 +211,11 @@ class Navigator:
         pos = frame.position
         if self._origin is None:
             self._origin = pos
+        area = _Area.search(frame)
+        if self._bypass and self._bypass.area != area:
+            self._bypass = None
+        if self._rise and self._rise[0] != area:
+            self._rise = None
         if horizontal(pos, self._origin) > _RADIUS or abs(pos[1]-self._origin[1]) > _HEIGHT:
             raise Stop("left the trial area")
         pending = self._pending
@@ -168,6 +250,8 @@ class Navigator:
         self._pending = self._rest = None
         self.travelled += moved
         if pending.move.key != "W":
+            # Retain a rise through a small correction. The next W
+            # must independently confirm that the bearings still align.
             if self._course is not None:
                 signed = duration if pending.move.key == "D" else -duration
                 self._changed = self._course, signed
@@ -175,6 +259,7 @@ class Navigator:
             self._detour = False
             return True
         if moved < max(.14, .7*duration):
+            self._rise = None
             self._course = self._changed = None
             self._stalled += 1
             if self._stalled >= 3 or self.recoveries >= 5:
@@ -188,6 +273,11 @@ class Navigator:
         self._stalled = 0
         self._speed = min(10., max(3., .6*self._speed+.4*moved/duration))
         course = math.atan2(pos[2]-origin[2], pos[0]-origin[0])
+        rise = pos[1]-origin[1]
+        if area and pending.area == area and rise > max(.1, .3*moved):
+            self._climb(area, pos, course, moved, rise)
+        else:
+            self._rise = None
         if self._changed:
             previous, signed = self._changed
             self._changed = None
@@ -236,6 +326,16 @@ class Navigator:
         if ((frame.source != Source.MARKER or dest[1] != 0)
                 and abs(dest[1]-pos[1]) > max(4., .45*distance)):
             return None
+        bypass = self._bypass
+        if bypass and search_area and bypass.area == _Area.search(frame):
+            span = horizontal(pos, bypass.point)
+            if span <= 1.:
+                self._bypass = None
+            elif (self.travelled+span > bypass.limit
+                  or self.travelled+span+horizontal(bypass.point, dest)-stop_at > _PATH):
+                raise ApproachStop("insufficient room for a bounded traverse")
+            else:
+                dest, distance, stop_at = bypass.point, span, .9
         if self._detour:
             # At most two redirects per obstruction. Second tries the
             # opposite side. Both require a measured translation to proceed.
@@ -243,7 +343,7 @@ class Navigator:
                 "A", .37, "try opposite side")
         if self._course is None or now > self._expires:
             self._course = None
-            return Move("W", .14, "measure forward course")
+            return Move("W", .10 if self._bypass else .14, "measure forward course")
         desired = math.atan2(dest[2]-pos[2], dest[0]-pos[0])
         error = _angle(desired-self._course)
         if abs(error) > (.34 if face or distance < 7 else .19):
@@ -255,5 +355,6 @@ class Navigator:
                         min(cap, max(.045, abs(time_to_turn)*.94)), "correct course")
         if distance <= stop_at:
             return None
-        cap = .14 if self._slope else .38
-        return Move("W", min(cap, max(.075, (distance-stop_at)/self._speed)), "close distance")
+        cap = .14 if self._slope else .25 if self._bypass else .38
+        reason = "cross incline" if self._bypass else "close distance"
+        return Move("W", min(cap, max(.075, (distance-stop_at)/self._speed)), reason)
