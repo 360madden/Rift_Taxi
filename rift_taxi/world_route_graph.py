@@ -168,9 +168,9 @@ def plan_world_route(world, *, destination, start=None, start_xyz=None, blocked_
             "corridorClearanceVerified": False}
 
 
-def main(argv=None):
+def main(argv=None, *, prog="rift-taxi-world"):
     """List a local imported map or plan a route, without connecting to RIFT."""
-    p = argparse.ArgumentParser(prog="rift-taxi-world", description=__doc__)
+    p = argparse.ArgumentParser(prog=prog, description=__doc__)
     p.add_argument("catalog", type=Path)
     p.add_argument("--catalog-sha256", required=True)
     p.add_argument("--anchor-route", required=True, help="catalog route selecting one map/build scope")

@@ -7,6 +7,7 @@ is read from the checkout. No user data, UI, native inputs or network calls.
 """
 import os
 from pathlib import Path
+import runpy
 import sys
 import sysconfig
 
@@ -18,6 +19,11 @@ def main() -> None:
     harness = Path(__file__).resolve().with_name("live_addon.lua")
     if installed == harness.parent.parent:
         raise RuntimeError("use an installed wheel, not the checkout")
+    # Reuse the command-line isolation check without putting the source
+    # tree on the module path. This covers the Python side of the paired
+    # simulation as well as the separate standard-library-only check.
+    isolate = runpy.run_path(str(harness.with_name("check_local_runtime.py")))
+    attempted = isolate["forbid_external_calls"]()
     sys.path[:0] = [str(installed), str(Path(sys.argv[1]).resolve())]
     from lupa.lua51 import LuaRuntime
     import rift_taxi
@@ -73,6 +79,7 @@ def main() -> None:
     sys.path.insert(0, str(harness.parent))
     from paired_adventure import check_encounters
     check_encounters(start)
+    assert not attempted, attempted
 
 
 if __name__ == "__main__":

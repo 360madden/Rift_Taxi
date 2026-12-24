@@ -282,9 +282,9 @@ def run_local_journey(graph: Graph, start: str, destination: str, *, blocked_edg
             "journey": journey}
 
 
-def main(argv=None):
+def main(argv=None, *, prog="rift-taxi-local"):
     """Local-only CLI. Exit 0 success, 1 no route/model blocked, 2 invalid input."""
-    parser = argparse.ArgumentParser(prog="rift-taxi-local", description=__doc__)
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("--map", type=Path, help="local graph JSON; omit for the bundled synthetic demo")
     parser.add_argument("--map-sha256", help="optional exact external graph byte pin")
     sub = parser.add_subparsers(dest="operation", required=True)

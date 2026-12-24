@@ -1,4 +1,4 @@
-"""Windows launcher backend for a single opt-in IA, independent of Tk.
+"""Windows and CLI launcher for a single opt-in IA, independent of Tk.
 
 The window calls start() only on the explicit launch button. The normal CLI
 owns all admission, game input and release. This module only checks the
@@ -10,79 +10,88 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import math
+from contextlib import suppress
 from pathlib import Path
-import re
 import subprocess
+import sys
 import tempfile
+import time
 from uuid import uuid4
 
-
-def source_files() -> tuple[Path, ...]:
-    """Resolve the same files RIFT loads, without executing the add-on."""
-    manifest = Path(__file__).resolve().parents[1]/"addon"/"RiftTaxi"/"RiftAddon.toc"
-    text = manifest.read_text(encoding="utf-8")
-    match = re.search(r"^RunOnStartup\s*=\s*\{([^}]+)\}", text, re.M)
-    names = re.findall(r'"([a-zA-Z0-9_]+\.lua)"', match[1]) if match else []
-    if not names or len(names) != len(set(names)):
-        raise ValueError("Cannot read the Taxi add-on manifest.")
-    return (manifest, *(manifest.with_name(name) for name in names))
-
-
-def addon_matches(directory: Path) -> bool:
-    """Check disk contents only. The current UI may still need a reload."""
-    try:
-        for src in source_files():
-            dst = directory/src.name
-            if (not dst.is_file() or dst.stat().st_size != src.stat().st_size
-                    or dst.read_bytes() != src.read_bytes()):
-                return False
-    except (OSError, ValueError):
-        return False
-    return True
+from . import installation, runs
+# Retain the original launcher imports for scripts using the 0.6 API.
+from .installation import addon_matches, source_files
+from .runs import Message, outcome
 
 
 @dataclass(frozen=True)
-class Message:
+class Stage:
+    """Human progress during an owned child process. Never authorizes input."""
+    name: str
     title: str
     detail: str
-    success: bool = False
-    release_unknown: bool = False
+    remaining: int | None = None
 
 
-def outcome(data: dict, code: int) -> Message:
-    """Show the strongest supported result. Failing release has priority."""
-    if (isinstance(data, dict) and data.get("admitted") is False
-            and type(data.get("actions")) is int and data["actions"] == 0
-            and data.get("completed") is False):
-        return Message("Trial did not start", str(data.get("reason") or "Check the game window.")[:200])
-    if not isinstance(data, dict) or data.get("released") is not True:
-        return Message("Input release unconfirmed",
-                       "Check W, A, D and the left mouse button in RIFT. Review the run files.",
-                       release_unknown=True)
-    if data.get("foreground") is not True:
-        return Message("Foreground check failed", "Inputs released. Check the RIFT window and player.")
-    stats = data.get("observations") or {}
-    if not isinstance(stats, dict):
-        return Message("Run stopped", "Unexpected observation data. Check the run files.")
-    hits = stats.get("playerHits")
-    parts = [f"{hits} player hit" + ("" if hits == 1 else "s") if type(hits) is int else "Player hits unknown"]
-    done, total = stats.get("lastDone"), stats.get("lastTotal")
-    if type(done) is int and type(total) is int and total > 0:
-        parts.append(f"last count {done}/{total}")
-    parts.append("inputs released")
-    detail = "   ·   ".join(parts)
-    if (code == 0 and data.get("admitted", True) is True
-            and data.get("completed") is True and not data.get("lateQuestEvent")):
-        return Message("Group quest confirmed", detail, True)
-    title = "Run stopped  ·  Group credit arrived late" if data.get("lateQuestEvent") else "Run stopped"
-    return Message(title, str(data.get("reason") or "Check the run files.")[:155]+"\n"+detail)
+def stage(path: Path) -> Stage:
+    """Distinguish process startup, focus check, user gesture and admission.
+
+    Files are written at phase boundaries before the control loop. Ignore
+    partial writes and never make a control decision from the display.
+    """
+    try:
+        if (path/"STOP").exists():
+            return Stage("stopping", "Stop requested", "Wait for the input release report.")
+        if (path/"trial"/"result.json").exists():
+            return Stage("ending", "Checking the result", "Waiting for the controller to exit.")
+        if (path/"admission.json").is_file():
+            events = path/"trial"/"events.jsonl"
+            if events.is_file():
+                with events.open("rb") as stream:
+                    first = stream.readline(2048)
+                if first.endswith(b"\n") and json.loads(first).get("event") == "start":
+                    return Stage("running", "Adventure in progress", "Keep RIFT in front. Hold F12 to stop.")
+            return Stage("checking", "Checking the adventure", "Stay still while Taxi verifies the controls.")
+        if (path/"clicked.json").is_file():
+            return Stage("reading", "Reading the IA link", "Keep the pointer still.")
+        if (path/"link.json").is_file():
+            left = math.ceil(runs.record(path/"link.json")["deadline"]-time.monotonic())
+            if 0 < left <= 25:
+                return Stage("link", "Click IA link once", "Release on the button, then keep the pointer still.", left)
+            return Stage("ending", "Link window closed", "Waiting for the controller to exit.")
+        if (path/"launch.json").is_file():
+            left = math.ceil(5 + runs.record(path/"launch.json")["started"]-time.monotonic())
+            if 0 < left <= 5:
+                return Stage("switch", "Switch to RIFT now", "Leave IA link off until the countdown ends.", left)
+            return Stage("focus", "Checking the game window", "Keep RIFT in front and leave IA link off.")
+    except (OSError, KeyError, AttributeError, ValueError, TypeError, OverflowError, RecursionError):
+        return Stage("waiting", "Waiting for status", "Hold F12 to stop if needed.")
+    return Stage("opening", "Starting the controller", "Switch to RIFT and leave IA link off.")
+
+
+def character_name(value: str) -> str:
+    """Do not guess missing shards or normalize an explicit player pin."""
+    if (not isinstance(value, str) or value.count("@") != 1 or not value.isprintable()
+            or value.startswith("-") or any(not x or x != x.strip() for x in value.split("@"))):
+        raise ValueError("Use the exact Character@Shard or omit --character.")
+    return value
+
+
+def new_session() -> Session:
+    """Use the same import root as this package, never a caller's arbitrary cwd."""
+    python = Path(sys.executable)
+    if python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    return Session(Path(__file__).resolve().parents[2], python, directory=installation.run_directory())
 
 
 class Session:
     """Own one foreground-character request. Poll never relaunches a run."""
 
-    def __init__(self, root: Path, interpreter: Path):
+    def __init__(self, root: Path, interpreter: Path, *, directory: Path | None = None):
         self.root = root.resolve()
+        self.directory = directory or self.root/"artifacts"/"ia-runs"
         self.interpreter = interpreter.resolve()
         self.path: Path | None = None
         self._child = None
@@ -92,28 +101,35 @@ class Session:
     def busy(self) -> bool:
         return self._child is not None
 
-    def start(self, addon: Path, seconds: int, scale: float) -> None:
+    def start(self, addon: Path, seconds: int, scale: float, *, character: str | None = None) -> None:
         if self.busy:
             raise RuntimeError("A trial is already pending.")
         if (type(seconds) is not int or not 1 <= seconds <= 600
                 or type(scale) not in (float, int) or not .5 <= scale <= 2.):
             raise ValueError("Select 1 to 600 seconds and a UI scale from 0.5 to 2.")
-        if not addon_matches(addon):
-            raise ValueError("Check the installed RiftTaxi add-on folder and reload the game UI.")
+        if character is not None:
+            character_name(character)
+        setup = installation.inspect_addon(addon)
+        if not setup.matched:
+            raise ValueError("Check the installed add-on. "+setup.detail)
         if not self.interpreter.is_file():
             raise ValueError("Cannot find python.exe beside the launcher interpreter.")
         # The CLI insists on creating its own empty directory. Avoid a
         # timestamp-only collision across launches and concurrent windows.
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-        path = self.root/"artifacts"/"ia-runs"/f"{stamp}-{uuid4().hex[:12]}"
+        path = self.directory/f"{stamp}-{uuid4().hex[:12]}"
         args = [str(self.interpreter), "-E", "-s", "-B", "-m", "rift_taxi.ia",
-                "--start-current", str(path), "--seconds", str(seconds), "--ui-scale", str(scale)]
-        # Never block an active trial on a full pipe or temporarily
-        # unresponsive GUI. The child writes full private records itself.
+                "--start-current", str(path), "--seconds", str(seconds), "--ui-scale", str(scale),
+                "--watch-launcher"]
+        if character is not None:
+            args.extend(["--character", character])
+        # Never send a command over stdin. The launcher owns its sole
+        # writer so the controller sees EOF if we crash. stdout/stderr
+        # cannot block when the GUI or the terminal stops draining them.
         errors = tempfile.TemporaryFile()
         try:
             child = subprocess.Popen(
-                args, cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                args, cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                 stderr=errors, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except BaseException:
             errors.close()
@@ -123,29 +139,41 @@ class Session:
     def stop(self) -> None:
         """Leave release to the CLI and independent supervisor, even on close."""
         if self.busy:
+            # Signal even when the file system is full or read-only. Keep
+            # polling and try the persistent marker even on a pipe error.
+            with suppress(OSError):
+                self._child.stdin.close()
             # If this beats the CLI to mkdir, exclusive creation fails
             # there and no sender can be created. Either ordering cancels.
             self.path.mkdir(parents=True, exist_ok=True)
-            (self.path/"STOP").touch(exist_ok=True)
+            runs.request_stop(self.path)
 
     def poll(self) -> Message | None:
         """Return a final message once. Do not trust incomplete run files."""
         if not self.busy or (code := self._child.poll()) is None:
             return None
+        with suppress(OSError):
+            self._child.stdin.close()
         errors = self._errors
         self._child = self._errors = None
-        trial = self.path/"trial"
         try:
-            if not trial.exists():
-                errors.seek(0)
-                reason = errors.read(512).decode(errors="replace").strip()
-                return Message("Trial did not start", reason.removeprefix("RIFT Taxi: ")[:200]
-                               or "No adventure was admitted. Check the link and active window.")
-            report = trial/"result.json"
-            if report.stat().st_size > 16384:
-                raise ValueError("Oversized receipt")
-            return outcome(json.loads(report.read_text(encoding="utf-8")), code)
-        except (OSError, ValueError, RecursionError):
-            return outcome({}, code)
+            errors.seek(0)
+            detail = errors.read(512).decode(errors="replace").strip().removeprefix("RIFT Taxi: ")
+        except OSError:
+            detail = ""
         finally:
             errors.close()
+        # Persist the actual exit status outside the controller's immutable
+        # receipt. A subsequent history lookup must honor a failed child.
+        if not self.path.is_dir():
+            return Message("Trial did not start", runs.clean(detail) or "No launch folder was created.")
+        try:
+            if self.path.resolve().parent != self.directory.resolve():
+                return runs.uncertain()
+            with (self.path/"exit.json").open("x", encoding="utf-8") as output:
+                json.dump({"code": code, "reason": runs.clean(detail)}, output)
+        except (OSError, RuntimeError):
+            # The child's own release evidence is still the first concern.
+            # Never conceal an unsuccessful exit behind stale history.
+            return runs.uncertain()
+        return runs.read_run(self.path, code=code, error=detail)

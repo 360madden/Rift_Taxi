@@ -86,8 +86,9 @@ class CICheckpointTests(unittest.TestCase):
     def test_installed_constrained_acceptance_is_required(self):
         run,jobs=fixture()
         row=next(r for r in jobs["jobs"] if "wheel" in r["name"])
-        # Neither installed product check can be replaced by a green job summary.
-        for name in ("Run installed constrained journey and audit", "Run installed local Taxi prototype"):
+        # A green job summary cannot stand in for any required installed check.
+        for name in ("Run installed constrained journey and audit", "Run installed local Taxi prototype",
+                     "Check standalone commands without network or site packages"):
             bad=deepcopy(jobs)
             row=next(r for r in bad["jobs"] if "wheel" in r["name"])
             step=next(s for s in row["steps"] if s["name"]==name)

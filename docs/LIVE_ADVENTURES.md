@@ -42,17 +42,21 @@ For a supervised trial, join one ordinary adventure through the game, accept the
 
 ### Windows launcher
 
-From a checkout on Windows with Python 3.11 or newer and Tk, run `python scripts/start_adventure.pyw`. The launcher checks the add-on files in the Windows Documents folder, including redirected Documents. **Add-on folder** selects a different installed `RiftTaxi` directory. The check compares files on disk. Reload the UI after an update.
+Use the [command-line quick start](QUICKSTART.md) for ordinary use. Run `python taxi.py ia practice` to simulate an encounter locally or `python taxi.py ia preview` with **IA link** on to read the current objective. Neither sends game input. `python taxi.py ia start` uses the launch checks below and accepts an optional exact `--character Name@Shard` restriction.
+
+On Windows with Python 3.11 or newer and Tk, run `python taxi.py ui` or the original `python scripts/start_adventure.pyw` shortcut. The window opens on **Preview**. Each tab shows a copyable PowerShell command. **Practice** works with the game closed. The launcher checks the add-on files in the Windows Documents folder, including redirected Documents. **Add-on folder** selects a different installed `RiftTaxi` directory. The check compares files on disk. Reload the UI after an update.
 
 1. Join an ordinary adventure in RIFT and accept the initial travel. Leave **IA link** off. Make sure the character is in a clear area.
-2. Select the time limit and game UI scale. Choose **Start one IA**. Return to the intended game window within five seconds.
+2. Open **Run one IA**. Select the time limit and game UI scale. Leave **Character** blank to use the active player. Choose **Start one IA**. Return to the intended game window within five seconds.
 3. Between five and thirty seconds after starting, click the center of **IA link** once, then release the mouse. The same checks as the command below apply. Leave RIFT in the foreground.
 
 **Hold F12** to stop. Closing the launcher during a run requests a stop and waits for the controller to report release. The launcher never starts another quest by itself. **Run folder** opens the private files for that attempt under `artifacts/ia-runs`. The results distinguish the group's event, the last sampled count, direct player hits and release status. If release is uncertain, check W, A, D and the left mouse button before continuing. Run `python scripts/start_adventure.pyw --check` to verify the installation without displaying the window or starting a trial.
 
+The launcher and everyday CLI own a private pipe to their child process. Losing the launcher or closing that pipe requests cancellation even if a STOP file cannot be written. The separate release worker still owns emergency input release. `python taxi.py ia history` lists recent attempts and `python taxi.py ia last` shows the latest evidence, including whether the controller exited successfully.
+
 ### Start on the current character
 
-Leave **IA link** off and run the command below on the game machine. Use a fresh output directory each time. This command enables real input after the launch gesture.
+For advanced direct use without the launcher, leave **IA link** off and run the command below on the game machine. Use a fresh output directory each time. This command enables real input after the launch gesture.
 
 ```powershell
 python -m rift_taxi.ia --start-current artifacts/ia-run-01 --seconds 300

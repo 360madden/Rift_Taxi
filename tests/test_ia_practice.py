@@ -1,0 +1,76 @@
+"""Prove the public practice command uses local IA decisions with no live inputs.
+
+The scene is synthetic. These assertions deliberately distinguish damage,
+selection and interaction from an event confirming the end of a quest.
+"""
+import json
+from unittest import TestCase
+from unittest.mock import patch
+
+from test_console import invoke
+from rift_taxi.ia import installation, launcher, trial
+from rift_taxi.ia.policy import Pilot
+
+
+class PracticeTests(TestCase):
+    def setUp(self):
+        # Even discovering the run directory would mix practice with a
+        # real user's session. Fail if an offline command crosses that line.
+        for module, name in ((installation, "run_directory"), (installation, "addon_directory"),
+                             (launcher, "new_session"), (trial, "read_current"), (trial, "execute")):
+            forbidden = patch.object(module, name, side_effect=AssertionError(name))
+            forbidden.start()
+            self.addCleanup(forbidden.stop)
+
+    def rehearsal(self, *args, expected=0):
+        code, out, err = invoke("ia", "practice", *args, "--json")
+        self.assertEqual((code, err), (expected, ""), out)
+        data = json.loads(out)
+        self.assertEqual(data["schema"], "taxi.practice/1")
+        self.assertEqual(data["classification"], "SYNTHETIC_MODEL_ONLY")
+        self.assertFalse(data["gameInputSent"])
+        return data
+
+    def test_both_reaches_change_the_route_and_require_hits_recovery_and_rescue(self):
+        distances = []
+        for style in ("ranged", "melee"):
+            data = self.rehearsal("--style", style)
+            self.assertEqual(data, self.rehearsal("--style", style))
+            self.assertTrue(data["modelCompleted"])
+            self.assertEqual(data["style"], style)
+            self.assertEqual(data["objectiveHits"], 4)
+            self.assertEqual(data["selections"], 3)
+            self.assertEqual(data["interactions"], 1)
+            self.assertEqual(data["heals"], 1)
+            self.assertGreaterEqual(data["casts"], data["objectiveHits"])
+            self.assertGreaterEqual(data["recoveries"], 1)
+            self.assertGreater(data["turns"], 0)
+            self.assertGreater(data["travel"], 20)
+            self.assertIn("completion event", data["reason"])
+            distances.append(data["travel"])
+        self.assertLess(distances[0], distances[1])
+
+    def test_all_objectives_without_credit_do_not_make_a_success(self):
+        data = self.rehearsal("--scenario", "missing-credit", expected=1)
+        self.assertEqual((data["objectiveHits"], data["interactions"]), (4, 1))
+        self.assertFalse(data["modelCompleted"])
+        self.assertIn("No quest credit", data["reason"])
+
+    def test_decisions_must_come_from_the_same_pilot_as_the_game(self):
+        # Withhold all pilot proposals. No part of the practice environment
+        # may play for it or manufacture a hit/event on a time schedule.
+        with patch.object(Pilot, "choose", return_value=None) as choose:
+            data = self.rehearsal(expected=1)
+            self.assertGreater(choose.call_count, 2)
+            self.assertFalse(data["modelCompleted"])
+            for key in ("travel", "objectiveHits", "casts", "interactions", "heals"):
+                self.assertEqual(data[key], 0)
+
+    def test_readable_output_works_at_small_widths_and_rejects_live_options(self):
+        code, text, err = invoke("ia", "practice", width=48)
+        self.assertEqual((code, err), (0, ""))
+        self.assertLessEqual(max(map(len, text.splitlines())), 48)
+        for label in ("RIFT TAXI", "Simulation", "No game input", "heal", "rescue", "hits"):
+            self.assertIn(label, text)
+        for args in (("--style", "unknown"), ("--character", "Ash@World"), ("--start",)):
+            self.assertEqual(invoke("ia", "practice", *args)[0], 2)

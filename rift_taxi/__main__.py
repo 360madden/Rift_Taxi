@@ -1,4 +1,4 @@
-"""Run the offline RIFT Taxi command-line interface."""
+"""Run the RIFT Taxi command-line interface. No arguments prints help."""
 
 from .cli import main
 

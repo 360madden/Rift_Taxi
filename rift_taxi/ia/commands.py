@@ -1,0 +1,322 @@
+"""Everyday IA commands for the rift-taxi terminal.
+
+Only 'ia start' creates the same supervised child as the optional window.
+Practice feeds synthetic data to the local policy. Preview reads the
+visible grid and cannot start a trial. Status, history
+and last read local files. Stop writes a marker, never a game input.
+Human output is the default. --json produces one bounded document after
+the command ends. Native details, private IDs and raw packets stay local.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+from itertools import islice
+import json
+import math
+from pathlib import Path
+import sys
+from time import sleep as pause
+
+from ..console import Terminal, program
+from . import installation, launcher, runs, trial
+
+
+class Options(argparse.ArgumentParser):
+    """Let human and machine modes handle validation failures consistently."""
+
+    def error(self, message):
+        raise ValueError(f"{message}. Try {self.prog} --help.")
+
+
+def windows() -> bool:
+    return sys.platform == "win32"
+
+
+def scale(value: str) -> float:
+    """User-facing values are percentages. Low-level grid geometry uses a ratio."""
+    try:
+        percent = float(value.strip().removesuffix("%"))
+    except ValueError:
+        percent = math.nan
+    if not 50 <= percent <= 200:
+        raise ValueError("Use the in-game UI percentage from 50 to 200, for example --scale 80.")
+    return percent/100
+
+
+def options(argv: list[str]) -> argparse.Namespace:
+    """Parse one exact verb. argparse never expands a prefix into real input."""
+    command, rest = (argv[1], argv[2:]) if argv[0] == "ia" else (argv[0], argv[1:])
+    descriptions = {
+        "status": "Check the add-on on disk and review the last launch. No game access.",
+        "practice": ("Simulate a blocked path, two enemies, healing and a rescue. "
+                     "Uses the local adventure policy. No game, desktop or network access."),
+        "last": "Review the newest attempt or one exact ID from ia history. No game access.",
+        "history": "Show recent attempts in UTC, newest first. No game access.",
+        "stop": "Request a stop. Hold F12 in RIFT for an immediate stop. Review release separately.",
+        "preview": "Enable IA link in RIFT first. Read the current objective and health without input.",
+        "start": ("Start one Windows Instant Adventure with real input. Join and accept travel first. "
+                  "Leave IA link off. Switch to RIFT within five seconds. Click IA link once in "
+                  "the next 25 seconds. Hold F12 to stop. Gameplay automation risks account penalties."),
+        "ui": "Open the optional Windows launcher. Opening the window sends no game input.",
+    }
+    path = "ia "+command if argv[0] == "ia" else command
+    parser = Options(prog=program()+" "+path, description=descriptions[command], allow_abbrev=False)
+    parser.set_defaults(command=command, json=False, addon=None)
+    if command != "ui":
+        parser.add_argument("--json", action="store_true", help="write one machine-readable result")
+    if command in ("start", "status", "ui"):
+        parser.add_argument("--addon", metavar="FOLDER", help="installed RiftTaxi folder under Interface/AddOns")
+    if command == "ui":
+        parser.add_argument("--check", action="store_true", help="verify setup without showing the window")
+    if command == "practice":
+        parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
+                            help="compare 25 and 4 units of reach (default ranged)")
+        parser.add_argument("--scenario", choices=("standard", "missing-credit"), default="standard",
+                            help="withhold the final event to test a safe stop")
+    if command in ("start", "preview"):
+        parser.add_argument("--scale", default="100", metavar="PERCENT",
+                            help="RIFT UI scale, 50 to 200 (default 100)")
+        parser.add_argument("--character", metavar="NAME@SHARD",
+                            help="require this exact player (default is the active character)")
+    if command == "preview":
+        parser.add_argument("--delay", type=int, default=5, metavar="SECONDS",
+                            help="time to switch to RIFT, 0 to 15 (default 5)")
+    if command == "start":
+        limit = parser.add_mutually_exclusive_group()
+        limit.add_argument("--minutes", type=int, metavar="N", help="1 to 10 minutes (default 5)")
+        limit.add_argument("--seconds", type=int, metavar="N", help="alternative limit of 1 to 600 seconds")
+    if command in ("last", "stop"):
+        source = parser.add_mutually_exclusive_group()
+        source.add_argument("run_id", nargs="?", metavar="RUN_ID", help="full ID from ia history")
+        if command == "last":
+            source.add_argument("--folder", type=Path, help="read an older run folder without importing it")
+    if command == "history":
+        parser.add_argument("--limit", type=int, default=5, help="show 1 to 50 runs (default 5)")
+    args = parser.parse_args(rest)
+    if args.addon is not None:
+        if not args.addon.strip():
+            raise ValueError("Choose the installed RiftTaxi folder.")
+        args.addon = Path(args.addon).expanduser()
+    if command in ("start", "preview"):
+        args.scale = scale(args.scale)
+        if args.character is not None:
+            launcher.character_name(args.character)
+    if command == "start":
+        if args.minutes is not None:
+            args.seconds = args.minutes*60
+        if args.seconds is None:
+            args.seconds = 300
+        if not 1 <= args.seconds <= 600:
+            raise ValueError("Choose 1 to 10 minutes or 1 to 600 seconds.")
+    if command == "preview" and not 0 <= args.delay <= 15:
+        raise ValueError("Choose a preview delay of 0 to 15 seconds.")
+    if command == "history" and not 1 <= args.limit <= 50:
+        raise ValueError("Choose a history limit of 1 to 50 runs.")
+    return args
+
+
+def _show(report: dict | None, term: Terminal, *, compact=False):
+    if report is None:
+        term.line("No runs in launcher history.", indent=2)
+        return
+    term.line(report["title"], code="1;32" if report["success"] else "1;33")
+    term.line(report["id"], indent=2)
+    for line in report["detail"].splitlines():
+        term.line(line, indent=2)
+    if not compact:
+        counts = report["stats"]
+        fields = ("actions", "objectiveHits", "casts", "interactions", "placements", "heals", "recoveries")
+        names = ("Inputs", "Objective hits", "Casts", "Interactions", "Placements", "Heals", "Recoveries")
+        term.rows({name: str(counts[k]) for k, name in zip(fields, names) if k in counts})
+
+
+def _review(args, term: Terminal) -> dict:
+    """Only sanitized counts and result text cross into the human or JSON report."""
+    if args.command == "history":
+        reports = [runs.read_run(path).report(path) for path in islice(runs.recent(), args.limit)]
+        if not args.json:
+            term.line("RIFT TAXI    /    Recent adventures (UTC)", code="1;33")
+            if not reports:
+                _show(None, term)
+            for report in reports:
+                term.line()
+                _show(report, term, compact=True)
+            if reports:
+                term.line(f"Details   {program()} ia last RUN_ID")
+        return {"runs": reports}
+    if getattr(args, "folder", None) is not None:
+        path = args.folder.expanduser()
+        if not (path/"trial"/"result.json").is_file():
+            raise ValueError("Choose the run folder containing trial/result.json.")
+    elif getattr(args, "run_id", None) is not None:
+        path = runs.directory(args.run_id)
+    else:
+        path = next(runs.recent(), None)
+    last = runs.read_run(path).report(path) if path else None
+    if args.command == "last":
+        if not args.json:
+            _show(last, term)
+            if not last:
+                term.line(f"Older attempts   {program()} ia last --folder RUN_FOLDER", indent=2)
+        return {"run": last}
+    directory = args.addon or installation.addon_directory()
+    setup = installation.inspect_addon(directory)
+    version = installation.version()
+    if not args.json:
+        term.line("RIFT TAXI    /    Setup    /    No game access", code="1;33")
+        term.heading("Local files")
+        term.rows({"Add-on": f"{version}  /  {setup.state}", "Folder": str(directory or "Unavailable"),
+                   "Runs": str(installation.run_directory())})
+        term.line(setup.detail, indent=2)
+        term.heading("Latest adventure")
+        _show(last, term, compact=True)
+        if not windows():
+            term.line("Windows is required for the game window. Offline tools are available here.")
+        elif setup.matched:
+            term.line(f"Read only   {program()} ia preview", indent=2)
+    return {"addon": dict(asdict(setup), version=version, folder=str(directory) if directory else None),
+            "runDirectory": str(installation.run_directory()), "latest": last, "windows": windows()}
+
+
+def _practice(args, term):
+    """Keep simulated outcomes completely separate from launcher history."""
+    from .practice import rehearse
+    result = rehearse(args.style, args.scenario)
+    if not args.json:
+        term.line("RIFT TAXI    /    Simulation    /    "+args.style.title(), code="1;33")
+        term.line("Local decisions. No game input. Times are simulated.")
+        term.line()
+        for entry in result["timeline"]:
+            term.line(f"{entry['seconds']:5.1f}s   {entry['event']}", indent=2)
+        term.line()
+        label = "Simulation complete" if result["modelCompleted"] else "Simulation stopped"
+        term.line(label+"    /    "+result["reason"], code="1;32" if result["modelCompleted"] else "1;33")
+        term.rows({"Travel": f"{result['travel']:.1f} units, {result['turns']} turns",
+                   "Combat": f"{result['casts']} casts, {result['objectiveHits']} hits",
+                   "Recovery": f"{result['recoveries']} detour, {result['heals']} heal"})
+    return (0 if result["modelCompleted"] else 1), result
+
+
+def preview_data(args):
+    """One read for both interfaces. Never persist a preview or send inputs."""
+    frame = trial.read_current(args.scale)
+    if args.character and trial.fingerprint(args.character) != frame.character:
+        raise ValueError("The active character does not match --character. Check the name and shard.")
+    objective = frame.kind.name.lower() if frame.quest else "idle"
+    return dict(objective=objective, health=frame.health, blocked=frame.blocked,
+                active=bool(frame.quest), combat=frame.combat, bound=frame.bound,
+                done=frame.done, total=frame.total, characterMatched=True if args.character else None)
+
+
+def _preview(args, term):
+    if not args.json:
+        term.line(f"Switch to RIFT with IA link on in {args.delay} seconds. No game input.", code="1;33")
+        term.stream.flush()
+    pause(args.delay)
+    data = preview_data(args)
+    if not args.json:
+        term.heading("IA link  /  Read only")
+        state = ("Unavailable" if data["blocked"] or not data["health"]
+                 else "In combat" if data["combat"] else "Out of combat")
+        summary = {"Character": f"{data['health']}% health  /  {state}",
+                   "Adventure": data["objective"].title() if data["active"] else "No active Instant Adventure",
+                   "Controls": "Bound" if data["bound"] else "Unavailable"}
+        if data["done"] is not None and data["total"]:
+            summary["Progress"] = f"{data['done']}/{data['total']} shared"
+        if args.character:
+            summary["Player"] = "Matches the requested name and shard"
+        term.rows(summary)
+        term.line("Turn IA link off before a separate start.")
+    return data
+
+
+def _start(args, term):
+    """Ctrl+C asks the same child to stop. Keep ownership until it exits."""
+    session = launcher.new_session()
+    if not args.json:
+        term.line("ONE ADVENTURE    /    Real game input    /    Hold F12 to stop", code="1;33")
+        term.line("Gameplay automation risks account penalties. Leave IA link off.")
+        term.line("Switch to RIFT within 5 seconds. Click IA link once after the countdown.")
+        term.stream.flush()
+    session.start(args.addon or installation.addon_directory(), args.seconds, args.scale,
+                  character=args.character)
+    previous = None
+    display_failed = False
+    need_stop = warned = False
+    while True:
+        try:
+            if need_stop:
+                try:
+                    session.stop()
+                    need_stop = False
+                except OSError:
+                    # A transient write failure must never cause us to
+                    # abandon a hidden controller. Retry at the poll rate.
+                    if not warned:
+                        warned = True
+                        Terminal(sys.stderr).line("Could not request stop. Hold F12 in RIFT now. Retrying.",
+                                                  code="1;31")
+            result = session.poll()
+            if result is not None:
+                break
+            if not args.json and not display_failed:
+                if previous is None:
+                    term.line("Run   "+session.path.name, code="1;36")
+                stage = launcher.stage(session.path)
+                if stage.name != previous:
+                    previous = stage.name
+                    remaining = f" ({stage.remaining} s)" if stage.remaining else ""
+                    term.line(stage.title+remaining+"   "+stage.detail)
+                    term.stream.flush()
+            pause(.12)
+        except (KeyboardInterrupt, OSError) as exc:
+            # The controller is a separate windowless process. A closed
+            # terminal or a user interrupt must not leave it unattended.
+            # Signal cancellation and still consume its final receipt.
+            display_failed |= isinstance(exc, OSError)
+            need_stop = True
+    report = result.report(session.path)
+    if display_failed:
+        raise OSError("Terminal lost. Stop requested. Check ia last for input release.")
+    if not args.json:
+        term.line()
+        _show(report, term)
+    return (0 if result.success else 1), {"run": report}
+
+
+def run(argv: list[str]) -> int:
+    """Return 0 on command success, 1 on a stopped trial, 2 on invalid setup."""
+    term = Terminal()
+    try:
+        args = options(argv)
+        if args.command in ("preview", "start", "ui") and not windows():
+            raise ValueError("A Windows desktop is required for this command.")
+        code = 0
+        if args.command in ("last", "history", "status"):
+            data = _review(args, term)
+        elif args.command == "practice":
+            code, data = _practice(args, term)
+        elif args.command == "stop":
+            path = runs.stop(args.run_id)
+            data = {"requested": True, "id": path.name}
+            if not args.json:
+                term.line("Stop requested for "+path.name+". Hold F12 in RIFT if needed.")
+                term.line(f"Verify release with {program()} ia last {path.name}")
+        elif args.command == "preview":
+            data = _preview(args, term)
+        elif args.command == "start":
+            code, data = _start(args, term)
+        else:
+            from .window import open_window
+            return open_window(check=args.check, folder=args.addon)
+        if args.json:
+            print(json.dumps({"schema": f"taxi.{args.command}/1", **data}, allow_nan=False))
+        return code
+    except (OSError, ValueError, RuntimeError, ImportError, KeyboardInterrupt) as error:
+        message = runs.clean(str(error)) or "Cancelled."
+        if "--json" in argv:
+            print(json.dumps({"schema": "taxi.error/1", "error": message}))
+        else:
+            Terminal(sys.stderr).line("RIFT Taxi   "+message, code="1;31")
+        return 2

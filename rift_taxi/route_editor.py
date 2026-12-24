@@ -344,8 +344,8 @@ def build(*, layers=None, guide=None, plan=None, scenario="pause", attack_at=(),
             .replace("/*__JS__*/", js).replace("__LOCAL_MAP__", packed))
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("--layers", type=Path, help="private directory with geometry, tiles and optional places")
     parser.add_argument("--guide", type=Path, help="pinned watch-guide-1182-v1.json for the starter route")
     source = parser.add_mutually_exclusive_group()

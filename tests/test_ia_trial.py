@@ -93,6 +93,17 @@ class TrialTests(unittest.TestCase):
                                         "--seconds", 700), 0)
         self.worker.assert_not_called()
 
+    def test_console_preview_requires_live_frames_without_creating_a_reusable_receipt(self):
+        with patch.object(trial, "_select_desktop", return_value=self.pin):
+            current = trial.read_current(.8)
+            self.assertEqual(current.character, self.initial.character)
+            self.client.refused = True
+            with self.assertRaises(Stop):
+                trial.read_current(.8)
+        self.assertFalse(self.path.exists() or self.client.events)
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+
     def test_completion_just_after_movement_stop_is_separate_and_read_only(self):
         from rift_taxi.ia.navigation import ApproachStop
         from rift_taxi.ia.policy import Pilot

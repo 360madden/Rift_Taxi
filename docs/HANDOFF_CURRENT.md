@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## Local commands, practice and launcher, 24 December 2026 UTC
+
+[5408590 passed the movement checks](https://github.com/360madden/Rift_Taxi/actions/runs/51410142511). The latest user direction makes the boundary explicit. OpenAI, computer use and desktop operation by an agent are for development and verification only. The shipped app must navigate and fight on the user's PC without any of them. Keep the same standard for future work.
+
+Start with the [quick start](QUICKSTART.md). `python taxi.py`, the installed `rift-taxi` and `python -m rift_taxi` share a short guide and a searchable command list. `ia practice` feeds synthetic frames to the real guard, pilot and navigator. It separately checks missing credit. The optional Windows window shares the argument parser, shows PowerShell commands, defaults to preview and retains the old shortcut. The new managed start path uses a private cancellation pipe as well as STOP and F12. History requires an actual successful child exit for a managed completion.
+
+The wheel check isolates the app from the source tree, site packages, network requests and subprocesses during offline commands. The paired Lua tests separately cover the add-on and simulated driver with network and child-process attempts forbidden. A disconnected local launcher was tested with a real pipe and all desktop access disabled. The last authorized live run remains closed, with Albania back at Sanctum Watch. No new live qualification, automatic joining, unattended handoffs between quests or general navigation approval follows from these checks.
+
+On LEGION, 1,779 tests passed with Python 3.14. The wheel ran the offline commands under isolated Python and passed the paired five-calling check. Both the windowless shortcut interpreter and the CLI passed the hidden setup check. These are local development checks.
+
 ## Unrequested movement, 23 December 2026 UTC
 
 [89b3daf passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51409334993) after the Windows path correction. The next controller change stops on more than 0.45 units of displacement from rest during admission, worker startup or ordinary idle frames. Only an actual movement hold and its settling observations update that reference. A reservation, attack or lost capture cannot explain movement. The same 0.6.2 add-on is installed on disk.

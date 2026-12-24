@@ -1,0 +1,65 @@
+# RIFT Taxi on your PC
+
+Use Python 3.11 or newer. Open PowerShell in the folder containing `taxi.py`. No account, API key, model download or AI desktop tool is needed to run Taxi. The Windows window uses Tk from the standard Python installer. The terminal and practice commands work without Tk.
+
+## Start with the game closed
+
+```powershell
+python taxi.py
+python taxi.py ia practice
+python taxi.py ia practice --style melee
+python taxi.py status
+```
+
+The first command shows the short guide. Practice shows the local controller working through a blocked path, two enemies, a self-heal and a rescue. Compare the hit distances and total travel between ranged and melee. To see how it handles missing quest credit, run `python taxi.py ia practice --scenario missing-credit`. This deliberately ends with exit code 1. Simulations send no game input and create no adventure history.
+
+Use `python taxi.py commands` to browse the full index, `python taxi.py commands route` to search it or `python taxi.py help ia start` to inspect a command. A spelling suggestion never runs a command for you.
+
+If you installed the wheel, replace `python taxi.py` with `rift-taxi` or `python -m rift_taxi`. The wheel has no Python runtime dependencies outside the standard library. For offline route planning, try `python taxi.py local journey --start entrance --destination bank`. This uses a small demonstration map.
+
+## Optional Windows window
+
+Open `python taxi.py ui`. Every tab shows the equivalent PowerShell command. Select **Copy command** or press **Ctrl+Shift+C**. Opening a tab, editing settings or copying a command sends no game input.
+
+| Shortcut | What it does |
+| --- | --- |
+| Ctrl+1 | Preview the current character and objective after switching to RIFT. |
+| Ctrl+2 | Configure one supervised adventure. Starting requires a separate action. |
+| Ctrl+3 | Review private local results. Press F5 to refresh. |
+| Ctrl+4 | Simulate either combat style, with or without quest credit. |
+| Esc | Cancel a pending preview or request a stop when Taxi has focus. |
+
+## Set up a read-only preview
+
+1. Install the **RiftTaxi** folder from `rift_taxi/addon/RiftTaxi` under your RIFT `Interface/AddOns` directory. Enable the add-on and reload RIFT's UI. Check the version on the in-game panel against `python taxi.py --version`.
+2. Run `python taxi.py status`. This checks the nine files on disk. For another installation use `python taxi.py status --addon 'D:\RIFT\Interface\AddOns\RiftTaxi'`. The window has an **Add-on folder** button for the same purpose.
+3. In RIFT, turn **IA link** on. Run `python taxi.py ia preview` and switch to RIFT within five seconds. Keep the grid visible and clear. Use `--delay 10` for a longer switch or `--scale 80` for an 80% game UI scale. This is the in-game percentage, independent of Windows scaling.
+4. Check the health, objective and control status. Turn **IA link** off again before a separate start.
+
+Taxi reads the active player's learned abilities through RIFT's add-on APIs. Leave **Character** blank to use the foreground player. To restrict a preview or start to one character, add `--character 'Name@Shard'`. Changing characters, zones or link sessions during a run stops it. Start a fresh preview on the new character.
+
+## One supervised Instant Adventure
+
+**Real input can put the game account at risk.** Only use this command for a deliberately supervised test. Join a single IA in RIFT, accept the initial travel and verify a clear, walkable area. Close chat and dialogs, stand still, check W forward and A/D turn, and leave **IA link** off.
+
+```powershell
+python taxi.py ia start --minutes 5 --scale 100
+```
+
+Switch to the intended RIFT window within five seconds. After that countdown, click **IA link** once within the next 25 seconds and leave the pointer still. The local controller checks the active character, actor, objective and controls. It can approach, select, fight, recover and try supported interactions. The limit is 1–10 minutes or `--seconds 1` through `--seconds 600`. Starting a run never queues the next adventure.
+
+**Hold F12 in RIFT to stop.** Ctrl+C in the launching terminal or closing the launcher also requests a stop. If needed, use `python taxi.py ia stop` in a second terminal from the same installation. When several recent attempts are unfinished, give the exact ID from `ia history`. A stop request alone does not confirm release. Check the result and verify W, A, D and the left mouse button if release is uncertain.
+
+## Read the result
+
+```powershell
+python taxi.py ia last
+python taxi.py ia history --limit 10
+python taxi.py ia last --json
+```
+
+`ia last RUN_ID` selects a previous attempt. `ia last --folder 'D:\Taxi\older-attempt'` reads a folder containing `trial/result.json`. The history distinguishes a group event, personal hits, late credit and release. Shared progress alone cannot establish individual damage or uninterrupted autonomous completion.
+
+Use `--json` on `status` or a specific `ia` command for a single document. Exit code 0 means the command succeeded, 1 means a run or simulation stopped without confirmed completion and 2 means a command or setup error. A successful history lookup can describe a failed run. Check the result fields before acting.
+
+Keep receipts private. Source runs live under `artifacts/ia-runs` and wheel installations use `~/.rift-taxi/ia-runs`. They can contain process, character and location data. Practice never writes a run.

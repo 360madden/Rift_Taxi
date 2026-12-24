@@ -55,7 +55,9 @@ class LauncherTests(unittest.TestCase):
         first = self.session.path
         argv = self.start.call_args.args[0]
         self.assertEqual(argv[:6], [str(self.interpreter), "-E", "-s", "-B", "-m", "rift_taxi.ia"])
-        self.assertEqual(argv[6:], ["--start-current", str(first), "--seconds", "120", "--ui-scale", "0.8"])
+        self.assertEqual(argv[6:], ["--start-current", str(first), "--seconds", "120", "--ui-scale", "0.8",
+                                    "--watch-launcher"])
+        self.assertEqual(self.start.call_args.kwargs["stdin"], launcher.subprocess.PIPE)
         self.assertEqual(first.parent, self.root/"artifacts"/"ia-runs")
         self.assertFalse(first.exists())
         self.assertEqual(self.start.call_args.kwargs["cwd"], self.root)
@@ -68,6 +70,7 @@ class LauncherTests(unittest.TestCase):
         # prevent admission and never terminate the release worker.
         self.session.stop()
         self.session.stop()
+        self.process.stdin.close.assert_called()
         self.assertTrue((first/"STOP").is_file())
         self.process.terminate.assert_not_called()
         self.process.kill.assert_not_called()
@@ -88,6 +91,17 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.session.start(self.game, seconds, scale)
         self.start.assert_not_called()
+
+    def test_parent_channel_closes_even_when_stop_marker_is_denied(self):
+        self.session.start(self.game, 30, 1.)
+        with patch.object(launcher.runs, "request_stop", side_effect=PermissionError("denied")):
+            with self.assertRaises(PermissionError):
+                self.session.stop()
+        self.process.stdin.close.assert_called_once()
+        self.assertTrue(self.session.busy)
+        self.process.poll.return_value = 1
+        self.assertFalse(self.session.poll().success)
+        self.assertFalse(self.session.busy)
 
     def test_group_credit_and_actual_participation_are_reported_separately(self):
         self.session.start(self.game, 60, 1.)
@@ -150,6 +164,7 @@ class LauncherTests(unittest.TestCase):
         for released in (True, False):
             app = window.__new__(window)
             app.root, app.session, app.show = Mock(), Mock(), Mock()
+            app.set_busy = Mock()
             for name in ("primary", "length_box", "scale_box", "browse", "open_files"):
                 setattr(app, name, Mock())
             app.session.busy = True
@@ -161,6 +176,8 @@ class LauncherTests(unittest.TestCase):
             app.finish(launcher.outcome(dict(completed=False, released=released, foreground=True), 1))
             self.assertEqual(app.root.destroy.called, released)
             self.assertEqual(app.root.bell.called, not released)
+            if not released:
+                self.assertIn("unconfirmed", app.show.call_args.args[0])
 
     def test_cli_spawn_failure_does_not_leave_an_active_session(self):
         self.start.side_effect = OSError("spawn denied")

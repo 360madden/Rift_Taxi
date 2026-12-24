@@ -21,7 +21,10 @@ import ctypes
 import json
 import math
 import ntpath
+import os
+import stat
 import sys
+import threading
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -38,6 +41,31 @@ from .navigation import ApproachStop
 from .screen import GridReader
 
 
+def _watch_launcher(fd: int) -> threading.Event:
+    """Latch cancellation on loss of the private launcher's write handle.
+
+    Neither a PID nor a timestamp is a liveness guarantee. The pipe has
+    just one writer and carries no commands. Read a single byte on a
+    separate thread so a blocked or absent GUI cannot stall key release.
+    EOF, unexpected data and read failure are all terminal. Unbuffered
+    os.read avoids holding a Python buffered stream lock during shutdown.
+    """
+    if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        raise ValueError("Expected a launcher pipe.")
+    lost = threading.Event()
+
+    def watch():
+        try:
+            os.read(fd, 1)
+        except OSError:
+            pass
+        finally:
+            lost.set()
+
+    threading.Thread(target=watch, daemon=True, name="TaxiLauncherWatch").start()
+    return lost
+
+
 class InputState:
     """Read-only checks for cancellation and the operator's launch gesture."""
 
@@ -47,8 +75,9 @@ class InputState:
     _manual = (0x1B, 0x0D, 0x09, 0xBF, 0x10, 0x11, 0x12, 0x02, 0x5B, 0x5C,
                0x20, 0x53, 0x51, 0x45, 0x25, 0x26, 0x27, 0x28)
 
-    def __init__(self, stop: Path):
+    def __init__(self, stop: Path, launcher_lost: threading.Event | None = None):
         self.stop_file = stop
+        self.launcher_lost = launcher_lost
         self.keys = Win32KeySnapshot()
         self._read = ctypes.WinDLL("user32", use_last_error=True).GetAsyncKeyState
         self._read.argtypes, self._read.restype = [ctypes.c_int], ctypes.c_short
@@ -63,7 +92,8 @@ class InputState:
     def stopping(self) -> bool:
         # The low bit of F12 is only a supplementary, conservative stop.
         # It is shared and can be missed. Hold it down or use the STOP file.
-        if (self._read(0x7B) & 0x8001 or self.stop_file.exists()
+        if ((self.launcher_lost is not None and self.launcher_lost.is_set())
+                or self._read(0x7B) & 0x8001 or self.stop_file.exists()
                 or any(self._read(vk) & 0x8000 for vk in self._manual)):
             self._stopped = True
         return self._stopped
@@ -72,8 +102,8 @@ class InputState:
 class WindowsControls(InputState):
     """Own only W/A/D and the primary mouse button. Never type or send text."""
 
-    def __init__(self, stop: Path):
-        super().__init__(stop)
+    def __init__(self, stop: Path, launcher_lost: threading.Event | None = None):
+        super().__init__(stop, launcher_lost)
         self.keyboard = Win32ScanSender()
         self.mouse = Win32MouseSender()
 
@@ -151,7 +181,16 @@ def _select_desktop(args: argparse.Namespace) -> DesktopCandidate:
                            expected_start_utc_ticks=process.start_utc_ticks)
 
 
-def _switch_delay(path: Path) -> None:
+def read_current(scale: float = 1.) -> Frame:
+    """Read two matching frames without a sender or a reusable trial receipt."""
+    desktop = _select_desktop(argparse.Namespace(pin=None, pid=None))
+    with GridReader(desktop, scale) as screen:
+        frame = _preview(screen)
+        screen.verify()
+        return frame
+
+
+def _switch_delay(path: Path, launcher_lost: threading.Event | None = None) -> None:
     """Give the operator time to switch from a terminal to the intended game.
 
     There is exactly one foreground lookup afterwards. A wrong window
@@ -161,19 +200,20 @@ def _switch_delay(path: Path) -> None:
           "click IA link once to start this adventure. Hold F12 to stop.", flush=True)
     end = time.monotonic()+5
     while time.monotonic() < end:
-        if (path/"STOP").exists():
+        if (launcher_lost is not None and launcher_lost.is_set()) or (path/"STOP").exists():
             raise Stop("cancelled before foreground check")
         time.sleep(.05)
 
 
-def _await_link(screen: GridReader, path: Path) -> None:
+def _await_link(screen: GridReader, path: Path, *, announce=False,
+                launcher_lost: threading.Event | None = None) -> None:
     """Observe one deliberate click from the operator before acquiring input.
 
     A grid already visible at startup cannot start play. A click outside
     the toggle, a drag, timeout or loss of the foreground cancels. A real
     live grid and two advancing samples are independently required next.
     """
-    state = InputState(path/"STOP")
+    state = InputState(path/"STOP", launcher_lost)
     deadline = time.monotonic()+25
     held = None
     saw_off = False
@@ -201,6 +241,10 @@ def _await_link(screen: GridReader, path: Path) -> None:
                 # Absence of a grid can mean the link is off or obscured.
                 # It is never sufficient to arm. The gesture and a real,
                 # fresh, stable packet are both required afterwards.
+                if not saw_off and announce:
+                    # Publish readiness only after the game owns the
+                    # foreground and the link has first been observed off.
+                    _json(path/"link.json", {"deadline": deadline})
                 saw_off = True
             else:
                 raise Stop("turn off the existing IA link before launching")
@@ -208,18 +252,23 @@ def _await_link(screen: GridReader, path: Path) -> None:
     raise Stop("no IA link click during launch window")
 
 
-def observe(args: argparse.Namespace) -> tuple[int, int] | None:
+def observe(args: argparse.Namespace, *, launcher_lost: threading.Event | None = None) -> tuple[int, int] | None:
     """Capture a read-only preview. Carry a launch gesture only in memory."""
     pointer = None
     path = args.start_current or args.observe
     if args.start_current:
         path.mkdir(parents=True, exist_ok=False)
-        _switch_delay(path)
+        # Observe the child's clock, not when the launcher called Popen.
+        # Windows process startup can exceed the entire switch countdown.
+        _json(path/"launch.json", {"started": time.monotonic(), "utc": time.time(),
+                                  "seconds": args.seconds})
+        _switch_delay(path, launcher_lost)
     desktop = _select_desktop(args)
     with GridReader(desktop, args.ui_scale) as screen:
         if args.start_current:
-            _await_link(screen, path)
+            _await_link(screen, path, announce=True, launcher_lost=launcher_lost)
             pointer = screen.cursor()
+            _json(path/"clicked.json", {"at": time.monotonic()})
         frame = _preview(screen, pointer)
         screen.verify()
         if args.character and fingerprint(args.character) != frame.character:
@@ -257,7 +306,8 @@ def _admit(path: Path, character: str | None, seconds: int, *,
 
 
 def execute(path: Path, character: str | None, seconds: int, *, current: bool = False,
-            launch_pointer: tuple[int, int] | None = None) -> int:
+            launch_pointer: tuple[int, int] | None = None,
+            launcher_lost: threading.Event | None = None) -> int:
     """Explicitly armed, single-use execution with a private verification trail."""
     proof, scope, desktop = _admit(path, character, seconds, current=current)
     out = path/"trial"
@@ -284,7 +334,9 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                 if (Scope.from_frame(frame) != scope or frame.blocked or not frame.health
                         or frame.finished != scope.finished):
                     raise Stop("preview no longer matches an available player and adventure")
-                controls = WindowsControls(path/"STOP")
+                if launcher_lost is not None and launcher_lost.is_set():
+                    raise Stop("launcher disconnected before admission")
+                controls = WindowsControls(path/"STOP", launcher_lost)
                 if controls.stopping() or controls.pressed():
                     raise Stop("stop or user input before admission")
                 start = time.monotonic()
@@ -366,13 +418,18 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
 
 def main(argv: list[str] | None = None) -> int:
     """Exactly one preview or one run. No queueing, chaining or automatic restart."""
-    parser = argparse.ArgumentParser(description="Preview the IA link or run one bounded adventure")
+    parser = argparse.ArgumentParser(
+        description="Advanced IA controls. For everyday use run python -m rift_taxi ia.",
+        allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--observe", type=Path, metavar="NEW_DIRECTORY")
+    mode.add_argument("--observe", type=Path, metavar="NEW_DIRECTORY",
+                      help="Read the visible IA link and save a single-use preview. No input.")
     mode.add_argument("--trial", type=Path, metavar="PREVIEW_DIRECTORY",
                       help="Enable real movement and mouse input for the observed IA")
     mode.add_argument("--start-current", type=Path, metavar="NEW_DIRECTORY",
                       help="Switch to RIFT, then click IA link once to start real input on this character")
+    parser.add_argument("--watch-launcher", action="store_true",
+                        help="For the local launcher only. Require its cancellation pipe.")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--pin", type=Path, help="Expected desktop JSON for observation")
     source.add_argument("--pid", type=int, help="Explicit RIFT process for observation")
@@ -384,14 +441,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seconds", type=int, default=300, help="Wall time bound, maximum 600")
     args = parser.parse_args(argv)
     try:
+        if args.watch_launcher and not args.start_current:
+            raise ValueError("--watch-launcher applies only to --start-current")
         if args.current_character and not args.trial:
             raise ValueError("--current-character applies only to --trial")
         if args.start_current:
             if not 1 <= args.seconds <= 600:
                 raise ValueError("trial duration must be 1..600 seconds")
-            pointer = observe(args)
+            lost = _watch_launcher(0) if args.watch_launcher else None
+            pointer = observe(args, launcher_lost=lost)
             return execute(args.start_current, args.character, args.seconds,
-                           current=args.character is None, launch_pointer=pointer)
+                           current=args.character is None, launch_pointer=pointer, launcher_lost=lost)
         if args.observe:
             observe(args)
             return 0

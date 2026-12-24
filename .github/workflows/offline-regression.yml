@@ -88,6 +88,10 @@ jobs:
         run: |
           python -m pip wheel --no-deps --wheel-dir dist .
           python -m pip install --no-deps dist/*.whl
+      # Copy just the wheel's application folder to a clean temporary
+      # directory. Disable site packages, network calls and child processes.
+      - name: Check standalone commands without network or site packages
+        run: python -I -S -B tests/check_local_runtime.py
       # Use an isolated Lua 5.1 test interpreter. The shipped Python package
       # has no Lua dependency. RIFT supplies its own runtime for the add-on.
       - name: Exercise packaged RIFT add-on with a simulated client

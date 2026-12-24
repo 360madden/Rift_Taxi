@@ -1,4 +1,9 @@
-"""RIFT Taxi CLI: offline replay and explicit read-only native candidate capture."""
+"""The installed rift-taxi entry point and the source-tree module command.
+
+Keep the help index synchronized with each research parser. The everyday
+commands are dispatched before parsing probe arguments. Existing analysis
+commands retain their JSON contracts, explicit pins and no-overwrite rules.
+"""
 
 from __future__ import annotations
 
@@ -77,28 +82,39 @@ def _capture_preflight(output: str, delay_seconds: float) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from .console import dispatch
+
+    argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
         prog="rift-taxi",
-        description="RIFT Taxi offline replay, read-only native observation and opt-in bounded calibration",
+        description="RIFT Taxi offline analysis and explicit diagnostic commands",
+        allow_abbrev=False,
     )
-    commands = parser.add_subparsers(dest="command", required=True)
-    replay = commands.add_parser("replay", help="analyze a versioned offline motion trace")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    catalog = {}
+
+    def register(name: str, *, help: str) -> argparse.ArgumentParser:
+        """Use the parser's own descriptions to build the searchable index."""
+        catalog[name] = help
+        return commands.add_parser(name, help=help, description=help, allow_abbrev=False)
+
+    replay = register("replay", help="analyze a versioned offline motion trace")
     replay.add_argument("trace", help="local taxi.motion-trace/1 JSON")
     replay.add_argument("--out", help="write JSON to a NEW file (never overwrite)")
-    cmp = commands.add_parser("compare", help="compare the same route's two offline traces")
+    cmp = register("compare", help="compare the same route's two offline traces")
     cmp.add_argument("left", help="baseline trace path")
     cmp.add_argument("right", help="candidate trace path")
     cmp.add_argument("--out", help="write JSON to a NEW file (never overwrite)")
-    imp = commands.add_parser("import-rr2", help="bundle an ORIGINAL RR2 movement receipt for offline replay")
+    imp = register("import-rr2", help="bundle an ORIGINAL RR2 movement receipt for offline replay")
     imp.add_argument("source", help="original single-record RR2 JSONL file")
     imp.add_argument("--source-commit", required=True, help="40-digit observed RR2 Git revision (not capture authentication)")
     imp.add_argument("--out-dir", required=True, help="new output directory for source, manifest and normalized trace")
-    steering = commands.add_parser("preview-steering", help="inspect pure-pursuit intent on a synthetic route; never sends input")
+    steering = register("preview-steering", help="inspect pure-pursuit intent on a synthetic route; never sends input")
     steering.add_argument("trace", help="synthetic-local-xyz trace JSON")
     steering.add_argument("--lookahead", type=float, default=2.0)
     steering.add_argument("--deadband-degrees", type=float, default=4.0)
     steering.add_argument("--out", help="write report to a NEW file")
-    sim = commands.add_parser("simulate-route", help="offline ideal synthetic feedback experiment; no game input")
+    sim = register("simulate-route", help="offline ideal synthetic feedback experiment; no game input")
     sim.add_argument("trace", help="synthetic-local-xyz trace; only route and initial pose used")
     sim.add_argument("--dt", type=float, default=.05)
     sim.add_argument("--speed", type=float, default=3.)
@@ -108,63 +124,63 @@ def main(argv: Sequence[str] | None = None) -> int:
     sim.add_argument("--max-cross-track", type=float, default=2.)
     sim.add_argument("--speed-policy", choices=("fixed", "turn-limited", "turn-limited-rejoin", "turn-limited-ordered"), default="fixed")
     sim.add_argument("--out", help="write synthetic report to a NEW file")
-    stress = commands.add_parser("stress-route", help="offline fixed 180-case synthetic sensitivity benchmark")
+    stress = register("stress-route", help="offline fixed 180-case synthetic sensitivity benchmark")
     stress.add_argument("trace", help="synthetic-local-xyz trace")
     stress.add_argument("--speed-policy", choices=("fixed", "turn-limited", "turn-limited-rejoin", "turn-limited-ordered"), default="fixed")
     stress.add_argument("--out", help="write benchmark report to a NEW file")
-    policy = commands.add_parser("compare-speed-policies", help="offline paired comparison on the unchanged 180-case grid")
+    policy = register("compare-speed-policies", help="offline paired comparison on the unchanged 180-case grid")
     policy.add_argument("trace", help="synthetic-local-xyz trace")
     policy.add_argument("--out", help="write comparison to a NEW file")
     # Fixed synthetic holdout is intentionally self-contained; it accepts
     # no live client identity, map import or actuator parameters. Reports
     # use the same new-file-only output path as the other offline commands.
-    holdout = commands.add_parser("evaluate-holdout", help="offline paired synthetic route-shape holdout v1")
+    holdout = register("evaluate-holdout", help="offline paired synthetic route-shape holdout v1")
     holdout.add_argument("--include-rejoin", action="store_true", help="compare the experimental third policy on v1 scenarios")
     holdout.add_argument("--out", help="write holdout report to a NEW file")
     # Diagnostic-only: use the unchanged synthetic recovery variant and
     # partition its generated time steps, without changing its duty metric.
-    recovery = commands.add_parser("audit-recovery", help="offline synthetic recovery phase timing on v1 cases")
+    recovery = register("audit-recovery", help="offline synthetic recovery phase timing on v1 cases")
     recovery.add_argument("--out", help="write phase audit to a NEW file")
     # Separate command keeps the original v1 report byte-reproducible.
     # All route geometry and profiles are authored, synthetic and frozen.
-    holdout_v2 = commands.add_parser("evaluate-holdout-v2", help="offline new 108-case paired synthetic validation")
+    holdout_v2 = register("evaluate-holdout-v2", help="offline new 108-case paired synthetic validation")
     holdout_v2.add_argument("--out", help="write v2 comparison to a NEW file")
     # Compare the experimental fourth policy without changing either
     # original holdout command or promoting any game navigation default.
-    ordered = commands.add_parser("compare-ordered-corners", help="offline paired comparison on frozen v1/v2 routes")
+    ordered = register("compare-ordered-corners", help="offline paired comparison on frozen v1/v2 routes")
     ordered.add_argument("--out", help="write ordered corner comparison to a NEW file")
     # Synthetic-only delay experiment; never connects to an actuator.
-    delay = commands.add_parser("study-synthetic-delay", help="offline whole-step command delay sensitivity")
+    delay = register("study-synthetic-delay", help="offline whole-step command delay sensitivity")
     delay.add_argument("--out", help="write synthetic delay study to a NEW file")
     # Audit post-arrival FIFO drain separately from the historical first
     # arrival study. No live actuator or movement is involved.
-    settling = commands.add_parser("study-synthetic-settling", help="offline terminal FIFO drain and ideal settling")
+    settling = register("study-synthetic-settling", help="offline terminal FIFO drain and ideal settling")
     settling.add_argument("--out", help="write synthetic settling report to a NEW file")
     # Geometric diagnosis only: classify the frozen synthetic endpoint
     # errors without changing first arrival or terminal drain.
-    terminal_errors = commands.add_parser("study-terminal-errors", help="offline signed synthetic terminal error analysis")
+    terminal_errors = register("study-terminal-errors", help="offline signed synthetic terminal error analysis")
     terminal_errors.add_argument("--out", help="write terminal error report to a NEW file")
     # Fresh authored geometry, frozen synthetic policies, no game access.
-    holdout_v3 = commands.add_parser("evaluate-holdout-v3", help="offline 72-case synthetic validation with settling")
+    holdout_v3 = register("evaluate-holdout-v3", help="offline 72-case synthetic validation with settling")
     holdout_v3.add_argument("--out", help="write v3 comparison to a NEW file")
     # Offline diagnosis of frozen synthetic outcomes, not a new policy.
-    v3_failures = commands.add_parser("audit-v3-failures", help="offline V3 synthetic failure and tail-motion breakdown")
+    v3_failures = register("audit-v3-failures", help="offline V3 synthetic failure and tail-motion breakdown")
     v3_failures.add_argument("--out", help="write V3 failure audit to a NEW file")
     # Separate synthetic factor study; no policy, game or actuator changes.
-    factors = commands.add_parser("study-delay-factors", help="offline matched speed/yaw/timestep/delay experiment")
+    factors = register("study-delay-factors", help="offline matched speed/yaw/timestep/delay experiment")
     factors.add_argument("--out", help="write factor study to a NEW file")
     # Opt-in paired ideal-plant experiment; never invokes game control.
-    prediction = commands.add_parser("compare-latency-prediction", help="offline queued-pose prediction comparison")
+    prediction = register("compare-latency-prediction", help="offline queued-pose prediction comparison")
     prediction.add_argument("--out", help="write comparison to a NEW file")
     prediction.add_argument("--rejoin-policy", choices=("near-goal", "near-stall"),
                             default="near-goal", help="select experimental rejoin timing")
     # Strict saved-report audit; an optional separately recorded digest
     # pins the exact input bytes. Replays synthetic data only.
-    receipt = commands.add_parser("verify-v3-receipt", help="offline strict JSON, aggregate and replay verification")
+    receipt = register("verify-v3-receipt", help="offline strict JSON, aggregate and replay verification")
     receipt.add_argument("report", help="saved V3 synthetic report JSON")
     receipt.add_argument("--expected-sha256", help="separately retained SHA-256 of the original bytes")
     receipt.add_argument("--out", help="write verification receipt to a NEW file")
-    timing = commands.add_parser("measure-motion-timing",
+    timing = register("measure-motion-timing",
         help="offline only: source-aware pose/key temporal analysis, never calibrated game response")
     timing.add_argument("trace", help="source-hashed motion trace JSON")
     timing.add_argument("--movement-threshold-xz", type=float, default=.02)
@@ -172,14 +188,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     timing.add_argument("--response-horizon-seconds", type=float, default=1.0)
     timing.add_argument("--coast-window-seconds", type=float, default=.5)
     timing.add_argument("--out", help="write report to a NEW file; never overwrite")
-    heading = commands.add_parser("analyze-forward-bearing",
+    heading = register("analyze-forward-bearing",
         help="OFFLINE: validate source-hashed physical W/release receipts and compare native heading candidates")
     heading.add_argument("--report", required=True, help="original real bounded W-only JSON")
     heading.add_argument("--report-sha256", required=True, help="trusted original W report SHA-256")
     heading.add_argument("--release-audit", required=True, help="original W child release JSONL")
     heading.add_argument("--release-sha256", required=True, help="trusted original child audit SHA-256")
     heading.add_argument("--out", help="write candidate-only JSON to NEW file; never overwrite")
-    two = commands.add_parser("compare-two-forward-bearings",
+    two = register("compare-two-forward-bearings",
         help="OFFLINE: compare two original physical W pulses/child ledgers at distinct headings")
     two.add_argument("--first-report", required=True)
     two.add_argument("--first-report-sha256", required=True)
@@ -190,14 +206,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     two.add_argument("--second-release-audit", required=True)
     two.add_argument("--second-release-sha256", required=True)
     two.add_argument("--out", help="write candidate-only comparison to NEW JSON file")
-    native_zone = commands.add_parser("correlate-zone-candidates",
+    native_zone = register("correlate-zone-candidates",
         help="OFFLINE: compare source-hashed Taxi and RR2 native zone candidates; no game access")
     native_zone.add_argument("--taxi-report", required=True)
     native_zone.add_argument("--taxi-sha256", required=True)
     native_zone.add_argument("--rr2-report", required=True)
     native_zone.add_argument("--rr2-sha256", required=True)
     native_zone.add_argument("--out", help="write candidate-only JSON to NEW file")
-    candidate = commands.add_parser("inspect-native-candidate",
+    candidate = register("inspect-native-candidate",
         help="one explicit pinned read-only RIFT candidate capture; NEVER sends input")
     candidate.add_argument("--pid", required=True, type=int)
     candidate.add_argument("--start-ticks", required=True, type=int,
@@ -221,7 +237,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="read the owned Havok phantom and its candidate motion evidence")
     candidate.add_argument("--include-actor-translation-candidate", action="store_true",
         help="same-owner secondary XYZ + actor offsets/render world translation; not live pose proof")
-    burst = commands.add_parser("inspect-native-burst",
+    burst = register("inspect-native-burst",
         help="2..8 fully pinned read-only candidate captures for manual change analysis; no input")
     burst.add_argument("--pid", required=True, type=int)
     burst.add_argument("--start-ticks", required=True, type=int)
@@ -239,7 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     burst.add_argument("--include-refresh-guard-candidate", action="store_true",
         help="also compare sampled cached XYZ refresh guard bytes; not writer/freshness proof")
     burst.add_argument("--out", required=True, help="new JSON file; no overwrite")
-    series = commands.add_parser("observe-native-series",
+    series = register("observe-native-series",
         help="one read-only pinned process handle, 3..128 owner-checked samples; no input")
     series.add_argument("--pid", required=True, type=int)
     series.add_argument("--start-ticks", required=True, type=int)
@@ -262,7 +278,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     series.add_argument("--observe-manual-keys", action="store_true",
         help="read-only W/A/D high-bit polling while RIFT is foreground; no input sent")
     series.add_argument("--out", required=True, help="new JSON report; never overwrite")
-    turn = commands.add_parser("probe-ad-turn",
+    turn = register("probe-ad-turn",
         help="ONE bounded A or D calibration (not navigation); dry-run unless explicitly physical")
     turn.add_argument("--pid", required=True, type=int)
     turn.add_argument("--start-ticks", required=True, type=int)
@@ -281,7 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="SHA-256 of freshly reviewed actual game-screen image")
     turn.add_argument("--execute-physical", action="store_true",
         help="Actually send one A or D DOWN/UP; otherwise dry-run only")
-    forward = commands.add_parser("probe-w-forward",
+    forward = register("probe-w-forward",
         help="ONE bounded W-only forward calibration; dry-run unless explicitly physical")
     forward.add_argument("--pid", required=True, type=int)
     forward.add_argument("--start-ticks", required=True, type=int)
@@ -305,7 +321,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Separately retained SHA-256 of the original binding report")
     forward.add_argument("--execute-physical", action="store_true",
         help="Actually send one W DOWN/UP; otherwise dry-run only")
-    camera = commands.add_parser("probe-camera-orbit",
+    camera = register("probe-camera-orbit",
         help="ONE bounded left-mouse camera-orbit negative control; dry-run by default")
     camera.add_argument("--pid", required=True, type=int)
     camera.add_argument("--start-ticks", required=True, type=int)
@@ -328,18 +344,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     camera.add_argument("--out", required=True, help="NEW candidate-only orbit JSON")
     camera.add_argument("--execute-physical", action="store_true",
         help="Actually inject one left-mouse drag with independent mouse UP; default is dry-run")
-    pair = commands.add_parser("compare-native-candidates",
+    pair = register("compare-native-candidates",
         help="offline only: SHA-pinned same-process/owner XYZ/yaw/matrix/actor comparison")
     pair.add_argument("--before", required=True, help="original first one-shot JSON receipt")
     pair.add_argument("--after", required=True, help="original later one-shot JSON receipt")
     pair.add_argument("--out", help="write JSON to a NEW file; never overwrite")
-    phases = commands.add_parser("compare-facing-phases",
+    phases = register("compare-facing-phases",
         help="offline only: compare five manually labeled matrix-enabled candidate bursts")
     for phase in ("baseline", "camera-only", "turn-left", "turn-right", "forward"):
         phases.add_argument("--" + phase, required=True,
             help="local matrix-enabled candidate burst JSON (phase label not action proof)")
     phases.add_argument("--out", help="save JSON to NEW file; never overwrite")
-    commands.add_parser("doctor", help="offline environment check; never selects RIFT")
+    register("doctor", help="offline environment check; never selects RIFT")
+    if argv[:1] == ["help"]:
+        argv = [*argv[1:], "--help"]
+    code = dispatch(argv, catalog)
+    if code is not None:
+        return code
     args = parser.parse_args(argv)
     try:
         if args.command == "replay":
@@ -523,7 +544,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 forward=args.forward,
             )
             _write_or_print(report, args.out)
-        else:
+        elif args.command == "doctor":
             _write_or_print({
                 "schema": "taxi.doctor/1",
                 "status": "offline-replay-ready",

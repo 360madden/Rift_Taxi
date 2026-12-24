@@ -7,13 +7,13 @@
 **Choose your destination. Keep moving. Let the local controller handle the route.**
 
 [![Project status](https://img.shields.io/badge/status-M1%20in%20progress-9c78ea?style=for-the-badge)](docs/ROADMAP.md)
-[![Offline tests](https://img.shields.io/badge/regression%20tests-556%20passing-27ae80?style=for-the-badge)](docs/VALIDATION.md)
+[![Offline tests](https://img.shields.io/badge/regression%20tests-view%20runs-27ae80?style=for-the-badge)](https://github.com/360madden/Rift_Taxi/actions/workflows/offline-regression.yml)
 [![Python-first](https://img.shields.io/badge/core-Python-3776AB?style=for-the-badge&logo=python&logoColor=white)](pyproject.toml)
 [![Runtime](https://img.shields.io/badge/target-Windows-344866?style=for-the-badge)](docs/ARCHITECTURE.md)
 
 *A standalone, destination-driven navigation project for the RIFT MMORPG.*
 
-[**In-game quests and Instant Adventures**](docs/LIVE_ADVENTURES.md) · Detect the active character, follow a watched quest or active adventure, and select attacks from the learned ability book. Open the [Windows companion](docs/LIVE_ADVENTURES.md#windows-launcher) with `python scripts/start_adventure.pyw` to set up one supervised adventure on the foreground character. Opening the launcher sends no game input.
+[**In-game quests and Instant Adventures**](docs/LIVE_ADVENTURES.md) · Detect the active character, follow a watched quest or active adventure, and select attacks from the learned ability book. Open the [Windows companion](docs/LIVE_ADVENTURES.md#windows-launcher) with `python taxi.py ui` to set up one supervised adventure on the foreground character. Opening the launcher sends no game input.
 
 [**Design and preview a route offline**](docs/OFFLINE_PLANNER.md) · Draw travel legs, required stops and fight areas on a local map, then save a portable route file.
 
@@ -22,6 +22,19 @@
 </div>
 
 ---
+
+## [Run Taxi locally](docs/QUICKSTART.md)
+
+From the project folder, use Python 3.11 or newer. Taxi makes its movement, targeting, combat and recovery decisions locally. No OpenAI account, desktop assistant, network service or third-party Python package is required.
+
+```powershell
+python taxi.py
+python taxi.py ia practice
+python taxi.py ia practice --style melee
+python taxi.py status
+```
+
+These commands work with RIFT closed. Practice uses the same adventure policy in a simulated encounter. The [quick start](docs/QUICKSTART.md) covers the optional Windows window, read-only preview, one supervised run, stop controls and private history. The installed `rift-taxi` command and `python -m rift_taxi` offer the same interface.
 
 ## 🚕 The idea
 

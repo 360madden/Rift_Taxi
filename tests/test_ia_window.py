@@ -1,0 +1,159 @@
+"""Portable tests of the Windows launcher's settings and state transitions.
+
+Import without Tk, a desktop, a running game or a clipboard. The same
+parser must understand every copied PowerShell command. Fakes exercise
+busy/closing behavior without sending keys or starting child processes.
+"""
+import importlib
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+class WindowTests(TestCase):
+    def setUp(self):
+        self.window = importlib.import_module("rift_taxi.ia.window")
+
+    def test_preview_and_start_copy_the_exact_active_settings(self):
+        for verb in ("preview", "start"):
+            with self.subTest(verb=verb):
+                task = self.window.request(verb, "Birch@World", "80%", "3 min", "5 s", None)
+                self.assertEqual(task.args.command, verb)
+                self.assertEqual(task.args.character, "Birch@World")
+                self.assertAlmostEqual(task.args.scale, .8)
+                self.assertIn("ia "+verb+" ", task.command)
+                self.assertIn("--scale 80", task.command)
+                self.assertIn("--character", task.command)
+                if verb == "start":
+                    self.assertEqual(task.args.seconds, 180)
+                    self.assertIn("--minutes 3", task.command)
+                    self.assertNotIn("--delay", task.command)
+                else:
+                    self.assertEqual(task.args.delay, 5)
+                    self.assertNotIn("--minutes", task.command)
+
+    def test_windows_shortcut_opens_without_console_streams(self):
+        # The .lnk invokes pythonw. Unlike python.exe --check, it may have
+        # no sys.stdout or sys.stderr during the entire lifetime of the GUI.
+        cmd = self.window.commands
+        with patch("sys.stdout", None), patch("sys.stderr", None), \
+                patch.object(cmd, "windows", return_value=True), \
+                patch.object(self.window, "open_window", return_value=0) as show:
+            self.assertEqual(cmd.run(["ui"]), 0)
+            show.assert_called_once_with(check=False, folder=None)
+            show.side_effect = RuntimeError("Tk unavailable")
+            self.assertEqual(cmd.run(["ui", "--check"]), 2)
+
+    def test_copied_command_is_literal_powershell_and_portable_between_directories(self):
+        ui = self.window
+        folder = Path("RIFT $x 'quoted' (old) & copy")
+        with patch.object(ui.installation, "checkout", return_value=Path("folder with spaces")):
+            command = ui.request("start", "Ash O'Neil@World", "100", "1 min", "5 s", folder).command
+            self.assertIn("taxi.py'", command)
+            self.assertIn("--character 'Ash O''Neil@World'", command)
+            self.assertIn("--addon 'RIFT $x ''quoted'' (old) & copy'", command)
+        with patch.object(ui.installation, "checkout", return_value=None):
+            command = ui.request("start", "", "100", "1 min", "5 s", None).command
+            self.assertTrue(command.startswith("rift-taxi ia start "))
+            self.assertNotIn("--character", command)
+        for invalid in ("a\nb", "a\tb", "a\rb", "a\0b", "a’b"):
+            with self.assertRaises(ValueError):
+                ui.powershell_arg(invalid)
+
+    def test_no_empty_or_out_of_bounds_settings_can_be_copied(self):
+        for verb, name, scale, length in (("preview", "Z@", "100", "1 min"),
+                                          ("start", "", "nan", "3 min"),
+                                          ("start", "", "50 %%", "5 min"),
+                                          ("start", "", "80", "11 min"),
+                                          ("start", "", "200.1", "1 min"),
+                                          ("status", "", "100", "5 min")):
+            with self.assertRaises(ValueError):
+                self.window.request(verb, name, scale, length, "5 s", None)
+
+    def test_copied_history_commands_are_always_inert(self):
+        ui = self.window
+        example = "20261223-211012-123abc456def"
+        self.assertTrue(ui.history_command(None).endswith("ia history"))
+        self.assertTrue(ui.history_command(Path(example)).endswith("ia last "+example))
+        with self.assertRaises(ValueError):
+            ui.history_command(Path("start"))
+
+    def test_practice_page_uses_the_cli_and_never_needs_an_addon_or_live_session(self):
+        # Even a stale character selection or missing RIFT folder must not
+        # affect the rehearsal or produce a command that starts a trial.
+        ui = self.window
+        app = ui.Window.__new__(ui.Window)
+        app.mode = "practice"
+        app.session = Mock(busy=False)
+        app.preview = None
+        app._setup, app.show = Mock(), Mock()
+        app.reach, app.scenario = Mock(), Mock()
+        for outcome in ("Standard", "No quest credit"):
+            app.reach.get.return_value = "Melee"
+            app.scenario.get.return_value = outcome
+            job = app.practice_settings()
+            self.assertIn("ia practice --style melee", job.command)
+            self.assertNotIn("--character", job.command)
+            self.assertEqual(job.args.scenario, "standard" if outcome == "Standard" else "missing-credit")
+            app.perform()
+            self.assertIn("Simulation", app.show.call_args.args[0])
+            self.assertIn("4 hits", app.show.call_args.args[1])
+            self.assertEqual("stopped" in app.show.call_args.args[0], outcome != "Standard")
+            self.assertEqual(app.session.method_calls, [])
+            app._setup.assert_not_called()
+
+    def test_practice_badge_does_not_require_game_files(self):
+        ui = self.window
+        app = ui.Window.__new__(ui.Window)
+        app.mode, app.badge = "practice", Mock()
+        with patch.object(ui.installation, "inspect_addon") as check:
+            app._setup()
+        check.assert_not_called()
+        self.assertIn("Offline", app.badge.configure.call_args.kwargs["text"])
+
+    def test_history_label_shows_utc_outcome_and_disambiguates_the_same_second(self):
+        ui = self.window
+        a = ui.history_label(Path("20261223-211012-123abc456def"), "Run stopped")
+        b = ui.history_label(Path("20261223-211012-456abcabc123"), "Run stopped")
+        self.assertIn("2026-12-23", a)
+        self.assertIn("21:10:12", a)
+        self.assertIn("Run stopped", a)
+        self.assertNotEqual(a, b)
+
+    def test_no_launch_side_effect_from_malformed_settings_or_help_like_text(self):
+        for name in ("--help", " --seconds@Shard", "A@S\n--help"):
+            with self.assertRaises(ValueError):
+                self.window.request("start", name, "100%", "2 min", "5 s", None)
+        for length in ("", "0 min", "--help"):
+            with self.assertRaises(ValueError):
+                self.window.request("start", "", "100%", length, "5 s", None)
+
+    def test_preview_result_has_no_raw_game_ids_or_claims_of_completion(self):
+        for active in (False, True):
+            data = dict(active=active, combat=True, blocked=False, bound=True, health=70,
+                        characterMatched=True, done=2, total=6, objective="kill", actor=123456789)
+            heading, detail = self.window.preview_message(data)
+            self.assertIn("70%", detail)
+            self.assertIn("combat", detail.lower())
+            if active:
+                self.assertIn("2/6", heading+detail)
+            else:
+                self.assertIn("No active", heading)
+            self.assertNotIn("123456789", heading+detail)
+            self.assertNotIn("completed", heading.lower())
+
+    def test_stop_failure_leaves_window_open_and_directs_operator_to_f12(self):
+        app = self.window.Window.__new__(self.window.Window)
+        app.root, app.session, app.show = Mock(), Mock(), Mock()
+        app.session.busy = True
+        app.session.stop.side_effect = OSError("denied")
+        app.session.poll.return_value = None
+        app.preview, app.cancelling = None, False
+        app.close()
+        self.assertFalse(app.closing)
+        self.assertIn("F12", app.show.call_args.args[0])
+        with patch.object(self.window.launcher, "stage") as stage:
+            app.refresh()
+            stage.assert_not_called()
+        self.assertIn("F12", app.show.call_args.args[0])
+        app.root.after.assert_called_once()
+        app.root.destroy.assert_not_called()
