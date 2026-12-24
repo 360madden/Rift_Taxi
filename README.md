@@ -36,6 +36,8 @@ python taxi.py status
 
 These commands work with RIFT closed. Practice uses the same adventure policy in a simulated encounter. The [quick start](docs/QUICKSTART.md) covers the optional Windows window, read-only preview, one supervised run, stop controls and private history. The installed `rift-taxi` command and `python -m rift_taxi` offer the same interface.
 
+Use `python taxi.py install-addon` to install the bundled add-on locally. For an upgrade, `python taxi.py install-addon --update` saves a backup before replacing changed Taxi files. Reload the game UI after an update.
+
 ## 🚕 The idea
 
 **Select a destination, press Go, and travel smoothly from start to finish.**

@@ -50,6 +50,26 @@ def version() -> str:
     return found[1]
 
 
+def installed_version(directory: Path | None) -> str | None:
+    """Read a label from a small local manifest, never execute it as Lua.
+
+    This label is informative only. Launch eligibility still needs the
+    exact byte check of every file in inspect_addon().
+    """
+    if directory is None:
+        return None
+    try:
+        toc = directory/manifest().name
+        if not toc.is_file():
+            return None
+        with toc.open("rb") as stream:
+            data = stream.read(8193)
+    except OSError:
+        return None
+    labels = re.findall(rb'(?m)^Version[ \t]*=[ \t]*"([0-9.]{1,32})"[ \t]*\r?$', data)
+    return labels[0].decode("ascii") if len(labels) == 1 and len(data) <= 8192 else None
+
+
 def source_files() -> tuple[Path, ...]:
     toc = manifest()
     text = toc.read_text(encoding="utf-8")

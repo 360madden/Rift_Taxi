@@ -111,6 +111,17 @@ class RunFolderTests(unittest.TestCase):
                 self.assertFalse(report["success"])
                 self.assertTrue(report["releaseUnknown"])
 
+    def test_same_second_launches_are_ordered_by_actual_start_instead_of_random_id(self):
+        older = self.runs/"20261223-220006-ffffffffffff"
+        older.mkdir(parents=True)
+        self.active(older, age=.5)
+        newer = self.runs/"20261223-220006-000000000000"
+        newer.mkdir()
+        self.active(newer, age=.1)
+        self.assertEqual(self.read_json("ia", "last")["run"]["id"], newer.name)
+        self.assertEqual([r["id"] for r in self.read_json("ia", "history")["runs"]],
+                         [newer.name, older.name])
+
     def test_legacy_trial_is_reviewable_without_importing_or_writing(self):
         legacy = self.root/"old manual run"
         legacy.mkdir()

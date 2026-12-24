@@ -98,6 +98,7 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/taxi-lua" lupa==2.9
           python -I -B tests/check_live_addon.py "$RUNNER_TEMP/taxi-lua"
+          python -I -S -B tests/check_ia_variations.py
       # Isolated mode excludes the checkout from sys.path, so successful
       # imports demonstrate package discovery rather than source-tree imports.
       - name: Check installed research modules and CLI help

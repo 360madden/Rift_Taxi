@@ -18,6 +18,7 @@ import re
 import sys
 import time
 
+from ..console import powershell_arg
 from . import commands, installation, launcher, runs
 
 
@@ -25,19 +26,6 @@ from . import commands, installation, launcher, runs
 class Request:
     args: argparse.Namespace
     command: str
-
-
-def powershell_arg(value: str) -> str:
-    """Quote an argument literally for Copy. Never evaluate or launch this string.
-
-    PowerShell treats typographic quotes as syntax. Reject them and control
-    characters rather than generating a command with a different meaning.
-    """
-    if not value.isprintable() or any(c in value for c in "‘’‚‛“”„‟"):
-        raise ValueError("Use plain quotes and one line for the command.")
-    if re.fullmatch(r"[A-Za-z0-9_./:\\-]+", value):
-        return value
-    return "'"+value.replace("'", "''")+"'"
 
 
 def _command(tokens: list[str]) -> str:

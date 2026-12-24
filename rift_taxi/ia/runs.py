@@ -8,6 +8,7 @@ whether the independent worker observed release.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -151,6 +152,17 @@ def directory(run_id: str) -> Path:
     return path
 
 
+def _started(path: Path) -> float:
+    """Break a same-second tie using the child's UTC clock when available."""
+    try:
+        value = record(path/"launch.json").get("utc")
+        if type(value) in (float, int) and math.isfinite(value) and value >= 0:
+            return value
+    except (ValueError, OSError, OverflowError, RecursionError):
+        pass
+    return 0.
+
+
 def recent():
     """Newest UTC run names first. Never use untrusted directory names as paths."""
     root = installation.run_directory()
@@ -158,11 +170,19 @@ def recent():
         return
     if not _plain(root, folder=True):
         raise ValueError("Check the run folder. Links are unsupported.")
-    for name in sorted((p.name for p in root.iterdir() if RUN_ID.fullmatch(p.name)), reverse=True):
-        try:
-            yield directory(name)
-        except (OSError, ValueError):
-            continue
+    names = sorted((p.name for p in root.iterdir() if RUN_ID.fullmatch(p.name)), reverse=True)
+    # UUID suffixes prevent collisions but cannot determine order. Only
+    # read additional receipts if multiple paths share a wall-clock second.
+    for _, group in groupby(names, key=lambda name: name[:15]):
+        paths = []
+        for name in group:
+            try:
+                paths.append(directory(name))
+            except (OSError, ValueError, RuntimeError):
+                continue
+        if len(paths) > 1:
+            paths.sort(key=_started, reverse=True)
+        yield from paths
 
 
 def pending(path: Path) -> bool:

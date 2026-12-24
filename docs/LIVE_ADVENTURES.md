@@ -4,7 +4,7 @@ RIFT Taxi includes a RIFT 4.4 add-on in [rift_taxi/addon/RiftTaxi](../rift_taxi/
 
 ## Using it
 
-Copy that folder into RIFT's AddOns directory. In RIFT, open **Options → Addons → Refresh**, verify **RIFT Taxi** is enabled and reload the interface. Keep the folder name and files together. `/rifttaxi` toggles the panel outside combat. A newly added character is detected when the add-on loads for that character. The offline practice selector has no authority here.
+Run `python taxi.py install-addon` or copy that folder into RIFT's AddOns directory. Use `python taxi.py install-addon --update` to back up and replace an older installation. In RIFT, open **Options → Addons → Refresh**, verify **RIFT Taxi** is enabled and reload the interface. Keep the folder name and files together. `/rifttaxi` toggles the panel outside combat. A newly added character is detected when the add-on loads for that character. The offline practice selector has no authority here.
 
 The panel identifies the player, shard, calling, level and location. The live counter advances about five times a second on a responsive client. The ability count includes passives. It identifies an active adventure using the quest's `instant` domain. A similarly named tutorial or personal quest cannot start it.
 

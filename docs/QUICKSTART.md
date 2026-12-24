@@ -31,8 +31,8 @@ Open `python taxi.py ui`. Every tab shows the equivalent PowerShell command. Sel
 
 ## Set up a read-only preview
 
-1. Install the **RiftTaxi** folder from `rift_taxi/addon/RiftTaxi` under your RIFT `Interface/AddOns` directory. Enable the add-on and reload RIFT's UI. Check the version on the in-game panel against `python taxi.py --version`.
-2. Run `python taxi.py status`. This checks the nine files on disk. For another installation use `python taxi.py status --addon 'D:\RIFT\Interface\AddOns\RiftTaxi'`. The window has an **Add-on folder** button for the same purpose.
+1. Run `python taxi.py status` to compare the bundled and installed add-on versions and all nine files. For a first install, run `python taxi.py install-addon`. To replace an older copy, finish any running adventure, then run `python taxi.py install-addon --update`. The updater prints the location of the backup it makes before replacing changed Taxi files. A matching installation is left alone.
+2. Enable **RIFT Taxi** in RIFT's add-on list and reload the game UI. Check the version on the panel against `python taxi.py --version`. For a different RIFT directory, append `--addon 'D:\RIFT\Interface\AddOns\RiftTaxi'` to `status`, `install-addon`, `ui` or `ia start`. The installer expects an existing **AddOns** folder. The window has an **Add-on folder** button for locating the installed files.
 3. In RIFT, turn **IA link** on. Run `python taxi.py ia preview` and switch to RIFT within five seconds. Keep the grid visible and clear. Use `--delay 10` for a longer switch or `--scale 80` for an 80% game UI scale. This is the in-game percentage, independent of Windows scaling.
 4. Check the health, objective and control status. Turn **IA link** off again before a separate start.
 

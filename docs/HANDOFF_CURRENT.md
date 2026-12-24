@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Portable setup and installed controller checks, 24 December 2026 UTC
+
+[2799057 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51470272493). The CLI now compares installed and bundled versions, supports `install-addon` with optional `--update`, and keeps the previous files outside RIFT before replacement. It writes the manifest last. The upgrade rehearsal preserved all nine 0.6.2 files, changed three, and made no edits the second time. Failure tests cover rollback, another add-on's manifest and redirecting a path. Use the [quick start](QUICKSTART.md) for setup and commands.
+
+The Windows suite passed 1,789 tests. The installed package replayed both retained ability books, 38 IA transitions, four personal quest changes and 240 synthetic role, shard, resource and identity changes. The private journals remain local. `python -I -S -B tests/check_ia_variations.py` exercises the installed controller under 540 fight conditions, 108 escorts and 72 multi-stage adventures. Half of the multi-stage cases withhold credit and must stop without spending another tool. These are now part of the required simulated-client step. No controller in these checks has a physical input backend or new live credit.
+
+To create a local ZIP from a verified revision, run `git archive --format=zip --prefix=RIFT-Taxi/ --output=artifacts/RIFT-Taxi-Local.zip HEAD taxi.py pyproject.toml scripts/start_adventure.pyw docs/QUICKSTART.md rift_taxi` with a fresh output path. Verify its commit, file list and runtime bytes against the tested wheel, extract outside the checkout, and test from another working directory. Keep the developer tools, credentials, saved journals and prior runs out of the archive.
+
 ## In-game panel, 24 December 2026 UTC
 
 [8a7eeab passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51468876741), including installed local execution without network or site packages. Add-on 0.6.3 keeps the controls and grid in place. The panel has a dedicated distance column, single-line labels and full detail through `/rifttaxi status`. The [display commands](LIVE_ADVENTURES.md#in-game-commands) cannot launch a trial. The synthetic Lua client tests stale frames, role changes, secure lock, character switches, incomplete counts and wide text. Treat the physical appearance and commands as unverified until a UI reload and actual observation.

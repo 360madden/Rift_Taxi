@@ -51,9 +51,17 @@ def exercise(runtime: Path):
     assert "ia practice" in run()
     assert "ia practice" in run("commands", "practice")
     assert "RIFT Taxi" in run("--version")
-    addon = runtime/"rift_taxi"/"addon"/"RiftTaxi"
+    # Install into a separate, simulated Documents tree. Production
+    # profile discovery is not called in this portable installation test.
+    addon = runtime.parent/"My Games"/"Interface"/"AddOns"/"RiftTaxi"
+    addon.parent.mkdir(parents=True)
+    first = json.loads(run("install-addon", "--addon", str(addon), "--json"))
+    assert first["state"] == "installed" and first["filesChanged"] == 9
+    repeat = json.loads(run("install-addon", "--addon", str(addon), "--json"))
+    assert repeat["state"] == "matched" and not repeat["filesChanged"]
     setup = json.loads(run("status", "--addon", str(addon), "--json"))
     assert setup["addon"]["state"] == "matched" and setup["latest"] is None
+    assert setup["addon"]["installedVersion"] == installation.version()
     assert json.loads(run("doctor"))["schema"] == "taxi.doctor/1"
     journey = json.loads(run("local", "journey", "--start", "entrance", "--destination", "bank"))
     assert journey["status"] == "model-arrived"

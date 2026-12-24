@@ -3,7 +3,8 @@
 Only 'ia start' creates the same supervised child as the optional window.
 Practice feeds synthetic data to the local policy. Preview reads the
 visible grid and cannot start a trial. Status, history
-and last read local files. Stop writes a marker, never a game input.
+and last read local files. Install-addon writes only local add-on files
+and any backup. Stop writes a marker, never a game input.
 Human output is the default. --json produces one bounded document after
 the command ends. Native details, private IDs and raw packets stay local.
 """
@@ -49,6 +50,9 @@ def options(argv: list[str]) -> argparse.Namespace:
     command, rest = (argv[1], argv[2:]) if argv[0] == "ia" else (argv[0], argv[1:])
     descriptions = {
         "status": "Check the add-on on disk and review the last launch. No game access.",
+        "install-addon": ("Copy the bundled RiftTaxi files to your local AddOns folder. "
+                          "Use --update to back up existing Taxi files before replacement. "
+                          "Finish any live run before updating. Reload the UI afterward."),
         "practice": ("Simulate a blocked path, two enemies, healing and a rescue. "
                      "Uses the local adventure policy. No game, desktop or network access."),
         "last": "Review the newest attempt or one exact ID from ia history. No game access.",
@@ -65,8 +69,10 @@ def options(argv: list[str]) -> argparse.Namespace:
     parser.set_defaults(command=command, json=False, addon=None)
     if command != "ui":
         parser.add_argument("--json", action="store_true", help="write one machine-readable result")
-    if command in ("start", "status", "ui"):
+    if command in ("start", "status", "ui", "install-addon"):
         parser.add_argument("--addon", metavar="FOLDER", help="installed RiftTaxi folder under Interface/AddOns")
+    if command == "install-addon":
+        parser.add_argument("--update", action="store_true", help="back up and replace changed Taxi files")
     if command == "ui":
         parser.add_argument("--check", action="store_true", help="verify setup without showing the window")
     if command == "practice":
@@ -163,19 +169,24 @@ def _review(args, term: Terminal) -> dict:
     directory = args.addon or installation.addon_directory()
     setup = installation.inspect_addon(directory)
     version = installation.version()
+    installed = installation.installed_version(directory)
     if not args.json:
         term.line("RIFT TAXI    /    Setup    /    No game access", code="1;33")
         term.heading("Local files")
-        term.rows({"Add-on": f"{version}  /  {setup.state}", "Folder": str(directory or "Unavailable"),
+        term.rows({"Bundled": version, "Installed": f"{installed or 'Unknown'}  /  {setup.state}",
+                   "Folder": str(directory or "Unavailable"),
                    "Runs": str(installation.run_directory())})
         term.line(setup.detail, indent=2)
+        if not setup.matched:
+            term.line(f"Setup   {program()} install-addon --help", indent=2)
         term.heading("Latest adventure")
         _show(last, term, compact=True)
         if not windows():
             term.line("Windows is required for the game window. Offline tools are available here.")
         elif setup.matched:
             term.line(f"Read only   {program()} ia preview", indent=2)
-    return {"addon": dict(asdict(setup), version=version, folder=str(directory) if directory else None),
+    return {"addon": dict(asdict(setup), version=version, installedVersion=installed,
+                          folder=str(directory) if directory else None),
             "runDirectory": str(installation.run_directory()), "latest": last, "windows": windows()}
 
 
@@ -295,6 +306,16 @@ def run(argv: list[str]) -> int:
         code = 0
         if args.command in ("last", "history", "status"):
             data = _review(args, term)
+        elif args.command == "install-addon":
+            from .installer import install
+            data = install(args.addon or installation.addon_directory(), update=args.update)
+            if not args.json:
+                term.line(f"RIFT TAXI    /    Add-on {data['version']}    /    {data['state']}", code="1;32")
+                term.rows({"Folder": data["folder"], "Changed": str(data["filesChanged"])})
+                if data["backup"]:
+                    term.rows({"Backup": data["backup"]})
+                term.line("Enable RIFT Taxi in Addons and reload the game UI after an update.")
+                term.line(f"Check   {program()} status")
         elif args.command == "practice":
             code, data = _practice(args, term)
         elif args.command == "stop":

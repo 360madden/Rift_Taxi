@@ -88,3 +88,13 @@ class TerminalTests(TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("RIFT Taxi", out)
         self.assertIn("add-on", out.lower())
+
+    def test_usage_works_when_invoked_by_path_outside_the_source_tree(self):
+        from rift_taxi.console import program
+        from pathlib import Path
+        script = Path.cwd()/"a separate folder"/"taxi.py"
+        with patch("sys.argv", [str(script)]):
+            self.assertIn(str(script), program())
+            self.assertIn("'", program())
+        with patch("sys.argv", [str(Path.cwd()/"taxi.py")]):
+            self.assertEqual(program(), "python taxi.py")

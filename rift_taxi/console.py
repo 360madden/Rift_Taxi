@@ -13,6 +13,8 @@ import io
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import sys
 import textwrap
@@ -24,6 +26,7 @@ from . import __version__
 # Group by user intent first. Never put physical probes in an offline list.
 START = {
     "status": "Check the add-on and latest run without opening RIFT.",
+    "install-addon": "Install the bundled add-on from local files.",
     "ia practice": "Simulate movement and combat locally. No game needed.",
     "ia preview": "Read the character and objective. No game input.",
     "ia start": "Play one adventure with real input on Windows.",
@@ -40,11 +43,33 @@ OFFLINE = {
 LOOKUP = {"commands": "Find commands by name or description."}
 
 
+def powershell_arg(value: str) -> str:
+    """Quote an argument literally for Copy. Never evaluate a generated string.
+
+    PowerShell treats typographic quotes as syntax. Reject them and control
+    characters so the command cannot silently change the argument.
+    """
+    if not value.isprintable() or any(c in value for c in "‘’‚‛“”„‟"):
+        raise ValueError("Use plain quotes and one line for the command.")
+    if re.fullmatch(r"[A-Za-z0-9_./:\\-]+", value):
+        return value
+    return "'"+value.replace("'", "''")+"'"
+
+
 def program() -> str:
     """Offer a working example when invoked directly from a source tree."""
-    name = Path(sys.argv[0]).name
-    if name == "taxi.py":
-        return "python taxi.py"
+    script = Path(sys.argv[0])
+    name = script.name
+    if name.lower() == "taxi.py":
+        if script.absolute().parent == Path.cwd():
+            return "python taxi.py"
+        quote = powershell_arg if os.name == "nt" else shlex.quote
+        try:
+            return "python "+quote(str(script))
+        except ValueError:
+            # A directory with typographic quotes is not safe to paste as
+            # PowerShell code. Keep the in-folder example available.
+            return "python taxi.py"
     return "python -m rift_taxi" if name == "__main__.py" else "rift-taxi"
 
 
@@ -185,7 +210,8 @@ def dispatch(argv: list[str], catalog: dict[str, str]) -> int | None:
         verbs = [key.split()[1] for key in START if key.startswith("ia ")]
         if rest[0] not in verbs:
             return unknown(rest[0], verbs, prefix="ia ", machine="--json" in rest)
-    if name in ("ia", "ui", "status"):
+    if name in ("ia", "ui", "status", "install-addon"):
         from .ia.commands import run
         return run(argv)
-    return unknown(name, [*catalog, *OFFLINE, "commands", "ui", "ia", "status"], machine="--json" in rest)
+    return unknown(name, [*catalog, *OFFLINE, "commands", "ui", "ia", "status", "install-addon"],
+                   machine="--json" in rest)
