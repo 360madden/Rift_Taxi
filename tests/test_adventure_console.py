@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from test_console import invoke
 from test_ia_policy import combat
 from rift_taxi.ia import launcher, trial
-from rift_taxi.ia.link import Kind
+from rift_taxi.ia.link import Kind, Source
 
 
 class CommandTests(unittest.TestCase):
@@ -60,6 +60,39 @@ class CommandTests(unittest.TestCase):
         self.assertTrue(json.loads(out)["run"]["success"])
         self.session.stop.assert_not_called()
         self.read_current.assert_not_called()
+
+    def test_preview_explains_the_current_target_and_reported_control_without_acting(self):
+        for action, expected, source, reach in (
+            (2, "Slot 2", Source.OBJECTIVE, 25),
+            (6, "Interrupt", Source.ATTACKER, 4),
+            (8, "Interact", Source.INTERACTION, 3),
+        ):
+            flags = 1 if action == 6 else 0
+            kind = Kind.INTERACT if action == 8 else Kind.KILL
+            self.read_current.return_value = combat(flags=flags, action=action, reach=reach, kind=kind,
+                source=source, controls=5, position=(1., 3., 4.), destination=(3., 3., 4.))
+            data = json.loads(invoke("ia", "preview", "--json")[1])
+            self.assertEqual(data["reach"], reach)
+            self.assertEqual(data["targetSource"], source.name.lower())
+            self.assertEqual(data["control"], expected)
+            self.assertNotIn("position", data)
+            self.assertNotIn("target", data)
+            self.assertIn(expected, invoke("ia", "preview")[1])
+        self.session.start.assert_not_called()
+
+    def test_preview_never_implies_readiness_while_blocked_or_without_an_objective(self):
+        for flag, expected in ((4, "AFK"), (8, "PvP"), (16, "Multiple"), (32, "service"),
+                               (64, "health")):
+            self.read_current.return_value = combat(flags=flag, action=3)
+            data = json.loads(invoke("ia", "preview", "--json")[1])
+            self.assertIn(expected, data["blockedReason"])
+            self.assertIsNone(data["control"])
+            self.assertIn(expected, invoke("ia", "preview")[1])
+        self.read_current.return_value = combat(flags=16, kind=Kind.IDLE, objective=0, quest=0, action=0)
+        self.assertNotIn("No active", invoke("ia", "preview")[1])
+        self.read_current.return_value = combat(flags=0, kind=Kind.IDLE, objective=0, quest=0, action=0)
+        self.assertIsNone(json.loads(invoke("ia", "preview", "--json")[1])["control"])
+        self.session.start.assert_not_called()
 
     def test_ctrl_c_requests_stop_once_and_waits_for_the_real_receipt(self):
         self.session.poll.side_effect = [KeyboardInterrupt, None, launcher.Message("Run stopped", "inputs released")]

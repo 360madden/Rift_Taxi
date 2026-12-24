@@ -21,6 +21,8 @@ from time import sleep as pause
 
 from ..console import Terminal, program
 from . import installation, launcher, runs, trial
+from .link import Frame
+from .policy import Click, permits
 
 
 class Options(argparse.ArgumentParser):
@@ -209,6 +211,43 @@ def _practice(args, term):
     return (0 if result["modelCompleted"] else 1), result
 
 
+def _blocked_reason(frame: Frame) -> str | None:
+    """Translate the add-on's unavailable bits, including ambiguous IA state."""
+    reasons = [message for bit, message in (
+        (4, "Player is AFK"), (8, "PvP is active"), (16, "Multiple Instant Adventures"),
+        (32, "Check open service windows"), (64, "Player health unavailable"),
+    ) if frame.flags & bit]
+    if not reasons and not frame.health:
+        return "Player health is zero"
+    return " / ".join(reasons) or None
+
+
+def _reported_control(frame: Frame) -> str | None:
+    """Describe a single observation. Never plan an action or predict a hit.
+
+    The status grid carries slot numbers, not spell names. Reuse the
+    independent policy check so a blocked or stale ability recommendation
+    cannot appear as available for an unrelated target.
+    """
+    number = 9 if frame.recovery_ready else frame.action
+    if not number or not permits(frame, Click(number, "preview")):
+        return None
+    return {6: "Interrupt", 8: "Interact", 9: "Self-heal", 10: "Quest tool"}.get(number, f"Slot {number}")
+
+
+def preview_context(data: dict) -> str:
+    """Public descriptions shared by the two views. No coordinates or IDs."""
+    source = {"marker": "Quest marker", "nearby": "Nearby NPC", "objective": "Objective target",
+              "attacker": "Attacker", "assist": "Ally's target", "interaction": "Interaction",
+              "escort": "Escort"}.get(data.get("targetSource"), "No target")
+    fields = [source]
+    if data.get("reach"):
+        fields.append(f"Reach {data['reach']}")
+    if data.get("control"):
+        fields.append(data["control"])
+    return "   /   ".join(fields)
+
+
 def preview_data(args):
     """One read for both interfaces. Never persist a preview or send inputs."""
     frame = trial.read_current(args.scale)
@@ -217,6 +256,9 @@ def preview_data(args):
     objective = frame.kind.name.lower() if frame.quest else "idle"
     return dict(objective=objective, health=frame.health, blocked=frame.blocked,
                 active=bool(frame.quest), combat=frame.combat, bound=frame.bound,
+                blockedReason=_blocked_reason(frame), control=_reported_control(frame),
+                reach=frame.reach if frame.objective else None,
+                targetSource="escort" if frame.following else frame.source.name.lower(),
                 done=frame.done, total=frame.total, characterMatched=True if args.character else None)
 
 
@@ -230,9 +272,15 @@ def _preview(args, term):
         term.heading("IA link  /  Read only")
         state = ("Unavailable" if data["blocked"] or not data["health"]
                  else "In combat" if data["combat"] else "Out of combat")
-        summary = {"Character": f"{data['health']}% health  /  {state}",
-                   "Adventure": data["objective"].title() if data["active"] else "No active Instant Adventure",
-                   "Controls": "Bound" if data["bound"] else "Unavailable"}
+        summary = {"Character": f"{data['health']}% health  /  {state}"}
+        if data["blockedReason"]:
+            summary["Check"] = data["blockedReason"]
+        elif data["active"]:
+            summary["Adventure"] = data["objective"].title()
+            summary["Observed"] = preview_context(data)
+            summary["Controls"] = "Bound" if data["bound"] else "Unavailable"
+        else:
+            summary["Adventure"] = "No active Instant Adventure"
         if data["done"] is not None and data["total"]:
             summary["Progress"] = f"{data['done']}/{data['total']} shared"
         if args.character:

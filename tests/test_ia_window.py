@@ -110,6 +110,33 @@ class WindowTests(TestCase):
         check.assert_not_called()
         self.assertIn("Offline", app.badge.configure.call_args.kwargs["text"])
 
+    def test_missing_or_stale_files_show_setup_only_and_keep_start_inactive(self):
+        ui = self.window
+        app = ui.Window.__new__(ui.Window)
+        app.mode, app.session, app.preview = "start", Mock(busy=False), None
+        app.default_folder = app.folder = Path("Documents/Interface/AddOns/RiftTaxi")
+        app.command = "old command"
+        app.primary, app.show, app._set_command, app._hint = Mock(), Mock(), Mock(), Mock()
+        app.settings = Mock(return_value=ui.request("start", "", "100", "5 min", "5 s", None))
+        app._setup = Mock()
+        for state, option in (("missing", ""), ("changed", " --update"), ("unreadable", " --help")):
+            app.setup = ui.installation.Installation(state, "check files")
+            app.perform()
+            command = app._set_command.call_args.args[0]
+            self.assertTrue(command.endswith("install-addon"+option), command)
+            self.assertNotIn("ia start", command)
+            self.assertEqual(app.primary.configure.call_args.kwargs["state"], "disabled")
+            self.assertEqual(app.primary.configure.call_args.kwargs["bg"], app.edge)
+        app.folder = Path("Wrong folder")
+        app.setup = ui.installation.Installation("missing", "check files")
+        app.perform()
+        self.assertTrue(app._set_command.call_args.args[0].endswith("install-addon --help"))
+        app.folder = Path("Custom Addons/Interface/AddOns/RiftTaxi")
+        app.perform()
+        self.assertIn("--addon '", app._set_command.call_args.args[0])
+        app.settings.assert_not_called()
+        app.session.start.assert_not_called()
+
     def test_history_label_shows_utc_outcome_and_disambiguates_the_same_second(self):
         ui = self.window
         a = ui.history_label(Path("20261223-211012-123abc456def"), "Run stopped")
@@ -157,3 +184,33 @@ class WindowTests(TestCase):
         self.assertIn("F12", app.show.call_args.args[0])
         app.root.after.assert_called_once()
         app.root.destroy.assert_not_called()
+
+    def test_preview_names_the_available_control_and_the_specific_blocker(self):
+        data = dict(active=True, combat=False, blocked=False, bound=True, health=70,
+                    characterMatched=None, done=2, total=6, objective="kill", control="Slot 3",
+                    reach=25, targetSource="objective")
+        title, detail = self.window.preview_message(data)
+        self.assertIn("Slot 3", detail)
+        self.assertIn("25", detail)
+        self.assertLessEqual(len(detail.splitlines()), 3)
+        title, detail = self.window.preview_message(dict(data, blocked=True,
+                                                        blockedReason="Multiple Instant Adventures"))
+        self.assertIn("Multiple", title+detail)
+        self.assertNotIn("Slot 3", detail)
+
+    def test_preview_blocked_and_unreadable_are_visually_distinct_from_a_usable_sample(self):
+        ui = self.window
+        for blocked, active in ((True, True), (False, True), (False, False)):
+            app = ui.Window.__new__(ui.Window)
+            app.preview, app.cancelling = object(), False
+            app.future, app.set_busy, app.show = Mock(), Mock(), Mock()
+            app.future.result.return_value = dict(active=active, combat=False, blocked=blocked,
+                bound=True, health=60, characterMatched=None, done=1, total=4, objective="kill")
+            app.refresh()
+            self.assertEqual(app.show.call_args.args[2],
+                             app.amber if blocked else app.green if active else app.blue)
+            self.assertIsNone(app.preview)
+        app.preview, app.future = object(), Mock()
+        app.future.result.side_effect = OSError("could not read")
+        app.refresh()
+        self.assertEqual(app.show.call_args.args[2], app.red)

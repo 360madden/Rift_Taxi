@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Preview and installation verification, 24 December 2026 UTC
+
+[c6acf70 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51471837308), including the packaged 720-case verification. On LEGION the installer updated only the three changed add-on files. All nine files matched 0.6.3 afterward and all nine originals matched the local 0.6.2 backup. The companion window and original windowless shortcut passed the hidden setup checks. No reload or game input occurred. The last in-game evidence predates this install. A later live check must first verify that the new version is actually loaded.
+
+The CLI and window share a read-only preview with source, reach, reported control and blocker details. A missing or mismatched add-on now shows the setup command with launch disabled. The window never installs automatically. Visual checks used synthetic samples only. The portable ZIP uses standard Python 3.11 or newer and optional Tk. It requires neither Git nor a development session at runtime.
+
 ## Portable setup and installed controller checks, 24 December 2026 UTC
 
 [2799057 passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51470272493). The CLI now compares installed and bundled versions, supports `install-addon` with optional `--update`, and keeps the previous files outside RIFT before replacement. It writes the manifest last. The upgrade rehearsal preserved all nine 0.6.2 files, changed three, and made no edits the second time. Failure tests cover rollback, another add-on's manifest and redirecting a path. Use the [quick start](QUICKSTART.md) for setup and commands.

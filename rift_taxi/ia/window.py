@@ -81,13 +81,16 @@ def preview_message(data: dict) -> tuple[str, str]:
     player = "Player verified" if data["characterMatched"] else "Current player"
     state = f"{player}   /   {data['health']}% health   /   {combat}"
     if data["blocked"] or not data["health"]:
-        return "Player unavailable", state+"\nCheck the player and close any open dialogs."
+        reason = data.get("blockedReason") or "Check the player and close any open dialogs."
+        return "Player unavailable", state+"\n"+reason
     if not data["active"]:
         return "No active Instant Adventure", state+"\nJoin an adventure in RIFT to see its objective."
     count = (f"   /   {data['done']}/{data['total']} shared"
              if data["done"] is not None and data["total"] else "")
     control = "Controls bound" if data["bound"] else "Controls unavailable"
-    return f"{data['objective'].title()} objective{count}", state+"\n"+control+". Turn IA link off before starting."
+    summary = commands.preview_context(data)
+    return (f"{data['objective'].title()} objective{count}",
+            state+"\n"+summary+"\n"+control+". Turn IA link off before starting.")
 
 
 class Window:
@@ -344,7 +347,7 @@ class Window:
         text.configure(state="normal")
         text.delete("1.0", "end")
         text.insert("1.0", value or "Check the settings above to build a command.")
-        verb = re.search(r"\bia (preview|start|last|history|practice)\b", value)
+        verb = re.search(r"\b(?:ia (?:preview|start|last|history|practice)|install-addon)\b", value)
         if verb:
             text.tag_add("verb", f"1.{verb.start()}", f"1.{verb.end()}")
         text.yview_moveto(0)
@@ -419,12 +422,48 @@ class Window:
             tokens.extend(["--scenario", scenario])
         return Request(commands.options(tokens), _command(tokens))
 
+    def _available(self, enabled):
+        """Keep disabled actions legible, including when history is empty."""
+        self.primary.configure(state="normal" if enabled else "disabled",
+                               bg=self.amber if enabled else self.edge,
+                               cursor="hand2" if enabled else "arrow")
+
+    def _setup_help(self):
+        """Offer a copyable remedy without executing any installation command."""
+        state = self.setup.state
+        path = self.folder
+        destination = path and path.name == "RiftTaxi" and path.parent.name.lower() == "addons"
+        if state in ("missing", "changed") and destination:
+            update = state == "changed"
+            tokens = ["install-addon"]+(["--update"] if update else [])
+            if path != self.default_folder:
+                tokens.extend(["--addon", str(path)])
+            title = "Update the add-on" if update else "Install the add-on"
+            instruction = ("The update backs up the old files before replacing them." if update else
+                           "If already installed, choose Add-on folder to locate RiftTaxi.")
+            detail = (instruction+"\nCopy the command above and run it in PowerShell.\n"
+                      "Reload the RIFT interface and press F5 here to check again.")
+        else:
+            tokens = ["install-addon", "--help"]
+            title = "Check the add-on folder"
+            detail = ("Select the RiftTaxi folder under Interface/AddOns.\n"
+                      "Press F5 to check again, or open Practice to run offline.")
+        try:
+            self._set_command(_command(tokens))
+        except ValueError as error:
+            self._set_command("")
+            detail = str(error)
+        self.show(title, detail, self.amber)
+
     def changed(self, *_):
         """Rebuild the literal command as the edit boxes change, without launching it."""
         if self.session.busy or self.preview is not None or self.mode == "history":
             return
         self._hint()
-        self.primary.configure(state="disabled")
+        self._available(False)
+        if self.mode != "practice" and not self.setup.matched:
+            self._setup_help()
+            return
         try:
             job = self.practice_settings() if self.mode == "practice" else self.settings()
         except ValueError as error:
@@ -433,16 +472,13 @@ class Window:
             return
         self._set_command(job.command)
         if self.mode == "practice":
-            self.primary.configure(state="normal")
+            self._available(True)
             outcome = ("Wait for the quest completion event." if job.args.scenario == "standard"
                        else "Withhold quest credit to see how Taxi stops on timeout.")
             self.show("Two enemies and a rescue", "Get around a blocked path, fight and heal.\n"+outcome+
                       "\nRun the command in PowerShell for the full timeline.")
             return
-        if not self.setup.matched:
-            self.show("Check the installed add-on", self.setup.detail+" Choose Add-on folder to locate it.", self.red)
-            return
-        self.primary.configure(state="normal")
+        self._available(True)
         if self.mode == "preview":
             self.show("Before you preview", "Turn IA link on in RIFT and keep the panel visible.\n"
                       f"Select Preview link, then switch back within {job.args.delay} seconds.\n"
@@ -494,7 +530,7 @@ class Window:
         index = self.runs_box.current()
         self.current_path = self.entries[index] if 0 <= index < len(self.entries) else None
         self._set_command(history_command(self.current_path))
-        self.primary.configure(state="normal" if self.current_path else "disabled")
+        self._available(self.current_path is not None)
         if not self.current_path:
             self.show("No runs in launcher history", "When you run one IA, its result will appear here.\n"
                       "Preview never starts a run or saves player data.")
@@ -526,7 +562,7 @@ class Window:
         self.length_box.configure(state="disabled" if busy else "readonly")
         if busy:
             self.primary.configure(text="Stop" if self.session.busy else "Cancel preview",
-                                   state="normal", bg=self.red, fg=self.bg)
+                                   state="normal", cursor="hand2", bg=self.red, fg=self.bg)
         else:
             self.select(self.mode)
 
@@ -571,16 +607,19 @@ class Window:
         if self.preview is not None:
             if self.future is not None and self.future.done():
                 try:
-                    label, detail = preview_message(self.future.result())
+                    data = self.future.result()
+                    label, detail = preview_message(data)
+                    color = (self.amber if data["blocked"] or not data["health"]
+                             else self.green if data["active"] else self.blue)
                 except (OSError, RuntimeError, ValueError) as error:
-                    label, detail = "Could not read IA link", runs.clean(str(error))
+                    label, detail, color = "Could not read IA link", runs.clean(str(error)), self.red
                 self.preview = self.future = None
                 self.set_busy(False)
                 if self.cancelling:
                     self.cancelling = False
                     self.show("Preview cancelled", "No game input was sent.")
                 else:
-                    self.show(label, detail, self.green if label != "Could not read IA link" else self.red)
+                    self.show(label, detail, color)
                 return
             left = math.ceil(self.deadline-time.monotonic())
             if left > 0:
@@ -627,7 +666,8 @@ class Window:
             self.show("Hold F12 now", "Could not write the stop file. Keep F12 held in RIFT.", self.red)
             self.closing = False
             return
-        self.primary.configure(text="Stopping...", state="disabled")
+        self.primary.configure(text="Stopping...")
+        self._available(False)
         self.show("Stop requested", "Waiting for the controller to report input release.", self.amber)
 
     def finish(self, result):

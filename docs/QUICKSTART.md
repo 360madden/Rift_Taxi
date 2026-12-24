@@ -21,6 +21,8 @@ If you installed the wheel, replace `python taxi.py` with `rift-taxi` or `python
 
 Open `python taxi.py ui`. Every tab shows the equivalent PowerShell command. Select **Copy command** or press **Ctrl+Shift+C**. Opening a tab, editing settings or copying a command sends no game input.
 
+If the add-on is missing or out of date, **Preview** and **Run one IA** show a setup command. The window never executes that command. After installing and reloading, press **F5** to refresh the file check. **Practice** remains available offline.
+
 | Shortcut | What it does |
 | --- | --- |
 | Ctrl+1 | Preview the current character and objective after switching to RIFT. |
@@ -34,7 +36,7 @@ Open `python taxi.py ui`. Every tab shows the equivalent PowerShell command. Sel
 1. Run `python taxi.py status` to compare the bundled and installed add-on versions and all nine files. For a first install, run `python taxi.py install-addon`. To replace an older copy, finish any running adventure, then run `python taxi.py install-addon --update`. The updater prints the location of the backup it makes before replacing changed Taxi files. A matching installation is left alone.
 2. Enable **RIFT Taxi** in RIFT's add-on list and reload the game UI. Check the version on the panel against `python taxi.py --version`. For a different RIFT directory, append `--addon 'D:\RIFT\Interface\AddOns\RiftTaxi'` to `status`, `install-addon`, `ui` or `ia start`. The installer expects an existing **AddOns** folder. The window has an **Add-on folder** button for locating the installed files.
 3. In RIFT, turn **IA link** on. Run `python taxi.py ia preview` and switch to RIFT within five seconds. Keep the grid visible and clear. Use `--delay 10` for a longer switch or `--scale 80` for an 80% game UI scale. This is the in-game percentage, independent of Windows scaling.
-4. Check the health, objective and control status. Turn **IA link** off again before a separate start.
+4. Check the health, objective and shared progress. A valid sample can show the source of a target or marker, observed reach and an available ability slot, interrupt, heal, interaction or tool. The in-game panel has the actual names. The preview identifies blockers such as AFK, open services or multiple adventures. Turn **IA link** off again before a separate start.
 
 Taxi reads the active player's learned abilities through RIFT's add-on APIs. Leave **Character** blank to use the foreground player. To restrict a preview or start to one character, add `--character 'Name@Shard'`. Changing characters, zones or link sessions during a run stops it. Start a fresh preview on the new character.
 
