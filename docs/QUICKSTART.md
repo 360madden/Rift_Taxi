@@ -38,6 +38,8 @@ Open `python taxi.py ui`. Every tab shows the equivalent PowerShell command. Sel
 
 Taxi reads the active player's learned abilities through RIFT's add-on APIs. Leave **Character** blank to use the foreground player. To restrict a preview or start to one character, add `--character 'Name@Shard'`. Changing characters, zones or link sessions during a run stops it. Start a fresh preview on the new character.
 
+Inside the game, use `/rifttaxi status` for the full text behind shortened labels. `/rifttaxi next` and `/rifttaxi auto` change which watched quest the panel follows. `/rifttaxi help` lists all panel commands. These commands cannot start gameplay.
+
 ## One supervised Instant Adventure
 
 **Real input can put the game account at risk.** Only use this command for a deliberately supervised test. Join a single IA in RIFT, accept the initial travel and verify a clear, walkable area. Close chat and dialogs, stand still, check W forward and A/D turn, and leave **IA link** off.

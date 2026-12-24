@@ -281,7 +281,19 @@ UI = {CreateFrame=make, CreateContext=make, Native={Question=question}}
 Event = {UI={Input={Mouse={Left={Click="click"},Cursor={In="enter",Out="leave"}}}},
     Addon={SavedVariables={Load={End="saved"}}},
     System={Update={End="tick"}}, Quest={Complete="complete"}, Combat={Damage="damage"}}
-Command = {Event={Attach=function(event, f) handlers[event]=f end}, Slash={Register=function() return {} end}}
+local slashEvent={}
+Command = {Event={Attach=function(event, f) handlers[event]=f end},
+    Slash={Register=function(name) assert(name=="rifttaxi") return slashEvent end}}
+-- Simulate RIFT's current event callback shape. Capture local console
+-- output only. No chat, targeting or spell function is provided here.
+local function slash(args)
+    local original, out=print,{}
+    print=function(text) out[#out+1]=text end
+    local ok,err=pcall(handlers[slashEvent],slashEvent,args)
+    print=original
+    assert(ok,err)
+    return table.concat(out,"\n")
+end
 local who = player("u3")
 who.availability, who.level = "full", 12
 local mob = {id="mob", name="Scout", health=80, coordX=8, coordY=0, coordZ=2, availability="full",
@@ -650,6 +662,54 @@ tick()
 local nextQuest,auto=frames.RiftTaxiNextQuest,frames.RiftTaxiAuto
 assert(nextQuest and nextQuest.visible and auto and frames.RiftTaxiLive.click)
 assert(not taxi.current.personal)
+do
+    local card=frames.RiftTaxiLive
+    local text=slash("  HeLP ")
+    assert(text:find("/rifttaxi",1,true) and text:find("next",1,true))
+    assert(slash("status"):find(who.name.."@"..who.shard,1,true))
+    assert(slash("status"):find("link off",1,true))
+    for _,arg in ipairs({"start","link","next please","cast","auto now"}) do
+        assert(slash(arg):find("help",1,true))
+        assert(not taxi.current.choice and not taxi.linkEpoch and card.visible)
+    end
+    slash("hide")
+    assert(not card.visible)
+    slash("next")
+    assert(not taxi.current.choice)
+    slash("show")
+    assert(card.visible)
+    slash("")
+    assert(not card.visible)
+    slash(nil)
+    assert(card.visible)
+    locked=true
+    slash("hide")
+    slash("next")
+    assert(card.visible and not taxi.current.choice)
+    locked=false
+    who.combat=true
+    slash("next")
+    assert(not taxi.current.choice)
+    who.combat=nil
+    local role=who.role
+    who.role="switched-before-sample"
+    slash("next")
+    nextQuest.click()
+    assert(not taxi.current.choice and not slash("status"):find(who.name.."@",1,true))
+    who.role=role
+    now=now+.6
+    slash("next")
+    assert(not taxi.current.choice and not slash("status"):find(who.name.."@",1,true))
+    tick()
+    slash(" NEXT ")
+    tick()
+    assert(taxi.current.personal.id=="local1" and not mission.track and mission.watch)
+    assert(slash("status"):find("Patrol",1,true))
+    slash("auto")
+    tick()
+    assert(not taxi.current.personal and not taxi.current.choice and not taxi.linkEpoch)
+end
+print("Local slash commands, exact verbs, freshness and owner checks passed")
 nextQuest.click()
 tick()
 assert(taxi.current.personal.id=="local1" and taxi.current.bound)
@@ -688,6 +748,54 @@ who.level=33
 tick()
 assert(frames.RiftTaxiLine1.text:find(Version,1,true))
 assert(frames.RiftTaxiLine2.text:find(who.calling.." 33",1,true))
+do
+    -- Long names, wide non-ASCII text, embedded newlines and suffix
+    -- counts must not displace the controls or the marker readout.
+    local oldName,oldTitle,oldGoals=who.name,mission.name,mission.objective
+    who.name=string.rep("É",45)
+    mission.name=string.rep("W",80)
+    mission.objective={{description="Collect\n"..string.rep("é",82).." 3/9",count=9,countDone=3,
+                        indicator={{x=30,z=30}}}}
+    mission.track=true
+    tick()
+    local marker=frames.RiftTaxiDistance
+    assert(marker.visible and marker.text:find("away",1,true))
+    assert(frames.RiftTaxiLine3.left+frames.RiftTaxiLine3.width<=marker.left)
+    assert(marker.left+marker.width<=frames.RiftTaxiLive.left+frames.RiftTaxiLive.width)
+    assert(frames.RiftTaxiLine1.text:find("...",1,true))
+    assert(frames.RiftTaxiLine1.left+frames.RiftTaxiLine1.width<=nextQuest.left)
+    assert(frames.RiftTaxiLine4.text:find("3/9",1,true))
+    for n=1,6 do
+        local line=frames["RiftTaxiLine"..n]
+        assert(line.wrap==false and not line.text:find("\n",1,true))
+        assert(line.top+line.height<=frames.RiftTaxiLive.top+frames.RiftTaxiLive.height)
+        if n<6 then assert(line.top+line.height<=frames["RiftTaxiLine"..(n+1)].top) end
+        assert(not line.text:find("\195%.%.%."),"UTF-8 code point was split")
+    end
+    local status=slash("status")
+    assert(status:find(mission.name,1,true) and status:find(string.rep("é",82),1,true))
+    assert(status:find("30, 30",1,true))
+    -- A missing count is unknown. A numeral elsewhere in the text is
+    -- not a matching suffix (e.g. 1/20 must never eat part of 11/20).
+    local goal=mission.objective[1]
+    goal.description,goal.countDone="Collect crystals",nil
+    tick()
+    assert(not frames.RiftTaxiLine4.text:find("0/9",1,true))
+    assert(frames.RiftTaxiLine4.text:find("Collect crystals",1,true))
+    goal.description,goal.count,goal.countDone="Journal reads 11/20",20,1
+    tick()
+    assert(frames.RiftTaxiLine4.text:find("^1/20") and frames.RiftTaxiLine4.text:find("11/20",1,true))
+    goal.description="Recover supplies 1 / 20"
+    tick()
+    assert(frames.RiftTaxiLine4.text:find("^1/20") and not frames.RiftTaxiLine4.text:find("1 / 20",1,true))
+    goal.description,goal.countDone="Reach the next waypoint",0
+    tick()
+    assert(frames.RiftTaxiLine4.text:find("^0/20"))
+    who.name,mission.name,mission.objective,mission.track=oldName,oldTitle,oldGoals,nil
+    tick()
+    assert(not frames.RiftTaxiDistance.visible)
+end
+print("Bounded panel labels, readable progress and full status detail passed")
 assert(taxi.interaction({description="Learn about the service from a guide in town"}):find("NPC",1,true))
 assert(taxi.interaction({description="Learn a new recipe"})=="Follow the quest tracker")
 
@@ -899,6 +1007,10 @@ do
     link.click()
     tick()
     assert(taxi.linkEpoch and frames.RiftTaxiGrid.visible)
+    local epoch=taxi.linkEpoch
+    assert(slash("hide"):find("IA link",1,true))
+    assert(slash("status"):find("link on",1,true))
+    assert(frames.RiftTaxiLive.visible and frames.RiftTaxiGrid.visible and taxi.linkEpoch==epoch)
     assert(#taxi.linkPacket(taxi.current,12)==78)
     assert(math.floor(taxi.linkPacket(taxi.current,12)[4]/32)%2==0)
     interactions.mail=true

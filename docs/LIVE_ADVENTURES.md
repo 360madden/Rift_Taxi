@@ -8,6 +8,19 @@ Copy that folder into RIFT's AddOns directory. In RIFT, open **Options → Addon
 
 The panel identifies the player, shard, calling, level and location. The live counter advances about five times a second on a responsive client. The ability count includes passives. It identifies an active adventure using the quest's `instant` domain. A similarly named tutorial or personal quest cannot start it.
 
+### In-game commands
+
+Type `/rifttaxi help` in the local game console. These commands work on the display only. They cannot start the Windows controller, enable the IA link or cast abilities.
+
+| Command | Result |
+| --- | --- |
+| `/rifttaxi status` | Show the current character, full quest and objective, marker coordinates when available, contribution and next hint. |
+| `/rifttaxi next` | Cycle to the next watched personal quest on the panel. |
+| `/rifttaxi auto` | Resume automatic selection. |
+| `/rifttaxi show`, `/rifttaxi hide` | Set panel visibility outside combat. With no argument, toggle it. Turn off **IA link** before hiding. |
+
+The distance at the right of the title is horizontal distance to the objective marker. A long name can be shortened on the panel. Use `status` to see the original. A missing objective count stays unknown. An explicit zero is shown. The selector checks for a fresh player, role and quest sample and leaves the game's own watch list alone.
+
 ### Choosing a quest
 
 * **Instant Adventures** take priority as soon as the journal identifies one. Join in RIFT. Multiple simultaneous adventure entries pause guidance until only one remains.
@@ -36,7 +49,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.6.2 add-on** and the companion from the same checkout. Update all nine add-on files, including `utility.lua`, and reload the UI before enabling the link. The companion rejects pre-0.6 grids. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.6.3 add-on** and the companion from the same package. Update all nine add-on files, including `utility.lua`, and reload the UI before enabling the link. The companion rejects pre-0.6 grids. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 

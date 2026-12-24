@@ -12,6 +12,9 @@ local function sameOwner(a, b)
     return a and b and a.id == b.id and a.name == b.name and a.shard == b.shard
         and a.zone == b.zone and a.calling == b.calling
 end
+-- The panel rechecks the same identity between ticks before reading
+-- status or changing its local selection. Role is checked there too.
+taxi.sameOwner = sameOwner
 
 -- Restoring history is deliberately narrower than loading a whole journal.
 -- Only the first live character may consume the saved records, and no saved

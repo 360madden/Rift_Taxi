@@ -1,5 +1,9 @@
 # Current RIFT Taxi handoff
 
+## In-game panel, 24 December 2026 UTC
+
+[8a7eeab passed all three jobs](https://github.com/360madden/Rift_Taxi/actions/runs/51468876741), including installed local execution without network or site packages. Add-on 0.6.3 keeps the controls and grid in place. The panel has a dedicated distance column, single-line labels and full detail through `/rifttaxi status`. The [display commands](LIVE_ADVENTURES.md#in-game-commands) cannot launch a trial. The synthetic Lua client tests stale frames, role changes, secure lock, character switches, incomplete counts and wide text. Treat the physical appearance and commands as unverified until a UI reload and actual observation.
+
 ## Local commands, practice and launcher, 24 December 2026 UTC
 
 [5408590 passed the movement checks](https://github.com/360madden/Rift_Taxi/actions/runs/51410142511). The latest user direction makes the boundary explicit. OpenAI, computer use and desktop operation by an agent are for development and verification only. The shipped app must navigate and fight on the user's PC without any of them. Keep the same standard for future work.
