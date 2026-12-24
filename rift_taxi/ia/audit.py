@@ -8,6 +8,7 @@ identify the final blow or establish that no one else was playing.
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import runs
@@ -15,7 +16,7 @@ from .evidence import Observations
 from .guard import Guard, Scope, Stop
 from .link import Frame, Kind, Source
 from .navigation import Move
-from .policy import Click, Pilot, permits, unsupported_objective
+from .policy import Click, Pilot, can_continue, permits, unsupported_objective
 
 
 class _Mismatch(ValueError):
@@ -74,19 +75,100 @@ def _released(status: dict, *, stopped: bool) -> bool:
             and status["releaseAttempts"] == [] and status["deadlineMonotonicSeconds"] is None)
 
 
-def _reservation(ledger, key, proposed, deadline):
-    reserve, clear = next(ledger), next(ledger)
-    for row, expected in ((reserve, "reserve"), (clear, "clear")):
-        _require(row["event"] == "command" and row["action"] == expected and row["key"] == key,
-                 "input order")
-    begin, end = (_time(row["monotonicSeconds"]) for row in (reserve, clear))
-    status = reserve["status"]
-    expiry = _time(status["deadlineMonotonicSeconds"])
-    _require(proposed <= begin <= end < min(deadline, expiry) and expiry <= begin+.701
-             and status["stopped"] is False and status["possibleHeld"] == [key]
-             and status["releaseAttempts"] == [] and _released(clear["status"], stopped=False),
-             "input release")
-    return begin, end
+@dataclass
+class _Lease:
+    begin: float
+    end: float
+    turns: list[tuple[str, float, float]]
+    renewals: list[float]
+
+
+def _reservation(ledger, key, proposed, deadline) -> _Lease:
+    """Check every child acknowledgement, including nested steering and renewal."""
+    stack, turns, renewals = [], [], []
+    last, expiry = proposed, deadline
+    for row in ledger:
+        now = _time(row["monotonicSeconds"])
+        action, control, status = row["action"], row["key"], row["status"]
+        _require(row["event"] == "command" and last <= now < min(deadline, expiry)
+                 and status["stopped"] is False and status["releaseAttempts"] == [], "lease timeline")
+        if action == "reserve":
+            if stack:
+                _require(stack == ["W"] and control in ("A", "D"), "overlapping controls")
+                turn_start = now
+            else:
+                _require(control == key, "input order")
+                begin = now
+            stack.append(control)
+        elif action == "renew":
+            _require(stack == ["W"] and control is None, "forward renewal")
+            renewals.append(now)
+        elif action == "clear":
+            _require(stack and stack.pop() == control, "input release order")
+            if not stack:
+                _require(_released(status, stopped=False), "input release")
+                return _Lease(begin, now, turns, renewals)
+            turns.append((control, turn_start, now))
+        else:
+            raise _Mismatch("Unexpected release command.")
+        expiry = _time(status["deadlineMonotonicSeconds"])
+        _require(now < expiry <= now+.701 and status["possibleHeld"] == sorted(stack), "active lease")
+        last = now
+    raise _Mismatch("Missing input release.")
+
+
+def _running(pilot, origin, action, lease, samples, row):
+    """Recompute the arc using observations made before each actual key release."""
+    record = row["run"]
+    down, up = _time(record["down"]), _time(record["up"])
+    turns = record["turns"]
+    _require(row["key"] == "W" and lease.begin <= down < up <= lease.end
+             and abs(row["duration"]-(up-down)) <= .00001
+             and len(turns) == len(lease.turns), "forward interval")
+    run = pilot.nav.begin_run(origin, action, down)
+    _require(run is not None, "forward decision")
+    turn = None
+    steps = heartbeats = applied = 0
+    skipped = None
+    for frame, at in samples:
+        _require(down <= at <= up and at <= run.until+.15, "moving sample")
+        if skipped:
+            # A cancelled turn can preserve W only if another distinct
+            # publication arrived while the turn reservation was open.
+            _require(skipped[0] <= at <= skipped[1], "cancelled steering sample")
+            skipped = None
+        if turn and at >= released:
+            run.turned(turn, released, released-started)
+            turn = None
+        if not can_continue(origin, action, frame) or at >= run.until:
+            _require(up-at <= .15, "prompt stop")
+            break
+        decision = run.advance(frame, at, turning=turn is not None)
+        if steps < len(turns) and turns[steps]["sequence"] == frame.sequence:
+            item = turns[steps]
+            key, t0, t1 = lease.turns[steps]
+            _require(not turn and decision and decision.key == key == item["key"]
+                     and abs(decision.seconds-_time(item["seconds"])) < .0001
+                     and at <= t0 <= t1 <= up and permits(frame, decision), "running turn")
+            steps += 1
+            if item.get("cancelled") is True:
+                _require("down" not in item and "up" not in item, "cancelled turn")
+                skipped = (t0, t1)
+            else:
+                started, released = _time(item["down"]), _time(item["up"])
+                _require("cancelled" not in item and t0 <= started < released <= t1
+                         and started < run.until, "steering interval")
+                turn = decision
+                applied += 1
+        elif heartbeats < len(lease.renewals):
+            when = lease.renewals[heartbeats]
+            if at <= when <= at+.08 and not turn and run.last_motion == at and run.until > when:
+                heartbeats += 1
+    if turn:
+        run.turned(turn, released, released-started)
+    _require(steps == len(turns) and heartbeats == len(lease.renewals) and up <= run.until+.15,
+             "fresh forward feedback")
+    return applied
 
 
 def _shutdown(row, ledger, deadline):
@@ -121,7 +203,9 @@ def _replay(proof, result, events, ledger) -> dict:
     guard = Guard(scope, preview, start=t0, seconds=max(1., deadline-t0))
     pilot, obs = Pilot(), Observations()
     first = current = choice = pending = finish = None
-    count = 0
+    count = presses = turns = 0
+    forward = 0.
+    samples = []
     logged = observed = t0
     for row in events:
         event, at = row["event"], _time(row["at"])
@@ -131,7 +215,7 @@ def _replay(proof, result, events, ledger) -> dict:
             _require(finish is not None and next(events, None) is None, "completion order")
             _shutdown(row, ledger, deadline)
             break
-        _require(finish is None, "completion order")
+        _require(finish is None or event == "released" and pending is not None, "completion order")
         if event == "frame":
             deferred = "observed" in row
             now = _time(row.get("observed", at))
@@ -141,11 +225,12 @@ def _replay(proof, result, events, ledger) -> dict:
                 # An advancing scene during reservation cancels the proposal
                 # before DOWN. Its lease must still have been cleared.
                 if pending:
-                    _require(end <= at, "cancelled reservation")
+                    _require(lease.end <= at and not lease.turns and not lease.renewals,
+                             "cancelled reservation")
                 pending = None
             current = _frame(row["frame"])
             _require(current != guard.last, "distinct updates")
-            moving = deferred and isinstance(action, Move) and begin <= now <= end
+            moving = deferred and isinstance(action, Move) and lease.begin <= now <= lease.end
             try:
                 confirmed = guard.accept(current, now, step_in_progress=moving or pilot.nav.settling)
             except Stop as stop:
@@ -154,6 +239,8 @@ def _replay(proof, result, events, ledger) -> dict:
                 continue
             first = first or current
             obs.record(current)
+            if moving:
+                samples.append((current, now))
             choice = None
             if confirmed and not deferred:
                 _require(not unsupported_objective(current), "objective")
@@ -169,16 +256,27 @@ def _replay(proof, result, events, ledger) -> dict:
             key = action.key if isinstance(action, Move) else "MOUSE_LEFT"
             button = action.button if isinstance(action, Click) else 0
             _require(not button or current.hover == button, "control hover")
-            begin, end = _reservation(ledger, key, at, deadline)
+            lease = _reservation(ledger, key, at, deadline)
             pending = current
+            samples = []
         elif event == "released":
             duration = _time(row["duration"])
             _require(pending and row["sequence"] == pending.sequence and row["button"] == button
-                     and row["key"] == key and end <= at and 0 < duration <= end-begin+.00001,
+                     and row["key"] == key and lease.end <= at
+                     and 0 < duration <= lease.end-lease.begin+.00001,
                      "released control")
+            if "run" in row:
+                nested = _running(pilot, pending, action, lease, samples, row)
+                turns += nested
+                count += nested
+            else:
+                _require(not lease.turns and not lease.renewals, "short input")
+            if key == "W":
+                presses += 1
+                forward += duration
             if button in (1, 2, 3, 4, 6):
                 obs.released_cast(pending)
-            pilot.sent(pending, action, at, duration)
+            pilot.sent(pending, action, row["run"]["up"] if "run" in row else at, duration)
             count += 1
             pending = choice = None
         else:
@@ -201,6 +299,7 @@ def _replay(proof, result, events, ledger) -> dict:
     complete = (preview.done == stats["firstDone"] == 0 and preview.total == steps == stats["firstTotal"]
                 and preview.objective == first.objective) if steps is not None else None
     return dict(seconds=round(logged-t0, 3), releasedInputs=count, combatAtCompletion=finish.combat,
+                forwardPresses=presses, forwardSeconds=round(forward, 3), runningTurns=turns,
                 allKillStepsMatched=complete, **stats)
 
 

@@ -54,8 +54,7 @@ def check(kind, game, dt, phase):
 
     # Both the fake hardware and release ledger must be clear. The game
     # must also have received a corresponding UP for each DOWN in order.
-    assert not game.held and not game.ledger
-    assert [k for e, k in game.events if e == "down"] == [k for e, k in game.events if e == "up"]
+    game.assert_released()
     pilot = game.driver.pilot
     if kind == "fight":
         assert (game.kills, game.hits, game.reentries, pilot.selections) == (3, 18, 2, 3)

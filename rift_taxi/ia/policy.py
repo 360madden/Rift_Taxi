@@ -88,6 +88,26 @@ def permits(frame: Frame, action: Action) -> bool:
             and (frame.kind in _FIGHT or frame.source == Source.ATTACKER))
 
 
+def can_continue(frame: Frame, action: Move, newer: Frame) -> bool:
+    """Recheck the bound task, action eligibility and stationary marker.
+
+    A live unit may change position. A marker, placement site or fixed
+    travel destination must still be exactly the one originally selected.
+    Identity and observation freshness are separately checked by Guard.
+    """
+    return (permits(newer, action) and newer.objective == frame.objective
+            and newer.kind == frame.kind and newer.total == frame.total
+            and newer.following == frame.following
+            and newer.bound == frame.bound and newer.can_target == frame.can_target
+            and ((frame.source != Source.MARKER and frame.kind not in (Kind.TRAVEL, Kind.TOOL))
+                 or (newer.destination == frame.destination and newer.radius == frame.radius
+                     and newer.named_interaction == frame.named_interaction))
+            and newer.target == frame.target and newer.source == frame.source
+            and newer.combat == frame.combat and newer.done == frame.done
+            and newer.action == frame.action and newer.health >= frame.health
+            and newer.reach == frame.reach)
+
+
 class Pilot:
     """Local movement, selection and spell feedback, reset per adventure.
 

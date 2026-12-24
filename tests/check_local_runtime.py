@@ -72,6 +72,9 @@ def exercise(runtime: Path):
         assert report["objectiveHits"] == 4 and report["heals"] and report["interactions"]
     timeout = json.loads(run("ia", "practice", "--scenario", "missing-credit", "--json", expected=1))
     assert not timeout["modelCompleted"] and not timeout["gameInputSent"]
+    movement = json.loads(run("ia", "practice", "--scenario", "movement", "--json"))
+    assert movement["modelCompleted"] and not movement["gameInputSent"] and movement["released"]
+    assert movement["forwardPresses"] == 1 and movement["runningTurns"] >= 3
     assert not json.loads(run("ia", "history", "--json"))["runs"]
     assert not installation.run_directory().exists()
     for name, module in tuple(sys.modules.items()):

@@ -62,8 +62,7 @@ class Paired(Plant):
                 self.driver.tick()
                 self.elapse(.023)
         except Stop as stop:
-            assert not self.held and not self.ledger
-            assert [k for e, k in self.events if e == "down"] == [k for e, k in self.events if e == "up"]
+            self.assert_released()
             return stop
         raise AssertionError("no terminal event in paired encounter")
 

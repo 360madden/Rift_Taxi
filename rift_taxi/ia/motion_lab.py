@@ -1,0 +1,149 @@
+"""Offline running-turn demonstration. Only the public 10 Hz positions
+cross from the simulated character into the real adventure driver.
+
+All inputs terminate in the in-memory body below. No live adapter, add-on,
+desktop, run directory or process is required.
+"""
+from __future__ import annotations
+
+import math
+
+from ..release_supervisor import ReleaseState
+from .driver import Driver
+from .guard import Guard, Scope, Stop
+from .link import Frame, Kind, Source, fingerprint
+from .navigation import horizontal
+
+
+def _ground(x, z):
+    return round((8+.6*math.sin(x*.16)+.35*math.sin(z*.28))*64)/64
+
+
+def _guide(distance):
+    x = z = 0.
+    for length, angle in ((17., 0.), (22., .58), (23., -.45), (21., .48)):
+        step = min(distance, length)
+        x += step*math.cos(angle)
+        z += step*math.sin(angle)
+        distance -= step
+    return round(x*64)/64, _ground(x, z), round(z*64)/64
+
+
+class MotionLab:
+    """Exercise navigation, guards, input overlap and lease expiry on a private clock."""
+
+    dry_run = False
+
+    def __init__(self, speed=6.4, rate=math.pi):
+        # Use a single clock for movement integration, screen publication
+        # and the independent release state. Never mix in wall time.
+        self.speed, self.rate = speed, rate
+        self.x = self.z = self.heading = self.time = 0.
+        self.held = set()
+        self.keys = []
+        self.trace = []
+        self.renewals = 0
+        self.lease = ReleaseState(ttl_s=.70, clock=lambda: self.time, release=self._emergency)
+        self._render(0)
+        guard = Guard(Scope.from_frame(self.frame), self.frame, start=0., seconds=45)
+        self.driver = Driver(guard, self, self, self, lambda *a, **k: None,
+                             clock=lambda: self.time, sleep=self.advance)
+
+    @property
+    def alive(self):
+        return not self.lease.stopped
+
+    def _render(self, tick):
+        """Publish quantized location and guide data, withholding the actual yaw."""
+        pos = round(self.x*64)/64, _ground(self.x, self.z), round(self.z*64)/64
+        dest = _guide(10.+tick*.1*self.speed)
+        self.trace.append((tick*.1, pos, self.heading, dest))
+        self.frame = Frame(
+            flags=0, sequence=tick, clock=tick*10, character=fingerprint("Practice@Local"),
+            actor=1, zone=2, epoch=3, quest=4, objective=5, target=0, completed=0,
+            position=pos, destination=dest, health=100, target_health=0,
+            kind=Kind.ESCORT, source=Source.NEARBY, action=0, hover=0, reach=0,
+            done=0, total=1, hits=0, named_hits=0, finished=0, radius=0, controls=37).validated()
+
+    def advance(self, seconds):
+        """Integrate small arcs about their midpoint between screen samples."""
+        turn = self.rate*seconds*(int("D" in self.held)-int("A" in self.held))
+        if "W" in self.held:
+            self.x += self.speed*seconds*math.cos(self.heading+turn/2)
+            self.z += self.speed*seconds*math.sin(self.heading+turn/2)
+        self.heading += turn
+        self.time += seconds
+        self.lease.expire()
+        tick = int(self.time*10)
+        if tick > self.frame.sequence:
+            self._render(tick)
+
+    def _emergency(self, key):
+        self.held.discard(key)
+        return True
+
+    def reserve(self, key):
+        return self.lease.command("reserve", key)
+
+    def clear(self, key):
+        return self.lease.command("clear", key)
+
+    def renew(self):
+        self.renewals += 1
+        return self.lease.command("renew")
+
+    def send(self, key, down):
+        if key not in ("W", "A", "D") or key not in self.lease.held or down == (key in self.held):
+            raise Stop("Unexpected control in movement rehearsal")
+        self.keys.append((self.time, key, down, "W" in self.held))
+        if down:
+            self.held.add(key)
+        else:
+            self.held.remove(key)
+        return True
+
+    def read(self):
+        return self.frame
+
+    def cursor(self):
+        return (0, 0)
+
+    def pressed(self):
+        return self.held.copy()
+
+    def stopping(self):
+        return not self.alive
+
+    def verify(self, control=0):
+        if control:
+            raise Stop("No buttons in movement rehearsal")
+
+    def run(self):
+        """Drive to the stationary guide and reconcile simulated DOWN/UP pairs."""
+        driver = self.driver
+        reached = False
+        try:
+            while True:
+                driver.tick()
+                if (self.frame.destination == _guide(83.) and not driver.pilot.nav.settling
+                        and horizontal(self.frame.position, self.frame.destination) <= 4.5):
+                    reached = True
+                    reason = "Stopped within escort range after three bends"
+                    break
+                self.advance(.023)
+        except Stop as exc:
+            reason = str(exc)
+        finally:
+            status = self.lease.stop("end of movement rehearsal")
+        settled = not (self.held or status["possibleHeld"] or status["releaseAttempts"])
+        starts = [t for t, k, down, _ in self.keys if k == "W" and down]
+        stops = [t for t, k, down, _ in self.keys if k == "W" and not down]
+        turning = sum(down and overlap and key in ("A", "D") for _, key, down, overlap in self.keys)
+        span = stops[-1]-starts[0] if starts and stops else 0.
+        forward = sum(up-down for down, up in zip(starts, stops))
+        return dict(classification="SYNTHETIC_MODEL_ONLY", gameInputSent=False, scenario="movement",
+                    modelCompleted=reached and settled, reason=reason, released=settled,
+                    travel=round(driver.pilot.nav.travelled, 3), seconds=round(self.time, 3),
+                    forwardPresses=len(starts), runningTurns=turning, renewals=self.renewals,
+                    forwardSeconds=round(forward, 3), forwardDuty=round(forward/span, 4) if span else 0.,
+                    finalGap=round(horizontal(self.frame.position, _guide(83.)), 3))

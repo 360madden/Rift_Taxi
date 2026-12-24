@@ -31,10 +31,13 @@ From the project folder, use Python 3.11 or newer. Taxi makes its movement, targ
 python taxi.py
 python taxi.py ia practice
 python taxi.py ia practice --style melee
+python taxi.py ia practice --scenario movement
 python taxi.py status
 ```
 
 These commands work with RIFT closed. Practice uses the same adventure policy in a simulated encounter. The [quick start](docs/QUICKSTART.md) covers the optional Windows window, read-only preview, one supervised run, stop controls and private history. The installed `rift-taxi` command and `python -m rift_taxi` offer the same interface.
+
+The movement scenario follows an escort through three bends and reports forward presses, time held, running turns and final distance. The [optional 3D comparison](scripts/motion_preview/README.md) plays short steps and the continuous controller side by side on the same synthetic course.
 
 Use `python taxi.py install-addon` to install the bundled add-on locally. For an upgrade, `python taxi.py install-addon --update` saves a backup before replacing changed Taxi files. Reload the game UI after an update.
 

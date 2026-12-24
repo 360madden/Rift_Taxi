@@ -1,12 +1,30 @@
 # Current RIFT Taxi handoff
 
+## Continuous IA movement, 24 December 2026 UTC
+
+[93773c6 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51486555787). Resume from this section for the subsequent motion work. **The extra five-minute live allowance has been used.** No more game input or UI reload occurred during this change. The last verified return and unchanged 0.6.5 add-on are described below. Check current state again before any separately authorized live work.
+
+Run `python taxi.py ia practice --scenario movement`. The local controller follows a guide through three bends. In the default simulation it holds W continuously, steers 15 times, stops inside 4.5 units and releases all controls. The [optional original 3D viewer](../scripts/motion_preview/README.md) compares the current driver with the same policy limited to short steps. See [movement and release rules](LIVE_ADVENTURES.md#checking-continuous-movement). Leave autorun off. The worker can release W independently, but it has no observation or reset for the game's autorun toggle.
+
+**Private offline comparison on LEGION.** The earlier Den of Danger run used 52 W presses in three approaches. The current controller took one press per approach in a response model using the recorded starting locations, marker and objective locations, estimated initial travel directions and local numerical heights. The model uses 6.4 units/s, 3.14 radians/s, 104 ms publication intervals, a 57-unit selection cutoff and 35-unit action range. It reached modeled action range in 5.24, 7.45 and 6.64 seconds of forward movement. The three simulated paths differ from the original. Neither combat nor obstacle collision was reproduced in this comparison. No live claim for the new movement.
+
+Open `artifacts/motion-20261224/RIFT-Taxi-Movement.html` or the matching MP4 on LEGION. The private builder and timing checks stay beside the viewer. The sweep reached range in one W hold per approach over 192 speed, turn rate and publication combinations. A second sweep used recorded update gaps and 25–80 ms of modeled input delay in 144 runs. The live record remains unchanged and verifies separately.
+
+**Local verification.** Windows passed 1,848 tests. The clean wheel matched 163 source files, passed all 720 adventure variants and the paired Lua checks, then replayed both ability books, 38 IA journal changes and 240 identity, role and resource cases. Both viewers passed offline playback checks at five viewport sizes. The private HTML remained byte-identical when rebuilt after the latency fixes. All 144 delayed approaches reached modeled range with one forward press. Confirm the branch's exact hosted run separately before release.
+
+### Existing work to retain
+
+The local checkouts inspected for continuity were RiftAssetDumper at `8984720492de`, RiftWorld at `8ad46535981a`, RiftReader2 at `0a2ce1198492`, RiftFlythrough at `5bcd4f355878` and Telara Fly at `41aacc0485ed`. These are research references only. Keep the sibling checkouts read-only and preserve the [integration boundaries](INTEGRATION_CONTRACTS.md). The viewer uses original art and relative motion samples. It has no dependency on those projects or a game installation.
+
+The existing local `taxi.link-terrain/1` in `artifacts/route-planner/links/terrain/terrain.json` identifies RiftWorld, STABLE-1-1182-a-1256710, Y up, native Z, spacing 2 and file SHA-256 `98032d518a18adc44f68ef90a8c6dad86124d77e15b70591b6542d4b034bab6b` for the local package. Across 1,047 recorded positions the mean absolute vertical difference before offset was 0.06154 units, maximum 0.11327. The model adds the sample median offset of 0.05773. All sampled approaches used a tile with zero invalid cells. This is an older build and comparison on one patch. It does not establish traversability elsewhere.
+
 ## Den of Danger, 24 December 2026 UTC
 
 [305d75d passed all hosted checks](https://github.com/360madden/Rift_Taxi/actions/runs/51483321706). The explicitly authorized additional attempt on Albania is **closed**. The installed 0.6.5 add-on reloaded on LEGION. After joining and initial travel, the local companion completed **Den of Danger** from 0/3 to the matching quest event with no agent game input during the run. See [the live result, reporting fix and post-run combat](LIVE_ADVENTURES.md#den-of-danger-24-december-utc). The character returned to the exact pre-join spot in Sanctum of the Vigil at level 33 and full health, out of the party, link off. The journal persisted across reload. There is no remaining live test allowance.
 
 Keep the original files private. Run `python taxi.py ia last --verify --folder artifacts/live-ia-20261224-0045/field02` on LEGION. The 1,046 active samples and matching terminal update include no invalid frames. The original result records two matched steps. The offline check recognizes all three even though the last sampled counter remains 2/3. The events SHA-256 is `cca49d44b41740b1aef22edd16b79c3d65e240e18f2669cffecd2c95bc575f6b`. The release ledger SHA-256 is `07628fee840dd23eb24a7b2684650d5a3dd5606c9f302ddf00e0e45de1a0dae3`.
 
-The user observed repeated stops. Three approaches from first movement DOWN to last UP took 36.19 seconds in total. The 52 forward presses lasted 17.195 seconds combined, a 47.5% forward duty ratio. Six stationary turns, no running turns. Improve continuity using fresh position feedback and independent release. Measure changes offline and keep physical claims limited to the recorded build.
+The user observed repeated stops. Three approaches from first movement DOWN to last UP took 36.19 seconds in total. The 52 forward presses lasted 17.195 seconds combined, a 47.5% forward duty ratio. Six stationary turns, no running turns. Compare this baseline with the offline movement measurements above.
 
 ## Back to the Ashes, 24 December 2026 UTC
 

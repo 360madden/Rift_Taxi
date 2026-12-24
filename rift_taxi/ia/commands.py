@@ -56,7 +56,7 @@ def options(argv: list[str]) -> argparse.Namespace:
         "install-addon": ("Copy the bundled RiftTaxi files to your local AddOns folder. "
                           "Use --update to back up existing Taxi files before replacement. "
                           "Finish any live run before updating. Reload the UI afterward."),
-        "practice": ("Simulate a blocked path, two enemies, healing and a rescue. "
+        "practice": ("Simulate movement through three bends or a fight, healing and a rescue. "
                      "Uses the local adventure policy. No game, desktop or network access."),
         "last": "Review the newest attempt or one exact ID from ia history. No game access.",
         "history": "Show recent attempts in UTC, newest first. No game access.",
@@ -80,9 +80,9 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--check", action="store_true", help="verify setup without showing the window")
     if command == "practice":
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
-                            help="compare 25 and 4 units of reach (default ranged)")
-        parser.add_argument("--scenario", choices=("standard", "missing-credit"), default="standard",
-                            help="withhold the final event to test a safe stop")
+                            help="combat scenarios only, compare 25 and 4 units of reach (default ranged)")
+        parser.add_argument("--scenario", choices=("standard", "missing-credit", "movement"), default="standard",
+                            help="test quest credit or continuous movement with an escort")
     if command in ("start", "preview"):
         parser.add_argument("--scale", default="100", metavar="PERCENT",
                             help="RIFT UI scale, 50 to 200 (default 100)")
@@ -146,6 +146,10 @@ def _show_verification(check: dict, term: Terminal) -> None:
     term.heading("Offline verification")
     fields = {"Elapsed": f"{check['seconds']:.2f} seconds",
               "Inputs": f"{check['releasedInputs']} decisions and releases matched"}
+    if check["forwardPresses"]:
+        n = check["forwardPresses"]
+        fields["Forward"] = f"{check['forwardSeconds']:.2f} seconds in {n} {'hold' if n == 1 else 'holds'}"
+        fields["Running turns"] = str(check["runningTurns"])
     if check["allKillStepsMatched"] is not None:
         fields["Kill steps"] = f"{check['killStepsWithHits']}/{check['firstTotal']} with direct hits"
         fields["Coverage"] = ("From zero through the quest event" if check["allKillStepsMatched"]
@@ -220,6 +224,20 @@ def _review(args, term: Terminal) -> dict:
 
 def _practice(args, term):
     """Keep simulated outcomes completely separate from launcher history."""
+    if args.scenario == "movement":
+        from .motion_lab import MotionLab
+        result = MotionLab().run()
+        if not args.json:
+            term.line("RIFT TAXI    /    Simulated movement    /    No game input", code="1;33")
+            term.line(result["reason"])
+            term.rows({"Travel": f"{result['travel']:.1f} units in {result['seconds']:.2f} s",
+                       "Forward": (f"{result['forwardPresses']} "
+                                   f"{'press' if result['forwardPresses'] == 1 else 'presses'}, "
+                                   f"{result['forwardDuty']:.1%} of travel time"),
+                       "Running turns": str(result["runningTurns"]),
+                       "Final gap": f"{result['finalGap']:.2f} units from the guide",
+                       "Inputs released": "Yes" if result["released"] else "No"})
+        return (0 if result["modelCompleted"] else 1), result
     from .practice import rehearse
     result = rehearse(args.style, args.scenario)
     if not args.json:

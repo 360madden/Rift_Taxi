@@ -16,8 +16,8 @@ from ..release_supervisor import ExternalReleaseSupervisor, active_release_reser
 from .evidence import Observations
 from .guard import Guard, Stop
 from .link import Frame, InvalidFrame, Kind, Source
-from .navigation import Move
-from .policy import Action, Click, Pilot, permits, unsupported_objective
+from .navigation import ForwardRun, Move
+from .policy import Action, Click, Pilot, can_continue, permits, unsupported_objective
 from .screen import GridReader
 
 
@@ -29,7 +29,7 @@ class Controls(Protocol):
 
 
 class Driver:
-    """Consume fresh UI updates and send at most one confirmed action per tick.
+    """Consume fresh UI updates for one confirmed maneuver or click per tick.
 
     Driver.tick must be called from the same thread as the GridReader and
     control objects. Any exception ends the trial. The outer owner closes the
@@ -50,14 +50,14 @@ class Driver:
         self.actions = self.invalid = 0
         self._observed: Frame | None = None
 
-    def _check(self, *, control: int = 0, held: str | None = None) -> None:
+    def _check(self, *, control: int = 0, held: str | None = None, steering: str | None = None) -> None:
         """Revalidate the external lease, owner and user takeover signals."""
         self.guard.check(self.clock())
         if self.worker.dry_run is not False or not self.worker.alive:
             raise Stop("physical release worker unavailable")
         if self.controls.stopping():
             raise Stop("stop signal or manual input")
-        if self.controls.pressed() != ({held} if held else set()):
+        if self.controls.pressed() != {key for key in (held, steering) if key}:
             raise Stop("unexpected key or mouse state")
         if self.screen.cursor() != self._pointer:
             raise Stop("manual pointer movement")
@@ -215,17 +215,136 @@ class Driver:
                 if newer is None:
                     return
                 self._accept(newer, deferred, holding_move=True)
-                if (not permits(newer, action) or newer.objective != frame.objective
-                        or newer.kind != frame.kind or newer.total != frame.total
-                        or newer.following != frame.following
-                        or ((frame.source == Source.MARKER or frame.kind in (Kind.TRAVEL, Kind.TOOL))
-                            and (newer.destination != frame.destination or newer.radius != frame.radius
-                                 or newer.named_interaction != frame.named_interaction))
-                        or newer.target != frame.target or newer.source != frame.source
-                        or newer.combat != frame.combat or newer.done != frame.done
-                        or newer.action != frame.action or newer.health < frame.health
+                if (not can_continue(frame, action, newer)
                         or abs(newer.position[1]-frame.position[1]) > 1.5):
                     return
+
+    def _coverage(self, status: dict, turn: str | None = None, *, previous: float | None = None) -> float:
+        """A heartbeat cannot cover a missing, unexpected or already expired key."""
+        now = self.clock()
+        expected = (["W", turn], [turn, "W"]) if turn else (["W"],)
+        if ((previous is not None and now >= previous)
+                or not active_release_reservation(status, "W", now)
+                or status["possibleHeld"] not in expected
+                or not now+.42 < status["deadlineMonotonicSeconds"] <= now+.71):
+            raise Stop("running lease unavailable")
+        return status["deadlineMonotonicSeconds"]
+
+    def _run(self, run: ForwardRun, move: Move, ack: dict, deferred: list, turns: list) -> None:
+        """Keep one forward reservation through fresh, measured course corrections.
+
+        No parent audit writes or mouse actions during the hold. End the
+        turn first on every error path. The outer finally still releases W
+        if reserving, pressing, releasing or clearing a turn fails.
+        """
+        expiry = self._coverage(ack)
+        next_read = self.clock()+.03
+        turn = None
+        started = None
+        cancelled_once = False
+
+        def end_turn() -> float:
+            nonlocal turn, started
+            active, down = turn, started
+            turn = started = None
+            if down is not None:
+                up = self._release(active.key)
+            status = self.worker.clear(active.key)
+            if down is not None:
+                turns[-1]["up"] = up
+                run.turned(active, up, up-down)
+            return self._coverage(status, previous=expiry)
+
+        try:
+            while True:
+                now = self.clock()
+                forward_until = min(run.until, expiry-.12, self.guard.deadline-.04)
+                until = forward_until
+                if now >= until:
+                    return
+                if turn:
+                    if now >= started+turn.seconds:
+                        expiry = end_turn()
+                        continue
+                    until = min(until, started+turn.seconds)
+                self.sleep(min(.010, until-now))
+                self._check(held="W", steering=turn.key if turn else None)
+                now = self.clock()
+                if now < next_read or now >= until:
+                    continue
+                next_read = now+.032
+                newer = self._read()
+                if newer is None:
+                    return
+                if not self._accept(newer, deferred, holding_move=True):
+                    continue
+                now = self.clock()
+                # A capture can cross the end of a short A/D tap. The
+                # deadline for that tap is not the deadline for W. The
+                # next iteration releases steering before any next read.
+                if now >= forward_until or not can_continue(run.start, move, newer):
+                    return
+                # Use the timestamp recorded with this exact observation.
+                # Even a small clock difference can change a boundary
+                # decision during the offline audit of the same sample.
+                observed = deferred[-1][0]
+                correction = run.advance(newer, observed, turning=turn is not None)
+                if run.until <= now or turn or run.last_motion != observed:
+                    continue
+                self._check(held="W")
+                now = self.clock()
+                if now >= min(run.until, expiry-.12):
+                    return
+                if correction:
+                    if self.actions >= 600 or self.guard.deadline-now <= correction.seconds+.08:
+                        return
+                    status = self.worker.reserve(correction.key)
+                    turn = correction
+                    item = dict(key=turn.key, sequence=newer.sequence,
+                                seconds=turn.seconds, cancelled=True)
+                    turns.append(item)
+                    expiry = self._coverage(status, turn.key, previous=expiry)
+                    self._check(held="W")
+                    current = self._read()
+                    if current != newer:
+                        # A publication between reservation and DOWN
+                        # invalidates the turn. W may continue only on
+                        # fresh motion toward the same eligible goal.
+                        # Two consecutive lost confirmations indicate
+                        # that we can no longer steer reliably.
+                        if current is None or not self._accept(current, deferred, holding_move=True):
+                            return
+                        at = deferred[-1][0]
+                        if (cancelled_once or at >= run.until
+                                or not can_continue(run.start, move, current)):
+                            return
+                        expiry = end_turn()
+                        cancelled_once = True
+                        run.advance(current, at, turning=False)
+                        if run.last_motion != at:
+                            return
+                        continue
+                    if not permits(newer, turn):
+                        return
+                    self._check(held="W")
+                    now = self.clock()
+                    if now >= run.until-.05 or now >= self.guard.deadline-.08:
+                        return
+                    started = now
+                    cancelled_once = False
+                    del item["cancelled"]
+                    item["down"] = now
+                    if self.controls.send(turn.key, True) is not True:
+                        raise Stop("OS refused running turn")
+                    self.actions += 1
+                elif expiry-now <= .42:
+                    # Only a new, moving, still eligible sample reaches this
+                    # branch. Repeated frames grant no additional coverage.
+                    expiry = self._coverage(self.worker.renew(), previous=expiry)
+                    self._check(held="W")
+        finally:
+            if turn:
+                end_turn()
 
     def _release(self, key: str) -> float:
         """Always attempt UP, even on window loss. Retain uncertain leases."""
@@ -251,6 +370,7 @@ class Driver:
         attempted = False
         released = None
         deferred = []
+        run, turns = None, []
         try:
             # A reserve operation can stall. Only use the exact sample that
             # justified the action. If it advanced, decide anew on next tick.
@@ -274,7 +394,12 @@ class Driver:
             if self.controls.send(key, True) is not True:
                 raise Stop("OS refused input")
             self.actions += 1
-            self._hold(frame, action, key, start+duration, deferred)
+            if key == "W":
+                run = self.pilot.nav.begin_run(frame, action, start)
+            if run:
+                self._run(run, action, ack, deferred, turns)
+            else:
+                self._hold(frame, action, key, start+duration, deferred)
         finally:
             # Even a failed or throwing DOWN may have been inserted. Leave
             # the child armed if UP is uncertain. No file I/O before UP.
@@ -286,8 +411,9 @@ class Driver:
             for observed, sample in deferred:
                 self.log("frame", frame=asdict(sample), observed=observed)
             if attempted:
+                details = dict(run=dict(down=start, up=released, turns=turns)) if run else {}
                 self.log("released", key=key, button=control, sequence=frame.sequence,
-                         duration=round(released-start, 5), reason=action.reason)
+                         duration=round(released-start, 5), reason=action.reason, **details)
         if released is not None:
             if control in (1, 2, 3, 4, 6):
                 self.observations.released_cast(frame)

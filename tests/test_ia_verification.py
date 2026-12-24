@@ -167,3 +167,39 @@ class CheckRunTests(unittest.TestCase):
         check = json.loads(out)["verification"]
         self.assertEqual(check["killStepsWithHits"], 1)
         self.assertFalse(check["allKillStepsMatched"])
+
+    def test_continuous_forward_and_turns_need_overlapping_release_coverage(self):
+        from test_ia_stride import recorded_road
+        proof, self.result, self.events, self.ledger = recorded_road()
+        self.save(self.root/"admission.json", proof)
+        self.flush()
+        code, out, err = self.check("--json")
+        self.assertEqual(code, 0, (out, err))
+        reviewed = json.loads(out)["verification"]
+        self.assertEqual(reviewed["releasedInputs"], self.result["actions"])
+        self.assertEqual(reviewed["forwardPresses"], 1)
+        self.assertGreater(reviewed["runningTurns"], 0)
+        self.assertGreater(reviewed["forwardSeconds"], 4.)
+        heartbeat = next(r for r in self.ledger if r.get("action") == "renew")
+        first = next(r for r in self.events if "run" in r)["run"]["turns"][0]
+        for row, key, change in ((heartbeat, "monotonicSeconds", 0.),
+                                 (heartbeat["status"], "possibleHeld", []),
+                                 (first, "up", 133.), (first, "key", "W"), (first, "sequence", 0)):
+            with self.subTest(field=key), patch.dict(row, {key:change}):
+                self.flush()
+                self.reject()
+
+    def test_cancelled_turn_uses_a_lease_but_does_not_count_as_an_input(self):
+        from test_ia_stride import recorded_road
+        proof, self.result, self.events, self.ledger = recorded_road(advance_during_reserve=True)
+        self.save(self.root/"admission.json", proof)
+        self.flush()
+        code, out, err = self.check("--json")
+        self.assertEqual(code, 0, (out, err))
+        reviewed = json.loads(out)["verification"]
+        self.assertEqual(reviewed["runningTurns"], self.result["actions"]-1)
+        cancelled = next(r["run"]["turns"][0] for r in self.events if "run" in r)
+        for field, bad in (("down", 1.), ("cancelled", False), ("key", "W")):
+            with self.subTest(field=field), patch.dict(cancelled, {field:bad}):
+                self.flush()
+                self.reject()

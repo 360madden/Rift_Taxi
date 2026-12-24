@@ -50,6 +50,21 @@ class PracticeTests(TestCase):
             distances.append(data["travel"])
         self.assertLess(distances[0], distances[1])
 
+    def test_movement_exercises_the_real_driver_and_lease_through_three_bends(self):
+        for _ in range(2):
+            result = self.rehearsal("--scenario", "movement")
+            self.assertEqual(result["forwardPresses"], 1)
+            self.assertGreaterEqual(result["runningTurns"], 3)
+            self.assertGreaterEqual(result["forwardDuty"], .95)
+            self.assertGreater(result["travel"], 60)
+            self.assertTrue(result["released"] and result["modelCompleted"])
+            self.assertGreater(result["renewals"], 15)
+            self.assertLessEqual(result["finalGap"], 4.5)
+        code, text, err = invoke("ia", "practice", "--scenario", "movement")
+        self.assertEqual(code, 0, err)
+        for phrase in ("Forward", "Running turns", "No game input"):
+            self.assertIn(phrase, text)
+
     def test_all_objectives_without_credit_do_not_make_a_success(self):
         data = self.rehearsal("--scenario", "missing-credit", expected=1)
         self.assertEqual((data["objectiveHits"], data["interactions"]), (4, 1))

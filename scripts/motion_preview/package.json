@@ -1,0 +1,12 @@
+{
+  "name": "rift-taxi-motion-preview",
+  "private": true,
+  "description": "Optional offline viewer build tools only",
+  "scripts": {
+    "build": "python -B build.py"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.11",
+    "three": "0.180.0"
+  }
+}

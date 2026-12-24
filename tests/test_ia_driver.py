@@ -44,7 +44,14 @@ class Plant:
     def clear(self, key):
         self.events.append(("clear", key))
         self.ledger.remove(key)
-        return {"possibleHeld": [], "stopped": False}
+        return self._status()
+
+    def renew(self):
+        return self._status()
+
+    def _status(self):
+        return {"possibleHeld": sorted(self.ledger), "stopped": False,
+                "deadlineMonotonicSeconds": self.t+self.deadline_s if self.ledger else None}
 
     def elapse(self, seconds):
         self.t += seconds
@@ -91,6 +98,18 @@ class Plant:
         self.driver.tick()
         self.tick()
         assert self.point == self.layout.control(2)
+
+    def assert_released(self):
+        """Verify balanced inputs even when a turn is nested under W."""
+        assert not self.held and not self.ledger
+        stack = []
+        for event, key in self.events:
+            if event == "down":
+                assert not stack or stack == ["W"] and key in ("A", "D")
+                stack.append(key)
+            elif event == "up":
+                assert stack and stack.pop() == key
+        assert not stack
 
 
 class DriverTests(unittest.TestCase):

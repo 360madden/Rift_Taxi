@@ -516,8 +516,9 @@ class ExternalReleaseSupervisor:
 
         This path cannot arm the navigation backend or attest a yaw. The
         trial driver separately checks the actor and quest on every edge.
-        TTL covers a single <=400 ms movement with time for the reply,
-        preflight and release. The trial never renews a held key.
+        The 700 ms lease covers short inputs and is refreshed only with
+        new movement feedback on a continuous approach. The steering key
+        has its own reservation and must be released before forward.
         """
         if (not isinstance(desktop, DesktopCandidate) or desktop.foreground is not True
                 or not isinstance(desktop.executable_path, str)

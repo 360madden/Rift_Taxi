@@ -46,3 +46,4 @@ Thumbs.db
 
 # Development-only generated cloud receipts
 cloud-results/
+scripts/motion_preview/node_modules/

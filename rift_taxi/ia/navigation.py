@@ -1,4 +1,4 @@
-"""Short, observed approaches inside a single, visually checked IA scene.
+"""Observed approaches inside a single, visually checked IA scene.
 
 This module plans one bounded input at a time. The driver must recheck
 identity, owner, actual objective and release before every edge. No input
@@ -9,6 +9,7 @@ route or terrain guarantee. Y is vertical. Times are monotonic seconds.
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 
 from .guard import Guard, Stop
@@ -112,6 +113,7 @@ class _Pending:
     released: float
     duration: float
     area: _Area | None
+    running: bool = False
 
 
 class Navigator:
@@ -125,6 +127,8 @@ class Navigator:
 
     def __init__(self):
         self._pending: _Pending | None = None
+        self._leg: tuple[Frame, Point, float] | None = None
+        self._running: ForwardRun | None = None
         self._rest: tuple[float, Point] | None = None
         self._slope = False
         self._rise: tuple[_Area, float, float, float] | None = None
@@ -150,10 +154,30 @@ class Navigator:
 
     def sent(self, frame: Frame, move: Move, released: float, duration: float) -> None:
         """Record only an accepted and released move, using actual held time."""
+        run, self._running = self._running, None
+        if run and run.distance >= .28:
+            # The measured arc is already accounted for. Only the tail
+            # between the last sample and settling remains to be measured.
+            if (self._pending or move.key != "W" or frame != run.start
+                    or not 0 <= released-run.observed <= .35 or not 0 < duration):
+                raise Stop("unresolved or excessively delayed running movement")
+            self.travelled += run.distance
+            self._pending = _Pending(run.last.position, move, released,
+                                     released-run.observed+.12, _Area.search(run.last), True)
+            self._rest = None
+            return
         if self._pending or not 0 < duration <= .52:
             raise Stop("unresolved or excessively delayed movement")
         self._pending = _Pending(frame.position, move, released, duration, _Area.search(frame))
         self._rest = None
+
+    def begin_run(self, frame: Frame, move: Move, now: float) -> ForwardRun | None:
+        """Only a fresh eligible forward proposal can start a continuous leg."""
+        leg, self._leg = self._leg, None
+        if not leg or move.key != "W" or frame != leg[0] or self._pending or self._running:
+            return None
+        self._running = ForwardRun(self, frame, leg[1], leg[2], now)
+        return self._running
 
     def _climb(self, area: _Area, pos: Point, course: float, moved: float, rise: float) -> None:
         """Use two aligned, settled uphill steps to leave a steepening approach.
@@ -249,6 +273,12 @@ class Navigator:
             return False
         self._pending = self._rest = None
         self.travelled += moved
+        if pending.running:
+            # Course and grade came from the latest in-motion samples.
+            # Using the chord from DOWN to UP would undo a running turn.
+            if moved > .3 and height > moved*.45:
+                self._slope = True
+            return True
         if pending.move.key != "W":
             # Retain a rise through a small correction. The next W
             # must independently confirm that the bearings still align.
@@ -278,6 +308,10 @@ class Navigator:
             self._climb(area, pos, course, moved, rise)
         else:
             self._rise = None
+        self._measure_course(course, now)
+        return True
+
+    def _measure_course(self, course: float, now: float) -> None:
         if self._changed:
             previous, signed = self._changed
             self._changed = None
@@ -293,7 +327,6 @@ class Navigator:
                 if self._failed_turns >= 2:
                     raise ApproachStop("two turns without reliable course feedback")
         self._course, self._expires = course, now+3.
-        return True
 
     def approach(self, frame: Frame, now: float, *, stop_at: float,
                  face: bool = False, search_area: bool = False) -> Move | None:
@@ -303,6 +336,7 @@ class Navigator:
         cast. Zero height on a marker is unknown. Markers with infeasible
         elevation or beyond the local scene do not justify blind travel.
         """
+        self._leg = None
         dest, pos = frame.destination, frame.position
         if self._pending or not dest or not frame.objective or frame.casting:
             return None
@@ -341,6 +375,9 @@ class Navigator:
             # opposite side. Both require a measured translation to proceed.
             return Move("D", .19, "clear obstruction") if self._stalled == 1 else Move(
                 "A", .37, "try opposite side")
+        if (not (face or self._bypass or self._slope or self._stalled or frame.secure or frame.combat)
+                and distance > stop_at+2. and frame.health >= 55 and not frame.action):
+            self._leg = frame, dest, stop_at
         if self._course is None or now > self._expires:
             self._course = None
             return Move("W", .10 if self._bypass else .14, "measure forward course")
@@ -358,3 +395,146 @@ class Navigator:
         cap = .14 if self._slope else .25 if self._bypass else .38
         reason = "cross incline" if self._bypass else "close distance"
         return Move("W", min(cap, max(.075, (distance-stop_at)/self._speed)), reason)
+
+
+class ForwardRun:
+    """Steer one leg from measured motion. Never authorizes an input by itself.
+
+    In motion, each new displacement justifies up to 200 ms. Startup
+    allows two publication intervals for the first displacement on an
+    open leg. This horizon is independent of the worker lease and the
+    trial deadline. Sum measured segments to account for curved motion.
+    """
+
+    horizon = .20
+
+    def __init__(self, nav: Navigator, frame: Frame, goal: Point, stop_at: float, now: float):
+        self.nav = nav
+        self.start = self.last = frame
+        self.goal = goal
+        self.stop_at = stop_at
+        self.observed = self.last_motion = now
+        self.until = now+self.horizon
+        # A 10 Hz status tick can arrive before the first translated
+        # position. Only a distinct, still eligible first tick on an
+        # open approach can unlock a second tick plus capture jitter.
+        room = min(_PATH-nav.travelled, _RADIUS-horizontal(frame.position, nav._origin),
+                   horizontal(frame.position, goal)-stop_at) if nav._origin is not None else 0.
+        self._startup_limit = now+.26 if room > 4. else self.until
+        self.distance = 0.
+        self._turn_end = -math.inf
+        self._from = frame.position
+        self._turns: deque[float] = deque(maxlen=6)
+        self._speed = nav._speed
+
+    def turned(self, move: Move, released: float, duration: float) -> None:
+        """Measure the new course only after the last turning sample."""
+        nav = self.nav
+        if not 0 < duration <= .32 or nav._course is None:
+            raise ApproachStop("running turn response unavailable")
+        nav._changed = nav._course, duration if move.key == "D" else -duration
+        nav._course = None
+        self._turn_end = released
+        self._turns.append(self.distance)
+
+    def advance(self, frame: Frame, now: float, *, turning: bool) -> Move | None:
+        """Process one distinct, guard-accepted update with W held."""
+        nav, pos, previous = self.nav, frame.position, self.last
+        elapsed = (frame.clock-previous.clock) % 2**24 / 100.
+        moved = horizontal(pos, previous.position)
+        rise = pos[1]-previous.position[1]
+        self.last, self.observed = frame, now
+        self.distance += moved
+        if (nav._origin is None or horizontal(pos, nav._origin) > _RADIUS
+                or abs(pos[1]-nav._origin[1]) > _HEIGHT):
+            raise Stop("left the trial area")
+        if nav.travelled+self.distance > _PATH:
+            raise Stop("trial path limit reached")
+        if moved > .6+12*elapsed:
+            raise ApproachStop("implausible speed for a walking approach")
+        if abs(rise) > max(.85, .85*moved):
+            raise ApproachStop("unsafe grade or fall")
+        if now >= self.until or not 0 < elapsed <= self.horizon:
+            self.until = now
+            return None
+        if moved < .08:
+            # A frozen frame never gets here. Later stationary ticks
+            # cannot extend the fixed limit or renew the worker lease.
+            if (previous is self.start and abs(rise) < .08 and not frame.secure
+                    and frame.destination == self.start.destination):
+                self.until = self._startup_limit
+            return None
+        self.last_motion = now
+        self._speed = min(10., max(3., self._speed*.65+.35*moved/elapsed))
+        nav._speed = self._speed
+        nav._stalled = 0
+        # Return to short terrain probes on the first sustained incline.
+        # A second rising segment can request a lateral bypass.
+        grade = abs(rise) > max(.14, .45*moved)
+        area = _Area.search(frame)
+        if grade:
+            nav._slope = True
+            if rise > 0 and area and area == _Area.search(previous):
+                bearing = math.atan2(pos[2]-previous.position[2], pos[0]-previous.position[0])
+                nav._climb(area, pos, bearing, moved, rise)
+            self.until = now
+            return None
+        nav._rise = None
+        goal = self.goal if frame.source == Source.MARKER else frame.destination
+        if (goal is None or frame.combat or frame.secure or frame.action or frame.health < 55
+                or (goal[1] and abs(goal[1]-pos[1]) > max(4., .45*horizontal(pos, goal)))
+                or (frame.source != Source.MARKER and previous.destination
+                    and horizontal(previous.destination, goal) > 3.)):
+            self.until = now
+            return None
+        gap = horizontal(pos, goal)
+        stop_at = self.stop_at
+        # Once inside likely range, stop to select. Repeating the same
+        # unsuccessful name search every few yards breaks the approach.
+        if frame.can_target and frame.source == Source.MARKER and frame.kind in (Kind.KILL, Kind.DEFEND):
+            probe = max(stop_at, min(35., frame.reach*.9))
+            if horizontal(self.start.position, goal) > probe+2.:
+                stop_at = probe
+        room = min(_PATH-nav.travelled-self.distance, _RADIUS-horizontal(pos, nav._origin))
+        # Aim a little inside the usable range. The final hold may be
+        # shorter than a single UI period. Never extrapolate another leg.
+        left = min(room-.8, gap-max(.85, stop_at-.55))
+        self.until = now+min(self.horizon, max(0., left/self._speed-.035))
+        if turning or now-self._turn_end < .12:
+            self._from = pos
+            return None
+        baseline = horizontal(self._from, pos)
+        if baseline < .32:
+            return None
+        course = math.atan2(pos[2]-self._from[2], pos[0]-self._from[0])
+        self._from = pos
+        nav._measure_course(course, now)
+        error = _angle(math.atan2(goal[2]-pos[2], goal[0]-pos[0])-course)
+        # A reversal or a very close goal needs the established stationary
+        # turn probe. For modest bends keep W down, then observe the arc
+        # before considering another adjustment, including reversed keys.
+        # A wider turn needs room for the measured speed, observation
+        # delay and a correction if the turn convention is reversed.
+        bend = 1.95 if min(room, left) > self._speed*2. and not area else 1.35
+        if abs(error) > bend:
+            self.until = now
+        elif (left > 2.5 and gap > 4. and now-self._turn_end > .25
+              and abs(error) > max(.13, math.atan2(.35, gap))):
+            # Many corrections are normal over a long winding leg. A
+            # cluster with little forward travel warrants a fresh probe.
+            if len(self._turns) == self._turns.maxlen and self.distance-self._turns[0] < 8.:
+                self.until = now
+                return None
+            delta = error/nav._rate
+            # A measured correction may span more than one publication,
+            # but never extends its own forward or steering authority.
+            limit = .25
+            if not nav._measured:
+                # Until we know the sign, the first tap can increase the
+                # error. Spend at most half the remaining angle at the
+                # nominal turn rate, with the same minimum tap as below.
+                margin = bend - abs(error)
+                limit = min(.13, max(.04, .5*margin/abs(nav._rate)))
+            return Move("D" if delta > 0 else "A",
+                        min(limit, max(.04, abs(delta)*.91)), "steer while running")
+        return None

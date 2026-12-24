@@ -8,10 +8,13 @@ Use Python 3.11 or newer. Open PowerShell in the folder containing `taxi.py`. No
 python taxi.py
 python taxi.py ia practice
 python taxi.py ia practice --style melee
+python taxi.py ia practice --scenario movement
 python taxi.py status
 ```
 
 The first command shows the short guide. Practice shows the local controller working through a blocked path, two enemies, a self-heal and a rescue. Compare the hit distances and total travel between ranged and melee. To see how it handles missing quest credit, run `python taxi.py ia practice --scenario missing-credit`. This deliberately ends with exit code 1. Simulations send no game input and create no adventure history.
+
+**Check movement** with `python taxi.py ia practice --scenario movement`. Taxi follows a simulated guide through three bends using position updates ten times per second. Look for one forward press, turns while running and confirmed release at the end. The percentage is the share of the first-to-last forward interval with W down. Add `--json` for exact counts and simulated hold times. For a visual comparison, see the optional [offline viewer](../scripts/motion_preview/README.md) in the source repository.
 
 Use `python taxi.py commands` to browse the full index, `python taxi.py commands route` to search it or `python taxi.py help ia start` to inspect a command. A spelling suggestion never runs a command for you.
 
@@ -53,6 +56,8 @@ python taxi.py ia start --minutes 5 --scale 100
 ```
 
 Switch to the intended RIFT window within five seconds. After that countdown, click **IA link** once within the next 25 seconds and leave the pointer still. The local controller checks the active character, actor, objective and controls. It can approach, select, fight, recover and try supported interactions. The limit is 1–10 minutes or `--seconds 1` through `--seconds 600`. Starting a run never queues the next adventure.
+
+Start with autorun and follow off. On an open approach Taxi holds W and steers with A or D when the position updates support it. It releases for actions, hazards, lost feedback and arrival. Leave the movement keys alone while it runs. The release worker can lift held keys. It cannot verify the state of a game autorun toggle.
 
 **Hold F12 in RIFT to stop.** Ctrl+C in the launching terminal or closing the launcher also requests a stop. If needed, use `python taxi.py ia stop` in a second terminal from the same installation. When several recent attempts are unfinished, give the exact ID from `ia history`. A stop request alone does not confirm release. Check the result and verify W, A, D and the left mouse button if release is uncertain.
 
