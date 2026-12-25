@@ -14,6 +14,22 @@ from rift_taxi.ia.link import InvalidFrame, Kind, Source
 from rift_taxi.ia.screen import Layout
 
 
+class FreshStartTests(unittest.TestCase):
+    def test_credit_or_replacement_during_hover_stops_before_first_down(self):
+        # The live client may change after admission, while the cursor is
+        # waiting for RIFT to report the actual button's hover event.
+        for change in (dict(done=1), dict(total=7), dict(done=None), dict(objective=17)):
+            with self.subTest(change=change):
+                plant = Plant()
+                plant.frame = replace(plant.frame, done=0, flags=0)
+                plant.driver.guard = Guard(Scope.from_frame(plant.frame), plant.frame,
+                                           start=1., seconds=20, fresh=plant.frame)
+                plant.hover()
+                with self.assertRaisesRegex(Stop, "zero"):
+                    plant.tick(hover=2, **change)
+                self.assertFalse(plant.held or plant.ledger or plant.driver.actions)
+
+
 class Plant:
     """Implements the fake Windows controls, screen and independent release ledger."""
     layout = Layout(0, 20, 1900, 1080)

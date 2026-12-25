@@ -1,4 +1,4 @@
-"""Read only Taxi's opt-in status strip from a pinned foreground RIFT client.
+"""Read Taxi's opt-in strip and an optional central IA question from pinned RIFT.
 
 Use GridReader as a context manager on the sampling thread. It temporarily
 uses physical monitor pixels, copies the strip into a top-down DIB and emits
@@ -44,6 +44,12 @@ class Layout:
         x, y = self._point(393, 430)
         right, bottom = self._point(393 + COLS*10, 430 + ROWS*10)
         return x, y, right-x, bottom-y
+
+    @property
+    def question(self) -> tuple[int, int, int, int]:
+        """Central question area. Share the status DIB's exact pixel stride."""
+        width, height = self.grid[2], round(240*self.scale)
+        return (self.x+(self.width-width)//2, self.y+(self.height-height)//2, width, height)
 
     def control(self, index: int) -> tuple[int, int]:
         """Centers only. Actual hover from the next client tick is mandatory."""
@@ -134,7 +140,9 @@ class GridReader:
             stack.callback(u.SetThreadDpiAwarenessContext, previous)
             self.layout = self._layout()
             self.verify()
-            _, _, w, h = self.layout.grid
+            # Only read the first few rows for the grid. The optional
+            # question scan uses the same DIB between status observations.
+            _, _, w, h = self.layout.question
             self._desktop = _require(u.GetDC(None))
             stack.callback(u.ReleaseDC, None, self._desktop)
             self._dest = _require(g.CreateCompatibleDC(self._desktop))
@@ -191,3 +199,25 @@ class GridReader:
         _require(self._g.BitBlt(self._dest, 0, 0, w, h, self._desktop, x, y, 0x00CC0020))
         _require(self._g.GdiFlush())
         return decode_pixels(self.layout, ct.string_at(self._bits, w*h*4))
+
+    def question(self, point: tuple[int, int] | None = None) -> bytes:
+        """Return a transient green channel crop, never text from another app.
+
+        Check ownership at the center, edges and eventual button position.
+        RIFT's gold and white text stand out in green against its dark panels.
+        No other client area is copied or sent to the local text reader.
+        """
+        if not self._open:
+            raise RuntimeError("reader is closed")
+        self.verify()
+        x, y, w, h = self.layout.question
+        if point and not (x <= point[0] < x+w and y <= point[1] < y+h):
+            raise IdentityUnavailable("question control outside RIFT panel")
+        points = [(a, b) for a in (x, x+w//2, x+w-1) for b in (y, y+h//2, y+h-1)]
+        if point:
+            points.append(point)
+        if any(self._u.WindowFromPoint(wt.POINT(*p)) != self.pin.window_handle for p in points):
+            raise IdentityUnavailable("RIFT question covered by another window")
+        _require(self._g.BitBlt(self._dest, 0, 0, w, h, self._desktop, x, y, 0x00CC0020))
+        _require(self._g.GdiFlush())
+        return ct.string_at(self._bits, w*h*4)[1::4]

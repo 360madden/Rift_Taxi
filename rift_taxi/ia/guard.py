@@ -56,6 +56,15 @@ class Scope:
             raise ValueError("invalid adventure count")
 
 
+def require_zero(frame: Frame, opening: Frame) -> None:
+    """Bind a fresh start to a counted objective, even across a loading screen."""
+    if (not opening.quest or not opening.objective or opening.done != 0
+            or not opening.total or opening.total < 1
+            or (frame.quest, frame.objective, frame.done, frame.total) !=
+               (opening.quest, opening.objective, 0, opening.total)):
+        raise Stop("require the same fresh IA objective at zero")
+
+
 class Guard:
     """Two advancing frames to act. An invalid sample immediately cancels input.
 
@@ -70,19 +79,25 @@ class Guard:
     # behind many individually small changes or a short capture gap.
     max_idle_displacement = .45
 
-    def __init__(self, scope: Scope, character: str | Frame, *, start: float, seconds: float):
+    def __init__(self, scope: Scope, character: str | Frame, *, start: float, seconds: float,
+                 fresh: Frame | None = None):
         scope.require(character)
         if type(seconds) not in (int, float) or not 1 <= seconds <= 600:
             raise ValueError("duration must be 1..600 seconds")
         if type(start) not in (int, float) or not 0 <= start < 1e12:
             raise ValueError("invalid monotonic start")
         self.scope = scope
+        self._opening = fresh
         self.deadline = start + seconds
         self.last: Frame | None = None
         self._stationary: Point | None = None
         self.last_change = self._now = start
         self._confirm = True
         self._terminal: Stop | None = None
+
+    def input_started(self) -> None:
+        """A physical DOWN, not a cursor move or reservation, ends the zero gate."""
+        self._opening = None
 
     def stop(self, reason: str, *, completed: bool = False) -> None:
         if self._terminal is None:
@@ -128,6 +143,11 @@ class Guard:
             self._stationary = frame.position
         elif math.dist(frame.position, self._stationary) > self.max_idle_displacement:
             self.stop("uncommanded movement while controls were idle")
+        if self._opening is not None:
+            try:
+                require_zero(frame, self._opening)
+            except Stop as exc:
+                self.stop(str(exc))
         if frame.finished != s.finished:
             if (previous is not None and frame.completed == s.quest
                     and frame.finished == (s.finished+1) % 256):

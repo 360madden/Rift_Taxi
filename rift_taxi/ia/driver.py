@@ -28,6 +28,18 @@ class Controls(Protocol):
     def send(self, key: str, down: bool) -> bool: ...
 
 
+def release_control(controls: Controls, key: str, clock, sleep) -> float:
+    """Attempt UP even after focus loss, retaining the lease on any uncertainty."""
+    if controls.send(key, False) is not True:
+        raise Stop("OS refused release, retained emergency lease")
+    released = clock()
+    for _ in range(6):
+        if key not in controls.pressed():
+            return released
+        sleep(.004)
+    raise Stop("release unobserved, retained emergency lease")
+
+
 class Driver:
     """Consume fresh UI updates for one confirmed maneuver or click per tick.
 
@@ -248,7 +260,7 @@ class Driver:
             active, down = turn, started
             turn = started = None
             if down is not None:
-                up = self._release(active.key)
+                up = release_control(self.controls, active.key, self.clock, self.sleep)
             status = self.worker.clear(active.key)
             if down is not None:
                 turns[-1]["up"] = up
@@ -346,17 +358,6 @@ class Driver:
             if turn:
                 end_turn()
 
-    def _release(self, key: str) -> float:
-        """Always attempt UP, even on window loss. Retain uncertain leases."""
-        if self.controls.send(key, False) is not True:
-            raise Stop("OS refused release, retained emergency lease")
-        released = self.clock()
-        for _ in range(6):
-            if key not in self.controls.pressed():
-                return released
-            self.sleep(.004)
-        raise Stop("release unobserved, retained emergency lease")
-
     def _press(self, frame: Frame, action: Action) -> None:
         """Reserve first. Re-sample after ACK. Close before reporting results."""
         control = action.button if isinstance(action, Click) else 0
@@ -393,6 +394,7 @@ class Driver:
             attempted = True
             if self.controls.send(key, True) is not True:
                 raise Stop("OS refused input")
+            self.guard.input_started()
             self.actions += 1
             if key == "W":
                 run = self.pilot.nav.begin_run(frame, action, start)
@@ -404,7 +406,7 @@ class Driver:
             # Even a failed or throwing DOWN may have been inserted. Leave
             # the child armed if UP is uncertain. No file I/O before UP.
             if attempted:
-                released = self._release(key)
+                released = release_control(self.controls, key, self.clock, self.sleep)
             status = self.worker.clear(key)
             if status.get("possibleHeld") != [] or status.get("stopped") is not False:
                 raise Stop("release ledger did not clear")

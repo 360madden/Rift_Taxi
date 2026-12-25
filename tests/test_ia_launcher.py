@@ -87,6 +87,12 @@ class LauncherTests(unittest.TestCase):
         self.assertNotEqual(self.session.path, first)
         self.session.poll()
 
+    def test_teleport_requires_an_explicit_flag_and_still_watches_parent(self):
+        self.session.start(self.game, 360, 1., teleport=True)
+        command = self.start.call_args.args[0]
+        self.assertIn("--teleport", command)
+        self.assertIn("--watch-launcher", command)
+
     def test_invalid_options_cannot_start(self):
         for seconds, scale in ((0, 1.), (601, 1.), (True, 1.), (300, .49), (60, float("nan")),
                                (300, 2.01), (60, True)):

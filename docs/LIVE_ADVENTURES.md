@@ -85,6 +85,16 @@ On a slow Windows start, the companion can wait up to 12 seconds for the indepen
 
 Taxi detects the character from the current game session and reads the active role's book. It does not need a per-character configuration. If the player switches characters, use a new launch after arrival. The driver never transfers control across logins. A linked adventure keeps the learned row available before combat even during a non-kill objective. For those objectives, an unrelated hostile qualifies only while actually attacking the player.
 
+### Travel before the first action
+
+For an already accepted trip, use `python taxi.py ia start --fresh --minutes 6` to require a visible zero on the same counted objective through the first gameplay input. This option cannot establish whether an earlier stage was already finished.
+
+With a fresh IA and its initial question still open, use `python taxi.py ia start --teleport --minutes 6`. Keep the panel centered and **IA link** off until the usual launch gesture. This enables one real outbound click. Windows needs its English OCR language component. Taxi reads the central question area locally, confirms a supported IA question with **Teleport** and **Ignore**, checks the live character, counter, focus and pixels again, and presses only the recognized positive label. Ambiguous or changed text stops the launch. The clock includes recognition and loading.
+
+After releasing the mouse, Taxi waits up to 30 seconds within the original limit for relocation and two advancing stable samples. Movement requires the original character, actor, link, quest and counted objective at zero, a new foreground check and a separate release worker. The motion controller still stops on a zone change. Joining, later offers, leaving the group and return travel remain separate. If travel fails, check RIFT promptly. Open **Instant Adventure** with the period key and look for **Teleport**. Recheck the group and objective before proceeding.
+
+For a two-command launch add `--teleport` to **both** commands below. The preview alone sends no input. It writes `departure.json` instead of a movement admission. The travel receipt in `travel/` is separate from the destination's `admission.json` and `trial/` files. A travel click alone never counts as a gameplay contribution.
+
 ### Preview before starting
 
 For a separate read-only check, enable the link first. The first command reads the foreground RIFT client and creates a new local directory. The second command enables real input. Run it from a launcher that keeps RIFT in the foreground, only after checking the scene, quest and character. The preview expires after 90 seconds and can be consumed only once. `--current-character` requires the exact actor observed during the preview.

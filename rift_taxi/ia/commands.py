@@ -113,6 +113,9 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--delay", type=int, default=5, metavar="SECONDS",
                             help="time to switch to RIFT, 0 to 15 (default 5)")
     if command == "start":
+        parser.add_argument("--fresh", action="store_true", help="require a counted objective at zero")
+        parser.add_argument("--teleport", action="store_true",
+                            help="accept one recognized English IA travel offer at zero before starting")
         limit = parser.add_mutually_exclusive_group()
         limit.add_argument("--minutes", type=int, metavar="N", help="1 to 10 minutes (default 5)")
         limit.add_argument("--seconds", type=int, metavar="N", help="alternative limit of 1 to 600 seconds")
@@ -416,10 +419,17 @@ def _start(args, term):
     if not args.json:
         term.line("ONE ADVENTURE    /    Real game input    /    Hold F12 to stop", code="1;33")
         term.line("Gameplay automation risks account penalties. Leave IA link off.")
+        if args.teleport:
+            term.line("Leave the fresh IA travel prompt open. Travel counts toward the time limit.")
         term.line("Switch to RIFT within 5 seconds. Click IA link once after the countdown.")
         term.stream.flush()
+    options = {}
+    if args.fresh:
+        options["fresh"] = True
+    if args.teleport:
+        options["teleport"] = True
     session.start(args.addon or installation.addon_directory(), args.seconds, args.scale,
-                  character=args.character)
+                  character=args.character, **options)
     previous = None
     display_failed = False
     need_stop = warned = False

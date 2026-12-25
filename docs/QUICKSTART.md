@@ -70,6 +70,8 @@ Inside the game, use `/rifttaxi status` for the full text behind shortened label
 
 ## One supervised Instant Adventure
 
+To start from zero after travel, add `--fresh`. To let Taxi handle an initial English IA question, leave it visible and use `python taxi.py ia start --teleport --minutes 6` with the same launch gesture below. The travel option requires a counted objective at zero and includes travel in the six minutes. If the question is unrecognized, check the game immediately. See [travel and recovery](LIVE_ADVENTURES.md#travel-before-the-first-action).
+
 **Real input can put the game account at risk.** Only use this command for a deliberately supervised test. Join a single IA in RIFT, accept the initial travel and verify a clear, walkable area. Close chat and dialogs, stand still, check W forward and A/D turn, and leave **IA link** off.
 
 ```powershell

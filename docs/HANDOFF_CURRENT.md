@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## IA travel and zero-count launches, 25 December 2026 UTC
+
+The local CLI now has two opt-in safeguards. `ia start --fresh` holds a counted objective at zero through the first gameplay input. `ia start --teleport` requires zero before travel as well. It checks for the centered English IA question, verifies both controls and the title again at click time, releases before loading and requires a new destination admission. The clock runs through travel. See [travel checks](LIVE_ADVENTURES.md#travel-before-the-first-action).
+
+The 0.7.5 in-game files are unchanged. The initial tests cover synthetic questions, a local Windows OCR pass, a simulated transfer followed by a fight and rejected changes during travel. No real teleport or additional live completion is claimed by this checkpoint. Use a new, explicitly bounded test to check the actual dialog. Keep the original launch and destination evidence distinct.
+
 ## Rimetaloned Gustriders, 25 December 2026 UTC
 
 **Both six-minute attempts are spent. No live IA clear.** The [retry build](https://github.com/360madden/Rift_Taxi/actions/runs/51794354905) used the installed 0.7.5 add-on. The local controller alone took the hunt from 0/6 to 2/6, defended against a wildcat, selected a third enemy and stopped at 66.70 seconds after two unreliable turn measurements. The empowered target remained open. All 65 inputs were released. The operator returned the character to the exact starting spot in Sanctum at 100% health, out of the group with the link off. The [field report](LIVE_ADVENTURES.md#rimetaloned-gustriders-25-december-utc) separates this from the earlier [setup death](LIVE_ADVENTURES.md#winterguard-assassins-25-december-utc). No further live run was authorized.

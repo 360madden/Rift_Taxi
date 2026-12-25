@@ -35,7 +35,7 @@ from ..win32_identity import DesktopCandidate, Win32DesktopProbe, inspect_deskto
 from ..win32_input import Win32ScanSender
 from ..win32_mouse import Win32MouseSender
 from .driver import Driver
-from .guard import Guard, Scope, Stop
+from .guard import Guard, Scope, Stop, require_zero
 from .link import Frame, InvalidFrame, Point, fingerprint
 from .navigation import ApproachStop
 from .policy import unsupported_objective
@@ -279,13 +279,14 @@ def observe(args: argparse.Namespace, *, launcher_lost: threading.Event | None =
                      frame=asdict(frame))
     if not args.start_current:
         path.mkdir(parents=True, exist_ok=False)
-    _json(path/"admission.json", proof)
+    # Read-only travel previews cannot authorize an ordinary movement run.
+    _json(path/("departure.json" if args.teleport else "admission.json"), proof)
     print(json.dumps(proof["frame"], sort_keys=True))
     return pointer
 
 
 def _admit(path: Path, character: str | None, seconds: int, *,
-           current: bool = False) -> tuple[dict, Scope, DesktopCandidate]:
+           current: bool = False, departure: bool = False) -> tuple[dict, Scope, DesktopCandidate]:
     """Limit the preview to the same local clock epoch and a new run directory."""
     if (current is not True and not character) or (current and character is not None):
         raise ValueError("select either --character Name@Shard or --current-character")
@@ -293,7 +294,9 @@ def _admit(path: Path, character: str | None, seconds: int, *,
         raise ValueError("trial duration must be 1..600 seconds")
     if (path/"trial").exists() or (path/"STOP").exists():
         raise Stop("preview already consumed or stopped")
-    proof = json.loads((path/"admission.json").read_text(encoding="utf-8"))
+    if departure and ((path/"travel").exists() or (path/"admission.json").exists()):
+        raise Stop("departure already consumed")
+    proof = json.loads((path/("departure.json" if departure else "admission.json")).read_text(encoding="utf-8"))
     scope = Scope(**proof["scope"])
     # Cross-check receipt fields for inconsistency. The file cannot
     # grant authority by itself. Recheck against fresh samples in execute.
@@ -306,11 +309,77 @@ def _admit(path: Path, character: str | None, seconds: int, *,
     return proof, scope, desktop
 
 
+def _travel(path: Path, character: str | None, seconds: int, *, current: bool,
+            launch_pointer: tuple[int, int] | None, launcher_lost: threading.Event | None) -> int:
+    """Consume one departure ticket. Only a real arrival creates a normal trial."""
+    from .teleport import Crossing
+
+    proof, scope, desktop = _admit(path, character, seconds, current=current, departure=True)
+    first = Frame(**proof["frame"])
+    require_zero(first, first)
+    out = path/"travel"
+    out.mkdir(exist_ok=False)
+    start = time.monotonic()
+    deadline = start+seconds
+    result = dict(started=start, deadline=deadline, clicked=False, arrived=False, released=False)
+    try:
+        with GridReader(desktop, proof["layout"]["scale"]) as screen:
+            if asdict(screen.layout) != proof["layout"]:
+                raise Stop("RIFT layout changed before travel")
+            pointer = screen.cursor() if launch_pointer is None else launch_pointer
+            frame = _preview(screen, pointer, stationary=first.position)
+            scope.require(frame)
+            require_zero(frame, first)
+            if reason := unsupported_objective(frame):
+                raise Stop(reason)
+            controls = WindowsControls(path/"STOP", launcher_lost)
+            trip = Crossing(screen, controls, frame, pointer, deadline)
+            offer, pixels = trip.identify()
+            trip.check_origin()
+            with ExternalReleaseSupervisor.start_ia_trial(
+                desktop, audit_path=str(out/"release.jsonl"), dry_run=False,
+                check_startup=trip.check_origin,
+            ) as worker:
+                try:
+                    trip.press(worker, offer, pixels)
+                    result.update(clicked=True, clickedAt=time.monotonic())
+                finally:
+                    status = worker.stop()
+                    result["released"] = (status.get("stopped") is True
+                                          and status.get("possibleHeld") == []
+                                          and not controls.pressed())
+            if not result["released"]:
+                raise Stop("IA travel release unconfirmed")
+            # No release worker or held input during loading. The arrival
+            # ticket is new. Do not mutate or relax the origin's zone guard.
+            arrived = trip.arrive()
+            result.update(arrived=True, arrivedAt=time.monotonic(),
+                          distance=round(math.dist(first.position, arrived.position), 3))
+            proof.update(scope=asdict(Scope.from_frame(arrived)), observed=time.monotonic(),
+                         frame=asdict(arrived))
+            _json(path/"admission.json", proof)
+    except (KeyboardInterrupt, Exception) as exc:
+        result["reason"] = str(exc) or type(exc).__name__
+        raise
+    finally:
+        _json(out/"result.json", result)
+        print(json.dumps(result, sort_keys=True), flush=True)
+    # Rehash the executable, recheck layout and acquire a separate input
+    # worker at the destination. Time spent loading is charged to this run.
+    return execute(path, character, seconds, current=current, fresh=True, launch_pointer=trip.pointer,
+                   launcher_lost=launcher_lost, deadline=deadline)
+
+
 def execute(path: Path, character: str | None, seconds: int, *, current: bool = False,
+            fresh: bool = False,
+            deadline: float | None = None,
             launch_pointer: tuple[int, int] | None = None,
             launcher_lost: threading.Event | None = None) -> int:
     """Explicitly armed, single-use execution with a private verification trail."""
     proof, scope, desktop = _admit(path, character, seconds, current=current)
+    opening = Frame(**proof["frame"]) if fresh else None
+    if opening is not None:
+        require_zero(opening, opening)
     out = path/"trial"
     out.mkdir(exist_ok=False)
     result = dict(admitted=False, completed=False, lateQuestEvent=False, released=False,
@@ -335,6 +404,8 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                 if (Scope.from_frame(frame) != scope or frame.blocked or not frame.health
                         or frame.finished != scope.finished):
                     raise Stop("preview no longer matches an available player and adventure")
+                if opening is not None:
+                    require_zero(frame, opening)
                 if reason := unsupported_objective(frame):
                     raise Stop(reason)
                 if launcher_lost is not None and launcher_lost.is_set():
@@ -343,7 +414,11 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                 if controls.stopping() or controls.pressed():
                     raise Stop("stop or user input before admission")
                 start = time.monotonic()
-                guard = Guard(scope, frame if current else character, start=start, seconds=seconds)
+                remaining = seconds if deadline is None else min(seconds, deadline-start)
+                if remaining < 1:
+                    raise Stop("trial expired during travel")
+                guard = Guard(scope, frame if current else character, start=start, seconds=remaining,
+                              fresh=opening)
                 guard.accept(frame, start)
 
                 def check_startup() -> None:
@@ -446,8 +521,14 @@ def main(argv: list[str] | None = None) -> int:
     owner.add_argument("--current-character", action="store_true",
                        help="Bind --trial to the exact player and actor from the preview")
     parser.add_argument("--seconds", type=int, default=300, help="Wall time bound, maximum 600")
+    parser.add_argument("--fresh", action="store_true",
+                        help="Require a counted IA at zero through the first action")
+    parser.add_argument("--teleport", action="store_true",
+                        help="Expect a fresh IA travel question. With --observe only save a departure preview.")
     args = parser.parse_args(argv)
     try:
+        if args.fresh and args.observe:
+            raise ValueError("--fresh applies to a run")
         if args.watch_launcher and not args.start_current:
             raise ValueError("--watch-launcher applies only to --start-current")
         if args.current_character and not args.trial:
@@ -457,14 +538,22 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("trial duration must be 1..600 seconds")
             lost = _watch_launcher(0) if args.watch_launcher else None
             pointer = observe(args, launcher_lost=lost)
+            if args.teleport:
+                return _travel(args.start_current, args.character, args.seconds,
+                               current=args.character is None, launch_pointer=pointer, launcher_lost=lost)
             return execute(args.start_current, args.character, args.seconds,
-                           current=args.character is None, launch_pointer=pointer, launcher_lost=lost)
+                           current=args.character is None, launch_pointer=pointer, launcher_lost=lost,
+                           fresh=args.fresh)
         if args.observe:
             observe(args)
             return 0
         if args.pin or args.pid is not None or args.ui_scale != 1.:
             raise ValueError("the trial must use its existing preview settings")
-        return execute(args.trial, args.character, args.seconds, current=args.current_character)
+        if args.teleport:
+            return _travel(args.trial, args.character, args.seconds, current=args.current_character,
+                           launch_pointer=None, launcher_lost=None)
+        return execute(args.trial, args.character, args.seconds, current=args.current_character,
+                       fresh=args.fresh)
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         print(f"RIFT Taxi: {exc}", file=sys.stderr)
         return 2

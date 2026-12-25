@@ -58,7 +58,7 @@ class TrialTests(unittest.TestCase):
                     if self.confirm_at is None:
                         self.confirm_at = n+1
                     if n < self.confirm_at:
-                        return sample(self.initial, n+1, done=2, named_hits=18, hits=23,
+                        return sample(self.initial, n+1, done=self.initial.done+1, named_hits=18, hits=23,
                                       target=0, target_health=0, source=Source.MARKER, action=0)
                 return sample(self.initial, n+1, completed=222, finished=1, quest=999)
             return sample(self.initial, n)
@@ -101,6 +101,82 @@ class TrialTests(unittest.TestCase):
         self.assertNotEqual(self.invoke("--trial", self.path, "--character", "Demo@World",
                                         "--seconds", 700), 0)
         self.worker.assert_not_called()
+
+    def test_fresh_mode_requires_a_real_zero_even_if_the_live_counter_resets(self):
+        self.observe()  # The preview was already at one of six.
+        self.initial = replace(self.initial, done=0)
+        self.assertNotEqual(self.invoke("--trial", self.path, "--current-character", "--fresh"), 0)
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+
+    def test_fresh_mode_rechecks_group_progress_before_reserving_input(self):
+        self.initial = replace(self.initial, done=0)
+        self.observe()
+        # Another party member gets credit while the release worker starts.
+        def advance(*args, **kwargs):
+            self.initial = replace(self.initial, done=1)
+            kwargs["check_startup"]()
+            return nullcontext(self.client)
+        self.worker.side_effect = advance
+        self.assertEqual(self.invoke("--trial", self.path, "--current-character", "--fresh"), 1)
+        self.worker.assert_called_once()
+        self.assertFalse(self.client.events)
+
+    def test_fresh_mode_still_allows_progress_after_the_first_action(self):
+        self.initial = replace(self.initial, done=0)
+        self.hit_after_cast = True
+        self.observe()
+        self.assertEqual(self.invoke("--trial", self.path, "--current-character", "--fresh"), 0)
+        self.assertFalse(self.client.held or self.client.ledger)
+
+    def test_teleport_needs_both_opt_ins_and_a_recognized_offer(self):
+        self.initial = replace(self.initial, done=0)
+        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport"), 0)
+        self.assertFalse((self.path/"admission.json").exists())
+        self.assertNotEqual(self.invoke("--trial", self.path, "--current-character"), 0)
+        self.sender.assert_not_called()
+        self.client.question = lambda point=None: bytes(520*240)
+        with patch("rift_taxi.ia.teleport.read_words", return_value=[]):
+            self.assertNotEqual(self.invoke("--trial", self.path, "--current-character", "--teleport"), 0)
+        self.worker.assert_not_called()
+        self.assertFalse(self.client.events)
+        self.assertFalse((self.path/"admission.json").exists())
+
+    def test_travel_and_fight_share_one_deadline_but_use_separate_workers(self):
+        from test_ia_prompt import words
+        self.initial = replace(self.initial, done=0)
+        self.client.question = lambda point=None: bytes([15, 235])*(520*120)
+        # First UP travels. Only the second UP can produce a hit and credit.
+        self.client.point = (10, 10)
+        def read():
+            n = int((time.monotonic()-self.started)*10)
+            count = self.client.events.count(("up", "MOUSE_LEFT"))
+            if count == 0:
+                return sample(self.initial, n)
+            if count > 1 and self.confirm_at is None:
+                self.confirm_at = n+2
+            arrived = replace(self.initial, zone=356, position=(20., 0., 51.))
+            if count == 1:
+                return sample(arrived, n)
+            if n < self.confirm_at:
+                return sample(arrived, n+1, done=1, named_hits=18, hits=23,
+                              target=0, target_health=0, source=Source.MARKER, action=0)
+            return sample(arrived, n+1, done=1, completed=222, finished=1, quest=999)
+        self.client.read = read
+        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport"), 0)
+        with patch("rift_taxi.ia.teleport.read_words", return_value=words()):
+            code = self.invoke("--trial", self.path, "--current-character", "--seconds", 8, "--teleport")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.worker.call_count, 2)
+        self.assertFalse(self.client.held or self.client.ledger)
+        meta = json.loads((self.path/"travel"/"result.json").read_text())
+        self.assertTrue(meta["arrived"] and meta["clicked"] and meta["released"])
+        start = json.loads((self.path/"trial"/"events.jsonl").read_text().splitlines()[0])
+        self.assertEqual(start["scope"]["zone"], 356)
+        self.assertLessEqual(start["deadline"], meta["started"]+8)
+        self.assertEqual(self.client.events.count(("up", "MOUSE_LEFT")), 2)
+        self.assertNotEqual(self.invoke("--trial", self.path, "--current-character", "--teleport"), 0)
+        self.assertEqual(self.worker.call_count, 2)
 
     def test_unrecognized_objective_does_not_arm_for_group_credit(self):
         self.initial = replace(self.initial, kind=Kind.UNKNOWN, source=Source.MARKER,

@@ -53,6 +53,8 @@ def stage(path: Path) -> Stage:
                 if first.endswith(b"\n") and json.loads(first).get("event") == "start":
                     return Stage("running", "Adventure in progress", "Keep RIFT in front. Hold F12 to stop.")
             return Stage("checking", "Checking the adventure", "Stay still while Taxi verifies the controls.")
+        if (path/"departure.json").is_file():
+            return Stage("travel", "Checking IA travel", "Leave the travel prompt open and stay still.")
         if (path/"clicked.json").is_file():
             return Stage("reading", "Reading the IA link", "Keep the pointer still.")
         if (path/"link.json").is_file():
@@ -101,7 +103,8 @@ class Session:
     def busy(self) -> bool:
         return self._child is not None
 
-    def start(self, addon: Path, seconds: int, scale: float, *, character: str | None = None) -> None:
+    def start(self, addon: Path, seconds: int, scale: float, *, character: str | None = None,
+              fresh: bool = False, teleport: bool = False) -> None:
         if self.busy:
             raise RuntimeError("A trial is already pending.")
         if (type(seconds) is not int or not 1 <= seconds <= 600
@@ -123,6 +126,10 @@ class Session:
                 "--watch-launcher"]
         if character is not None:
             args.extend(["--character", character])
+        if fresh is True:
+            args.append("--fresh")
+        if teleport is True:
+            args.append("--teleport")
         # Never send a command over stdin. The launcher owns its sole
         # writer so the controller sees EOF if we crash. stdout/stderr
         # cannot block when the GUI or the terminal stops draining them.
