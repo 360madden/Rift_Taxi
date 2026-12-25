@@ -269,4 +269,14 @@ def check_field(lua, start):
         result = exercise(lua, start, field, case)
         assert result["passed"] and result["released"], result
         assert result["distinctInteractions"] == (0 if mode else 10)
-    print("Paired IA field passed for camp, hunt, dousing, den defense and three negative controls")
+    # Exercise the supply fixture with real X/Y/Z samples, line checks
+    # and steering. The synthetic world includes an independent wall.
+    supply = Course("Caravan", ((0, 0), (14, 7), (22, 8), (31, 7), (44, 3), (47, -9),
+                                (34, -15), (21, -19), (13, -13), (2, -18), (-10, -18),
+                                (-20, -8), (-25, 6)), "supplies")
+    for profile in (PROFILES[0], PROFILES[2]):
+        result = exercise(lua, start, field, Case(supply, profile), require_facing=True)
+        assert facing_passed(result), result
+        assert result["observedSteps"] == 12 and result["distinctInteractions"] == 10
+        assert result["modelJournalHits"] == 8 and result["heals"] == 4
+    print("Paired field passed for supplies, camp, hunt, dousing, den defense and three negative controls")

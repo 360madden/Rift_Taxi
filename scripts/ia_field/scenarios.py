@@ -29,16 +29,18 @@ class Course:
     markers: tuple[tuple[float, float, float, int], ...] = ()
 
     def __post_init__(self):
-        if (self.mode not in ("camp", "hunt", "douse", "den") or len(self.points) != len(self.roles)
+        if (self.mode not in ("camp", "hunt", "douse", "den", "supplies") or len(self.points) != len(self.roles)
                 or len(self.markers) != (3 if self.mode == "den" else 0)):
             raise ValueError("unexpected IA course or spawn count")
 
     @property
     def steps(self):
-        return {"camp": 5, "hunt": 5, "douse": 10, "den": 3}[self.mode]
+        return {"camp": 5, "hunt": 5, "douse": 10, "den": 3, "supplies": 12}[self.mode]
 
     @property
     def first_total(self):
+        if self.mode == "supplies":
+            return 1  # two separate pickups are needed for one delivery
         return 2 if self.mode == "camp" else self.steps
 
     @property
@@ -49,6 +51,8 @@ class Course:
             return ("start", *(f"barrel{i}" for i in range(10)))
         if self.mode == "den":
             return "start", "den0", "den1", "den2", "alpha1", "alpha2"
+        if self.mode == "supplies":
+            return ("start", *(f"supply{i}" for i in range(1, self.steps+1)))
         return "start", "first", "second", "captive", "site1", "site2"
 
 
@@ -63,6 +67,13 @@ HUNT = Course("Hunt", ((7176, 3042), (7208, 3020), (7184, 3039), (7203, 3064),
 DOUSE = Course("Douse", ((7173, 3042), (7226, 3042), (7216, 3039), (7208, 3019),
                          (7186, 3038), (7178, 3050), (7192, 3064), (7205, 3068),
                          (7217, 3057), (7204, 3030), (7196, 3045)), "douse")
+# Invented supply loop through the Watch survey. These are positions in
+# the fake client only. The add-on has to resolve each of the twelve
+# stages, including both returns with inventory, from live_supplies.lua.
+SUPPLIES = Course("Supplies", ((7173, 3042), (7184, 3038), (7196, 3045), (7209, 3036),
+                               (7216, 3039), (7226, 3042), (7217, 3057), (7205, 3068),
+                               (7192, 3064), (7175, 3058), (7178, 3050), (7184, 3039),
+                               (7204, 3030)), "supplies")
 
 
 @dataclass(frozen=True)
@@ -132,6 +143,13 @@ def participated(case: Case, result: dict) -> bool:
     count = case.course.first_total
     if obs["firstDone"] != 0 or obs["firstTotal"] != count:
         return False
+    if case.course.mode == "supplies":
+        return (result["distinctInteractions"] == result["interactions"] == 10
+                and result["selections"] == 12 and result["placements"] == 0
+                and result["heals"] == (4 if case.profile.heal else 0)
+                and result["casts"] == 8+result["rejectedEffects"]
+                and result["modelJournalHits"] == obs["playerHits"] == obs["objectiveHits"] == 8
+                and obs["distinctObjectiveTargets"] == 4)
     if case.course.mode == "douse":
         return (result["interactions"] == result["distinctInteractions"] == result["selections"] == count
                 and result["casts"] == result["placements"] == result["heals"] == 0
@@ -205,7 +223,8 @@ def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
     """
     course, profile = case.course, case.profile
     douse = course.mode == "douse"
-    config = lua.table(hunt=course.mode == "hunt", noCredit=case.control == "withhold",
+    supplies = course.mode == "supplies"
+    config = lua.table(hunt=course.mode == "hunt", supplies=supplies, noCredit=case.control == "withhold",
                        douse=douse, missing=case.control == "missing", den=course.mode == "den")
     for i, (x, y, z, radius) in enumerate(course.markers):
         config["marker"+str(i)] = lua.table(x=x, y=y, z=z, radius=radius)
@@ -236,12 +255,15 @@ def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
                        speed=case.speed, rate=case.rate)
     plant.require_facing = require_facing
     start = plant.frame
+    # The opening supply stack is an exposed prop without health fields.
+    first = Kind.PROP if supplies else Kind.INTERACT if douse else Kind.KILL
     if (start.character != fingerprint(profile.label+"@World")
-            or start.kind != (Kind.INTERACT if douse else Kind.KILL) or start.done != 0 or start.target
+            or start.kind != first or start.done != 0 or start.target
             or start.total != course.first_total
             or (course.mode in ("douse", "hunt") and start.can_target)
             or (douse and (not start.named_interaction or start.radius != 200))
-            or (not douse and profile.reach and start.reach != profile.reach)):
+            or (supplies and not start.named_interaction)
+            or (first == Kind.KILL and profile.reach and start.reach != profile.reach)):
         raise ValueError("unexpected opening IA state")
     guide = None
     if mapped:
@@ -262,8 +284,11 @@ def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
         result.update(switchDuringHold=plant.changed is not None, downsAfterSwitch=sum(
             down and t >= plant.changed for t, _, down, _ in plant.keys
             if plant.changed is not None))
+    # A supply run starts at interaction range. Report the selected
+    # character's learned reach when combat actually occurs.
+    reach = max((sample[9] for sample in plant.trace if sample[2] == "KILL"), default=start.reach)
     result.update(course=course.name, profile=profile.label, calling=profile.calling,
-                  reach=start.reach, heading=round(math.degrees(case.heading), 5),
+                  reach=reach, heading=round(math.degrees(case.heading), 5),
                   speed=case.speed, rate=case.rate, control=case.control, mapped=mapped,
                   plans=guide.plans if guide else 0, rejectedEffects=len(rejected), effects=plant.effects,
                   requireFacing=require_facing, directionRejections=rejected.count("facing"),

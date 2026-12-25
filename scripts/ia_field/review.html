@@ -228,6 +228,7 @@ function choose(){
  for(const spell of r.spells)counts.set(spell,(counts.get(spell)||0)+1);
  el("attacks").textContent=[...Array.from(counts,([spell,n])=>spell+" × "+n),
  r.mode==="douse"?r.distinctInteractions+" distinct units":r.observations.objectiveHits+" objective hits",
+ r.mode==="supplies"?r.distinctInteractions+" interactions":"",
  r.mode==="den"?r.defenses+" attackers defeated separately":"",r.heals?r.heals+" heal attempts":"",
  r.rejectedEffects+" blocked actions",r.directionRejections?r.directionRejections+" for facing":""].filter(Boolean).join(" · ");
  el("movement").replaceChildren();
@@ -293,11 +294,14 @@ function paint(){
  g.font="600 12px system-ui";g.textAlign="center";g.textBaseline="middle";
  for(const [n,[a,b]] of r.points.entries()){
   const label=n===0?"S":r.mode==="camp"&&n>3?(n===4?"A":"B"):r.mode==="den"&&n>3?"A"+(n-3):n;
-  // The second sentry and beacon B are close together. Keep both pins
-  // on their exact coordinates and offset the labels on narrow plots.
+  // The scout is beside the first crate. A sentry and beacon B also
+  // share a corner. Keep each pin anchored to the actual coordinates.
   let dx=0,dy=0;
-  if(r.course==="Camp"&&Math.sqrt(5)*scale<24&&(n===2||n===5)){
-   dx=n===2?9:-9;dy=n===2?-10:10;
+  const campPair=r.course==="Camp"&&Math.sqrt(5)*scale<24&&(n===2||n===5);
+  const supplyPair=r.mode==="supplies"&&scale<24&&(n===1||n===11);
+  if(campPair||supplyPair){
+   const earlier=n===1||n===2;
+   dx=earlier?9:-9;dy=earlier?-10:10;
    dot(a,b,2.5,"ink");g.lineWidth=1;g.strokeStyle=color("ink");line(X(a),Z(b),X(a)+dx,Z(b)+dy);
   }
   if(Math.hypot(X(a)+dx-X(x),Z(b)+dy-Z(z))<11){
@@ -343,6 +347,12 @@ el("play").onclick=()=>{
 document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
 el("run").onchange=choose;el("facing").onchange=choose;
 el("seek").oninput=()=>{pause();paint()};
+// The optional local bookmark opens the standalone supply attempt.
+// The terrain-guided comparison remains available from the same menu.
+if(location.hash==="#supplies"){
+ const index=cases.findIndex(r=>r.mode==="supplies"&&!r.mapped&&!r.control);
+ if(index>=0)el("run").value=String(index);
+}
 choose();new ResizeObserver(paint).observe(el("path"));matchMedia("(prefers-color-scheme:dark)").addEventListener("change",paint);
 </script>
 </html>

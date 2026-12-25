@@ -7,6 +7,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
     -- effect. Its surfaces and the locations of later stages are never
     -- published to the driver as movement or objective progress.
     local field=type(mode)=="table" and mode
+    if field and field.supplies then
+        return beginSupplies(name,calling,spell,reach,resource,field,recovery)
+    end
     local ridge=mode=="ridge" or (field and field.hunt)
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
     local dens=field and field.den

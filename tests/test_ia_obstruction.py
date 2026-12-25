@@ -75,6 +75,55 @@ class Outpost(Blocked):
 
 
 class FeedbackTests(unittest.TestCase):
+    def test_recent_aligned_impacts_continue_along_the_same_edge(self):
+        for rate in (math.pi, -2.4):
+            for side in (1., -1.):
+                nav = Navigator()
+                nav.observe(selected(), 0.)
+                nav._measured, nav._rate = True, rate
+                first = selected(position=(9., 8., side))
+                nav._note_contact(first, 1., stalled_run=True)
+                prior = nav._contact
+                nav._contact = None  # left the first detour
+                nav.travelled = 6.
+                second = selected(position=(9., 8., 5.*side))
+                nav._note_contact(second, 6., stalled_run=True)
+                self.assertEqual(prior.turn, nav._contact.turn)
+                x, y, z = nav._contact.point
+                self.assertLess(x, 9.)
+                self.assertGreater(side*z, 9.)
+                self.assertLess(math.dist(second.position, (x, y, z)), 6.)
+
+    def test_edge_cannot_be_inherited_from_distant_old_or_other_contacts(self):
+        for delay, path, dz, changed in ((8., 6., 4., False), (4., 14., 4., False),
+                                         (4., 6., 1., False), (4., 9., 8., False),
+                                         (4., 6., 4., True)):
+            nav = Navigator()
+            nav.observe(selected(), 0.)
+            nav._measured = True
+            first = selected(position=(9., 8., 1.))
+            nav._note_contact(first, 1., stalled_run=True)
+            nav._contact = None
+            nav.travelled = path
+            if changed:
+                nav.observe(replace(first, target=999), 2.)
+                nav.observe(first, 3.)  # switching back must not revive it
+            second = selected(position=(9., 8., 1.+dz))
+            nav._note_contact(second, 1.+delay, stalled_run=True)
+            self.assertIsNone(nav._contact.point)
+
+    def test_backing_off_the_wall_continues_the_measured_turn(self):
+        for rate in (math.pi, -2.4):
+            for side in (-1., 1.):
+                contact = Contact((0., 8., 2.*side), 0., 8., 10.)
+                contact.plan_turn((0., 8., 0.), rate)
+                pos = (-.8, 8., 2.*side)
+                self.assertIsNone(contact.flank(pos, .1, .8))
+                self.assertLess(contact.flank(pos, math.pi, .8)[2]*side, 0.)
+                self.assertIsNone(contact.flank(pos, math.pi, 7.))
+        unknown = Contact((0., 8., 0.), 0., 8., 10.)
+        self.assertIsNone(unknown.flank((-.8, 8., 0.), math.pi, .8))
+
     def test_redirect_uses_actual_time_and_never_a_third_part(self):
         # The second release can happen much earlier than intended.
         # Leftover duration is not authorization for a third input.
@@ -91,6 +140,35 @@ class FeedbackTests(unittest.TestCase):
             other = "A" if rate > 0 else "D"
             self.assertFalse(contact.after_turn(other, .39))
             self.assertEqual(contact.remaining, 0.)
+
+    def test_turn_back_inside_after_large_cross_track_displacement(self):
+        # Two stalls with identical bearings can occur early and late
+        # in a long multi-objective route. Keep the initial side nearby.
+        # Far off the line through admission, favor coming back inside.
+        for rate in (-2.4, math.pi):
+            for sign in (-1., 1.):
+                near = Contact((10., 8., 4.*sign), 0., 8., 12.)
+                marker = Contact((10., 8., 40.*sign), 0., 8., 12.)
+                far = Contact((10., 8., 40.*sign), 0., 8., 12.)
+                marker.plan_turn((0., 8., 0.), rate)
+                for c in (near, far):
+                    c.plan_turn((0., 8., 0.), rate, gap=12.)
+                self.assertEqual(near.turn, "D" if rate*sign > 0 else "A")
+                self.assertEqual(near.turn, marker.turn)
+                self.assertNotEqual(near.turn, far.turn)
+                self.assertEqual(near.remaining, far.remaining)
+
+    def test_bent_lateral_walk_keeps_the_original_travel_ceiling(self):
+        # Motion after an escape turn can leave the old point outside
+        # the rest of the eight-unit arc. Never extend the deadline or
+        # the allowance to force a return to that point.
+        contact = Contact((0., 8., 0.), 0., 8., 12., (0., 8., 6.))
+        pos = (-2., 8., 1.)
+        point = contact.flank(pos, math.pi/2, 4.8)
+        self.assertLess(math.dist(pos, point), 3.2)
+        self.assertGreater(point[2], pos[2])
+        self.assertEqual((contact.limit, contact.expires), (8., 12.))
+        self.assertIsNone(contact.flank(point, math.pi/2, 7.8))
 
     def test_only_an_observed_approach_can_begin_a_long_diagonal(self):
         # The same target at the same range can need a different

@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .guard import Stop
+from .guard import Scope, Stop
 from .link import Frame, Kind, Point, Source
 from .navigation import Move, Navigator
 from .steering import fixed_approach, horizontal
@@ -137,6 +137,7 @@ class Pilot:
         self._selected_at = self._cast_at = -math.inf
         self._retries = 0
         self._expect: Frame | None = None
+        self._attempt: tuple[Frame, float] | None = None
         self._failures = 0
         self._face = False
         self._miss_start = 0.
@@ -146,6 +147,13 @@ class Pilot:
     def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
         """Advance only once after a successfully released and observed input."""
         self._waiting_for_unit = None
+        # Only an actual released objective action can start a progress
+        # check. A selection, heal, assist or defensive hit cannot.
+        if isinstance(action, Click) and action.button == frame.action and (
+                frame.interaction_ready or frame.placement_ready
+                or (frame.kind == Kind.KILL and frame.source == Source.OBJECTIVE
+                    and action.button in (1, 2, 3, 4))):
+            self._attempt = frame, released
         if isinstance(action, Move):
             self.nav.sent(frame, action, released, duration)
         elif action.button == 7:
@@ -199,7 +207,36 @@ class Pilot:
             self._guide_distance = progress
             self._progress_at = now
 
+    def _stage_progress(self, frame: Frame, now: float) -> None:
+        """Renew obstacle search only after local effort AND a new step.
+
+        Allow a few seconds for server updates to arrive in either order.
+        A higher shared counter with the same interaction still available
+        is insufficient. Damage must also appear for an attempted kill.
+        This is movement feedback only, never evidence of personal credit.
+        """
+        if self._attempt is None:
+            return
+        prior, released = self._attempt
+        if (not 0 <= now - released <= 6. or Scope.from_frame(frame) != Scope.from_frame(prior)
+                or frame.blocked or not frame.quest):
+            self._attempt = None
+            return
+        changed = bool(frame.objective and frame.objective != prior.objective)
+        counted = (frame.objective == prior.objective and frame.total == prior.total
+                   and prior.done is not None and frame.done is not None and frame.done > prior.done)
+        if not (changed or counted):
+            return
+        if prior.kind == Kind.KILL and frame.named_hits <= prior.named_hits:
+            return
+        if (not changed and prior.target and prior.target == frame.target
+                and (frame.target_health or frame.source == Source.INTERACTION)):
+            return
+        self._attempt = None
+        self.nav.next_stage()
+
     def _feedback(self, frame: Frame, now: float) -> None:
+        self._stage_progress(frame, now)
         goal = frame.objective, frame.done, frame.total
         if goal != self._goal or frame.hits > self._last_hits:
             # A late hit can arrive after a missed-shot timeout. Cancel

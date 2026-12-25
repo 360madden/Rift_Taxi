@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Supply route on terrain, 25 December 2026 UTC
+
+[9b3ff62 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51723851659). This checkpoint is offline. The live allowance is spent. The last recorded game installation remains 0.6.5. Keep the packaged 0.7.0 add-on and controller together.
+
+On LEGION, run `python artifacts/ia-field/Run-IA.py --supplies` for an offline replay with the retained rogue abilities. The [field harness](../scripts/ia_field/README.md) places a simulated twelve-step supply quest on the local Watch survey. Review `artifacts/ia-field/IA-Field-10/review.html#supplies`. The ordinary controller finished all five default courses with the saved rogue. The close-range Hunt got stuck between crates. Across 16 varied starts per course without a map, the rogue finished Supplies 16 times, Douse 16, Hunt 7 and Camp 5. The separate terrain guide finished 36/36 reference and 29/29 directional cases. Keep local data and reports private.
+
 ## Supply objectives, 25 December 2026 UTC
 
 [43dfdb0 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51717627117). **The live allowance is spent.** No installation, UI reload or live input here. The last recorded game installation remains 0.6.5. Keep the 0.7.0 add-on and controller together.

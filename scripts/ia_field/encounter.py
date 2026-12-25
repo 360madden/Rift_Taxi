@@ -94,7 +94,8 @@ class Encounter(MotionLab):
         if key != "MOUSE_LEFT":
             return True
         if down:
-            if self.frame.action == self.frame.hover == 8:
+            if self.frame.action == self.frame.hover and (self.frame.action == 8
+                    or self.frame.action == 10 and self.frame.interaction_ready):
                 self.interaction_targets.add(self.frame.target)
             if self.frame.hover in (1, 2, 3, 4) and self.frame.action == self.frame.hover:
                 # Retain only the public position pair at the confirmed

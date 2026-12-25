@@ -123,6 +123,9 @@ def opening(origin: Point, first: Point, pos: Point, goal: Point,
     return Opening(bearing + math.radians(-offset if cross < -1. else offset), min(5., .75*budget))
 
 
+FLANK_LIMIT = 8.  # measured travel, including escape probes and bends
+
+
 @dataclass
 class Contact:
     """A short search for lateral clearance after a stall or two rejected casts.
@@ -141,8 +144,10 @@ class Contact:
     # Only a diagonal spell retry uses a projected travel allowance.
     # Zero means the last retry needs no subsequent course probe.
     probe_reserve: float | None = None
+    side: float | None = None
 
-    def plan_turn(self, origin: Point, rate: float) -> None:
+    def plan_turn(self, origin: Point, rate: float, *, gap: float = math.inf,
+                  previous: Contact | None = None) -> None:
         """Use a measured turn response to continue on the current side.
 
         Aim just behind perpendicular to escape a head-on obstruction.
@@ -151,7 +156,24 @@ class Contact:
         """
         cross = ((self.origin[2]-origin[2])*math.cos(self.course)
                  - (self.origin[0]-origin[0])*math.sin(self.course))
-        self.turn = "D" if math.copysign(1., cross)*rate > 0 else "A"
+        # Prefer the current side on a short approach. When the cross
+        # track distance exceeds a round trip to the selected unit,
+        # favor a turn back toward the inside of the visited area.
+        if abs(cross) > 2*gap:
+            cross = -cross
+        self.side = math.copysign(1., cross)
+        if (previous and previous.side is not None
+                and 2. < horizontal(previous.origin, self.origin) < FLANK_LIMIT):
+            # Don't zigzag at the next post of the same fence. Only two
+            # distinct, mainly lateral contacts suggest an edge to follow.
+            self.side = previous.side
+            x, y, z = self.origin
+            tangent = math.atan2(z-previous.origin[2], x-previous.origin[0])
+            if math.sin(tangent-self.course)*self.side > .65:
+                # Offset the aim ~1.3 units away from the observed edge.
+                angle = tangent+.23*self.side
+                self.point = x+5.7*math.cos(angle), y, z+5.7*math.sin(angle)
+        self.turn = "D" if self.side*rate > 0 else "A"
         self.remaining = min(.77, 2.05/abs(rate))
 
     def after_turn(self, key: str, duration: float) -> bool:
@@ -180,7 +202,11 @@ class Contact:
                 return None
             lateral = math.sin(course-self.course)
             if abs(lateral) < .35:
-                return None
+                if self.side is None or math.cos(course-self.course) >= 0:
+                    return None
+                # The escape went straight back. Keep turning past the
+                # reversal instead of immediately driving into it again.
+                lateral = -self.side
             # Keep a little space behind the impact plane while moving
             # across. Reserve the rest of the eight units for arc error.
             angle = self.course+math.copysign(math.radians(110), lateral)
@@ -191,4 +217,13 @@ class Contact:
                     + (pos[2]-self.origin[2])*(self.point[2]-self.origin[2]))
         if progress >= length*(length-1.15) or self.limit-travelled < 1.65:
             return None
+        # A curved escape can leave the nominal edge outside the rest
+        # of the travel allowance. Keep the bearing but bring the aim
+        # inside it, reserving space for the last motion sample. Never
+        # stretch the path or time limit, or alter a reserved spell retry.
+        span, room = horizontal(pos, self.point), self.limit-travelled
+        if self.probe_reserve is None and span-1.15 > room:
+            scale = (room-.25)/span
+            self.point = (pos[0]+scale*(self.point[0]-pos[0]), self.point[1],
+                          pos[2]+scale*(self.point[2]-pos[2]))
         return self.point

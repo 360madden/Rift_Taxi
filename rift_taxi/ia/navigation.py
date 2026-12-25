@@ -15,11 +15,17 @@ from typing import Protocol
 
 from .guard import Guard, Stop
 from .link import Frame, Kind, Point, Source
-from .steering import Contact, approach_state, fixed_approach, horizontal, opening, search_turn, wrap_angle
+from .steering import (FLANK_LIMIT, Contact, approach_state, fixed_approach, horizontal,
+                       opening, search_turn, wrap_angle)
 
 _RADIUS = 210.
 _HEIGHT = 24.
 _PATH = 320.
+# Keep the original ceiling on one unresolved approach. Multiple
+# completed stages can warrant more detours within the *same* radius,
+# distance and time limits. Never grant more than three full allowances.
+_STAGE_RECOVERIES = 5
+_TRIAL_RECOVERIES = 3 * _STAGE_RECOVERIES
 # Larger angles need a stationary correction on an ordinary approach.
 # The wide, open running case at the end of ForwardRun can allow more.
 _BEND = 1.35
@@ -177,10 +183,26 @@ class Navigator:
         self._detour = False
         self._obstruction: tuple | None = None
         self._contact: Contact | None = None
+        self._last_wall: Contact | None = None
         self._failed_turns = 0
         self._origin: Point | None = None
         self.travelled = 0.
         self.recoveries = 0
+        self._prior_recoveries = 0
+
+    @property
+    def can_recover(self) -> bool:
+        """Check the current stage and the cumulative trial independently."""
+        return (self.recoveries < _TRIAL_RECOVERIES
+                and self.recoveries - self._prior_recoveries < _STAGE_RECOVERIES)
+
+    def next_stage(self) -> None:
+        """Retire past obstacles only after Pilot corroborates progress.
+
+        Do not erase telemetry, stalled probes, pending releases, an
+        active detour or any of the absolute motion limits.
+        """
+        self._prior_recoveries = self.recoveries
 
     @property
     def settling(self) -> bool:
@@ -234,7 +256,7 @@ class Navigator:
         if (prior != area or abs(wrap_angle(bearing-course)) > .30
                 or (rise <= .5*moved and gain <= .5*run) or gain+rise <= .45*(run+moved)):
             return
-        if self._bypass or self._bypasses >= 2 or self.recoveries >= 5:
+        if self._bypass or self._bypasses >= 2 or not self.can_recover:
             raise ApproachStop("persistent climb across search area")
         if self._origin is None:
             raise ApproachStop("no admission point for terrain recovery")
@@ -276,7 +298,7 @@ class Navigator:
         if self._changed and self._changed.intent != approach_state(frame):
             self._changed.intent = None
         if self._obstruction is not None and self._obstruction != approach_state(frame):
-            self._obstruction = self._contact = None
+            self._obstruction = self._contact = self._last_wall = None
             self._detour, self._stalled = False, 0
         if self._bypass and self._bypass.area != area:
             self._bypass = None
@@ -350,11 +372,10 @@ class Navigator:
                 # says nothing about the new approach.
                 self._course = self._changed = None
                 return True
-            self._obstruction = pending.intent
             self._note_contact(frame, now, stalled_run=stalled_run)
             self._course = self._changed = None
             self._stalled += 1
-            if self._stalled >= 3 or self.recoveries >= 5:
+            if self._stalled >= 3 or not self.can_recover:
                 raise ApproachStop("approach obstructed")
             self._detour = True
             self.recoveries += 1
@@ -380,6 +401,7 @@ class Navigator:
         already in combat cannot start a new lateral search. The explicit
         offline guide has separate information and must repair its own path.
         """
+        self._obstruction = approach_state(frame)
         pos, goal = frame.position, frame.destination
         if (self.guide is not None or self._contact or self._stalled or self._slope or not goal
                 or not fixed_approach(frame) or horizontal(pos, goal) < 7.):
@@ -391,9 +413,19 @@ class Navigator:
         if not stalled_run and (self._course is None or now > self._expires
                                 or abs(wrap_angle(self._course-bearing)) > .5):
             return
-        self._contact = Contact(pos, bearing, self.travelled+8., now+8.)
+        self._contact = Contact(pos, bearing, self.travelled+FLANK_LIMIT, now+8.)
         if self._measured and self._origin:
-            self._contact.plan_turn(self._origin, self._rate)
+            # A selected unit has a stable identity. The nearest placement
+            # marker can switch as we walk and has no unit to bind. Keep
+            # the previous side for those site searches.
+            gap = horizontal(pos, goal) if frame.target else math.inf
+            # A previous stall is useful for one detour and a short
+            # return approach. Never extend its actual movement allowance.
+            previous = self._last_wall
+            if previous and (now >= previous.expires or self.travelled >= previous.limit+6.):
+                previous = None
+            self._contact.plan_turn(self._origin, self._rate, gap=gap, previous=previous)
+            self._last_wall = self._contact
 
     def seek_opening(self, first: Frame, second: Frame, frame: Frame, now: float, *, final: bool) -> None:
         """Consider a different line after facing a stationary target did not help.
@@ -409,7 +441,7 @@ class Navigator:
         # first sidestep. Preserve the second bearing while two full
         # strides still fit. Never offer this correction in melee.
         if (self.guide is not None or self._origin is None or self._pending or self._slope
-                or self._contact or self._stalled or self.recoveries >= 5
+                or self._contact or self._stalled or not self.can_recover
                 or self._course is None or now > self._expires or not goal
                 or approach_state(first) != approach_state(frame) or approach_state(second) != approach_state(frame)
                 or frame.source != Source.OBJECTIVE or not fixed_approach(frame)

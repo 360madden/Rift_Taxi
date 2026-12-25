@@ -68,7 +68,7 @@ def main():
     from scripts.ia_field.book import MAX_BYTES, read_book
     from scripts.ia_field.den import load_den
     from scripts.ia_field.review import probes, publish
-    from scripts.ia_field.scenarios import (CAMP, DOUSE, HUNT, PROFILES, Case, Profile,
+    from scripts.ia_field.scenarios import (CAMP, DOUSE, HUNT, SUPPLIES, PROFILES, Case, Profile,
                                             exercise, facing_passed, matrix)
     from scripts.ia_field.watch import load_watch
 
@@ -79,7 +79,7 @@ def main():
     print("RIFT Taxi / IA field check / offline only", flush=True)
     field, source = load_watch(args.watch)
     print(f"Watch  {source['terrainFaces']:,} ground faces   {source['obstacleFaces']:,} obstacle faces")
-    fields = {CAMP: field, HUNT: field, DOUSE: field}
+    fields = {CAMP: field, HUNT: field, DOUSE: field, SUPPLIES: field}
     den_source = None
     if args.den_run:
         den_field, den_course, den_source = load_den(args.den_run, ROOT/"artifacts/route-planner/links")
@@ -95,7 +95,7 @@ def main():
     lua.globals().print = lambda *args: None
     with chdir(runtime):
         _, _, begin = lua.execute("\n".join((TESTS/file).read_text("utf-8")
-                                         for file in ("live_addon.lua", "live_encounter.lua")))
+                                         for file in ("live_addon.lua", "live_supplies.lua", "live_encounter.lua")))
     data = dict(schema="taxi.ia-field/1", source=source, denSource=den_source, gameInputSent=False,
                 classification="OFFLINE_IA_MODEL_ONLY", addon=version(),
                 codeSha256=_digest(runtime), bookSha256=book.sha256 if book else None,

@@ -3,14 +3,29 @@
 -- Public client doubles own the instructions, identity, inventory and
 -- effects. Python receives only colors and can only hover/click buttons.
 -- No fixture calls Taxi's parser or marks its decisions as successful.
-local function beginSupplies(name,calling,spell,reach,pool,mode)
+local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
+    local field=type(mode)=="table" and mode
     local me=player("actor-"..name)
     me.name,me.calling,me.availability,me.role=name,calling,"full",1
     me.coordX,me.coordY,me.coordZ,me.health,me.energy=0,8,0,100,nil
+    if field then me.coordX,me.coordY,me.coordZ=field.start.x,field.start.y,field.start.z end
     me[pool]=100
     local attack={id="spell",name=spell,rangeMax=reach,description="Deals 50 damage."}
     attack["cost"..pool:sub(1,1):upper()..pool:sub(2)]=5
-    local book={spell=attack}
+    -- The local survey supplies inert saved abilities, never a fallback
+    -- spell. Synthetic profiles intentionally exercise optional self-care.
+    local retained=field and field.book
+    local book=retained or {spell=attack}
+    local used,byCommand,cooldowns={},{},{}
+    local castingUntil,globalReady=0,0
+    for _,a in pairs(book) do
+        local key="cast "..a.name
+        byCommand[key]=byCommand[key] and "ambiguous" or a
+    end
+    if recovery then
+        book.aid={id="aid",name="Self Care",target=me.id,
+            description="Heals you for 65% of maximum health."}
+    end
     local keg={id="keg",name="Powder Keg",description="Destroys an Iron Gate."}
     if mode=="old-tool" then book.keg=keg end
     local function unit(id,label,x,relation)
@@ -33,7 +48,11 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
         {"Defeat General Morro","General Morro",109,"attack"},
     }
     local quest={id="supplies-"..name,name="Supplies for the outpost",domain="instant",objective={}}
-    if mode=="props" then
+    local labels={"Picked up crate 1","Picked up crate 2","Delivered both crates",
+        "Looted wolf pelt 1","Looted wolf pelt 2","Delivered both pelts",
+        "Destroyed the den","Disabled the beacon","Repaired the console",
+        "Used the keg on the gate","Released the scout","Defeated the commander"}
+    if mode=="props" or field then
         route[1][1]="Bring 2 Sealed Crates to Quartermaster Tia"
         route[10][1]="Destroy the Iron Gate using a Powder Keg"
     end
@@ -58,10 +77,14 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
         end
         local attackable=row[4]=="attack" or row[4]=="drop"
         unitNow=unit("u"..step,row[2],row[3],attackable and "hostile" or "friendly")
-        if mode=="props" then
+        if field then
+            local point=assert(field["supply"..step])
+            unitNow.coordX,unitNow.coordY,unitNow.coordZ=point.x,point.y,point.z
+        end
+        if mode=="props" or field then
             if row[4]=="pickup" or step==8 or step==9 then
                 unitNow.health,unitNow.healthMax,unitNow.relation=nil,nil,nil
-                goal.indicator={{x=row[3],y=8,z=0,radius=1}}
+                goal.indicator={{x=unitNow.coordX,y=unitNow.coordY,z=unitNow.coordZ,radius=1}}
             elseif row[4]=="grant" then
                 unitNow.relation="hostile"
             end
@@ -74,6 +97,11 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
         world.player.player=true
         world.dead=unit("dead","Black Wolf",row[3]-6,"hostile")
         world.dead.health,world.dead.loot=0,"stranger"
+        if field then
+            for _,t in ipairs({world.look,world.player,world.dead}) do
+                t.coordX,t.coordY,t.coordZ=me.coordX,me.coordY,me.coordZ
+            end
+        end
         if row[4]=="grant" then book.keg,readyAt=keg,now+2.6 end
     end
     local function keys(source)
@@ -101,7 +129,9 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
         if arg==me.id then return me end
         return details(world,arg)
     end
-    Inspect.Unit.Castbar=function() end
+    Inspect.Unit.Castbar=function(id)
+        if id==me.id and now<castingUntil then return {remaining=castingUntil-now} end
+    end
     Inspect.Shard=function() return {name=me.shard} end
     Inspect.Ability.New.List=function() return keys(book) end
     Inspect.Ability.New.Detail=function(arg) return details(book,arg) end
@@ -137,7 +167,14 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
             elseif verb=="deliver" then bag={} end
             advance()
         end
-        attack.target,keg.target=selected,selected
+        if retained then me[pool]=math.min(100,me[pool]+1.1) end
+        for _,a in pairs(byCommand) do
+            if type(a)=="table" then
+                a.target=selected
+                a.currentCooldownRemaining=math.max(0,globalReady-now,(cooldowns[a.id] or 0)-now)
+            end
+        end
+        keg.target=selected
         keg.currentCooldownRemaining=math.max(0,(readyAt or 0)-now)
         handlers.tick()
         assert(taxi.current and frames.RiftTaxiGrid.visible,frames.RiftTaxiLine2.text)
@@ -162,14 +199,35 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
             return
         end
         assert(selected==unitNow.id,command)
-        local distance=math.abs(me.coordX-unitNow.coordX)
-        if command=="cast "..spell then
-            assert((verb=="attack" or verb=="drop") and distance<=reach and unitNow.health>0)
-            handlers.damage(nil,{caster=me.id,target=selected,damage=50,abilityNew=attack.id})
+        local distance=math.sqrt((me.coordX-unitNow.coordX)^2+(me.coordY-unitNow.coordY)^2
+            +(me.coordZ-unitNow.coordZ)^2)
+        if command=="cast Self Care" and recovery then
+            assert(locked and me.health==30)
+            me.health=95
+            return
+        elseif byCommand[command] then
+            local a=byCommand[command]
+            assert(type(a)=="table" and (verb=="attack" or verb=="drop") and unitNow.health>0)
+            assert(a.target==selected and distance<=a.rangeMax and distance>=(a.rangeMin or 0))
+            assert(not a.unusable and a.currentCooldownRemaining==0 and now>=castingUntil)
+            local cost="cost"..pool:sub(1,1):upper()..pool:sub(2)
+            assert(me[pool]>=(a[cost] or 0) and not a.focusMin and not a.focusMax)
+            if field and not field.clear(me.coordX,me.coordZ,unitNow.coordX,unitNow.coordZ,true) then return end
+            used[#used+1]=a.name
+            if retained then
+                me[pool]=me[pool]-(a[cost] or 0)
+                castingUntil=now+(a.castingTime or 0)
+                globalReady=now+1.1
+                cooldowns[a.id]=now+(a.cooldown or 0)
+            end
+            handlers.damage(nil,{caster=me.id,target=selected,damage=50,abilityNew=a.id})
             unitNow.health=unitNow.health-50
             locked=unitNow.health>0
             unitNow.combat,me.combat=locked,locked
-            if locked then return end
+            if locked then
+                if recovery then me.health=30 end
+                return
+            end
             if verb=="drop" then
                 unitNow.loot=mode=="no-rights" and "stranger" or me.id
                 if mode=="clear-target" then selected=nil end
@@ -177,6 +235,7 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
             end
         else
             assert(not locked and distance<=3 and verb~="attack")
+            if field and not field.clear(me.coordX,me.coordZ,unitNow.coordX,unitNow.coordZ) then return end
             if verb=="grant" then
                 assert(command=="cast Powder Keg" and keg.target==selected and now>=readyAt)
             else
@@ -190,7 +249,7 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
                 end
             end
         end
-        effects[step]=verb
+        effects[step]=field and labels[step] or verb
         pending=now+(verb=="pickup" and 1.55 or .63)
     end
     local function receipt()
@@ -199,7 +258,9 @@ local function beginSupplies(name,calling,spell,reach,pool,mode)
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
         assert(entry.objectiveHits==8 and entry.learnedDamage==400)
         if hovered then hovered.leave() end
+        if field then return entry.hits end
         return table.concat(effects,",")
     end
-    return {render=render,point=point,click=click,receipt=receipt,effects=effects}
+    return {render=render,point=point,click=click,receipt=receipt,effects=effects,used=used,
+        defenses=function() return 0 end}
 end

@@ -30,6 +30,7 @@ The detailed cases include five synthetic ability profiles. The Lua add-on choos
 | Course | What the client must observe |
 | --- | --- |
 | Camp | Defeat two sentries, free a captive and deploy two quest tools at different points. |
+| Supplies | Pick up two crates, verify the stacks and deliver them. Kill two wolves, retrieve their drops and deliver both pelts. Destroy a den, disable a beacon, repair a console, use a targeted grant, release a scout and kill the commander. |
 | Hunt | Enter a search area, distinguish eligible family names from decoys and defeat five targets. |
 | Douse | Approach the near edge of a large area and interact with ten distinct named units. A visible marker alone cannot authorize an interaction. |
 | Dens | Destroy three dens in order and handle two separate attackers. Ten player hits include six on the actual objective. |
@@ -37,6 +38,8 @@ The detailed cases include five synthetic ability profiles. The Lua add-on choos
 The Watch courses use invented spawns on the retained Watch surface. Hunt and Douse exercise conditions seen in earlier adventures elsewhere. Dens uses Freemarch data from a separate survey. Only the starting position, three markers, three den positions and two attackers come from the previous encounter. The model restarts the character at that position and runs a new controller. It never plays back earlier inputs. Spawn timing, auto-selection of attackers and the end event are modeled.
 
 On the review page, select a run, play the route or scrub the forward-hold bar. Choose an objective effect or step through casts. The arrow shows the model's private facing. A numbered point shows a possible recipient or site. Attacks can land before the character reaches that point. Sparse dots show rejected stationary probes. The player can still encounter obstacles between those dots.
+
+Open `review.html#supplies` to start at the ordinary controller's supply run. It must perform ten distinct interactions and land eight hits on four objective targets. The client verifies range, inventory, ownership, delayed updates, cover and the final event. The field layout is hypothetical. The [quick supply rehearsal](../../docs/QUICKSTART.md) works without Lupa or terrain files.
 
 ## Scoring and limits
 
