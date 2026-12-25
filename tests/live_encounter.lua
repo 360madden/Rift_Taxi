@@ -2,7 +2,7 @@
 -- event handlers and UI frames as live_addon.lua. Model the effects of
 -- actual bound macros. No script strings are evaluated, no real controls
 -- are used, and no state is read from a RIFT installation.
-local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
+local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,councilBook)
     -- A field supplies only the fake client's spawn points and line of
     -- effect. Its surfaces and the locations of later stages are never
     -- published to the driver as movement or objective progress.
@@ -11,6 +11,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         return beginSupplies(name,calling,spell,reach,resource,field,recovery)
     end
     local ridge=mode=="ridge" or (field and field.hunt)
+    local council=mode=="council"
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
     local dens=field and field.den
     local me=player("actor-"..name)
@@ -40,7 +41,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         end
         world[id]=t
     end
-    if not (field and (field.hunt or field.douse or field.den)) then
+    if not council and not (field and (field.hunt or field.douse or field.den)) then
         spawn("first","Sentry",20,"hostile")
         if not field then spawn("second","Sentry",35,"hostile") end
         spawn("captive","Captive",46,"friendly")
@@ -54,7 +55,11 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         objective={[1]=kill,[4]=rescue,[8]=deploy}}
     local douse,ambushAt
     local defenses=0
-    if dens then
+    if council then
+        kill.description="Kill leaders of the Goblin War Council in Sterling Hills 0/2"
+        kill.indicator={{x=131,y=8,z=0,radius=20}}
+        quest.objective={[1]=kill}
+    elseif dens then
         kill.count=3
         quest.objective={[1]=kill}
     elseif ridge then
@@ -86,7 +91,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         spawn("bonfire","Bonfire",46,"friendly")
     end
     local cost="cost"..resource:sub(1,1):upper()..resource:sub(2)
-    local retained=field and field.book
+    -- A private offline run may supply inert learned abilities without
+    -- changing the modeled encounter geometry or any production code.
+    local retained=(council and councilBook) or (field and field.book)
     local abilities=retained or {}
     if not retained then
         local attack={id="specific-"..name,name=spell,rangeMax=reach,description="Deals 50 damage."}
@@ -96,10 +103,11 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
     -- Optional captured ability data is transferred as inert values.
     -- The shipped add-on must choose the slots. The fake client owns
     -- target changes, cooldowns, resource supply and fixed model damage.
-    local byCommand,used,cooldowns,effects={},{},{},{}
+    local byCommand,used,cooldowns,effects,unavailable={},{},{},{},{}
     local castingUntil,readyAt=0,0
     for _,a in pairs(abilities) do
         local command="cast "..a.name
+        unavailable[a.id]=a.unusable
         byCommand[command]=byCommand[command] and "ambiguous" or a
     end
     if recovery then
@@ -144,12 +152,31 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
     active=true
 
     local families={"Sentry","Ravager","Guardian","Archer","Stalker"}
-    local function render(x,y,z)
+    local function render(x,y,z,heading)
         -- Keep the publication clock independent of the driver's 23 ms
         -- outer loop. Every grid cell uses the real frame's display color.
         now=now+.11
         me.coordX,me.coordY,me.coordZ=x,y,z
-        if dens and kill.countDone<kill.count then
+        if council and kill.countDone<kill.count then
+            if x>=28 and not ambushAt then
+                ambushAt=now
+                local angle=heading+math.rad(108)
+                spawn("caster","Goblin Flameweaver",x+3*math.cos(angle),"hostile")
+                world.caster.coordZ=z+3*math.sin(angle)
+                selected,locked,me.combat,world.caster.combat="caster",true,true,true
+            elseif world.caster and now-ambushAt>=.35 then
+                me.health=math.min(me.health,98)
+            elseif defenses==1 and x>=108 then
+                -- Invented role names, disclosed one at a time. An
+                -- incidental attacker must never satisfy this counter.
+                local id="leader"..kill.countDone
+                if not world[id] then
+                    local name=kill.countDone==0 and "Leader of the Goblin War Council"
+                        or "Goblin War Council Leader"
+                    spawn(id,name,126+kill.countDone*10,"hostile")
+                end
+            end
+        elseif dens and kill.countDone<kill.count then
             local n=kill.countDone
             local id="den"..n
             local point=field[id]
@@ -200,11 +227,18 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         for _,a in pairs(byCommand) do
             if type(a)=="table" then
                 a.target=selected
+                if council then
+                    -- Model a *withheld* ability, distinct from the
+                    -- field fixture that rejects a previously ready shot.
+                    local enemy=world.caster
+                    a.unusable=unavailable[a.id] or (enemy and ((enemy.coordX-x)*math.cos(heading)
+                        +(enemy.coordZ-z)*math.sin(heading)) < .6*taxi.distance(me,enemy))
+                end
                 a.currentCooldownRemaining=math.max(0,readyAt-now,(cooldowns[a.id] or 0)-now)
             end
         end
         if finishAt and now>=finishAt then
-            if not (douse or ridge or dens) and deploy.countDone==0 then
+            if not (douse or ridge or dens or council) and deploy.countDone==0 then
                 deploy.countDone,finishAt=1,nil
             elseif field and field.noCredit then
                 -- Even a full counter does not justify a receipt.
@@ -248,6 +282,10 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
             assert(not locked and kill.countDone<3)
             local id="den"..kill.countDone
             if world[id] then selected=id end
+        elseif council and command:match("^targetexact ") then
+            local id="leader"..kill.countDone
+            assert(defenses==1 and not locked and world[id] and command=="targetexact "..world[id].name)
+            selected=id
         elseif ridge and command:match("^targetexact ") then
             local id="creature"..kill.countDone
             assert(not locked and world[id] and command=="targetexact "..world[id].name)
@@ -289,6 +327,11 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
                 world[selected]=nil
                 locked,me.combat,selected=false,false,nil
                 if recovery=="blocked" then me.health=100 end
+                if council and unit.id=="caster" then
+                    assert(kill.countDone==0 and defenses==0)
+                    defenses=1
+                    return
+                end
                 if dens and unit.name=="Shadetouched Alpha" then
                     assert(kill.countDone==defenses+1)
                     defenses=defenses+1
@@ -303,7 +346,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
                     effects[#effects+1]="Defeated "..unit.name
                     if field and not ridge and kill.countDone==1 then spawn("second","Sentry",35,"hostile") end
                 end
-                if (ridge or dens) and kill.countDone==kill.count then finishAt=now+.55 end
+                if (ridge or dens or council) and kill.countDone==kill.count then finishAt=now+.55 end
             end
         elseif command=="cast Self Care" then
             assert(recovery and locked)
@@ -351,7 +394,10 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         assert(complete and not active)
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
-        if dens then
+        if council then
+            assert(kill.countDone==2 and defenses==1 and entry.hits==6)
+            assert(entry.objectiveHits==4 and entry.learnedDamage==300)
+        elseif dens then
             assert(kill.countDone==3 and defenses==2 and entry.hits==10)
             assert(entry.objectiveHits==6 and entry.learnedDamage==500)
         elseif ridge then

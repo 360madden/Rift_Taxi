@@ -75,6 +75,9 @@ def exercise(runtime: Path):
     assert supply["modelCompleted"] and not supply["gameInputSent"]
     assert supply["objectiveHits"] == 8 and supply["interactions"] == 10
     assert supply["itemsHeld"] == {}
+    council = json.loads(run("ia", "practice", "--scenario", "council", "--json"))
+    assert council["modelCompleted"] and not council["gameInputSent"]
+    assert (council["playerHits"], council["objectiveHits"]) == (6, 4)
     for name, held in (("drill", {"gem": 8}), ("probe", {"bellygem": 10}), ("defense", {})):
         field = json.loads(run("ia", "practice", "--scenario", name, "--json"))
         assert field["modelCompleted"] and not field["gameInputSent"] and field["itemsHeld"] == held

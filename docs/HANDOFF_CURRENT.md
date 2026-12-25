@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Goblin War Council and an attacker on approach, 25 December 2026 UTC
+
+[946e6fe passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51735104622). The game still has the requested 0.7.4 install, confirmed after UI reload. The one authorized five-minute run ended after 70.34 seconds. The party was already at 1/2 on the first controlled frame. The local driver moved 32.67 units and released all four inputs, but recorded no casts or hits. The party finished while an attacker was still present. After combat cleared, the return teleport restored the original location at full health. Link off. See the [field report](LIVE_ADVENTURES.md#goblin-war-council-25-december-utc). The live allowance is spent.
+
+The 0.7.5 changes have offline coverage only. Run `python taxi.py ia practice --scenario council` for the approach, defense, both leaders and completion. The paired simulation covered five callings in both turn directions. Six more runs used a private saved rogue ability book. The private `artifacts/live-ia-20261225-1152/replay.py` checks recorded observations from `field` and finds the first proposed turn at 7.20 seconds. The replay cannot establish why RIFT withheld a usable attack or how it would respond to that turn.
+
+On a separately authorized run, check readiness immediately after the turn, inspect the journal for `attackBlock` and verify actual leader names. Track personal objective hits separately from defense and group credit. Handle any danger after release promptly and record cleanup separately. See the [IA working prompt](IA_PROMPT.md).
+
 ## Hunting for supplies and quest tools, 25 December 2026 UTC
 
 [88cb3bb passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51733437989). Add-on 0.7.4 handles a hunt followed by delivery or tool use in a single tracker row. Read personal stacks even if the delivery counter stays at zero. A carried tool prevents duplicate acquisition while the grant is pending. See the [working prompt](IA_PROMPT.md) and [offline checks](LIVE_ADVENTURES.md#fetching-looting-and-using-quest-tools).

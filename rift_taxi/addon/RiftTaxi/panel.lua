@@ -125,10 +125,10 @@ local function showSelectors(show)
 end
 
 local saved, last, seq, prior = false, -1, 0, nil
-local details
+local details, pendingBlock
 taxi.installLink(card)
 local function waiting(msg)
-    details=nil
+    details,pendingBlock=nil,nil
     distance:SetVisible(false)
     taxi.showLink(nil)
     taxi.syncTarget(nil,false)
@@ -163,7 +163,7 @@ local function draw(s)
     -- even if the journal repeats it at the end of a long description.
     local goal=o and (o.description or "See quest tracker")
         or (s.personal and q.complete and "Objectives complete")
-        or (q and "Waiting for quest confirmation" or "IA completions   "..s.finished)
+        or (q and "Waiting for quest confirmation" or "IA group completions   "..s.finished)
     if o and type(o.count)=="number" and type(o.countDone)=="number"
         and o.count>0 and o.count%1==0 and o.countDone>=0 and o.countDone%1==0
         and o.countDone<=o.count then
@@ -178,18 +178,41 @@ local function draw(s)
     local c = s.contribution
     local previous = s.log[#s.log]
     local stats = c and ("Hits  "..c.hits.."    Damage  "..c.damage) or
-        (previous and ((previous.historical and "Previous  " or "Confirmed  ")..previous.name)
+        (previous and ((previous.historical and "Previous  " or "Group  ")..previous.name)
         or (s.slots[1] and "Primary  "..s.slots[1].name or "No matching single-target attack"))
     local live="Live  "..seq.."   /   "..combat.."   /   "..stats
     lines[5]:SetText(fit(live,60))
-    local index, hint = taxi.decide(s)
+    local index, hint, utility = taxi.decide(s)
     local hold = taxi.hold(s)
+    local urgent=false
+    -- The status grid only reports whether a button is ready. Preserve
+    -- the first sustained refusal on this target's existing IA journal
+    -- row so a post-run review need not infer it from a zero button.
+    local row=s.quest and s.changes and s.changes[#s.changes]
+    if row and row.reason=="attacker" and row.kind=="observed" and row.id==s.quest.id
+        and s.target and not index and not utility and not hold and not s.recoverReady and s.bound then
+        if not pendingBlock or pendingBlock.row~=row or pendingBlock.target~=s.target.id
+            or s.at-pendingBlock.last>.5 then
+            pendingBlock={row=row,target=s.target.id,since=s.at}
+        end
+        pendingBlock.last=s.at
+        if s.at-pendingBlock.since>=2 then
+            row.attackBlock=row.attackBlock or hint
+            urgent=true
+            hint="Under attack   /   "..hint
+        end
+    else
+        pendingBlock=nil
+    end
     if s.recoverReady then
         hint="Recover    /    "..s.heal.name
     elseif hold then
         hint = hold
     elseif s.ambiguous then
         hint = "Waiting for a single active adventure"
+    elseif not q and p.combat and previous and not previous.historical and s.at-previous.at<=90 then
+        urgent=true
+        hint="Still in combat after IA - take control"
     elseif not q then
         hint = previous and ("Last IA    "..previous.hits.." hits    "..previous.damage.." damage") or
             "Join an Instant Adventure or choose a watched quest."
@@ -226,6 +249,8 @@ local function draw(s)
     elseif s.target and s.target.name then
         hint = hint.."    /    "..s.target.name
     end
+    if urgent then lines[6]:SetFontColor(1,.55,.35)
+    else lines[6]:SetFontColor(.42,.91,.73) end
     lines[6]:SetText(fit(hint,60))
     details={identity,profile,title..mark,goal,live,hint}
 end

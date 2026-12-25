@@ -87,6 +87,24 @@ local function fight()
 end
 local s = fight()
 assert(#s.slots == 2)
+-- A finisher with no combo points must not hide the builder failure.
+-- Neither a missing recipient nor a rejected ability can become a cast.
+do
+    local old,combo=bolt.target,p.combo
+    p.combo=0
+    for key,value in pairs({target="wrong",currentCooldownPaused=true,unusable=true}) do
+        local previous=bolt[key]
+        bolt[key]=value
+        local index,reason=taxi.decide(s)
+        local what=({target="target",currentCooldownPaused="paused",unusable="unusable"})[key]
+        assert(not index and reason:lower():find(what,1,true),key.." masked by "..reason)
+        bolt[key]=previous
+    end
+    bolt.target=nil
+    local index,reason=taxi.decide(s)
+    assert(not index and reason:lower():find("target",1,true))
+    bolt.target,p.combo=old,combo
+end
 local function pick(state)
     local i = taxi.decide(state)
     return i and state.slots[i].id
@@ -871,6 +889,23 @@ who.combo,who.energy=0,60
 tick()
 assert(taxi.targetReason(taxi.current,taxi.current.target)=="attacker")
 assert(frames.RiftTaxiLine6.text:find("Defend",1,true))
+-- Hold the client-side refusal long enough to retain the reason even
+-- after the same target becomes eligible again. An isolated cooldown
+-- late in a long fight must not displace that diagnostic.
+for _=1,9 do tick() end
+bolt.currentCooldownRemaining=.25
+tick()
+assert(not taxi.current.changes[#taxi.current.changes].attackBlock,"brief cooldown")
+bolt.currentCooldownRemaining=nil
+tick()
+bolt.unusable=true
+for _=1,10 do tick() end
+local blockedRow=taxi.current.changes[#taxi.current.changes]
+assert(blockedRow.attackBlock and blockedRow.attackBlock:lower():find("unusable",1,true))
+assert(frames.RiftTaxiLine6.text:lower():find("unusable",1,true))
+bolt.unusable=nil
+tick()
+assert(blockedRow.attackBlock and pick(taxi.current)=="A1")
 directHit(11)
 mob.name="Scout"
 tick()
@@ -890,6 +925,7 @@ handlers.complete(nil,{q1=true})
 assert(taxi.current.log[1].objectiveHits==2 and taxi.current.log[1].hits==3)
 journal={}
 tick()
+assert(who.combat and frames.RiftTaxiLine6.text:find("Still in combat",1,true))
 assert(reload(RiftTaxiJournal).completions[1].objectiveDamage==11)
 -- An ally's incidental fight does not convert dialogue into a fight.
 local assist=encounter("Talk to the guide", "Stray","hostile")
@@ -1032,6 +1068,69 @@ do
     -- actively fighting a hostile NPC is usable for selection only.
     local goal=taxi.current.objective.description
     local original=q.objective[taxi.current.index]
+    -- The label and incidental attacker were observed in Silverwood.
+    -- The exact leader names below are examples, not a boss roster.
+    do
+        local priorList,priorMarkers,oldName=Inspect.Unit.List,original.indicator,mob.name
+        local oldX,oldY,oldZ=mob.coordX,mob.coordY,mob.coordZ
+        local x,y,z=who.coordX,who.coordY,who.coordZ
+        original.description="Kill leaders of the Goblin War Council in Sterling Hills 1/2"
+        original.indicator={{x=x+6,y=y,z=z,radius=20}}
+        local foe=visible("leader","Goblin Flameweaver",x+6)
+        foe.coordY,foe.coordZ,foe.relation=y,z,"hostile"
+        seen.leader=foe
+        Inspect.Unit.List=function() return {leader=false} end
+        tick()
+        assert(not taxi.current.canTarget and not selectButton.visible,"role is not an NPC name")
+        local packet=taxi.linkPacket(taxi.current,73)
+        assert(packet[58]==1 and packet[59]==1 and packet[60]==0,"keep travelling toward the marker")
+        for _,name in ipairs({"Leader of the Goblin War Council","Goblin War Council Leader"}) do
+            foe.name=name
+            now=now+1
+            tick()
+            assert(selectButton.visible and selectButton.macro=="targetexact "..name)
+            mob.name,mob.coordX,mob.coordY,mob.coordZ=name,x+6,y,z
+            ids["player.target"]="mob"
+            tick()
+            assert(taxi.targetReason(taxi.current,taxi.current.target)=="objective")
+            for _,bad in ipairs({"Goblin", "Goblin Flameweaver", "Council Leader",
+                    "Goblin War Council Leader Guard","Leader of the Other Council"}) do
+                mob.name=bad
+                tick()
+                assert(not pick(taxi.current),bad)
+            end
+            mob.name,mob.coordX=name,x+50
+            tick()
+            assert(not pick(taxi.current),"outside the active marker")
+            ids["player.target"]=nil
+        end
+        -- A named boss known only from the party is an assist. Do not
+        -- attribute a kill or keep targeting it when that proof goes away.
+        foe.name,foe.combat="Captain Unknown",true
+        seen.partner=visible("partner","Member",x+4)
+        seen.partner.player,seen.partner.combat=true,true
+        seen.partner.coordY,seen.partner.coordZ=y,z
+        ids.group02,ids["group02.target"]="partner","leader"
+        now=now+1
+        tick()
+        assert(taxi.current.canTarget and selectButton.macro=="targetexact Captain Unknown")
+        ids["player.target"]="leader"
+        tick()
+        assert(taxi.targetReason(taxi.current,taxi.current.target)=="assist")
+        foe.coordX=x+50
+        tick()
+        assert(not taxi.targetReason(taxi.current,taxi.current.target),"unrelated fight outside the circle")
+        foe.coordX=x+6
+        seen.partner.combat=false
+        tick()
+        assert(not taxi.targetReason(taxi.current,taxi.current.target),"lost party evidence")
+        ids["player.target"],ids.group02,ids["group02.target"]=nil,nil,nil
+        seen.leader,seen.partner=nil,nil
+        original.description,original.indicator=goal,priorMarkers
+        mob.name,mob.coordX,mob.coordY,mob.coordZ=oldName,oldX,oldY,oldZ
+        Inspect.Unit.List=priorList
+        tick()
+    end
     -- A plural creature category is not the literal name to target.
     -- The label comes from the field. The NPC names are synthetic.
     do

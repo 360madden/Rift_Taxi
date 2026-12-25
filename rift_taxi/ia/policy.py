@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from .guard import Scope, Stop
 from .link import Frame, Kind, Point, Source
 from .navigation import Move, Navigator
-from .steering import fixed_approach, horizontal
+from .steering import close_attacker, fixed_approach, horizontal
 
 
 @dataclass(frozen=True)
@@ -64,6 +64,8 @@ def permits(frame: Frame, action: Action) -> bool:
     if isinstance(action, Move):
         if frame.action in (9, 10):
             return False
+        if frame.source == Source.ATTACKER and not frame.action and not frame.outside_reach:
+            return close_attacker(frame) and action.key in ("A", "D") and action.seconds <= .28
         if frame.kind == Kind.TOOL and frame.source != Source.ATTACKER:
             return frame.placement_site
         if frame.kind == Kind.TRAVEL and frame.source != Source.ATTACKER:
@@ -93,6 +95,14 @@ def can_continue(frame: Frame, action: Move, newer: Frame) -> bool:
     travel destination must still be exactly the one originally selected.
     Identity and observation freshness are separately checked by Guard.
     """
+    if (action.key != "W" and frame.source == Source.ATTACKER
+            and not frame.action and not frame.outside_reach):
+        # Never finish turning toward an old point after an ambush.
+        # Net damage, a new slot or a new target all need a fresh decision.
+        if (newer.position != frame.position or newer.destination != frame.destination
+                or newer.target_health != frame.target_health or newer.hits != frame.hits
+                or newer.flags != frame.flags or newer.range_edge):
+            return False
     return (permits(newer, action) and newer.objective == frame.objective
             and newer.kind == frame.kind and newer.total == frame.total
             and newer.following == frame.following
@@ -105,6 +115,24 @@ def can_continue(frame: Frame, action: Move, newer: Frame) -> bool:
             and newer.action == frame.action and newer.health >= frame.health
             and (not newer.range_edge or newer.outside_reach)
             and newer.reach == frame.reach)
+
+
+@dataclass
+class _Ambush:
+    """One continuous wait for a usable attack on a selected hostile NPC."""
+
+    first: Frame
+    since: float
+    last: Frame
+    still_since: float
+    losses: int = 0
+
+    def update(self, frame: Frame, now: float) -> None:
+        if frame.health < self.last.health:
+            self.losses += 1
+        if frame.position != self.last.position or frame.destination != self.last.destination:
+            self.still_since = now
+        self.last = frame
 
 
 class Pilot:
@@ -143,6 +171,7 @@ class Pilot:
         self._miss_start = 0.
         self._last_miss: Frame | None = None
         self._last_stop = -math.inf
+        self._ambush: _Ambush | None = None
 
     def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
         """Advance only once after a successfully released and observed input."""
@@ -235,7 +264,33 @@ class Pilot:
         self._attempt = None
         self.nav.next_stage()
 
+    def _watch_attacker(self, frame: Frame, now: float) -> None:
+        """Distinguish getting hurt without an action from a normal cooldown.
+
+        Movement and casting are separate decisions. Keep watching even
+        while a previous W release settles, but never carry evidence across
+        a recipient change, hit, available action or recent cast.
+        """
+        if (frame.source != Source.ATTACKER or not frame.combat or not frame.bound
+                or not frame.target or not frame.target_health or not frame.destination
+                or not frame.reach or frame.outside_reach or frame.range_edge or frame.action
+                or frame.blocked or frame.casting or now-self._cast_at < 2.):
+            self._ambush = None
+            return
+        watch = self._ambush
+        if (watch is None or watch.first.target != frame.target or watch.first.hits != frame.hits
+                or watch.first.objective != frame.objective or watch.first.kind != frame.kind
+                or watch.first.reach != frame.reach or watch.first.target_health != frame.target_health):
+            self._ambush = _Ambush(frame, now, frame, now)
+            return
+        watch.update(frame, now)
+        # The 90 second journal timeout is too long under sustained fire.
+        # Never manufacture a ready ability or click the world to get out.
+        if watch.losses >= 2 and frame.health < watch.first.health and now-watch.since >= 8.:
+            raise Stop("Still under attack with no usable ability. Take control now.")
+
     def _feedback(self, frame: Frame, now: float) -> None:
+        self._watch_attacker(frame, now)
         self._stage_progress(frame, now)
         goal = frame.objective, frame.done, frame.total
         if goal != self._goal or frame.hits > self._last_hits:
@@ -332,6 +387,10 @@ class Pilot:
         # range test. Stay put for a target already within spell reach.
         if frame.outside_reach:
             return self.nav.approach(frame, now, stop_at=max(1., frame.reach*.85))
+        watch = self._ambush
+        if (watch and frame.health < watch.first.health and now-watch.since >= .65
+                and now-watch.still_since >= .2):
+            return self.nav.face_attacker(frame, now)
         return None  # resource cost, cooldown or unavailable spell
 
     def choose(self, frame: Frame, now: float) -> Action | None:

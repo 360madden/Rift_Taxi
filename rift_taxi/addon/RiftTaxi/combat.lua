@@ -162,12 +162,15 @@ local function ready(s, slot, d, why)
         why.range = true
         return false
     end
-    if a.target ~= s.target.id or a.currentCooldownPaused then return false end
+    if a.target ~= s.target.id then why.target=true return false end
+    if a.currentCooldownPaused then why.paused=true return false end
     if positive(a.currentCooldownRemaining) then
         why.wait = math.min(why.wait or math.huge, a.currentCooldownRemaining)
         return false
     end
-    return taxi.affordable(s,a,why) and not a.unusable
+    if not taxi.affordable(s,a,why) then return false end
+    if a.unusable then why.unusable=true return false end
+    return true
 end
 
 -- A target cast is only guidance for a separately clicked secure button.
@@ -219,6 +222,12 @@ function taxi.decide(s)
         end
     end
     if best then return best, s.slots[best].name end
+    -- An unavailable builder matters even when every finisher also
+    -- lacks points. RIFT reports unusable without a specific cause.
+    -- Do not diagnose facing or line of sight from that flag alone.
+    if why.unusable then return nil, "Ability unusable - check facing and sight" end
+    if why.target then return nil, "Ability target missing or different" end
+    if why.paused then return nil, "Ability cooldown paused" end
     if why.wait then return nil, string.format("Cooldown %.1fs", why.wait) end
     if why.resource then return nil, "Check "..why.resource end
     if why.range then return nil, string.format("Out of range (%.0f away)", d) end

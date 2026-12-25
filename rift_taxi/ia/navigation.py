@@ -15,8 +15,8 @@ from typing import Protocol
 
 from .guard import Guard, Stop
 from .link import Frame, Kind, Point, Source
-from .steering import (FLANK_LIMIT, Contact, approach_state, fixed_approach, horizontal,
-                       opening, search_turn, wrap_angle)
+from .steering import (FLANK_LIMIT, Contact, approach_state, close_attacker, fixed_approach,
+                       horizontal, opening, search_turn, wrap_angle)
 
 _RADIUS = 210.
 _HEIGHT = 24.
@@ -535,6 +535,26 @@ class Navigator:
                 or not fixed_approach(frame) or frame.source != Source.OBJECTIVE
                 or frame.action not in (1, 2, 3, 4) or not goal or horizontal(pos, goal) < 1.5):
             return None
+        return self._stationary_aim(frame, goal)
+
+    def face_attacker(self, frame: Frame, now: float) -> Move | None:
+        """Consider only an in-place turn after Pilot observes incoming damage.
+
+        A behind-the-player target may never expose a usable ability. Do
+        not require a failed cast first, or walk to guess a heading. Require
+        a course AND a signed turn response measured on the approach.
+        The ordinary cap on accumulated turning applies across releases.
+        """
+        goal = frame.destination
+        if (not goal or not close_attacker(frame) or not self._measured or now > self._expires
+                or self._pending or self._running or self._stalled or self._contact):
+            return None
+        if self._course is not None:
+            # The absence of a button alone says nothing about facing.
+            # Skip small adjustments within the forward field of view.
+            bearing = math.atan2(goal[2]-frame.position[2], goal[0]-frame.position[0])
+            if abs(wrap_angle(bearing-self._course)) <= math.pi/3:
+                return None
         return self._stationary_aim(frame, goal)
 
     def _stationary_aim(self, frame: Frame, goal: Point) -> Move | None:

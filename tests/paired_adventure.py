@@ -67,6 +67,31 @@ class Paired(Plant):
         raise AssertionError("no terminal event in paired encounter")
 
 
+class Council(Paired):
+    """The simulated game alone knows the angle and the next two spawns.
+
+    The marker distance and surprise caster model the Silverwood recording.
+    The level field, matching leader names and readiness response are test
+    hypotheses. The real controller sees only the rendered add-on grid.
+    """
+
+    keys = ("W", "A", "D", "MOUSE_LEFT")
+
+    def __init__(self, game, rate):
+        self.heading, self.z, self.rate = 1.1, 0., rate
+        super().__init__(game)
+
+    def coordinates(self):
+        return self.x, 8., self.z, self.heading
+
+    def advance(self, seconds):
+        change = self.rate*seconds*(int("D" in self.held)-int("A" in self.held))
+        if "W" in self.held:
+            self.x += 6.4*seconds*math.cos(self.heading+change/2)
+            self.z += 6.4*seconds*math.sin(self.heading+change/2)
+        self.heading += change
+
+
 class Ridge(Paired):
     keys = ("W", "A", "D", "MOUSE_LEFT")
 
@@ -218,6 +243,18 @@ def check_encounters(start):
         assert summary["distinctObjectiveTargets"] == 5 and summary["objectiveHits"] == 10
         assert p.driver.observations.summary(completed=result.completed)["killStepsWithHits"] == 5
     print("Paired ridge passed from zero to five targets with healing and both turn conventions")
+    for profile in profiles[:5]:
+        for rate in (math.pi, -2.4):
+            p = Council(start(*profile[:-1], False, "council"), rate)
+            assert p.frame.done == 0 and p.frame.total == 2 and not p.frame.can_target
+            result = p.run()
+            assert result.completed, (profile, rate, result, p.frame)
+            assert p.game.receipt() == 6
+            facts = p.driver.observations.summary(completed=True)
+            assert p.driver.pilot.casts == 6 and p.driver.pilot.selections == 2
+            assert facts["objectiveHits"] == 4 and facts["killStepsWithHits"] == 2
+            assert facts["firstDone"] == 0 and facts["distinctObjectiveTargets"] == 2
+    print("Paired council passed a facing-gated ambush and two objectives for five callings and both turn signs")
     # The game swaps actors in the middle of W. The incoming player
     # must receive neither a follow-up click nor another movement edge.
     p = Paired(start(*profiles[1]), switch=True)

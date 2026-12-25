@@ -45,6 +45,21 @@ def fixed_approach(frame: Frame) -> bool:
                      and not frame.action)))
 
 
+def close_attacker(frame: Frame) -> bool:
+    """Frame-level prerequisites for a turn while a spell is unavailable.
+
+    A unit almost on top of the player has an unstable bearing. Restrict
+    the correction to a nearby live attacker within the actual attack
+    envelope. A rounded range-edge reading cannot license a turn.
+    """
+    goal = frame.destination
+    return bool(goal and frame.source == Source.ATTACKER and frame.combat
+                and frame.bound and frame.target and frame.target_health
+                and not (frame.action or frame.casting or frame.blocked or frame.range_edge)
+                and frame.health >= 55 and 1.5 <= horizontal(frame.position, goal) <= 6.
+                and math.dist(frame.position, goal) <= frame.reach)
+
+
 def search_turn(frame: Frame, origin: Point, rate: float) -> str | None:
     """Choose a side after stalling outside a known-height combat area.
 

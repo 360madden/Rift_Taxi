@@ -166,10 +166,24 @@ function taxi.familyName(subject,name)
     return family and words(name):match("^"..family.." %a%a%a+$")~=nil
 end
 
-local function familyTarget(s,t,subject)
+-- A role can refer to several individually named opponents. Never
+-- shorten it to a faction, search for a literal plural or infer a
+-- roster from the incidental enemies between us and the objective.
+function taxi.leaderGroup(subject)
+    return subject and subject:match("^leaders of the (%a%a%a+ %a[%a ]+)$")
+end
+
+function taxi.leaderName(subject,name)
+    local group=taxi.leaderGroup(subject)
+    if not group then return false end
+    local unit=words(name)
+    return unit=="leader of the "..group or unit==group.." leader"
+end
+
+local function inObjectiveArea(s,t)
     local p=s.player
     if not (s.quest and s.quest.domain=="instant" and t.relation=="hostile"
-            and t.zone==p.zone and taxi.familyName(subject,t.name)
+            and t.zone==p.zone
             and type(p.coordX)=="number" and type(p.coordZ)=="number"
             and type(t.coordX)=="number" and type(t.coordZ)=="number"
             and type(t.coordY)=="number") then return false end
@@ -227,18 +241,24 @@ function taxi.targetReason(s, t)
     -- A named objective often fights back. Preserve that stronger evidence
     -- and label unrelated defensive or assist suggestions separately.
     local subject=not s.task and taxi.killSubject(s.objective)
+    local leaders=s.quest and taxi.leaderGroup(subject)
     if t.tagged ~= "other" then
         if s.task and s.task.mode=="drop" and t.relation=="hostile" and t.zone==p.zone
             and taxi.exactSubject(s.task.subject,t.name) then
             return "objective"
-        elseif s.quest and taxi.creatureFamily(subject) then
-            if familyTarget(s,t,subject) then return "objective" end
+        elseif s.quest and (leaders or taxi.creatureFamily(subject)) then
+            if (taxi.familyName(subject,t.name) or taxi.leaderName(subject,t.name))
+                and inObjectiveArea(s,t) then return "objective" end
         elseif taxi.matches(subject, t.name) then
             return "objective"
         end
     end
     if not s.quest or not s.objective or t.relation~="hostile" or t~=s.target then return end
     if s.attacker then return "attacker" end
+    -- Named bosses with no role in their name can be assisted only
+    -- through current fighting-member evidence in the same circle.
+    -- Personal defense above remains possible during the approach.
+    if leaders and not inObjectiveArea(s,t) then return end
     if s.groupTarget and t.combat and t.tagged~="other" and (subject or taxi.defenseObjective(s.objective)) then
         return "assist"
     end
@@ -264,7 +284,8 @@ end
 -- creature families and anything qualified by a place or a second verb.
 local function bounty(o)
     local subject=taxi.killSubject(o)
-    if not subject or taxi.destructible(o) or taxi.creatureFamily(subject) then return end
+    if not subject or taxi.destructible(o) or taxi.creatureFamily(subject)
+        or taxi.leaderGroup(subject) then return end
     local verb,tail=taxi.label(o):match("^(%a+) (.+)$")
     if not kills[verb] then return end
     tail=tail:gsub("^%d+ ",""):gsub("^the ",""):gsub("^an? ","")

@@ -66,6 +66,23 @@ class PracticeTests(TestCase):
             held = self.rehearsal("--scenario", "supplies", expected=1)
             self.assertFalse(held["modelCompleted"] or held["selections"] or held["interactions"])
 
+    def test_council_ambush_needs_local_turn_then_resumes_without_false_credit(self):
+        for style in ("melee", "ranged"):
+            data = self.rehearsal("--style", style, "--scenario", "council")
+            self.assertTrue(data["modelCompleted"])
+            self.assertEqual((data["playerHits"], data["objectiveHits"], data["selections"]), (6, 4, 2))
+            events = [row["event"] for row in data["timeline"]]
+            self.assertLess(events.index("Ambushed from behind"), events.index("Faced the attacker"))
+            self.assertLess(events.index("Cleared the attacker, still 0/2"), events.index("Defeated leader 1/2"))
+            self.assertEqual(events[-1], "Defeated leader 2/2")
+
+        # The synthetic client must not unlock an ability on a timer.
+        with patch("rift_taxi.ia.navigation.Navigator.face_attacker", return_value=None):
+            stopped = self.rehearsal("--scenario", "council", expected=1)
+        self.assertFalse(stopped["modelCompleted"])
+        self.assertIn("under attack", stopped["reason"])
+        self.assertEqual((stopped["playerHits"], stopped["objectiveHits"]), (0, 0))
+
     def test_drill_probe_and_defense_use_distinct_evidence(self):
         for style in ("ranged", "melee"):
             for name, counts in (("drill", (8, 8, 0, 0)), ("probe", (0, 11, 20, 20)),

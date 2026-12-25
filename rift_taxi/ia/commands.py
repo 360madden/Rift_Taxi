@@ -34,6 +34,7 @@ PRACTICE_SCENARIOS = {
     "drill": ("Drilling for Gems", "Place a drill and collect a gem at each of eight sites."),
     "probe": ("Gnar Gems", "Use the Gnar Probe, defeat ten monarchs and loot their drops."),
     "defense": ("Planar Defense", "Assist an ally through four waves and wait for rift closure."),
+    "council": ("Goblin War Council", "Face a surprise attacker, defend yourself and resume the two-leader hunt."),
     "movement": ("Movement", "Follow a guide around three bends while holding forward."),
     "missing-credit": ("No quest credit", "Withhold quest credit after the rescue to check the timeout."),
 }
@@ -95,7 +96,7 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
                             help="combat scenarios only, compare 25 and 4 units of reach (default ranged)")
         parser.add_argument("--scenario", choices=tuple(PRACTICE_SCENARIOS),
-                            default="standard", help="try a supply run, gem collection, a probe hunt or rift defense")
+                            default="standard", help="try supplies, gems, a hunt, rift defense or a council ambush")
     if command in ("start", "preview"):
         parser.add_argument("--scale", default="100", metavar="PERCENT",
                             help="RIFT UI scale, 50 to 200 (default 100)")

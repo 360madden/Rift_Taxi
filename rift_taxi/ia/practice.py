@@ -10,7 +10,7 @@ Lua ability discovery, real terrain or credit from a game server.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .evidence import Observations
 from .guard import Guard, Scope, Stop
@@ -77,8 +77,12 @@ _PROBE = (
 )
 _DEFENSE = tuple(_Site(1, Kind.DEFEND, (11.*n, 8., 2.*n), "warden" if n==4 else "guard",
                        f"Defended wave {n}/4", done=n-1, total=4) for n in range(1, 5))
+_COUNCIL = (
+    _Site(1, Kind.KILL, (131., 8., 0.), "leader 1", "Defeated leader 1/2", total=2),
+    _Site(1, Kind.KILL, (142., 8., 5.), "leader 2", "Defeated leader 2/2", done=1, total=2),
+)
 _SCENES = {"standard": _STANDARD, "supplies": _SUPPLIES, "drill": _DRILL, "probe": _PROBE,
-           "defense": _DEFENSE, "missing-credit": _STANDARD}
+           "defense": _DEFENSE, "council": _COUNCIL, "missing-credit": _STANDARD}
 
 
 class _Scene:
@@ -221,6 +225,57 @@ class _Scene:
             raise Stop("unexpected practice control")
 
 
+class _Council(_Scene):
+    """A modeled hostile interrupts travel without advancing the kill counter.
+
+    The distance to the initial marker and angle of the attack approximate
+    a field observation. Only this synthetic client knows its true facing.
+    Both leaders, their locations and the response to turning are invented.
+    """
+
+    def __init__(self, style: str):
+        super().__init__(style, "council")
+        self.heading, self.obstruction = 1.1, False
+        self.attacker: Point | None = None
+        self.started: int | None = None
+        self.caster_health = 100
+
+    def frame(self) -> Frame:
+        if self.started is None and self.x >= 28.:
+            angle = self.heading+math.radians(108)
+            self.attacker = self.x+3*math.cos(angle), 8., self.z+3*math.sin(angle)
+            self.started = self.tick
+            self.note("Ambushed from behind")
+        if self.attacker is None or self.started is None:
+            return super().frame()
+        elapsed = self.tick-self.started
+        if elapsed >= 3:
+            # Damage is a function of elapsed game ticks. Extra reads of
+            # the same tick must not hurt the actor a second time.
+            self.health = max(1, 98-2*((elapsed-3)//20))
+        f = super().frame()
+        x, _, z = self.attacker
+        angle = math.atan2(z-self.z, x-self.x)-self.heading
+        facing = math.cos(angle) >= .65
+        ready = facing and math.dist(self.attacker, f.position) <= self.reach and self.tick >= self.cooldown
+        return replace(f, flags=129, source=Source.ATTACKER, target=399, target_health=self.caster_health,
+                       action=int(ready), controls=5, destination=self.attacker).validated()
+
+    def activate(self, click: Click, frame: Frame):
+        if self.attacker is None:
+            return super().activate(click, frame)
+        if click.button != 1 or frame.action != 1 or frame.source != Source.ATTACKER:
+            raise Stop("unexpected practice action during ambush")
+        if self.caster_health == 100:
+            self.note("Faced the attacker")
+        self.caster_health -= 50
+        self.hits += 1
+        self.cooldown = self.tick+11
+        if self.caster_health == 0:
+            self.attacker = None
+            self.note("Cleared the attacker, still 0/2")
+
+
 def rehearse(style: str = "ranged", scenario: str = "standard") -> dict:
     """Return a bounded, deterministic summary. No injection or live mode.
 
@@ -231,7 +286,7 @@ def rehearse(style: str = "ranged", scenario: str = "standard") -> dict:
     """
     if style not in _REACH or scenario not in _SCENES:
         raise ValueError("Unknown practice style or scenario.")
-    scene = _Scene(style, scenario)
+    scene = _Council(style) if scenario == "council" else _Scene(style, scenario)
     pilot, readings = Pilot(), Observations()
     initial = scene.frame()
     guard = Guard(Scope.from_frame(initial), initial, start=0., seconds=90)

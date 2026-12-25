@@ -12,6 +12,7 @@ python taxi.py ia practice --scenario supplies
 python taxi.py ia practice --scenario drill
 python taxi.py ia practice --scenario probe
 python taxi.py ia practice --scenario defense
+python taxi.py ia practice --scenario council
 python taxi.py ia practice --scenario movement
 python taxi.py status
 ```
@@ -20,7 +21,9 @@ The first command shows the short guide. Practice shows the local controller wor
 
 **Try a supply run** with `python taxi.py ia practice --scenario supplies`. Fetch two crates, deliver them, fight wolves for pelts, collect both drops and make the second delivery. Then clear a den, disable a beacon, repair a console, use a powder keg, rescue a scout and defeat the commander. Add `--style melee` or `--json`. This exercises local decisions on simulated observations. The [installed add-on checks](LIVE_ADVENTURES.md#fetching-looting-and-using-quest-tools) separately test inventory and ability discovery.
 
-**Try three journal objectives** with the same command. Use `drill` for eight placements and eight gem pickups, `probe` for a targeted tool followed by ten creature drops or `defense` for four simulated waves. Check **Items held** after collection and **Combat** for hits on named targets versus all hits. Each run needs a separate simulated completion event.
+**Try an ambush** with `python taxi.py ia practice --scenario council`. The attacker starts behind the player and the model withholds spells until the player turns. The counter should still read 0/2 after the attacker falls. The two leaders bring the total to six hits, four on named targets. Try `--style melee` to see the difference in approach distance.
+
+**Try other journal objectives** with the same command. Use `drill` for eight placements and eight gem pickups, `probe` for a targeted tool followed by ten creature drops or `defense` for four simulated waves. Check **Items held** after collection and **Combat** for hits on named targets versus all hits. Each run needs a separate simulated completion event.
 
 **Check movement** with `python taxi.py ia practice --scenario movement`. Taxi follows a simulated guide through three bends using position updates ten times per second. Look for one forward press, turns while running and confirmed release at the end. The percentage is the share of the first-to-last forward interval with W down. Add `--json` for exact counts and simulated hold times.
 

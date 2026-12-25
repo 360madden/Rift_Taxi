@@ -93,6 +93,7 @@ class WindowTests(TestCase):
                 ("Drilling for Gems", "drill", ("8 placements", "gem x 8")),
                 ("Gnar Gems", "probe", ("20 hits", "bellygem x 10")),
                 ("Planar Defense", "defense", ("8 hits", "0 on named targets")),
+                ("Goblin War Council", "council", ("6 hits", "4 on named targets")),
                 ("Movement", "movement", ("running turns", "released")),
                 ("No quest credit", "missing-credit", ("4 hits",))):
             app.reach.get.return_value = "Melee"

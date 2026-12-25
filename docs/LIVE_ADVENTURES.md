@@ -45,11 +45,15 @@ Unknown ability effects, ambiguous spell names, passive effects, manual ground t
 
 While linked, **Target** requests a matching name. It prefers a recently visible NPC. A partial name can select the wrong unit. During defense the button can select a nearby fighting group member's hostile NPC. All casts require fresh, independent checks against the actual selected unit. Target selection itself conveys no credit or permission to attack.
 
+On an instruction such as “Kill leaders of the Goblin War Council”, Taxi keeps moving toward the marker until it finds a candidate. It requires a complete singular role name and both actors inside the same objective circle for a direct match. A differently named boss can qualify for an assist inside the circle through a nearby fighting party member. An unrelated attacker on the road can justify defense. Neither assists nor defensive hits count as named objective hits.
+
+If a selected attacker is close and the player is taking damage, waiting for a ready attack can deadlock. Taxi can now turn in place using a fresh travel direction and measured turn response. It needs stable positions and rechecks the actual ability after turning. The panel highlights sustained refusals and records the first reason in the local journal. Repeated damage with no usable action on the same in-range attacker stops the run after eight seconds. A stop releases input. **If combat continues, take control immediately.** A return teleport can fail while fighting.
+
 On build 1185 the native question layout reported loaded on an empty screen. Taxi checks active services such as banking and mail separately. It cannot identify all dialogs or chat focus. Verify a clear scene before a trial and stop if a dialog appears. The new grid and the older journal are separate. Neither the display nor a past journal can start a journey.
 
 ## One-adventure trial on Windows
 
-Use the **0.7.4 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers reject the new objective kinds. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.7.5 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers reject the new objective kinds. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
@@ -132,13 +136,14 @@ The inventory read uses [RIFT's quest bag](https://support.gamigo.com/en/support
 
 ### Rehearsing journal objectives
 
-Run `python taxi.py ia practice --scenario drill`, substituting `probe` or `defense` for the other exercises. Add `--style melee` to compare reach. The offline package checks feed the recorded English instructions to the add-on, then pass the resulting color grid to the local controller. Spells, eligible units, timing and credit are simulated.
+Run `python taxi.py ia practice --scenario drill`, substituting `probe`, `defense` or `council` for the other exercises. Add `--style melee` to compare reach. The offline package checks feed the recorded English instructions to the add-on, then pass the resulting color grid to the local controller. Spells, eligible units, timing and credit are simulated.
 
 | Adventure | What the offline check requires |
 | --- | --- |
 | Drilling for Gems | Place one drill at an eligible site. Wait for an exact gem within three units of that point in 3D. Collect it and wait for the counter to change before placing another drill. Repeat to 8/8. |
 | Gnar Gems | Verify that the newly granted Gnar Probe uproots the selected Gorging Monarch. Hunt the named sources and loot ten individually assigned drops. Ignore unowned corpses. |
 | Planar Defense | Recognize “Close an Earth Rift in Freemarch” as a combat event. Test a nearby ally and an approach from outside the area using its recorded radius and distance. Assist against verified threats, count defensive hits separately and wait for the completion event. |
+| Goblin War Council | Respond to a caster approaching from behind while no spell is usable. Resume travel at 0/2 and defeat two simulated leaders. The encounter models a facing requirement and two example names. The actual leaders were never seen during the trial. |
 
 The saved drill marker was about 40 units above the player, outside the current approach limit. The test with that height stops. The saved journal did not establish that the game exposes a suitable grant, a selectable gem or a specific number of defensive waves. The successful rehearsals use reachable sites and modeled responses. Missing pickups, an incompatible probe effect and an idle ally cannot produce a completed run.
 
@@ -190,7 +195,9 @@ Journal format 2 records outgoing damage on an eligible selected NPC separately 
 
 RIFT saves the last observed book and journal, the latest 192 changes and up to 32 confirmations in the character's own `RiftTaxi.lua` on UI reload or logout. Keep those files private. After a reload, the panel starts a new session and displays prior confirmations only for the matching character. Saved data never determines the active character or supplies live quest credit. Gameplay automation can put a live account at risk under [gamigo's code of conduct](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview).
 
-## Live verification on 23 December 2026
+## Live trial records
+
+### Live verification on 23 December 2026
 
 The initial add-on in [0459e39](https://github.com/360madden/Rift_Taxi/commit/0459e3958caec7cdf218fcbafd8ec8b50cdeb65c) completed one supervised ordinary Instant Adventure on a rogue. RIFT scaled the player from 33 to 56. The operator used the client for movement and selection and individually activated Taxi's learned Swift Shot, Hasted Shot, Head Shot and Strafe buttons. The solo player died once during an interruption and recovered with Soul Walk. The tenth Leatherback triggered the in-game completion message, XP, currency and a matching `Event.Quest.Complete` for **Footfalls**. The final journal sample was 9/10. **After Images** appeared at 0/12. The operator declined travel, left the group and returned at full health and level 33.
 
@@ -223,6 +230,14 @@ After initial travel to Freemarch, the 0.6.5 companion on Windows ran continuous
 The last active sample showed 2/3 with 4% health remaining on the third den. RIFT cleared the target and confirmed the quest together in the next update. The original report matched two steps. Rechecking that same recording now matches all three. The terminal update can confirm a target clear only on an idle quest grid, within the original hit window. It contributes no new hits or counters. The shared event cannot prove final blows.
 
 The driver stopped while the game still reported combat. The group was left without pursuing the next adventure. During cleanup an operator cleared an attacker with one shot after the return teleport was refused. The return restored the starting spot at full health. Joining, initial travel, safe departure and return were outside the controller. This one completion does not establish general navigation, unattended recovery after shutdown or other adventure types.
+
+### Goblin War Council, 25 December UTC
+
+**Group completion only.** The 0.7.4 add-on saw the objective at 0/2 in Silverwood. By the first frame of the local run, the party was at 1/2. Taxi tried Target once and held forward for 5.37 seconds with two turns while running. It traveled 32.67 units. A Goblin Flameweaver attacked about 100 units short of the 20-unit objective circle.
+
+Taxi saw the same selected attacker with no usable action for 617 updates over 64 seconds. The group's matching completion event stopped the five-minute trial after 70.34 seconds. All four inputs were released. Taxi attempted zero casts. The run and saved journal both show zero player hits and zero objective hits. The command exited unsuccessfully. RIFT advanced to another IA with the driver closed and removed the inactive character from the group. Combat initially blocked the return teleport. After combat cleared, the return restored the original position in Sanctum of the Vigil at full health. The link was switched off. Setup and cleanup were separate from the measured run.
+
+Replaying the original observations with the corrected controller first changes the decision at 7.20 seconds. A nearby attacker was about 108 degrees off the measured travel direction. Taxi proposes a 0.28-second stationary turn. The original recording cannot establish why RIFT withheld readiness or whether that turn would have restored it. The revised controller and 0.7.5 add-on have only been tested offline on this case.
 
 ## Developer verification
 
