@@ -1213,6 +1213,14 @@ do
     samplesForPython.interact=use
     assert(use[58]==3 and use[59]==6 and use[60]==8 and use[61]==8)
     assert(not pick(taxi.current))
+    -- The unrounded distance can be under three when the serialized
+    -- point is just outside. Keep the target, but ask for one more step.
+    captive.coordX,captive.coordZ=who.coordX+2.997,who.coordZ+.0625
+    tick()
+    samplesForPython.interactEdge=taxi.linkPacket(taxi.current,55)
+    assert(taxi.current.canInteract and samplesForPython.interactEdge[60]==0,
+        "rounded interaction beyond reach")
+    captive.coordZ=who.coordZ
     captive.coordX=who.coordX+20
     tick()
     assert(not interact.visible and taxi.linkPacket(taxi.current,56)[59]==6)
@@ -1302,6 +1310,35 @@ do
     samplesForPython.attack=packet
     assert(packet[61]==1 and packet[59]==3 and packet[60]==1)
     assert(not selectButton.visible)
+    do
+        -- The rounded grid can disagree with the precise client in
+        -- either direction. A cooldown is never a reason to move when
+        -- actually inside. Neither correction represents a cast.
+        local s=taxi.current
+        local t,p=s.target,s.player
+        local x,y,z=t.coordX,t.coordY,t.coordZ
+        local a=s.abilities[s.slots[1].id]
+        local old=a.currentCooldownRemaining
+        local reach=s.slots[1].reach
+        t.coordX,t.coordY,t.coordZ=p.coordX+reach+.003,p.coordY,p.coordZ
+        samplesForPython.beyond=taxi.linkPacket(s,17)
+        assert(samplesForPython.beyond[60]==64)
+        t.coordX,t.coordZ=p.coordX+reach-.003,p.coordZ+.0625
+        a.currentCooldownRemaining=2
+        samplesForPython.within=taxi.linkPacket(s,17)
+        assert(samplesForPython.within[60]==128)
+        a.currentCooldownRemaining=old
+        assert(taxi.linkPacket(s,17)[60]==1)
+        -- A matching name can outlive its unit coordinates. A marker
+        -- with no height remains a marker and has no spell range.
+        local markers=s.objective.indicator
+        s.objective.indicator={{x=p.coordX+reach,z=p.coordZ}}
+        t.coordY=nil
+        local fallback=taxi.linkPacket(s,17)
+        assert(fallback[59]==1 and fallback[60]==0)
+        s.objective.indicator=markers
+        t.coordX,t.coordY,t.coordZ=x,y,z
+    end
     frames.RiftTaxiAction1.leave()
     handlers.complete(nil,{q1=true})
     journal={}
@@ -1423,6 +1460,15 @@ do
     local first=packet()
     samplesForPython.tool=first
     assert(first[58]==8 and first[59]==1 and first[60]==10 and first[73]>=16)
+    -- A three-unit distance along a single grid axis is still valid.
+    -- Off-axis rounding must not advertise an undecodable placement.
+    mark.x,mark.z=who.coordX+2.997,who.coordZ+.0625
+    local edge=packet()
+    samplesForPython.toolEdge=edge
+    assert(taxi.current.toolReady and edge[59]==1 and edge[60]==0,"rounded tool beyond reach")
+    mark.x,mark.z=who.coordX+3,who.coordZ
+    assert(packet()[60]==10)
+    mark.x=who.coordX+2
     local button=frames.RiftTaxiAction10
     assert(button.visible and button.macro=="cast Place Drill")
     for k,v in pairs({target="mob",name="Soul Recall",description="Places a trap.",

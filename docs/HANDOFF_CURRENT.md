@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## Instant Adventures, 25 December 2026 UTC
+
+[475e506 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51546283166). **The five-minute live allowance is spent.** This work was offline. No game input, reload or installation. The last recorded installation was 0.6.5. Use the matching 0.6.6 add-on and controller together for any future authorized test.
+
+On LEGION run `python artifacts/ia-field/Run-IA.py` for a quick Den of Danger rehearsal with the saved rogue book. Add `--all` for the four-course review. The latest local report is `artifacts/ia-field/IA-Review-08/review.html`. Keep the files private. See the [field check](../scripts/ia_field/README.md) for setup elsewhere.
+
+Without a map, Dens finished 96/96 directional trials across the saved rogue and medium-range profiles. Two runs contacted an obstacle and recovered. See `artifacts/ia-field-20261225/den-eight.json`. In the four-course review the saved rogue also finished Hunt, stopped at 3/5 in Camp and reached 7/10 in Douse. With the separate terrain guide, all 29 reference runs and 22 directional runs finished. The three negative controls stopped as expected.
+
+The controller now corrects facing after a detour, uses learned attack range to find another angle and handles a target losing its coordinates. The [link](LIVE_ADVENTURES.md#obstructions-and-facing) also handles range rounding. The ordinary driver still struggles around clusters of crates and fences. The terrain guide is offline only. Watch spawns are invented. Dens uses recorded Freemarch locations with simulated attacks and quest credit. Check hosted CI against the new revision before release.
+
 ## Foot contact and stride, 24 December 2026 UTC
 
 [036dc9a passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51543497401). The follow-up corrects a visual issue with foot placement in that build. Ankle positions held steady, but boots rotated around their ankles through turns. Some sole vertices went through the trail on uneven ground. The viewer now holds the whole planted boot steady, fits its pitch and roll to the surface, checks clearance at the sole and anticipates grade changes before contact. A small bend at full extension avoids a snap at the knee. All track data, the controller and the live test limit are unchanged.

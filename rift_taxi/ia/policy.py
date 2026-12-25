@@ -12,7 +12,8 @@ from dataclasses import dataclass
 
 from .guard import Stop
 from .link import Frame, Kind, Point, Source
-from .navigation import Move, Navigator, horizontal
+from .navigation import Move, Navigator
+from .steering import fixed_approach, horizontal
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,7 @@ def can_continue(frame: Frame, action: Move, newer: Frame) -> bool:
             and newer.target == frame.target and newer.source == frame.source
             and newer.combat == frame.combat and newer.done == frame.done
             and newer.action == frame.action and newer.health >= frame.health
+            and (not newer.range_edge or newer.outside_reach)
             and newer.reach == frame.reach)
 
 
@@ -141,6 +143,7 @@ class Pilot:
         self._failures = 0
         self._face = False
         self._miss_start = 0.
+        self._last_miss: Frame | None = None
         self._last_stop = -math.inf
 
     def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
@@ -230,6 +233,14 @@ class Pilot:
             self._miss_start = self.nav.travelled
             if self._failures >= 4:
                 raise Stop("no response to four confirmed spell attempts")
+            if self._failures == 1:
+                self._last_miss = previous
+            elif self._last_miss is not None:
+                # Aim first, then evaluate the last two shots again on
+                # each retry. Neither the new bearing nor an unanswered
+                # click resets the fourth-shot stop or the travel bounds.
+                self.nav.seek_opening(self._last_miss, previous, frame, now, final=self._failures == 3)
+                self._last_miss = previous
         elif now - self._cast_at >= 1.6 and not frame.action:
             # A mobile target can move out of range during the cooldown.
             # Allow a measured approach even without a previous hit.
@@ -254,7 +265,10 @@ class Pilot:
             return None
         if self._expect:
             return None
-        distance = math.dist(frame.position, frame.destination)
+        if self.nav.covered(frame):
+            # A ready button does not establish line of sight. Only an
+            # explicit offline field can supply this extra observation.
+            return self.nav.approach(frame, now, stop_at=max(1., frame.reach*.85))
         if self._face and frame.action:
             # Align first. A second failure can mean cover. Spend a
             # bounded distance on each retry, even when the NPC retreats.
@@ -263,17 +277,26 @@ class Pilot:
             budget = 0. if self._failures == 1 else min(8., frame.reach/3)
             remaining = budget - (self.nav.travelled-self._miss_start)
             gap = horizontal(frame.position, frame.destination)
-            stop = gap if remaining < .25 else max(min(4., frame.reach*.85), gap-remaining)
-            step = self.nav.approach(frame, now, stop_at=stop, face=True)
-            if step:
-                return step
+            # Do not restart W just to spend the last fraction of a
+            # step. Still check facing at the new location.
+            stop = gap if remaining < .9 else max(min(4., frame.reach*.85), gap-remaining)
+            # Once the final approach is spent, face the recipient
+            # below. A new forward probe cannot support a fifth shot.
+            if not (self._failures == 3 and remaining < .9 and fixed_approach(frame)):
+                if step := self.nav.approach(frame, now, stop_at=stop, face=True):
+                    return step
             self._face = False
         if frame.action:
+            # Stationary turns consume the same independent release and
+            # observation checks as any other movement. Read the freshly
+            # selected target and its ready action again after the turn.
+            if turn := self.nav.aim(frame, now):
+                return turn
             return Click(frame.action, "interrupt" if frame.action == 6 else "use ready ability")
         # A cooldown can coincide with a new hit, before the combat flag
         # is visible. The approach margin is a destination, never the
         # range test. Stay put for a target already within spell reach.
-        if distance > frame.reach > 0:
+        if frame.outside_reach:
             return self.nav.approach(frame, now, stop_at=max(1., frame.reach*.85))
         return None  # resource cost, cooldown or unavailable spell
 

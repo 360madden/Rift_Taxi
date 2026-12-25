@@ -20,6 +20,13 @@ COLS, ROWS = 52, 4
 LENGTH = 78
 Point = tuple[float, float, float]
 
+# The action byte normally holds zero or a ready button. These two
+# mutually exclusive observations in 0.6.6 replace zero only. Older
+# readers reject them as unknown, never as a usable control.
+_BEYOND = 64
+_WITHIN = 128
+_GRID_ERROR = math.sqrt(3)/64  # two endpoints, half a grid step per axis
+
 
 class InvalidFrame(ValueError):
     """Absence, ambiguity or corruption cannot grant any authority to act."""
@@ -99,6 +106,31 @@ class Frame:
     radius: int
     controls: int
     epoch: int
+    range_edge: int = 0  # Older recordings have no precise edge observation.
+
+    @property
+    def outside_reach(self) -> bool:
+        """Only for a selected unit without a ready action. Never infers readiness."""
+        if self.range_edge:
+            return self.range_edge == _BEYOND
+        return bool(self.destination and math.dist(self.position, self.destination) > self.reach > 0)
+
+    def _valid_edge(self) -> bool:
+        """Exact range may only override an ambiguous grid comparison.
+
+        Each coordinate is quantized at 1/64. The published maximum
+        reach is a whole byte rounded down, so only an inside observation
+        can also account for a fractional unit of learned range.
+        """
+        if not self.range_edge:
+            return True
+        if (self.action or not self.bound or not self.target or not self.target_health
+                or not self.destination or not self.reach or not self.objective
+                or not Source.OBJECTIVE <= self.source <= Source.ASSIST):
+            return False
+        gap = math.dist(self.position, self.destination)-self.reach
+        return ((self.range_edge == _BEYOND and -_GRID_ERROR <= gap <= 0)
+                or (self.range_edge == _WITHIN and 0 < gap <= 1.+_GRID_ERROR))
 
     @property
     def combat(self) -> bool:
@@ -182,12 +214,13 @@ class Frame:
             kind, source = Kind(data[57]), Source(data[58])
         except ValueError as exc:
             raise InvalidFrame("unknown quest or destination type") from exc
+        edge = data[59] if data[59] in (_BEYOND, _WITHIN) else 0
         result = cls(
             data[3], integer(4, 2), integer(6, 3),
             *(integer(i) for i in range(9, 37, 4)), point(37), point(46) if source else None,
-            data[55], data[56], kind, source, data[59], data[60], data[61],
+            data[55], data[56], kind, source, 0 if edge else data[59], data[60], data[61],
             count(62), count(64), integer(66, 2), integer(68, 2),
-            data[70], data[71], data[72], integer(73, 3),
+            data[70], data[71], data[72], integer(73, 3), edge,
         )
         return result.validated()
 
@@ -216,6 +249,7 @@ class Frame:
                 or (source == Source.INTERACTION and (kind != Kind.INTERACT
                     or self.combat or self.reach != 3 or self.action not in (0, 8, 9)))
                 or (self.action == 8 and source != Source.INTERACTION)
+                or not self._valid_edge()
                 or (source and not self.objective)):
             raise InvalidFrame("contradictory Taxi status")
         return self

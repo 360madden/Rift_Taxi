@@ -1,35 +1,67 @@
--- Appended only by check_live_addon.py to use the same fake public API,
+-- Appended by the offline add-on and IA field checks to use the same fake public API,
 -- event handlers and UI frames as live_addon.lua. Model the effects of
 -- actual bound macros. No script strings are evaluated, no real controls
 -- are used, and no state is read from a RIFT installation.
 local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
-    local ridge=mode=="ridge"
-    local barrels=mode=="units" or mode=="objects"
+    -- A field supplies only the fake client's spawn points and line of
+    -- effect. Its surfaces and the locations of later stages are never
+    -- published to the driver as movement or objective progress.
+    local field=type(mode)=="table" and mode
+    local ridge=mode=="ridge" or (field and field.hunt)
+    local barrels=mode=="units" or mode=="objects" or (field and field.douse)
+    local dens=field and field.den
     local me=player("actor-"..name)
     me.name,me.calling,me.availability,me.role=name,calling,"full",1
     me.coordX,me.coordY,me.coordZ,me.health=0,8,0,100
+    if field then
+        me.coordX,me.coordY,me.coordZ=field.start.x,field.start.y,field.start.z
+    end
+    -- player() starts with a rogue's energy. This model supplies
+    -- exactly one pool to the current actor and no secondary charges.
+    local pools={costPower="power",costMana="mana",costEnergy="energy",costCharge="charge",
+        costSpirit="spirit",costPlanarCharge="planarCharge"}
+    for _,pool in pairs(pools) do me[pool]=nil end
     me[resource]=100
     local selected,hovered,finishAt,complete
+    local deployed={}
     local world={}
     local function spawn(id,label,x,relation)
         local t=visible(id,label,x)
         t.coordY,t.coordZ,t.relation,t.healthMax=8,0,relation,100
+        if field then
+            -- Put misleading lookalikes at the start. Every actual
+            -- objective must have its own explicit, checked spawn.
+            local decoy=id=="player" or id=="ally" or id=="similar" or id=="wrong" or id=="bonfire"
+            local p=assert(field[id] or (decoy and field.start))
+            t.coordX,t.coordY,t.coordZ=p.x,p.y,p.z
+        end
         world[id]=t
     end
-    spawn("first","Sentry",20,"hostile")
-    spawn("second","Sentry",35,"hostile")
-    spawn("captive","Captive",46,"friendly")
+    if not (field and (field.hunt or field.douse or field.den)) then
+        spawn("first","Sentry",20,"hostile")
+        if not field then spawn("second","Sentry",35,"hostile") end
+        spawn("captive","Captive",46,"friendly")
+    end
     local kill={description="Defeat the Sentries",count=2,countDone=0}
     local rescue={description="Free the Captive",count=1,countDone=0}
     local deploy={description="Deploy a Beacon at the camp",count=2,countDone=0,
         indicator={{x=58,y=8,z=0,radius=1},{x=70,y=8,z=0,radius=1}}}
+    if field then deploy.indicator={field.site1,field.site2} end
     local quest={id="adventure-"..name,domain="instant",name="The hill camp",
         objective={[1]=kill,[4]=rescue,[8]=deploy}}
-    local douse
-    if ridge then
+    local douse,ambushAt
+    local defenses=0
+    if dens then
+        kill.count=3
+        quest.objective={[1]=kill}
+    elseif ridge then
         kill.description="Kill Ember Crest Creatures in the hollow"
         kill.count=5
         kill.indicator={{x=112,y=31.9375,z=0,radius=120}}
+        if field then
+            local center=field.creature0
+            kill.indicator={{x=center.x,y=center.y,z=center.z,radius=70}}
+        end
         quest.objective={[1]=kill}
         spawn("player","Ember Crest Soldier",6,"hostile")
         world.player.player=true
@@ -40,13 +72,33 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         -- exposes the actual implement as a living, unowned unit.
         douse={description="Douse bonfires of mutant hunters using nearby water barrels",
             count=10,countDone=0,indicator={{x=245,y=9,z=0,radius=200}}}
+        if field then
+            -- Only the marker and radius are modeled on the previous
+            -- admission. This is an invented field and set of units.
+            local start=field.start
+            douse.indicator={{x=start.x+245,y=start.y,z=start.z,radius=200}}
+        end
         quest.objective={[1]=douse}
         spawn("wrong","Water Barrel Guard",45,"friendly")
         spawn("bonfire","Bonfire",46,"friendly")
     end
-    local attack={id="specific-"..name,name=spell,rangeMax=reach,description="Deals 50 damage."}
-    attack["cost"..resource:sub(1,1):upper()..resource:sub(2)]=5
-    local abilities={[attack.id]=attack}
+    local cost="cost"..resource:sub(1,1):upper()..resource:sub(2)
+    local retained=field and field.book
+    local abilities=retained or {}
+    if not retained then
+        local attack={id="specific-"..name,name=spell,rangeMax=reach,description="Deals 50 damage."}
+        attack[cost]=5
+        abilities[attack.id]=attack
+    end
+    -- Optional captured ability data is transferred as inert values.
+    -- The shipped add-on must choose the slots. The fake client owns
+    -- target changes, cooldowns, resource supply and fixed model damage.
+    local byCommand,used,cooldowns,effects={},{},{},{}
+    local castingUntil,readyAt=0,0
+    for _,a in pairs(abilities) do
+        local command="cast "..a.name
+        byCommand[command]=byCommand[command] and "ambiguous" or a
+    end
     if recovery then
         abilities.aid={id="aid",name="Self Care",target=me.id,
             description="Heals you for 65% of maximum health."}
@@ -72,7 +124,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         if id==me.id then return me end
         return subset(world,id)
     end
-    Inspect.Unit.Castbar=function() end
+    Inspect.Unit.Castbar=function(id)
+        if id==me.id and now<castingUntil then return {remaining=castingUntil-now} end
+    end
     Inspect.Shard=function() return {name=me.shard} end
     Inspect.Ability.New.List=function() return keys(abilities) end
     Inspect.Ability.New.Detail=function(id) return subset(abilities,id) end
@@ -92,23 +146,66 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         -- outer loop. Every grid cell uses the real frame's display color.
         now=now+.11
         me.coordX,me.coordY,me.coordZ=x,y,z
-        if ridge and x>=32 and kill.countDone<kill.count then
+        if dens and kill.countDone<kill.count then
+            local n=kill.countDone
+            local id="den"..n
+            local point=field[id]
+            kill.description="Destroy Wolf Dens in the thicket "..n.."/3"
+            kill.indicator={field["marker"..n]}
+            -- Keep the cleared target visible as cleared for a tick.
+            -- The fake client then auto-targets an unrelated attacker
+            -- in combat. Its defeat can never advance the quest.
+            if ambushAt and now>=ambushAt then
+                local alpha="alpha"..n
+                spawn(alpha,"Shadetouched Alpha",0,"hostile")
+                selected,locked,me.combat,world[alpha].combat=alpha,true,true,true
+                ambushAt=nil
+            elseif defenses==n and not world[id] and (x-point.x)^2+(z-point.z)^2<=57^2 then
+                -- Visibility is a modeling assumption. A distant
+                -- targetexact attempt can return without a selection.
+                spawn(id,"Wolf Den",0,"hostile")
+            end
+        elseif ridge and kill.countDone<kill.count then
             -- The client exposes a different unit after each kill.
             -- Give no class, name or location information to Python.
             local id="creature"..kill.countDone
-            if not world[id] then
+            local reveal=x>=32
+            if field then
+                -- Start with only a family instruction and area marker.
+                -- Reveal the first unit on approach. Later units still
+                -- need the add-on's actual eligibility and name checks.
+                local first=field.creature0
+                reveal=kill.countDone>0 or (x-first.x)^2+(z-first.z)^2<=29^2
+            end
+            if reveal and not world[id] then
                 local at=48+12*kill.countDone
                 spawn(id,"Ember Crest "..families[kill.countDone+1],at,"hostile")
-                world[id].coordY,world[id].coordZ=8+.13*at,kill.countDone%2==0 and 3 or -3
+                if not field then
+                    world[id].coordY,world[id].coordZ=8+.13*at,kill.countDone%2==0 and 3 or -3
+                end
             end
-        elseif mode=="units" and x>=45 and douse.countDone<douse.count then
+        elseif barrels and douse.countDone<douse.count then
             local id="barrel"..douse.countDone
-            if not world[id] then spawn(id,"Water Barrel",55+4*douse.countDone,"friendly") end
+            local reveal=mode=="units" and x>=45
+            if field then
+                local first=field.barrel0
+                reveal=not field.missing and (douse.countDone>0 or (x-first.x)^2+(z-first.z)^2<=12^2)
+            end
+            if reveal and not world[id] then spawn(id,"Water Barrel",55+4*douse.countDone,"friendly") end
         end
-        attack.target=selected
+        if retained then me[resource]=math.min(100,me[resource]+1.1) end
+        for _,a in pairs(byCommand) do
+            if type(a)=="table" then
+                a.target=selected
+                a.currentCooldownRemaining=math.max(0,readyAt-now,(cooldowns[a.id] or 0)-now)
+            end
+        end
         if finishAt and now>=finishAt then
-            if not (douse or ridge) and deploy.countDone==0 then
+            if not (douse or ridge or dens) and deploy.countDone==0 then
                 deploy.countDone,finishAt=1,nil
+            elseif field and field.noCredit then
+                -- Even a full counter does not justify a receipt.
+                deploy.countDone,finishAt=2,nil
             else
                 handlers.complete(nil,{[quest.id]=true})
                 active,complete,finishAt=false,true,nil
@@ -136,12 +233,18 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
             if command=="targetexact Water Barrel" then
                 selected=id
             elseif command=="interact" then
-                assert(selected==id and math.abs(me.coordX-barrel.coordX)<=3)
+                assert(selected==id and taxi.distance(me,barrel)<=3)
+                if field and not field.clear(me.coordX,me.coordZ,barrel.coordX,barrel.coordZ) then return end
                 douse.countDone,selected,world[id]=douse.countDone+1,nil,nil
+                effects[#effects+1]="Used barrel "..douse.countDone
                 if douse.countDone==douse.count then finishAt=now+.55 end
             else
                 error("unexpected action for water barrels: "..command)
             end
+        elseif dens and (command=="targetexact Wolf Den" or command=="target wolf den") then
+            assert(not locked and kill.countDone<3)
+            local id="den"..kill.countDone
+            if world[id] then selected=id end
         elseif ridge and command:match("^targetexact ") then
             local id="creature"..kill.countDone
             assert(not locked and world[id] and command=="targetexact "..world[id].name)
@@ -149,12 +252,31 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         elseif command=="targetexact Sentry" then
             assert(not locked and kill.countDone<2)
             selected=kill.countDone==0 and "first" or "second"
-        elseif command=="cast "..spell then
+        elseif byCommand[command] then
+            local attack=byCommand[command]
+            assert(type(attack)=="table","ambiguous ability selected")
             local unit=assert(world[selected])
             local squared=(unit.coordX-me.coordX)^2+(unit.coordY-me.coordY)^2+(unit.coordZ-me.coordZ)^2
-            assert(unit.relation=="hostile" and squared<=reach^2)
-            assert(me[resource]>=5 and me.health>=35)
-            me[resource]=me[resource]-5
+            -- Verify the client independently of the spell classifier.
+            -- A second pool, an unmodeled focus constraint or a minimum
+            -- range is never implicitly satisfied by this harness.
+            assert(unit.relation=="hostile" and math.sqrt(squared)<=attack.rangeMax
+                and math.sqrt(squared)>=(attack.rangeMin or 0))
+            for key,pool in pairs(pools) do assert((me[pool] or 0)>=(attack[key] or 0)) end
+            assert(not attack.focusMin and not attack.focusMax and me.health>=35)
+            assert(not (attack.passive or attack.continuous or attack.stealthRequired
+                or attack.autoattack or attack.positioned))
+            assert(not attack.unusable and attack.currentCooldownRemaining==0 and now>=castingUntil)
+            -- A ready command is only an attempt. Cover must prevent
+            -- damage independently of the navigator's choice of path.
+            if field and not field.clear(me.coordX,me.coordZ,unit.coordX,unit.coordZ,true) then return end
+            me[resource]=me[resource]-(attack[cost] or 0)
+            used[#used+1]=attack.name
+            if retained then
+                castingUntil=now+(attack.castingTime or 0)
+                readyAt=now+1.1
+                cooldowns[attack.id]=now+(attack.cooldown or 0)
+            end
             handlers.damage(nil,{caster=me.id,target=selected,damage=50,abilityNew=attack.id})
             unit.health=unit.health-50
             if unit.health>0 then
@@ -164,8 +286,21 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
                 world[selected]=nil
                 locked,me.combat,selected=false,false,nil
                 if recovery=="blocked" then me.health=100 end
+                if dens and unit.name=="Shadetouched Alpha" then
+                    assert(kill.countDone==defenses+1)
+                    defenses=defenses+1
+                    return
+                end
                 kill.countDone=kill.countDone+1
-                if ridge and kill.countDone==kill.count then finishAt=now+.55 end
+                if dens then
+                    assert(unit.name=="Wolf Den" and kill.countDone==defenses+1)
+                    effects[#effects+1]="Destroyed den "..kill.countDone
+                    if kill.countDone<kill.count then ambushAt=now+.32 end
+                else
+                    effects[#effects+1]="Defeated "..unit.name
+                    if field and not ridge and kill.countDone==1 then spawn("second","Sentry",35,"hostile") end
+                end
+                if (ridge or dens) and kill.countDone==kill.count then finishAt=now+.55 end
             end
         elseif command=="cast Self Care" then
             assert(recovery and locked)
@@ -181,13 +316,28 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
             assert(not locked and kill.countDone==2)
             selected="captive"
         elseif command=="interact" then
-            assert(selected=="captive" and math.abs(me.coordX-46)<=3)
+            local npc=assert(world.captive)
+            assert(selected=="captive" and taxi.distance(me,npc)<=3)
+            if field and not field.clear(me.coordX,me.coordZ,npc.coordX,npc.coordZ) then return end
             rescue.countDone,selected,world.captive=1,nil,nil
+            effects[#effects+1]="Freed captive"
             abilities.beacon={id="beacon",name="Deploy Beacon",description="Deploys a beacon."}
         elseif command=="cast Deploy Beacon" then
-            local location=deploy.indicator[deploy.countDone+1]
-            assert(not selected and rescue.countDone==1 and not locked and math.abs(me.coordX-location.x)<=3)
+            -- Terrain can make the second indexed site nearer. Both sites
+            -- stay visible. Accept either order, once per physical site.
+            local location
+            for _,site in ipairs(deploy.indicator) do
+                local squared=(me.coordX-site.x)^2+(me.coordY-site.y)^2+(me.coordZ-site.z)^2
+                if squared<=9 then
+                    assert(not location and not deployed[site],"ambiguous or repeated beacon")
+                    location=site
+                end
+            end
+            assert(not selected and rescue.countDone==1 and not locked and location)
+            if field and not field.clear(me.coordX,me.coordZ,location.x,location.z) then return end
             assert(not finishAt,"duplicate quest tool")
+            deployed[location]=true
+            effects[#effects+1]=location==deploy.indicator[1] and "Placed beacon A" or "Placed beacon B"
             finishAt=now+.55
         else
             error("unexpected secure command "..command)
@@ -198,18 +348,23 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode)
         assert(complete and not active)
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
-        if ridge then
+        if dens then
+            assert(kill.countDone==3 and defenses==2 and entry.hits==10)
+            assert(entry.objectiveHits==6 and entry.learnedDamage==500)
+        elseif ridge then
             assert(kill.countDone==5 and entry.objectiveHits==10 and entry.learnedDamage==500)
         elseif barrels then
             assert(douse.countDone==10 and entry.hits==0)
         else
             assert(kill.countDone==2 and rescue.countDone==1)
+            assert(deployed[deploy.indicator[1]] and deployed[deploy.indicator[2]])
             assert(entry.objectiveHits==4 and entry.learnedDamage==200)
         end
         if hovered then hovered.leave() end
         return entry.hits
     end
-    return {render=render,point=point,click=click,receipt=receipt,changeActor=changeActor}
+    return {render=render,point=point,click=click,receipt=receipt,changeActor=changeActor,
+        used=used,effects=effects,defenses=function() return defenses end}
 end
 
 return samplesForPython,frames,beginEncounter

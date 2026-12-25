@@ -1,0 +1,62 @@
+# Instant Adventure field check
+
+Use `python taxi.py ia practice` for the bundled practice encounter. For development, this field check runs Taxi's Python driver and Lua add-on together on existing local numerical terrain. It needs no RIFT session, desktop control, account login, service or AI. All key, pointer, clock, cooldown, damage and quest events are simulated. The driver gets the sampled add-on cells and observations of its own controls. It never gets body yaw or the next spawn.
+
+## Run locally
+
+Use Python 3.11 or newer, a trusted installation of Lupa 2.9 for that interpreter, and the reviewed local Watch artifacts. Set `$watch` and `$lupa` to the artifacts root and the directory **containing** the `lupa` package. Run from the Taxi checkout.
+
+```powershell
+python -I -B -S tests/check_ia_field.py --watch $watch --lupa $lupa --report watch-01 --compare-facing
+```
+
+A fresh report under `artifacts/ia-field/watch-01` contains an offline `review.html` and the full `results.json`. Use a new name each time. Without `--report` the command only prints its results. The program refuses reused output directories and disabled assertions. Keep the reports, captured inputs and survey files private.
+
+The following switches can be combined.
+
+| Switch | Scope |
+| --- | --- |
+| `--installed DIR` | Load the Python and Lua runtime from an isolated wheel installation. The test harness still comes from the checkout. |
+| `--journal FILE` | Include a retained version 2 Taxi journal as an ability profile. A bounded parser accepts literal values only. It drops duplicate names, stale targets and personal identifiers before model setup. |
+| `--den-run DIR` | Include the previously verified three-den encounter. This requires its original private receipt and the local Taxi links survey under `artifacts/route-planner/links`. |
+| `--matrix` | Also vary the starting angle in 30° steps, speed at 5.8 or 7.3 units/s and turn response at π or −2.4 radians/s. |
+| `--compare-matrix` | Run the same matrix with and without the optional terrain guide. The simulated client checks collision in both. |
+| `--compare-facing` | Repeat each combat case with a 120° forward firing cone. The client rejects shots more than 60° off center, including defense. The checkbox loads the paired result in the review. |
+
+The detailed cases include five synthetic ability profiles. The Lua add-on chooses attacks from the available book for each new character. The optional saved profile supplies ability facts, including costs and cast times, with a simulated resource pool and regeneration. Every simulated enemy takes two successful hits. This test does not infer live damage, available roles or an effective rotation for every specialization. For combat, the matrix covers short, medium and long range plus the optional saved profile. Dousing uses the same three-unit interaction at every reach, so only one profile is needed in its matrix.
+
+## What actually happens
+
+| Course | What the client must observe |
+| --- | --- |
+| Camp | Defeat two sentries, free a captive and deploy two quest tools at different points. |
+| Hunt | Enter a search area, distinguish eligible family names from decoys and defeat five targets. |
+| Douse | Approach the near edge of a large area and interact with ten distinct named units. A visible marker alone cannot authorize an interaction. |
+| Dens | Destroy three dens in order and handle two separate attackers. Ten player hits include six on the actual objective. |
+
+The Watch courses use invented spawns on the retained Watch surface. Hunt and Douse exercise conditions seen in earlier adventures elsewhere. Dens uses Freemarch data from a separate survey. Only the starting position, three markers, three den positions and two attackers come from the previous encounter. The model restarts the character at that position and runs a new controller. It never plays back earlier inputs. Spawn timing, auto-selection of attackers and the end event are modeled.
+
+On the review page, select a run, play the route or scrub the forward-hold bar. Choose an objective effect or step through casts. The arrow shows the model's private facing. A numbered point shows a possible recipient or site. Attacks can land before the character reaches that point. Sparse dots show rejected stationary probes. The player can still encounter obstacles between those dots.
+
+## Scoring and limits
+
+A completed drill requires the expected personal actions, the objective sequence, a matching event and verified release. A clean result additionally requires no collision, blocked effect or unanswered cast. The directional challenge permits recovered facing rejections only. Missing credit, a changed actor during a hold and missing interaction units are separate negative controls. A full objective counter alone cannot pass.
+
+The check requires the guided reference runs to be clean and the guided directional runs to meet the recovery criteria. The comparisons without a map are benchmarks. A failure to release, an unexpected planner in an unguided run or any real input fails verification. The JSON keeps unsuccessful outcomes. A passing field check does not mean the ordinary controller finished every comparison.
+
+* The guide plans a short path to a usable stance. It tests edges over triangle boundaries, checks the chest-height line of effect and aims through intermediate bends. It cannot choose a recipient or grant credit. The Windows controller is never supplied this guide.
+* The client integrates W and simultaneous turns in chords of at most 10 ms. It checks a 0.25-unit radius, 2.2-unit height and 0.70 maximum grade. No wall sliding, jumping, moving obstacles, water, multiple floors or step climbing are modeled. A clear line and a forward cone are test conditions. They cannot establish the game's physics.
+* The Watch loader verifies the six-tile terrain, restored geometry, map-bound index and source review by hash. It compares the full inventories and rechecks recorded boulder and cart intersections. The 196,332 terrain faces retain their original diagonals. Partial cells are unknown. Of 597 indexed bodies, 498 have triangle surfaces, 98 cylinders use conservative boxes and one has no usable representation. Some placements are unresolved.
+* The older Den grid has heights and a fixed diagonal split. Its tree faces and conservative outlines are incomplete. The results include height disagreement and a replay check against previously observed positions. A previously successful attack can be blocked in this approximation.
+
+See [watch.py](watch.py) and [den.py](den.py) for the source checks. The Watch root must contain `watch-six-tile-terrain-20261126-r1`, `watch-source-geometry-restored-20261128-r1`, `watch-source-body-index-map-bound-20261128-r1.json` and `watch-source-integration-workbench-20261128-r1`. No extraction or sibling code is run. The report records input and code digests.
+
+## Checks without private terrain
+
+```powershell
+python -B -m unittest discover -s tests -p "test_ia_*.py" -v
+python -I -B tests/check_live_addon.py $lupa $installed
+python -I -S -B tests/check_ia_variations.py $installed
+```
+
+Here `$installed` is an isolated wheel installation outside the source package. The paired tests use invented terrain, attacks and control changes. Hosted tests need no player data or local survey.

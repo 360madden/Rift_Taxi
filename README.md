@@ -15,6 +15,8 @@
 
 [**In-game quests and Instant Adventures**](docs/LIVE_ADVENTURES.md) · Detect the active character, follow a watched quest or active adventure, and select attacks from the learned ability book. Open the [Windows companion](docs/LIVE_ADVENTURES.md#windows-launcher) with `python taxi.py ui` to set up one supervised adventure on the foreground character. Opening the launcher sends no game input.
 
+[**Practice an Instant Adventure offline**](docs/LIVE_ADVENTURES.md#checking-continuous-movement) · Run `python taxi.py ia practice` with the game closed. The separate [IA field check](scripts/ia_field/README.md) compares obstacle avoidance, combat and objective completion on retained local terrain.
+
 [**Design and preview a route offline**](docs/OFFLINE_PLANNER.md) · Draw travel legs, required stops and fight areas on a local map, then save a portable route file.
 
 [**Explore the roadmap**](docs/ROADMAP.md) · [**Current M1 handoff**](docs/HANDOFF_CURRENT.md) · [**See what works**](#-current-state) · [**AI-first development policy**](docs/AUTONOMY_POLICY.md) · [**Run the offline tools**](#-try-the-offline-tools) · [**Documentation**](#-documentation)

@@ -41,6 +41,24 @@ local function interacting()
     return false
 end
 
+-- The controller checks the *serialized* distance as well as the
+-- client's precise readiness bit. Quantizing the two endpoints
+-- independently can push a legal 2.998-unit action just beyond three.
+-- Preserve the destination for a closer approach in that case.
+local function gridCoord(n)
+    assert(type(n)=="number" and n>-131072 and n<131072,"Position unavailable")
+    local encoded=math.floor(n*64+.5)
+    assert(encoded<8388608,"Position outside signed grid")
+    return encoded
+end
+
+local function closeOnGrid(player,dest,reach)
+    local dx=gridCoord(player.coordX)-gridCoord(dest.x)
+    local dy=gridCoord(player.coordY)-gridCoord(dest.y)
+    local dz=gridCoord(player.coordZ)-gridCoord(dest.z)
+    return dx*dx+dy*dy+dz*dz<=((reach or 3)*64)^2
+end
+
 local destinations={objective=3,attacker=4,assist=5}
 function taxi.linkPacket(s,seq)
     local q,p,t=s.quest,s.player,s.target
@@ -53,7 +71,7 @@ function taxi.linkPacket(s,seq)
     local source,dest,action=0,nil,0
     if s.interaction and t.coordX and t.coordY and t.coordZ then
         source,dest=6,{x=t.coordX,y=t.coordY,z=t.coordZ}
-        if s.canInteract and hp(t)>0 then action=8 end
+        if s.canInteract and hp(t)>0 and closeOnGrid(p,dest) then action=8 end
     elseif reason and t.coordX and t.coordY and t.coordZ then
         source,dest=destinations[reason],{x=t.coordX,y=t.coordY,z=t.coordZ}
         local slot,_,utility=taxi.decide(s)
@@ -70,14 +88,27 @@ function taxi.linkPacket(s,seq)
     -- the heal has not landed or its attempt budget is exhausted.
     local both=o and s.recoverReady and p.combat and action>0 and action<=6
     if o and s.recoverReady and not both then action=9
-    elseif o and s.toolReady and source==1 then action=10 end
+    elseif o and s.toolReady and source==1 and closeOnGrid(p,dest) then action=10 end
+    local reach=0
+    for _,a in ipairs(s.slots) do
+        if not a.finisher then reach=math.max(reach,a.reach) end
+    end
+    -- Either endpoint can round across the maximum attack distance.
+    -- Preserve exact cooldown waits and out-of-reach approaches. The
+    -- reader treats both reserved values as NO ready button, verifies
+    -- their geometric bounds and keeps the original learned reach.
+    -- The target name can remain visible when its position drops out.
+    -- Never compare a fallback marker or a nearby unit to spell range.
+    if action==0 and source>=3 and source<=5 and s.bound and hp(t)>0 and reach>=1 and reach<=255 then
+        local inside=taxi.distance(p,t)<=reach
+        if inside~=closeOnGrid(p,dest,math.floor(reach)) then action=inside and 128 or 64 end
+    end
     local packet={228,47,151}
     local function push(n,size)
         for i=size-1,0,-1 do packet[#packet+1]=math.floor(n/256^i)%256 end
     end
     local function coord(n)
-        assert(type(n)=="number" and n>-131072 and n<131072,"Position unavailable")
-        push(math.floor(n*64+.5),3)
+        push(gridCoord(n),3)
     end
     local function count(n)
         push(type(n)=="number" and math.min(65534,math.max(n,0)) or 65535,2)
@@ -110,10 +141,6 @@ function taxi.linkPacket(s,seq)
     push(source,1)
     push(action,1)
     push(taxi.hover or 0,1)
-    local reach=0
-    for _,a in ipairs(s.slots) do
-        if not a.finisher then reach=math.max(reach,a.reach) end
-    end
     local direct=o and not s.tool and taxi.interactSubject(o) and not reason
     push(direct and 3 or math.min(255,reach),1)
     count(o and o.countDone)

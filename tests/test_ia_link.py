@@ -57,6 +57,29 @@ class LinkTests(unittest.TestCase):
             with self.assertRaises(InvalidFrame):
                 Frame.decode(example(action=action))
 
+    def test_reach_edges_are_never_buttons_or_arbitrary_range_overrides(self):
+        # Unrounded coordinates determine which side of the spell range
+        # we are on. Neither alternate observation may authorize a cast.
+        from rift_taxi.ia.navigation import Move
+        from rift_taxi.ia.policy import Pilot
+
+        def edge(code, dx, source=3, controls=5):
+            data = bytearray(example(action=code)[:-2])
+            data[3], data[58], data[61], data[72] = 0, source, 6, controls
+            for offset, value in zip((46, 49, 52), (17.5+dx, -9.25, 3)):
+                data[offset:offset+3] = round(value*64).to_bytes(3, "big", signed=True)
+            return Frame.decode(data+checksum(data))
+
+        short = edge(64, 6.)
+        waiting = edge(128, 6.+1/64)
+        self.assertEqual((short.action, waiting.action, short.reach, waiting.reach), (0, 0, 6, 6))
+        self.assertIsInstance(Pilot().choose(short, 1.), Move)
+        self.assertIsNone(Pilot().choose(waiting, 1.))
+        for args in ((64, 5.9), (64, 6.2), (128, 5.99), (128, 7.5), (65, 6.),
+                     (64, 6., 1), (64, 6., 3, 0)):
+            with self.subTest(args=args), self.assertRaises(InvalidFrame):
+                edge(*args)
+
     def test_interact_is_distinct_from_hostile_and_never_reinterprets_old_layout(self):
         data = bytearray(example(action=8)[:-2])
         data[3], data[57], data[58], data[60], data[61] = 0, 3, 6, 8, 3

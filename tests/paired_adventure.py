@@ -149,3 +149,92 @@ def check_encounters(start):
     assert not result.completed and "player" in str(result)
     assert [key for event, key in p.events if event == "down"] == ["MOUSE_LEFT", "W"]
     print("Paired encounter passed for five synthetic callings, failed healing and a mid-step switch")
+
+
+def check_field(lua, start):
+    """Exercise the installed controller on a small, wholly invented field.
+
+    The private Watch course is separate. This version makes the collision
+    and credit controls reproducible on hosted CI without external files.
+    """
+    import gc
+    import weakref
+    from unittest.mock import patch
+    from scripts.ia_field import scenarios
+    from scripts.ia_field.book import Book
+    from scripts.ia_field.scenarios import Case, Course, Profile, PROFILES, exercise, facing_passed
+    from test_ia_field import Field, floor, wall
+
+    field = Field(floor(64), wall(7., -4., 4.))
+    course = Course("Workshop", ((0, 0), (17, 0), (35, 0), (39, 12), (22, 15), (0, 20)))
+    # Retaining each finished plant through a Lua callback can consume
+    # gigabytes in a field sweep. Inspect object reachability across
+    # several calls on the same interpreter, without relying on RSS.
+    plants = []
+
+    class Observed(scenarios.Encounter):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            plants.append(weakref.ref(self))
+
+    with patch.object(scenarios, "Encounter", Observed):
+        for mode, rate in (("", math.pi), ("", -2.4), ("switch", math.pi), ("withhold", -2.4)):
+            case = Case(course, PROFILES[0], heading=.18, rate=rate, control=mode)
+            result = exercise(lua, start, field, case)
+            assert result["passed"] and result["released"], result
+            assert result["modelCompleted"] == (not mode)
+    lua.gccollect()
+    gc.collect()
+    assert len(plants) == 3 and all(ref() is None for ref in plants), "retained finished IA client"
+    # Exercise a data-only ability profile in hosted runs without
+    # shipping anyone's actual book. No synthetic attack or recovery
+    # spell is supplied alongside it. The Lua client enforces cost,
+    # cooldown and cover, and requires five distinct defeated targets.
+    spell = dict(id="bow", name="Ranger Shot", description="Deals 50 damage.",
+                 rangeMax=30, costEnergy=5, cooldown=1.4)
+    book = Book("rogue", "energy", "synthetic", {"bow": spell})
+    hunt = Course("Thicket", ((0, 0), (35, 0), (2, 10), (-12, 20), (10, 30), (42, 12)), "hunt")
+    case = Case(hunt, Profile.retained(book), heading=.2, rate=-2.4)
+    result = exercise(lua, start, field, case, book=book)
+    assert result["passed"] and result["participated"], result
+    assert result["spells"] == ["Ranger Shot"]*10 and not result["heals"]
+
+    # The previous rogue and the fake API's default rogue must leave
+    # no energy on a mage. A mage with only a cross-resource attack
+    # cannot spend an inherited energy pool, including on the first hit.
+    mage = Book("mage", "mana", "synthetic", {"bow": spell})
+    result = exercise(lua, start, field, Case(hunt, Profile.retained(mage)), book=mage)
+    assert result["released"] and not result["matchingModelEvent"] and not result["casts"], result
+    # Defensive recipients must be excluded even if the primary units
+    # share a name and the journal label updates between targets.
+    dens = Course("Dens", ((0, 0), (35, 0), (0, 32), (-37, 18), (4, 5), (-2, 14)), "den",
+                  ((35, 8, 0, 15), (0, 8, 32, 15), (-37, 8, 18, 15)))
+    case = Case(dens, Profile.retained(book), heading=.2)
+    result = exercise(lua, start, field, case, book=book, details=True)
+    assert result["passed"] and result["observations"]["killStepsWithHits"] == 3, result
+    assert result["defenses"] == 2 and result["observations"]["objectiveHits"] == 6
+    shots = result["shots"]
+    assert len(shots) == 10 and all(s["spell"] == "Ranger Shot" for s in shots)
+    assert sum(s["source"] == "ATTACKER" for s in shots) == 4
+    assert all(math.dist(s["start"], s["end"]) <= 30.03 for s in shots)
+
+    # The attacking unit is on the near side of the wall, with a
+    # sliver of clear space by its end. Stepping forward after every
+    # turn can put that same unit behind cover. A rejected direction
+    # counts as an attempt only. Require each successful angle to come
+    # from the model's private yaw, checked at the client action.
+    cone = exercise(lua, start, field, case, book=book, details=True, require_facing=True)
+    assert facing_passed(cone) and not cone["passed"], cone["reason"]
+    assert len(cone["shots"]) == 10+cone["directionRejections"]
+    assert any(s["source"] == "ATTACKER" and s["rejected"] == "facing" for s in cone["shots"])
+    assert all((s["angle"] <= 60.) == bool(s["spell"]) for s in cone["shots"])
+    # One instance reveals ten distinct units near a broad marker.
+    # The other publishes only misleading names throughout the wait.
+    douse = Course("Buckets", ((0, 0), (53, 0), (40, -5), (38, 6), (25, 4), (22, 20),
+                               (32, 23), (12, 30), (0, 15), (-10, 6), (-20, 0)), "douse")
+    for mode in ("", "missing"):
+        case = Case(douse, PROFILES[2], control=mode)
+        result = exercise(lua, start, field, case)
+        assert result["passed"] and result["released"], result
+        assert result["distinctInteractions"] == (0 if mode else 10)
+    print("Paired IA field passed for camp, hunt, dousing, den defense and three negative controls")

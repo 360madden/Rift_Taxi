@@ -49,7 +49,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.6.5 add-on** and the companion from the same package. Update all nine add-on files, including `utility.lua`, and reload the UI before enabling the link. The companion rejects pre-0.6 grids. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.6.6 add-on** and the companion from the same package. Update all nine add-on files, including `utility.lua`, and reload the UI before enabling the link. The companion rejects pre-0.6 grids. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
@@ -113,6 +113,16 @@ Run `python taxi.py ia practice --scenario movement` without RIFT. The local dri
 The initial forward hold lasts at most 200 ms. On an open leg with more than four units to both the stopping point and the travel limits, a fresh stationary update with the same destination can extend that initial wait to 260 ms **from the original key press**. Each fresh, eligible displacement can then authorize up to 200 ms more. The driver checks foreground, user takeover, the deadline and expected key state throughout. Neither a frozen grid nor an advancing clock alone can sustain movement. Changes to the character, zone or adventure still stop the run.
 
 Use `python taxi.py ia last --verify` to cross-check a successful uninterrupted trial. The audit matches each held interval, renewal, running turn and release with the local decision and independent ledger. A superseded steering reservation without a press contributes no action. Older short-step trials still report their original holds and zero running turns. These checks measure key time and consistency of the recorded positions. They cannot establish the game's body animation or determine the final blow.
+
+### Obstructions and facing
+
+On a stable approach to a selected objective, named interaction or tool site, Taxi can recognize a stall during an existing forward hold. It checks for earlier closing progress, a fresh stationary sample and settled positions after release. A final delayed translation cancels that inference. The controller can turn away and try a short lateral approach. A new goal, hit, readiness change or transition into combat cancels that offset. The measured path, grade, recovery count and time limits still apply.
+
+Before a ready attack, a recent measured direction can justify turning in place. If a nearby attacker is behind the player and a cast goes unanswered, Taxi can correct the angle without walking a circle around the attacker. For an unchanged ranged objective, two unanswered casts can justify a diagonal approach. Each retry has a separate closing allowance of at most eight units or a third of learned range, whichever is smaller. An uphill approach can keep its forward bearing. The fourth unanswered attempt stops the trial. A turn or a movement estimate cannot authorize a cast.
+
+The 0.6.6 link checks both client and serialized positions for actions with a three-unit limit. If rounding changes which side of maximum attack range a selected unit appears to be on, the grid can convey the precise comparison while no attack is ready. This can prevent a false cooldown wait or a needless approach. The previous reader rejects the two new range observations, so keep both components together.
+
+For a local development check, the [IA field rehearsal](../scripts/ia_field/README.md) pairs the shipped Lua and Python code with numerical terrain. The offline planner can use a checked surface to find a clear line to a target. The ordinary controller receives no such map. The review distinguishes movement, blocked actions, quest effects, defensive attacks and the matching end event.
 
 ### Steep approaches and creature groups
 

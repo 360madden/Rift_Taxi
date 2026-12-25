@@ -33,19 +33,23 @@ class MotionLab:
     """Exercise navigation, guards, input overlap and lease expiry on a private clock."""
 
     dry_run = False
+    inputs = ("W", "A", "D")
 
-    def __init__(self, speed=6.4, rate=math.pi):
+    def __init__(self, speed=6.4, rate=math.pi, *, start=(0., 0.), heading=0., seconds=45):
         # Use a single clock for movement integration, screen publication
-        # and the independent release state. Never mix in wall time.
+        # and the independent release state. Never mix in wall time. A
+        # test field can specify an XZ spawn and private angle in radians.
+        # Driver still has to learn course from its first displacement.
         self.speed, self.rate = speed, rate
-        self.x = self.z = self.heading = self.time = 0.
+        self.x, self.z = start
+        self.heading, self.time = heading, 0.
         self.held = set()
         self.keys = []
         self.trace = []
         self.renewals = 0
         self.lease = ReleaseState(ttl_s=.70, clock=lambda: self.time, release=self._emergency)
         self._render(0)
-        guard = Guard(Scope.from_frame(self.frame), self.frame, start=0., seconds=45)
+        guard = Guard(Scope.from_frame(self.frame), self.frame, start=0., seconds=seconds)
         self.driver = Driver(guard, self, self, self, lambda *a, **k: None,
                              clock=lambda: self.time, sleep=self.advance)
 
@@ -93,7 +97,7 @@ class MotionLab:
         return self.lease.command("renew")
 
     def send(self, key, down):
-        if key not in ("W", "A", "D") or key not in self.lease.held or down == (key in self.held):
+        if key not in self.inputs or key not in self.lease.held or down == (key in self.held):
             raise Stop("Unexpected control in movement rehearsal")
         self.keys.append((self.time, key, down, "W" in self.held))
         if down:

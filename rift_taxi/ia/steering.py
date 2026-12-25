@@ -1,0 +1,193 @@
+"""Geometry for bounded local corrections during one Instant Adventure.
+
+Use observed actor and target positions, never the model's private yaw.
+All horizontal distances are in world units and angles in radians from
++X toward +Z. Time is monotonic seconds. No clocks, input or map access.
+Navigator checks the trial envelope and feedback before every proposal.
+These calculations do not certify a clear path, legal cast or hit.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+from .link import Frame, Kind, Point, Source
+
+
+def horizontal(start: Point, end: Point) -> float:
+    """Plan distance on the XZ plane. Vertical checks are independent."""
+    return math.hypot(end[0]-start[0], end[2]-start[2])
+
+
+def wrap_angle(delta: float) -> float:
+    """Shortest signed angle in radians for either turn convention."""
+    return math.atan2(math.sin(delta), math.cos(delta))
+
+
+def approach_state(frame: Frame) -> tuple:
+    """Bind obstruction feedback to one unchanged approach, including readiness."""
+    return (frame.quest, frame.objective, frame.kind, frame.done, frame.total, frame.source,
+            frame.target, frame.target_health, frame.destination, frame.radius, frame.reach,
+            frame.hits, frame.controls, frame.action, frame.range_edge, frame.flags, frame.health >= 55)
+
+
+def fixed_approach(frame: Frame) -> bool:
+    """Eligible for a short correction only while the point remains unchanged."""
+    if frame.flags or frame.health < 55 or not frame.destination:
+        return False
+    if frame.placement_site:
+        return not frame.action
+    return bool(frame.bound and frame.target and frame.target_health and frame.reach and
+                ((frame.source == Source.OBJECTIVE and frame.kind in (Kind.KILL, Kind.DEFEND)
+                  and frame.action in (0, 1, 2, 3, 4))
+                 or (frame.source == Source.INTERACTION and frame.named_interaction
+                     and not frame.action)))
+
+
+def search_turn(frame: Frame, origin: Point, rate: float) -> str | None:
+    """Choose a side after stalling outside a known-height combat area.
+
+    The sign of the horizontal cross product points back toward the
+    original approach line. No marker authorizes a lateral waypoint.
+    Unknown elevation, a changed or selected target and actual combat
+    retain the ordinary short probes. Rate is the measured D response.
+    """
+    pos, goal = frame.position, frame.destination
+    if (frame.source != Source.MARKER or frame.kind not in (Kind.KILL, Kind.DEFEND)
+            or not frame.bound or not frame.reach or frame.target or frame.flags or frame.health < 55
+            or not goal or not goal[1] or not 0 < frame.radius < horizontal(pos, goal)):
+        return None
+    toward = ((goal[0]-pos[0])*(origin[2]-pos[2]) - (goal[2]-pos[2])*(origin[0]-pos[0]))
+    if not toward:
+        return None
+    return "A" if toward*rate < 0 else "D"
+
+
+@dataclass(frozen=True)
+class Opening:
+    """One bearing and length, with extra turning room for long diagonals."""
+    angle: float
+    length: float
+    diagonal: bool = False
+
+
+def opening(origin: Point, first: Point, pos: Point, goal: Point,
+             reach: float, budget: float) -> Opening | None:
+    """Compute an aim, never a clearance or permission to fire.
+
+    All arguments come from observed positions and the current ability.
+    Near max range two successive straight advances can leave all four
+    attempts behind the very same obstruction. After a real approach,
+    aim for a tangent to the remaining two-retry travel circle. Use
+    only one retry at a time. The next attempt needs a new rejection,
+    a measured heading and progress along the chosen side.
+    """
+    dx, dz = goal[0]-first[0], goal[2]-first[2]
+    axis = math.atan2(dz, dx)
+    gap = math.hypot(dx, dz)
+    cross = ((first[2]-origin[2])*math.cos(axis) - (first[0]-origin[0])*math.sin(axis))
+    moved = horizontal(first, pos)
+    # If already uphill of both the admission point and the recipient,
+    # the intervening ground may block a shot. Preserve direct closing
+    # distance for the whole retry, subject to the usual grade checks.
+    # Neither a crest nor a wall can be inferred for sure.
+    if first[1]-max(origin[1], goal[1]) > .5:
+        return None
+    if (gap > .8*reach and budget >= 4. and horizontal(origin, first) >= budget
+            and gap > 2*budget):
+        # Prefer the existing side of the approach. If already far off
+        # that line, work toward the inside of the admitted area.
+        side = -cross if abs(cross) > reach/2 else cross
+        angle = axis + math.copysign(math.acos(2*budget/gap), side)
+        if moved > 2.:
+            progress = (pos[0]-first[0])*math.cos(angle)+(pos[2]-first[2])*math.sin(angle)
+            if progress < .7*moved:
+                return None
+        # Allow for a new course measurement. A bend that would lead
+        # away from the subject cannot continue on that bearing.
+        bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
+        if abs(wrap_angle(angle-bearing)) >= math.pi/2:
+            return None
+        return Opening(angle, budget-.35, diagonal=True)
+
+    # Without a measured approach, close straight before trying a short
+    # offset. A previous transverse move already spent this opportunity.
+    if math.dist(pos, goal) > .8*reach:
+        return None
+    lateral = (pos[2]-first[2])*math.cos(axis) - (pos[0]-first[0])*math.sin(axis)
+    if abs(lateral) > 2.:
+        return None
+    bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
+    offset = 60 if moved > 3. else 75
+    return Opening(bearing + math.radians(-offset if cross < -1. else offset), min(5., .75*budget))
+
+
+@dataclass
+class Contact:
+    """A short search for lateral clearance after a stall or two rejected casts.
+
+    The initial direction is only a travel observation, never a wall
+    normal. After a stall, wait for a translation to choose a flank. Both
+    time and measured travel are bounded independently of quest progress.
+    """
+    origin: Point
+    course: float
+    limit: float
+    expires: float
+    point: Point | None = None
+    turn: str = "D"
+    remaining: float = 0.
+    # Only a diagonal spell retry uses a projected travel allowance.
+    # Zero means the last retry needs no subsequent course probe.
+    probe_reserve: float | None = None
+
+    def plan_turn(self, origin: Point, rate: float) -> None:
+        """Use a measured turn response to continue on the current side.
+
+        Aim just behind perpendicular to escape a head-on obstruction.
+        The turn consists of at most two independent holds. Keep each
+        below the 400 ms stationary limit even at low measured rates.
+        """
+        cross = ((self.origin[2]-origin[2])*math.cos(self.course)
+                 - (self.origin[0]-origin[0])*math.sin(self.course))
+        self.turn = "D" if math.copysign(1., cross)*rate > 0 else "A"
+        self.remaining = min(.77, 2.05/abs(rate))
+
+    def after_turn(self, key: str, duration: float) -> bool:
+        """Permit only the second part of a two-part redirect.
+
+        Account for actual held time. The second part is always shorter
+        than the first hold limit so an early release cannot cause a
+        third part. Every change of intent cancels the entire redirect.
+        """
+        requested, self.remaining = self.remaining, 0.
+        left = requested-duration
+        if key != self.turn or requested <= .39 or left <= .045:
+            return False
+        self.remaining = min(.38, left)
+        return True
+
+    def flank(self, pos: Point, course: float | None, travelled: float) -> Point | None:
+        """Select a side from actual escape motion, or retire this steering aim.
+
+        Call only with an existing point or a measured post-turn course.
+        The first step can be away from the wall as well as along it.
+        Once lateral travel is covered, never turn back to touch the point.
+        """
+        if self.point is None:
+            if course is None:
+                return None
+            lateral = math.sin(course-self.course)
+            if abs(lateral) < .35:
+                return None
+            # Keep a little space behind the impact plane while moving
+            # across. Reserve the rest of the eight units for arc error.
+            angle = self.course+math.copysign(math.radians(110), lateral)
+            x, y, z = self.origin
+            self.point = x+6.4*math.cos(angle), y, z+6.4*math.sin(angle)
+        length = horizontal(self.origin, self.point)
+        progress = ((pos[0]-self.origin[0])*(self.point[0]-self.origin[0])
+                    + (pos[2]-self.origin[2])*(self.point[2]-self.origin[2]))
+        if progress >= length*(length-1.15) or self.limit-travelled < 1.65:
+            return None
+        return self.point
