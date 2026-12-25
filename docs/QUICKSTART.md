@@ -106,7 +106,9 @@ python taxi.py ia history --limit 10
 python taxi.py ia last --json
 ```
 
-`ia last RUN_ID` selects a previous attempt. `ia last --folder 'D:\Taxi\older-attempt'` reads a folder containing `trial/result.json`. The history distinguishes a group event, personal hits, late credit and release. Shared progress alone cannot establish individual damage or uninterrupted autonomous completion.
+`ia last RUN_ID` selects a previous attempt. `ia last --folder 'D:\Taxi\older-attempt'` reads a folder containing `trial/result.json` or `travel/result.json`. If travel stopped before a trial, `ia last --sight` shows the travel result and reports that there is no trial to review. JSON returns `"sight": null`. Check the click and release status before responding to any remaining prompt.
+
+The history distinguishes a group event, personal hits, late credit and release. Shared progress alone cannot establish individual damage or uninterrupted autonomous completion.
 
 Use `--verify` on a successful run to check its original frames, decisions and input releases offline. Add a run ID or `--folder` to check a specific run. The original result stays intact. Check **Coverage** separately from the group event. If the last update showed combat, check the game before trying to teleport.
 

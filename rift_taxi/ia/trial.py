@@ -517,9 +517,12 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                         driver = Driver(guard, screen, controls, worker, log, facing=sensor, sight=guide)
                         check_startup()
                         # Require two new updates after worker readiness.
+                        # A first tick can repeat this last startup sample.
+                        # Replay must preserve its age and confirmation gate.
                         guard.gap(time.monotonic())
                         result["admitted"] = True
                         log("start", scope=asdict(scope), deadline=guard.deadline, facing=facing,
+                            startup=dict(frame=asdict(guard.last), observed=guard.last_change),
                             sight=sight_map.PIN if sight else None, combatTiming=COMBAT_TIMING)
                         while True:
                             driver.tick()

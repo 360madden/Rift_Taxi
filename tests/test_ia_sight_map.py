@@ -62,6 +62,32 @@ class SightMapTests(TestCase):
         with self.assertRaisesRegex(ValueError, "sight"):
             library.load(11, (248., 8., 1.), root=self.root)
 
+    def test_departure_checks_every_tile_with_its_own_size_limit(self):
+        records = library.catalog(self.root)["tiles"]
+        with (mock.patch.object(library, "location", return_value=self.root),
+              mock.patch.object(library, "_pinned", wraps=library._pinned) as reads):
+            library.check_installation()
+        self.assertCountEqual(
+            [(call.args[1], call.args[2]) for call in reads.call_args_list if call.args[0].suffix == ".bin"],
+            [(r["sha256"], r["bytes"]) for r in records],
+        )
+
+    def test_rejects_bad_tile_bounds_before_read_and_long_or_short_payloads(self):
+        record = library.catalog(self.root)["tiles"][0]
+        with mock.patch.object(library, "_pinned") as read:
+            for size in (-1, library.REFS-1, 32*1024*1024+1, float(record["bytes"]), None):
+                with self.subTest(size=size), self.assertRaisesRegex(ValueError, "tile length"):
+                    library._tile(self.root, dict(record, bytes=size))
+            read.assert_not_called()
+
+        x, z = record["tile"]
+        path = self.root/f"{x}_{z}.bin"
+        original = path.read_bytes()
+        for data in (original[:-1], original+b"extra"):
+            path.write_bytes(data)
+            with self.subTest(size=len(data)), self.assertRaisesRegex(ValueError, "sight"):
+                library._tile(self.root, dict(record, sha256=sha256(data).hexdigest()))
+
     @skipUnless(os.name == "nt", "Windows short names")
     def test_short_temp_alias_is_still_the_same_local_folder(self):
         # Hosted Windows uses an 8.3 spelling of the runner profile in

@@ -108,8 +108,13 @@ def check_installation() -> None:
 
 def _tile(root: Path, record: dict) -> bytes:
     x, z = record["tile"]
-    raw = _pinned(root/f"{x}_{z}.bin", record["sha256"], 32*1024*1024)
-    if len(raw) != record["bytes"] or len(raw) < REFS:
+    # The pinned index gives us an exact bound. Request only that much
+    # plus the overflow byte in _pinned, even during full travel checks.
+    size = record["bytes"]
+    if type(size) is not int or not REFS <= size <= 32*1024*1024:
+        raise ValueError("invalid IA sight tile length")
+    raw = _pinned(root/f"{x}_{z}.bin", record["sha256"], size)
+    if len(raw) != size:
         raise ValueError("invalid IA sight tile length")
     return raw
 

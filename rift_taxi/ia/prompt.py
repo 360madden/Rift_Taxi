@@ -189,8 +189,11 @@ def _pixels(layout: Layout, pixels: bytes) -> tuple[int, bytes]:
         return bytes(max(0, min(255, (194-round(255*(n-low)/(high-low)))*2))
                      for n in range(256))
     top, middle, bottom = (round(h*row/240)*w for row in (64, 120, 174))
+    # In the label band, fade from background at 155 to solid ink at
+    # 181. Keeping the dim bevel made Windows split "Teleport" when the
+    # same glyphs moved a few rows. Keep the exact two-word button check.
     gray = (b"\xff"*top + pixels[top:middle].translate(contrast(0, 140))
-            + pixels[middle:bottom].translate(contrast(128, 195)) + b"\xff"*(w*h-bottom))
+            + pixels[middle:bottom].translate(contrast(142, 193)) + b"\xff"*(w*h-bottom))
     # Expanding slices in C keeps the UI sampling thread responsive.
     data = bytearray(w*h*factor)
     for column in range(factor):

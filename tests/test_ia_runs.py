@@ -176,7 +176,18 @@ class RunFolderTests(unittest.TestCase):
         skipped = review()
         self.assertIn("prompt", skipped["detail"])
         self.assertFalse(skipped["releaseUnknown"])
+        with patch("rift_taxi.ia.sight_map.load", side_effect=AssertionError("no map needed")):
+            data = self.read_json("ia", "last", "--sight", "--folder", str(path))
+            self.assertEqual(data["run"], skipped)
+            self.assertIsNone(data["sight"])
+            code, out, err = invoke("ia", "last", "--sight")
+            self.assertEqual(code, 0, err)
+            self.assertIn(skipped["title"], out)
+            self.assertIn("No trial to review", out)
+            self.assertNotIn("Damage attempts", out)
+            self.assertEqual(invoke("ia", "last", "--sight", "--verify-hunt")[0], 2)
         self.assertTrue(review(attempted=True)["releaseUnknown"])
+        self.assertTrue(self.read_json("ia", "last", "--sight")["run"]["releaseUnknown"])
         waiting = review(attempted=True, clicked=True, released=True)
         self.assertIn("Teleport", waiting["detail"])
         self.assertIn("arrival", waiting["title"].lower())
@@ -185,8 +196,11 @@ class RunFolderTests(unittest.TestCase):
         landed = review(attempted=True, clicked=True, arrived=True, released=True)
         self.assertIn("arrived", landed["title"].lower())
         self.assertFalse(landed["success"])
+        self.assertEqual(self.read_json("ia", "last", "--sight")["run"], landed)
         self.result(path)
         self.assertTrue(review(attempted=True, clicked=True, arrived=True)["releaseUnknown"])
+        # Once there is a trial, missing or damaged evidence still fails review.
+        self.assertEqual(invoke("ia", "last", "--sight")[0], 2)
 
     def test_history_uses_the_child_exit_code_and_never_prints_raw_identifiers(self):
         path = self.folder()

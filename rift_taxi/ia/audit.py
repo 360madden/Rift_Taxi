@@ -254,7 +254,16 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
              and _uint(ready["pid"]) and ready["pid"] == proof["desktop"]["pid"] > 0
              and proof["desktop"]["foreground"] is True and _time(ready["monotonicSeconds"]) <= t0,
              "release worker identity")
-    guard = Guard(scope, preview, start=t0, seconds=max(1., deadline-t0))
+    # New trials retain the final startup sample. The first logged tick
+    # can see it again, or already be one update ahead. Only the latter
+    # counts toward the two advancing publications needed for a decision.
+    # Earlier records began with an empty replay guard.
+    baseline = _time(start["startup"]["observed"]) if "startup" in start else t0
+    _require(proof["observed"] <= baseline <= t0 and t0-baseline < Guard.max_age, "startup age")
+    guard = Guard(scope, preview, start=baseline, seconds=max(1., deadline-baseline))
+    if "startup" in start:
+        guard.accept(_frame(start["startup"]["frame"]), baseline)
+        guard.gap(t0)
     if proof.get("teleport") or (path is not None and (path/"travel").exists()):
         _require(path is not None, "teleport records")
         teleport = _travel(path, proof, deadline)
@@ -300,7 +309,7 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
                              "cancelled reservation")
                 pending = None
             current = _frame(row["frame"])
-            _require(current != guard.last, "distinct updates")
+            _require(first is None or current != guard.last, "distinct updates")
             moving = deferred and isinstance(action, Move) and lease.begin <= now <= lease.end
             try:
                 confirmed = guard.accept(current, now, step_in_progress=moving or pilot.nav.settling)
@@ -319,9 +328,10 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
                     # Reconstruct every observation, including stationary
                     # ticks which led to no action. Never consult a live client.
                     note = next(events)
+                    _require(note["event"] == "facing" and note["sequence"] == current.sequence,
+                             "stationary facing order")
                     when, logged = _time(note["observed"]), _time(note["at"])
-                    _require(note["event"] == "facing" and note["sequence"] == current.sequence
-                             and at <= when <= logged < deadline and logged-at < guard.max_age,
+                    _require(at <= when <= logged < deadline and logged-at < guard.max_age,
                              "stationary facing order")
                     sample = Facing(**note["sample"])
                     heading = sample.course(current, proof["desktop"]["executable_sha256"], when)

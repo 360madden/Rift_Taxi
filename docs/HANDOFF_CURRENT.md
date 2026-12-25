@@ -1,8 +1,20 @@
 # Current RIFT Taxi handoff
 
+## Winterguard Legions departure, 25 December 2026 UTC
+
+**0.7.7 is installed and was reloaded.** The six-minute attempt on `caba057` stopped before any automated input. Both shared counters opened at zero. The foreground check, dry release worker, stationary facing and sight installation passed. The outbound question failed recognition, then the group advanced. The character left the group at full health at the exact departure point with the link off. See the [live record](LIVE_ADVENTURES.md#winterguard-legions-25-december-utc). There is no verified autonomous live completion. The prior hunt reached 3/8.
+
+Private evidence is in `artifacts/live-ia-20261225-2055/`. Use `python taxi.py ia last --folder artifacts/live-ia-20261225-2055/field --sight` to review the travel stop. There is no gameplay log. This attempt is closed. For a separately authorized run use a fresh objective and a new folder.
+
+The companion fix keeps the exact title and button checks. In `recheck-b.log`, the packaged reader accepted the two recorded outbound samples and rejected the return sample. The click and arrival were simulated. The full 199-tile sight check fell from a median 1.918 to 0.724 seconds in five local runs per build (`bench.log`). Every tile still has a bounded read, exact size and pinned digest.
+
+The paired test covers the two counters (9 and 2), a separate attacker and a surveyed corner for five callings with both turn signs. The private `retained-b.log` repeats the scenario at four turn rates with the retained rogue book. The mock client applies fixed damage. These tests cannot measure live DPS or demonstrate an actual kill.
+
+The integrated simulation exposed a verification error after release-worker startup. The first logged tick can repeat the last startup sample. New start events retain that sample and its original time so replay waits for the same two advances as the controller. With `installed-31c`, `firstrepeat.log` and `advanced.log` cover both startup timings and both turn signs. All four simulated transfers and hunts passed `ia last --sight --verify-hunt` with 22 direct hits on eleven targets. Dropping the travel shutdown record failed verification in every case. Those disposable runs used simulated inputs, positions, orientation and release workers.
+
 ## IA rotation under pressure, 25 December 2026 UTC
 
-Use the matching **0.7.7** files from this revision. The game installation remains at 0.7.6. The [combat guide](LIVE_ADVENTURES.md#combat) describes the direct shot before a channel, interrupt funding and health cutoffs. The local choice uses only the current observations. It has no character names or assumptions about future resource gain.
+Use the matching **0.7.7** files from this revision. The [combat guide](LIVE_ADVENTURES.md#combat) describes the direct shot before a channel, interrupt funding and health cutoffs. The local choice uses only the current observations. It has no character names or assumptions about future resource gain.
 
 The private results under `artifacts/ia-combat-20261225/` compare `installed-27` (0.7.6), `installed-29c` and `installed-30` using the same retained book. `final30.log` uses seed 5090127. Across 12,000 modeled fights without incoming damage, aggregate DPS rose from 268.56 to 271.01. Of the same number under pressure, 4,908 versus 5,005 finished before the 35% cutoff. There were 129 gains and 32 losses. The middle build finished 4,990.
 
@@ -20,7 +32,7 @@ The separate `terrainExtra` set uses seed 943678, varying speed, turn rate and h
 
 ## IA combat and personal DPS, 25 December 2026 UTC
 
-Use matching **0.7.7** files for the next authorized test. The changes are verified offline. They have not been installed into the active game or reloaded. The previous live result remains **3/8**. The [combat notes](LIVE_ADVENTURES.md#combat) cover the five-second personal damage rate, target health, earned point tiers, self-care and interrupt windows. Four ranged attacks in the retained book lacked descriptions. The new individual lookup is verified with a test double only.
+At this earlier checkpoint, **0.7.7** had passed offline checks and the last live hunt had reached **3/8**. The [combat notes](LIVE_ADVENTURES.md#combat) cover the five-second personal damage rate, target health, earned point tiers, self-care and interrupt windows. Four ranged attacks in the retained book lacked descriptions. The new individual lookup is verified with a test double only.
 
 The local controller now records `combatTiming=1` in both the start event and result. Older receipts replay with their original timing. In 90 attack and interrupt releases across three earlier recordings, 13 pairs repeated a continuously offered button on the same target in under 0.84 seconds. The new policy suppressed all 13 repeat proposals in isolated replays. That observation cannot predict how the rest of the actual fight would have unfolded.
 

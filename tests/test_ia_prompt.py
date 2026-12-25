@@ -65,10 +65,32 @@ class PromptTests(unittest.TestCase):
         self.assertIsNone(recognize(self.layout, words()+words()[:1]))
         self.assertIsNone(recognize(self.layout, words(right="Confirm")))
         self.assertIsNone(recognize(self.layout, words(left="Ignore", right="Teleport")))
+        # A failed reading must never be repaired by guessing which word
+        # was split or by accepting a lookalike in the right position.
+        row = words("Your Adventure in Iron Pine Peak awaits!")
+        row[:1] = [Word("Tele", 156, 134, 23, 10), Word("polt", 181, 136, 24, 10)]
+        self.assertIsNone(recognize(self.layout, row))
+        self.assertIsNone(recognize(self.layout, words(left="Telepart")))
         for changed in (dict(x=95), dict(x=250), dict(w=0), dict(y=107), dict(y=163)):
             row = words()
             row[0] = replace(row[0], **changed)
             self.assertIsNone(recognize(self.layout, row))
+
+    def test_gold_ink_separates_from_button_glare_at_both_observed_heights(self):
+        # The same lettering appeared three pixels higher on another
+        # outbound offer. At that height OCR split the word on a noisy edge.
+        _, _, width, height = self.layout.question
+        for y in (134, 137):
+            with self.subTest(y=y):
+                patch = bytearray(width*height)
+                start = width*y+156
+                patch[start:start+6] = bytes([110, 149, 154, 168, 183, 206])
+                scale, image = _pixels(self.layout, patch)
+                first = 8+(width*y*scale+156)*scale
+                values = image[first:first+6*scale:scale]
+                self.assertEqual(values[:3], b"\xff"*3)  # Suppress the bevel.
+                self.assertTrue(80 <= values[3] <= 170)  # Retain antialiasing.
+                self.assertEqual(values[4:], b"\x00"*2)
 
     def test_rejects_other_teleports_and_text_around_a_valid_question(self):
         for title in ("Return to Sanctum?", "Teleport?", "Teleport to guild rally?",

@@ -308,6 +308,57 @@ class CheckRunTests(unittest.TestCase):
                 self.flush()
                 self.reject()
 
+    def test_replay_first_tick_can_already_be_a_new_publication(self):
+        # The first tick advances beyond startup. Only the next tick can
+        # lead to the recorded cursor move. Neither clock can be stale.
+        frame = json.loads((self.root/"admission.json").read_bytes())["frame"]
+        baseline = dict(frame=frame, observed=9.95)
+        self.events[0]["startup"] = baseline
+        self.flush()
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 0, (out, err))
+        with patch.dict(baseline, observed=9.6):
+            self.flush()
+            self.reject()
+        # Substituting a repeated first frame would put the point event
+        # one sample too early. Reject it even with facing disabled.
+        with patch.dict(baseline, frame=self.frames[0]):
+            self.flush()
+            self.reject()
+
+    def test_replay_still_needs_two_advances_after_the_last_worker_sample(self):
+        from rift_taxi.ia.snow_furies import SnowFuries
+        # Reproduce the final launch check and a first driver tick re-reading
+        # that same publication. Neither it nor the next tick samples facing.
+        game = SnowFuries("ranged", facing=True)
+        baseline = dict(frame=asdict(game.frame), observed=game.time)
+        game.driver.guard.accept(game.frame, game.time)
+        game.driver.guard.gap(game.time)
+        self.record_hunt(game)
+        self.assertEqual([e["event"] for e in self.events[:5]],
+                         ["start", "frame", "frame", "frame", "facing"])
+        self.events[0]["startup"] = baseline
+        self.flush()
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 0, (out, err))
+        self.assertTrue(json.loads(out)["verification"]["allKillStepsMatched"])
+
+        for data, change in ((baseline, dict(observed=.5)),
+                             (baseline["frame"], dict(actor=123)),
+                             (baseline["frame"], dict(sequence=77))):
+            with self.subTest(change=change), patch.dict(data, change):
+                self.flush()
+                self.reject()
+        # The startup repeat is special. Repeated logged updates later
+        # in the trial or dropping a required facing sample still fail.
+        self.events.insert(3, self.events[2])
+        self.flush()
+        self.reject()
+        self.events.pop(3)
+        self.events.pop(4)
+        self.flush()
+        self.reject()
+
     def test_replay_stationary_facing_and_reject_substitutions(self):
         from rift_taxi.ia.snow_furies import SnowFuries
         for rate in (-3., 3.):

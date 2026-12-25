@@ -53,7 +53,8 @@ class Paired(Plant):
         assert key in self.keys
         ok = super().send(key, down)
         if key == "MOUSE_LEFT" and not down:
-            self.game.click()
+            # Only the simulated client sees the instantaneous yaw.
+            self.game.click(getattr(self, "heading", None))
         return ok
 
     def run(self):
@@ -129,6 +130,39 @@ class Village(Assassins):
 
     def coordinates(self):
         return self.x, 8., self.z, self.heading
+
+
+class Legions(Village):
+    """Two counters, a separate attacker and a surveyed corner.
+
+    Model the wall as two triangles for Taxi. The mock client independently
+    checks each cast against its own plane. No spawn list reaches the pilot.
+    """
+
+    def __init__(self, game, rate):
+        from rift_taxi.ia.cover import SightGuide
+        from rift_taxi.ia.geometry import Surface
+        from test_ia_sight import flat
+
+        super().__init__(game, rate)
+        a, b = (24.5, 7., -20.), (36.6, 7., 2.)
+        c, d = (36.6, 13., 2.), (24.5, 13., -20.)
+        scene = flat(Surface("wall", (a, b, c)), Surface("wall", (a, c, d)))
+        self.driver.pilot.sight = SightGuide(scene, self.frame.zone)
+        self.driver.facing = self.stationary
+        self.readings = 0
+
+    def stationary(self):
+        """Generate a pair of simulated bases independently of the last grid."""
+        import struct
+        from rift_taxi.ia.facing import Facing
+
+        assert not self.held
+        self.readings += 1
+        # Forward here is +X at angle zero. The client's forward axis is +Z.
+        x, z = math.cos(self.heading), math.sin(self.heading)
+        basis = struct.unpack("<9I", struct.pack("<9f", z, 0., x, 0., 1., 0., -x, 0., z))
+        return Facing(self.frame.actor, self.coordinates()[:3], basis, basis, self.t, self.t)
 
 
 class Ridge(Paired):
@@ -327,6 +361,23 @@ def check_encounters(start):
             assert p.driver.pilot.selections == 7
             assert p.touched and p.driver.pilot.nav.recoveries
     print("Paired village hunt cleared a wildcat, cover, six Gustriders and the empowered target")
+    # The second counter needs two different targets. Neither the ambush
+    # nor a repeat hit on the first commander can finish that line.
+    for profile in profiles[:5]:
+        for rate in (math.pi, -2.4):
+            p = Legions(start(*profile[:-1], False, "legions"), rate)
+            assert (p.frame.done, p.frame.total) == (0, 9)
+            result = p.run()
+            assert result.completed, (profile, rate, str(result), p.frame)
+            assert p.game.receipt() == 24 and p.game.defenses() == 1
+            assert p.driver.pilot.casts == 24
+            facts = p.driver.observations.summary(completed=True)
+            assert (facts["objectiveHits"], facts["distinctObjectiveTargets"]) == (22, 11)
+            assert p.driver.observations.kill_stages() == (9, 2)
+            sight = p.driver.pilot.sight
+            assert p.readings and sight.blocks and sight.openings
+            assert not p.touched and not p.driver.pilot.nav.recoveries
+    print("Paired Winterguard Legions passed nine invaders and two commanders with sight and facing")
     # The game swaps actors in the middle of W. The incoming player
     # must receive neither a follow-up click nor another movement edge.
     p = Paired(start(*profiles[1]), switch=True)

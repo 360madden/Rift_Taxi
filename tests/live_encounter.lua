@@ -13,7 +13,8 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
     local ridge=mode=="ridge" or (field and field.hunt)
     local council=mode=="council"
     local yetis=mode=="yetis"
-    local village=mode=="gustriders"
+    local legions=mode=="legions"
+    local village=mode=="gustriders" or legions
     local winter=mode=="winterguard" or yetis or village
     local winterName=yetis and "Winter Yeti" or "Winterguard Assassin"
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
@@ -60,14 +61,19 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
     local douse,ambushAt
     local defenses=0
     local inView=false
-    local boss
+    local boss,patrolName,leaderName
     if village then
-        -- The main line and empowered target are independent. Keep
-        -- both open from the start. Only the fake server awards credit.
-        kill.description="Kill Rimetaloned Gustriders near the Yule Village"
-        kill.count=6
-        kill.indicator={{x=75,y=35,z=65,radius=175}}
-        boss={description="Kill Empowered Gustrider",countDone=0,count=1,indicator=kill.indicator}
+        -- Both counters are open at the start. Only the fake server
+        -- awards credit. The Winterguard wording and initial counts
+        -- were observed, but unit names, positions and order are modeled.
+        patrolName=legions and "Storm Legion Invader" or "Rimetaloned Gustrider"
+        leaderName=legions and "Winterguard Commander" or "Empowered Gustrider"
+        kill.description=legions and "Kill Storm Legion Invaders at the Chancel of Labors"
+            or "Kill Rimetaloned Gustriders near the Yule Village"
+        kill.count=legions and 9 or 6
+        kill.indicator={{x=75,y=35,z=65,radius=legions and 100 or 175}}
+        boss={description=legions and "Kill Winterguard Commanders" or "Kill Empowered Gustrider",
+            countDone=0,count=legions and 2 or 1,indicator=kill.indicator}
         quest.objective={[1]=kill,[2]=boss}
     elseif winter then
         -- The ravine's high area marker and objective are based on a
@@ -180,11 +186,11 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         -- outer loop. Every grid cell uses the real frame's display color.
         now=now+.11
         me.coordX,me.coordY,me.coordZ=x,y,z
-        if village and boss.countDone==0 then
+        if village and boss.countDone<boss.count then
             -- Battle with an unrelated close attacker gives zero
             -- progress on either line. The third patrol is selectable
             -- before the player can pass the slanted face.
-            local n=kill.countDone
+            local n=kill.countDone+boss.countDone
             if n==1 and defenses==0 then
                 -- The party counter can arrive before the attacker
                 -- becomes selected. Preserve that observable clear.
@@ -198,7 +204,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             else
                 local id="village"..n
                 if not world[id] then
-                    local label=n==6 and "Empowered Gustrider" or "Rimetaloned Gustrider"
+                    local label=n<kill.count and patrolName or leaderName
                     spawn(id,label,n<2 and 8+n*14 or 78+(n-2)*6,"hostile")
                     if n>=2 then world[id].coordZ=1 end
                 end
@@ -279,7 +285,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             end
             if reveal and not world[id] then spawn(id,"Water Barrel",55+4*douse.countDone,"friendly") end
         end
-        if retained then me[resource]=math.min(100,me[resource]+1.1) end
+        if retained or legions then me[resource]=math.min(100,me[resource]+1.1) end
         for _,a in pairs(byCommand) do
             if type(a)=="table" then
                 a.target=selected
@@ -316,7 +322,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         assert(hovered and hovered.visible,"cursor outside visible button")
         hovered.enter()
     end
-    local function click()
+    local function click(heading)
         assert(hovered and hovered.visible and not complete,"click on missing control")
         local command=assert(hovered.macro)
         if hovered.click then hovered.click() end
@@ -339,7 +345,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             local id="den"..kill.countDone
             if world[id] then selected=id end
         elseif village and command:match("^target") then
-            local id="village"..kill.countDone
+            local id="village"..(kill.countDone+boss.countDone)
             local label=assert(world[id]).name
             assert(not locked and (command=="target "..label:lower() or command=="targetexact "..label),command)
             selected=id
@@ -376,6 +382,13 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             -- A ready command is only an attempt. Cover must prevent
             -- damage independently of the navigator's choice of path.
             if field and not field.clear(me.coordX,me.coordZ,unit.coordX,unit.coordZ,true) then return end
+            if legions then
+                -- This client independently withholds damage outside a
+                -- modeled 120-degree cone. Use the actual simulated yaw
+                -- at release, regardless of the last published grid.
+                local dx,dz=unit.coordX-me.coordX,unit.coordZ-me.coordZ
+                if dx*math.cos(heading)+dz*math.sin(heading)<.5*math.sqrt(dx*dx+dz*dz) then return end
+            end
             if village and unit.coordX>36.7 then
                 -- Intersect the line of fire with the independent
                 -- client's cover plane through (35.5,0), ending at Z=2.
@@ -404,9 +417,10 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
                     defenses=1
                     return
                 end
-                if village and unit.name=="Empowered Gustrider" then
-                    assert(kill.countDone==6 and boss.countDone==0 and defenses==1)
-                    boss.countDone,finishAt=1,now+.55
+                if village and unit.name==leaderName then
+                    assert(kill.countDone==kill.count and boss.countDone<boss.count and defenses==1)
+                    boss.countDone=boss.countDone+1
+                    if boss.countDone==boss.count then finishAt=now+.55 end
                     return
                 end
                 if council and unit.id=="caster" then
@@ -479,8 +493,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
         if village then
-            assert(defenses==1 and kill.countDone==6 and boss.countDone==1)
-            assert(entry.hits==16 and entry.objectiveHits==14 and entry.learnedDamage==800)
+            local hits=2*(kill.count+boss.count)
+            assert(defenses==1 and kill.countDone==kill.count and boss.countDone==boss.count)
+            assert(entry.hits==hits+2 and entry.objectiveHits==hits and entry.learnedDamage==(hits+2)*50)
         elseif winter then
             assert(inView and kill.countDone==8 and entry.hits==16)
             assert(entry.objectiveHits==16 and entry.learnedDamage==800)

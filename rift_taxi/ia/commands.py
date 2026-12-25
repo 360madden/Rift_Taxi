@@ -234,7 +234,10 @@ def _review(args, term: Terminal) -> dict:
             from .audit import review_sight
             if not path:
                 raise ValueError("No saved run to review.")
-            data["sight"] = review_sight(path)
+            # A travel stop can have a final receipt but no destination
+            # trial. Preserve its click and release status in both formats.
+            travel_only = (path/"travel"/"result.json").is_file() and not (path/"trial").exists()
+            data["sight"] = None if travel_only else review_sight(path)
         if args.verify:
             from .audit import verify
             if not path:
@@ -244,7 +247,9 @@ def _review(args, term: Terminal) -> dict:
             if args.verify:
                 term.heading("Original report")
             _show(last, term)
-            if args.sight:
+            if args.sight and data["sight"] is None:
+                term.line("No trial to review for line of sight.", indent=2)
+            elif args.sight:
                 sight = data["sight"]
                 term.heading("Predicted lines at attack time")
                 term.rows({"Damage attempts": str(sight["attacks"]),
