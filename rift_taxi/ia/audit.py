@@ -20,7 +20,7 @@ from .facing import Facing
 from .guard import Guard, Scope, Stop, require_zero
 from .link import Frame, Kind, Source
 from .navigation import Move
-from .policy import Click, Pilot, can_continue, permits, unsupported_objective
+from .policy import COMBAT_TIMING, Click, Pilot, can_continue, permits, unsupported_objective
 
 
 class _Mismatch(ValueError):
@@ -265,7 +265,12 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
         _require(start["sight"] == sight_map.PIN
                  and proof["desktop"]["executable_sha256"] == IA_FACING_BUILD, "local sight layer")
         sight = SightGuide(sight_map.load(scope.zone, preview.position), scope.zone)
-    pilot, obs = Pilot(sight=sight), Observations()
+    timing = start.get("combatTiming", 0)
+    _require(("combatTiming" not in start and "combatTiming" not in result)
+             or (type(timing) is int and type(result.get("combatTiming")) is int
+                 and timing == result["combatTiming"] == COMBAT_TIMING),
+             "combat timing")
+    pilot, obs = Pilot(sight=sight, combat_timing=timing), Observations()
     with_facing = start.get("facing", False)
     _require(type(with_facing) is bool, "facing mode")
     first = current = choice = pending = finish = None

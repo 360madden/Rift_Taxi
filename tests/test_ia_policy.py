@@ -20,6 +20,63 @@ def search(**fields):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_hit_or_party_damage_does_not_refresh_a_still_ready_button(self):
+        # A swing arrived 40 ms after release in a recorded fight. The
+        # previous ready slot was still published at the next hover.
+        for change in (dict(hits=23), dict(target_health=85), dict(done=2)):
+            pilot = Pilot()
+            first = combat()
+            pilot.sent(first, pilot.choose(first, 1.), 1.05, .05)
+            changed = replace(first, **change)
+            self.assertIsNone(pilot.choose(changed, 1.09))
+            self.assertIsNone(pilot.choose(changed, 1.49))
+            self.assertEqual(pilot.choose(changed, 1.91).button, 2)
+            self.assertEqual(pilot.missed, 0)
+
+    def test_new_ready_slot_cooldown_or_recipient_ends_duplicate_guard(self):
+        for change in (dict(action=3), dict(target=991), dict(action=0)):
+            pilot = Pilot()
+            first = combat()
+            pilot.sent(first, pilot.choose(first, 1.), 1.05, .05)
+            changed = replace(first, hits=23, **change)
+            if not changed.action:
+                self.assertIsNone(pilot.choose(changed, 1.31))
+                changed = replace(changed, action=2)
+            self.assertEqual(pilot.choose(changed, 1.48).button, changed.action)
+
+    def test_interrupt_preempts_shot_feedback_and_never_needs_a_damage_hit(self):
+        for elapsed in (.11, .45, .9):
+            pilot = Pilot()
+            shot = combat()
+            pilot.sent(shot, pilot.choose(shot, 1.), 1.05, .05)
+            incoming = replace(shot, action=6)
+            at = 1.05+elapsed
+            self.assertEqual(pilot.choose(incoming, at).button, 6)
+            kick = pilot.choose(incoming, at+.11)
+            self.assertEqual(kick.button, 6)
+            pilot.sent(incoming, kick, at+.16, .05)
+            # Autoattacks cannot make a second interrupt eligible for the
+            # same uninterrupted offer, even over the miss deadline.
+            repeated = replace(incoming, hits=23)
+            for delay in (.25, .65, 1.2, 2.):
+                self.assertIsNone(pilot.choose(repeated, at+delay))
+            self.assertEqual((pilot.missed, pilot.casts), (0, 2))
+            self.assertEqual(pilot.choose(replace(repeated, action=1), at+2.2).button, 1)
+            self.assertEqual(pilot.choose(repeated, at+3.).button, 6)
+
+    def test_non_damaging_interrupt_does_not_trigger_a_false_miss_or_turn(self):
+        pilot = Pilot()
+        interrupt = combat(action=6)
+        pilot.sent(interrupt, pilot.choose(interrupt, 1.), 1.05, .05)
+        self.assertIsNone(pilot.choose(interrupt, 1.52))
+        self.assertEqual(pilot.choose(combat(), 2.15).button, 2)
+        self.assertEqual(pilot.missed, 0)
+        for change in (dict(flags=0), dict(flags=3), dict(health=32), dict(target=0),
+                       dict(target_health=0), dict(flags=5)):
+            candidate = replace(interrupt, **change)
+            self.assertFalse(permits(candidate, Click(6, "interrupt")))
+            self.assertIsNone(Pilot().choose(candidate, 1.))
+
     def test_search_then_selected_target_then_actual_ready_slot(self):
         pilot = Pilot()
         first = search()

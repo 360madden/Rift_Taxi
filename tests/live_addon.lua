@@ -345,6 +345,7 @@ end
 tick()
 assert(taxi.current and taxi.current.bound,frames.RiftTaxiLine2.text)
 assert(frames.RiftTaxiAction1.macro == "cast Example A1")
+assert(frames.RiftTaxiLine5.text:find("0 DPS (5s)",1,true))
 assert(frames.RiftTaxiAction5.macro == "stopcasting\nstopattack")
 assert(frames.RiftTaxiLine6.text:find("Use 1",1,true))
 assert(RiftTaxiJournal.player.id == who.id and RiftTaxiJournal.learned == 1)

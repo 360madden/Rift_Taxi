@@ -232,11 +232,42 @@ local function learnedAbility(book, event)
     if a and (not event.abilityName or a.name == event.abilityName) then return a end
 end
 
+-- Track only the same personal damage events already qualified below.
+-- Equal game-frame timestamps share one entry. Keep this window solely
+-- on the live contribution, outside saved history and the control grid.
+local windowSeconds,windowSize=5,128
+local function rememberDamage(c,at,amount)
+    local ring=c.window or {}
+    c.window=ring
+    local last=ring[c.cursor]
+    if last and last.at==at then
+        last.damage=last.damage+amount
+        return
+    end
+    c.cursor=(c.cursor or 0)%windowSize+1
+    local old=ring[c.cursor]
+    if old then c.incompleteUntil=old.at+windowSeconds end
+    ring[c.cursor]={at=at,damage=amount}
+end
+
+-- Five real seconds even on the first hit. Idle time ages out naturally.
+-- Never estimate a rate from a partial window after a ring overflow.
+function taxi.dps(c,at)
+    if not number(at) or (c.incompleteUntil and at<c.incompleteUntil) then return end
+    local sum=0
+    if c.window then
+        for _,hit in ipairs(c.window) do
+            if hit.at<=at and at<hit.at+windowSeconds then sum=sum+hit.damage end
+        end
+    end
+    return sum/windowSeconds
+end
+
 function taxi.hit(event, player, at)
     local s = taxi.current
     if not s or not (s.quest or s.personal) or not s.objective or not sameOwner(s.player, player)
         or (s.personal and s.personal.complete)
-        or at < s.at or at - s.at > recent or player.pvp or event.caster ~= player.id
+        or not number(at) or at < s.at or at - s.at > recent or player.pvp or event.caster ~= player.id
         or type(event.damage) ~= "number" or not (event.damage > 0 and event.damage < math.huge)
         then return false end
     local reason
@@ -251,6 +282,8 @@ function taxi.hit(event, player, at)
     if not reason then return false end
     local a = learnedAbility(s.abilities,event)
     local c = s.contribution
+    if c.lastAt and at<c.lastAt then return false end
+    rememberDamage(c,at,event.damage)
     c.hits, c.damage = c.hits + 1, c.damage + event.damage
     c.lastAbility, c.lastAt = a and a.name, at
     -- Target qualification and learned spell attribution are independent.

@@ -31,6 +31,10 @@ class Click:
 
 Action = Move | Click
 _FIGHT = (Kind.KILL, Kind.DEFEND, Kind.ESCORT)
+# Version the decision timing in new local receipts. Replay of existing
+# trials must reproduce the actual historical actions from their frames.
+COMBAT_TIMING = 1
+_RESPONSE_SECONDS = .84
 
 
 def unsupported_objective(frame: Frame) -> str | None:
@@ -84,6 +88,8 @@ def permits(frame: Frame, action: Action) -> bool:
                      and frame.source == Source.NEARBY and not frame.combat)))
     if action.button == 8:
         return frame.action == 8 and frame.interaction_ready
+    if action.button == 6 and not frame.combat:
+        return False
     return (frame.action == action.button and frame.target_health > 0
             and Source.OBJECTIVE <= frame.source <= Source.ASSIST and bool(frame.target)
             and (frame.kind in _FIGHT or frame.source == Source.ATTACKER))
@@ -147,7 +153,10 @@ class Pilot:
     advancement. Never equate an ally's kill or an issued click with damage.
     """
 
-    def __init__(self, *, sight: SightGuide | None = None):
+    def __init__(self, *, sight: SightGuide | None = None, combat_timing: int = COMBAT_TIMING):
+        if type(combat_timing) is not int or combat_timing not in (0, COMBAT_TIMING):
+            raise ValueError("unknown combat timing")
+        self._combat_timing = combat_timing
         self.sight = sight
         self.nav = Navigator()
         self.selections = self.casts = self.missed = 0
@@ -163,6 +172,7 @@ class Pilot:
         self._guide_start: Frame | None = None
         self._guide_distance = 0.
         self._next = 0.
+        self._shot_wait = 0.
         self._last_target = 0
         self._goal: tuple | None = None
         self._progress_at = 0.
@@ -171,6 +181,11 @@ class Pilot:
         self._selected_at = self._cast_at = -math.inf
         self._retries = 0
         self._expect: Frame | None = None
+        # A change in health or the hit counter can be an autoattack or
+        # another player. Separate that feedback from the readiness edge
+        # of the secure button we just released.
+        self._spent: tuple[int, int] | None = None
+        self._interrupted: int | None = None
         self._attempt: tuple[Frame, float] | None = None
         self._failures = 0
         self._face = False
@@ -222,8 +237,18 @@ class Pilot:
             self._next = released + 1.
         else:
             self.casts += 1
-            self._expect, self._cast_at = frame, released
-            self._next = released + .25
+            if self._combat_timing and action.button == 6:
+                # An interrupt need not deal damage. Preserve a separate
+                # shot in flight and never mark this control as a miss.
+                self._interrupted = frame.target
+            else:
+                self._expect, self._cast_at = frame, released
+                if self._combat_timing:
+                    self._spent = frame.target, action.button
+            if self._combat_timing and action.button != 6:
+                self._shot_wait = released + .25
+            else:
+                self._next = released + .25
 
     def _escort_progress(self, frame: Frame, now: float) -> None:
         """Allow slow escorts without refreshing the timeout on jitter.
@@ -301,6 +326,11 @@ class Pilot:
             raise Stop("Still under attack with no usable ability. Take control now.")
 
     def _feedback(self, frame: Frame, now: float) -> None:
+        if self._spent and (self._spent != (frame.target, frame.action)
+                            or frame.casting or now-self._cast_at >= _RESPONSE_SECONDS):
+            self._spent = None
+        if frame.action != 6 or self._interrupted != frame.target:
+            self._interrupted = None
         self._watch_attacker(frame, now)
         self._stage_progress(frame, now)
         goal = frame.objective, frame.done, frame.total
@@ -327,7 +357,11 @@ class Pilot:
         if (frame.hits > previous.hits or frame.casting or frame.target_health < previous.target_health
                 or frame.done != previous.done or frame.objective != previous.objective):
             self._expect, self._failures, self._face = None, 0, False
-        elif now - self._cast_at >= .84 and frame.action in (1, 2, 3, 4, 6):
+        elif self._combat_timing and frame.action == 6:
+            # No damage judgement while the client is showing an
+            # interrupt instead of the attack that we are evaluating.
+            return
+        elif now - self._cast_at >= _RESPONSE_SECONDS and frame.action in (1, 2, 3, 4, 6):
             self._expect = None
             self.missed += 1
             self._failures += 1
@@ -400,7 +434,8 @@ class Pilot:
     def _engage(self, frame: Frame, now: float) -> Action | None:
         if not frame.bound or not frame.destination or not frame.target_health:
             return None
-        if self._expect:
+        interrupt = self._combat_timing and frame.action == 6
+        if self._interrupted or self._spent or (self._expect and not interrupt):
             return None
         if frame.range_refused:
             return self._close_range(frame, now)
@@ -410,7 +445,7 @@ class Pilot:
             # A ready button does not establish line of sight. Only an
             # explicit offline field can supply this extra observation.
             return self.nav.approach(frame, now, stop_at=max(1., frame.reach*.85))
-        if self._face and frame.action:
+        if self._face and frame.action and not interrupt:
             # Align first. A second failure can mean cover. Spend a
             # bounded distance on each retry, even when the NPC retreats.
             # Counting measured travel avoids chasing into melee simply
@@ -474,7 +509,12 @@ class Pilot:
             self._waiting_for_unit = now
         elif now - self._waiting_for_unit >= 30:
             raise Stop(frame.waiting_for or "no usable interaction target for 30 seconds")
-        if not self.nav.observe(frame, now) or settle_only or now < self._next:
+        # Permit the first hover sample during the short post-shot wait.
+        # Do not bypass healing, selection, motion settlement, facing,
+        # independent hover confirmation or the final resample before DOWN.
+        urgent = frame.action == 6 and frame.combat and not frame.recovery_ready
+        if (not self.nav.observe(frame, now) or settle_only or now < self._next
+                or now < self._shot_wait and not urgent):
             return None
         if (not frame.quest or not frame.objective or frame.blocked or frame.casting
                 or frame.kind in (Kind.IDLE, Kind.CONFIRM) or complete):

@@ -295,6 +295,19 @@ class CheckRunTests(unittest.TestCase):
                 self.flush()
                 self.reject()
 
+    def test_reject_changed_missing_or_unknown_combat_timing(self):
+        from rift_taxi.ia.policy import COMBAT_TIMING
+        for revision in (None, False, 0, 1., True, COMBAT_TIMING+1, "1"):
+            with self.subTest(revision=revision), patch.dict(self.events[0], combatTiming=revision):
+                self.flush()
+                self.reject()
+        with patch.dict(self.result, combatTiming=COMBAT_TIMING):
+            self.flush()
+            self.reject()
+            with patch.dict(self.events[0], combatTiming=True):
+                self.flush()
+                self.reject()
+
     def test_replay_stationary_facing_and_reject_substitutions(self):
         from rift_taxi.ia.snow_furies import SnowFuries
         for rate in (-3., 3.):
@@ -389,7 +402,9 @@ class CheckRunTests(unittest.TestCase):
             desktop["executable_sha256"] = IA_FACING_BUILD
         self.save(self.root/"admission.json", dict(scope=scope, observed=0.,
                   desktop=desktop, frame=asdict(game.frame)))
-        log("start", scope=scope, deadline=driver.guard.deadline, facing=bool(driver.facing))
+        from rift_taxi.ia.policy import COMBAT_TIMING
+        log("start", scope=scope, deadline=driver.guard.deadline, facing=bool(driver.facing),
+            combatTiming=COMBAT_TIMING)
         if pilot.sight:
             from rift_taxi.ia import sight_map
             self.events[-1]["sight"] = sight_map.PIN
@@ -402,6 +417,7 @@ class CheckRunTests(unittest.TestCase):
         ledger.append(dict(event="stop", monotonicSeconds=game.time, **status))
         log("stop", status=status, released=True)
         self.result = dict(admitted=True, foreground=True, completed=True, lateQuestEvent=False,
+                           combatTiming=COMBAT_TIMING,
                            released=True, actions=driver.actions, invalid=driver.invalid,
                            selections=pilot.selections, casts=pilot.casts, missed=pilot.missed,
                            heals=pilot.heals, placements=pilot.placements, interactions=pilot.interactions,

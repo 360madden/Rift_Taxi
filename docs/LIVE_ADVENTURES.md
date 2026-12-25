@@ -31,6 +31,8 @@ Taxi shows the next open objective and a map indicator if available. If several 
 
 ### Combat
 
+The live panel and `/rifttaxi status` show **DPS (5s)**. This is your qualifying damage in the last five seconds divided by five, including quiet time. Hits from other players, unrelated units and changes to a party counter do not count. A new quest, owner, zone or break in observation starts a fresh window. A burst that exceeds the display buffer shows `--` until the missing samples expire. The cumulative hit and damage totals stay separate. The rate is for display only.
+
 Taxi can suggest a recently seen matching NPC within 120 units. It checks a rotating batch of up to 48 visible units per second plus the previous candidate. This can miss candidates. Select the objective NPC and face it. A yellow neutral creature can qualify when its name matches an explicit kill instruction. The name check discards the location clause, compares whole words and handles plural family names with an adjective or age suffix. This is a limited English heuristic. Check the target before activating any ability.
 
 The suggested slot follows the current learned abilities, ability target, range, cooldown, current cast, health, resources, focus limits and attack or combo points. Taxi looks for a repeatable ranged attack, a finisher, a high damage attack and a cheaper alternative. Slots may change outside combat. During an adventure, a hostile unit attacking the player or targeted by a fighting ally can also qualify. The add-on cannot see every obstruction or determine which way the player faces. RIFT controls actual casting. The fixed buttons require individual activation. **Stop** requests that the game stop attacking and casting.
@@ -38,6 +40,13 @@ The suggested slot follows the current learned abilities, ability target, range,
 An optional **Interrupt** button appears separately when the character knows a recognized instant single-enemy interrupt. A timed prompt requires an eligible engaged enemy with at least 0.35 seconds left on an interruptible cast and a ready ability. Check the cast before clicking. The button stays in place even when the prompt is absent. **Defend** identifies an unrelated attacker. **Assist** refers to another group member's ongoing fight during a combat, defense or escort objective.
 
 Unknown ability effects, ambiguous spell names, passive effects, manual ground targeting and recognized splash or movement abilities are excluded. The classifier uses English effect descriptions and can miss valid attacks. It does not determine a full rotation for every specialization. A secure lock freezes bindings. When changing roles in combat, wait for the new profile to bind outside combat. The status line is guidance, and a previously bound secure button can still be visible when no suggestion is available. The panel cannot steer, choose rewards, operate world objects or guarantee an encounter.
+
+In **0.7.7**, the add-on asks for the individual learned record when a ranged entry has no description in the bulk book. The ID, name, restrictions and costs must match. A missing effect stays unavailable. The bar uses the current character's information each time, including while the bound order is locked.
+
+* A direct hit that can cover the target's remaining health takes priority over a long cast. A finisher can use an explicitly listed lower tier to end a fight. The estimate uses the lower end of a damage range. Mitigation and misses still matter.
+* During an interruptible cast, Taxi checks whether the interrupt will come off cooldown within 1.5 seconds with at least 0.35 seconds left to react. It favors instant actions that leave enough resources. A cheaper earned tier or a short wait may be preferable to a channel. Only a fresh ready observation can offer the interrupt.
+* Below 55% health an explicit instant attack that also heals the caster can take priority. Below half health a ready interrupt favors keeping casts short. The existing self-heal and critical health limits still apply. A character without a recognized recovery ability may need assistance.
+* The companion allows one interrupt attempt per continuous offer. It can respond while waiting for an earlier attack to land. A hit or shared counter alone cannot immediately repeat an unchanged attack on the same target. The duplicate guard expires after 0.84 seconds or a new ability state. Every attempt still needs a confirmed target, button, hover and final read.
 
 ### Optional IA link
 
@@ -53,7 +62,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.7.6 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers cannot interpret the new range refusal. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.7.7 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers cannot interpret the new range refusal. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one adventure through the game. Either accept the initial travel and check the destination or use the travel option below. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or unrelated modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 

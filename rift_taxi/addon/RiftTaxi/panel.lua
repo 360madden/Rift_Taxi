@@ -174,13 +174,15 @@ local function draw(s)
         if tonumber(a)~=o.countDone or tonumber(b)~=o.count then goal=count.."   "..goal end
     end
     lines[4]:SetText(fit(goal,60))
-    local combat = p.combat and "In combat" or "Out of combat"
+    local combat = p.combat and "Combat" or "Idle"
     local c = s.contribution
     local previous = s.log[#s.log]
-    local stats = c and ("Hits  "..c.hits.."    Damage  "..c.damage) or
+    local rate=c and taxi.dps(c,s.at)
+    local stats = c and ((rate and string.format("%.0f",rate) or "--").." DPS (5s)   "
+        ..c.hits.." hits   "..c.damage.." dmg") or
         (previous and ((previous.historical and "Previous  " or "Group  ")..previous.name)
         or (s.slots[1] and "Primary  "..s.slots[1].name or "No matching single-target attack"))
-    local live="Live  "..seq.."   /   "..combat.."   /   "..stats
+    local live="Live "..seq.."   "..combat.."   "..stats
     lines[5]:SetText(fit(live,60))
     local index, hint, utility = taxi.decide(s)
     local hold = taxi.hold(s)

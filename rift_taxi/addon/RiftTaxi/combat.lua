@@ -13,14 +13,22 @@ local resources = {costPower="power", costMana="mana", costEnergy="energy", cost
 -- Attack Points or five Combo Points. Flavor text such as "lasts 15s"
 -- before the amount should never be interpreted as the damage value.
 local function pointTable(text)
-    local highest, value
-    for count,line in text:gmatch("(%d+)%s+points?:%s*([^\r\n]+)") do
-        local n=tonumber(count)
-        local amount=line:match("(%d+)%s+damage")
-        if amount and (not highest or n>highest) then highest,value=n,amount end
+    if not text:find("point",1,true) then return end
+    -- Use a dense array so sparse tooltips survive SavedVariables. Zero
+    -- is deliberately unusable. Never interpolate a missing point tier.
+    local highest,tiers=0,{0,0,0,0,0}
+    for row in text:gmatch("[^\r\n]+") do
+        local count,line=row:match("^%s*(%d+)%s+points?:%s*(.+)")
+        if count then
+            local n=tonumber(count)
+            local amount=tonumber(line:match("(%d+)%s+to%s+%d+%s+damage")
+                or line:match("(%d+)%s+damage"))
+            if n<1 or n>5 or tiers[n]~=0 or not positive(amount) then return end
+            tiers[n],highest=amount,math.max(highest,n)
+        end
     end
     if highest==5 or (highest==3 and text:find("attack point",1,true)) then
-        return highest,value
+        return highest,tiers
     end
 end
 
@@ -53,16 +61,28 @@ local function describe(a)
         or first=="interrupts the target's cast" or first=="interrupts the target's spellcasting") then
         return {id=a.id,name=name,interrupt=true,reach=a.rangeMax,rank=-(a.cooldown or 0)}
     end
-    local points,finish = pointTable(text)
-    local amount = finish or text:match("^deals%s+(%d+)[%s%w%.]-damage")
+    local points,tiers = pointTable(text)
+    local amount = tiers and tiers[points] or text:match("^deals%s+(%d+)[%s%w%.]-damage")
         or text:match("^inflicts%s+(%d+)[%s%w%.]-damage")
-    if not positive(tonumber(amount)) or (not finish and (text:find("per combo point",1,true)
+    amount=tonumber(amount)
+    if not positive(amount) or (not tiers and (text:find("per combo point",1,true)
         or text:find("per attack point",1,true) or text:find("consumes attack point",1,true)
-        or text:find("consumes combo point",1,true) or text:find("points:",1,true))) then return end
+        or text:find("consumes combo point",1,true) or text:match("points?:"))) then return end
+    -- An instant application of periodic damage does not deliver its
+    -- full tooltip now. Only credit an explicit, unconditional self heal
+    -- on the same direct attack, never a proc, group effect or drain cost.
+    local duration=tonumber(text:match("damage[^%.]- over (%d+%.?%d*)%s*s") or "")
+    local immediate=not a.channeled and (a.castingTime or 0)==0
+        and not text:find(" over ",1,true) and not text:find("every ",1,true)
+        and not text:find("per second",1,true) and not text:find("each second",1,true)
+    local heal=immediate and not tiers and tonumber(
+        text:match("%. heals the caster for (%d+) health%.?$")
+        or text:match("%. heals you for (%d+) health%.?$"))
     -- Estimated throughput only orders suggestions. It never creates damage,
     -- credit, readiness, a missing cost or a missing cooldown observation.
-    return {id=a.id, name=name, finisher=finish ~= nil, points=points,
-        rank=tonumber(amount) / math.max(1, a.castingTime or 0),
+    return {id=a.id, name=name, finisher=tiers ~= nil, points=points, tiers=tiers,
+        immediate=immediate, sustain=positive(heal), amount=amount,
+        rank=amount / math.max(1, a.castingTime or 0, duration or 0),
         reach=a.rangeMax, repeatable=not positive(a.cooldown)}
 end
 
@@ -97,7 +117,7 @@ function taxi.profile(abilities)
         return a.id < b.id
     end)
     local slots, used, eligible = {}, {}, {}
-    local primary, finisher, strongest, interrupt
+    local primary, finisher, strongest, interrupt, sustain
     for _,a in ipairs(choices) do
         if names[a.name:lower()]==1 then
             if a.interrupt then
@@ -108,6 +128,7 @@ function taxi.profile(abilities)
             else
                 eligible[a.id]=a
                 if a.repeatable then primary=primary or a end
+                if a.sustain then sustain=sustain or a end
                 if not strongest or a.rank>strongest.rank then strongest=a end
             end
         end
@@ -126,6 +147,7 @@ function taxi.profile(abilities)
     take(finisher)
     -- Retain a stable order for the remaining reserved slots.
     for _,a in ipairs(choices) do if a==strongest or a==cheap then take(a) end end
+    take(sustain)
     for _, a in ipairs(choices) do take(a) end
     return slots,eligible,interrupt
 end
@@ -157,7 +179,7 @@ local function ready(s, slot, d, why)
     local a = s.abilities[slot.id]
     local p = s.player
     if not a or a.id ~= slot.id or a.name ~= slot.name or not positive(a.rangeMax) then return false end
-    if slot.finisher and (p.combo or 0) < slot.points then why.combo = true return false end
+    if slot.finisher and not positive(slot.tiers[p.combo]) then why.combo = true return false end
     if a.outOfRange or not (d <= a.rangeMax and d >= (a.rangeMin or 0)) then
         why.range = true
         -- Actual client rejection inside the tooltip envelope is
@@ -182,17 +204,75 @@ local function ready(s, slot, d, why)
     return true
 end
 
--- A target cast is only guidance for a separately clicked secure button.
--- Reserve a sample interval plus a small margin and do not call attention
--- to a cast the game already considers expired or uninterruptible.
-local function shouldInterrupt(s,d)
-    local cast,t=s.enemyCast,s.target
-    return s.interrupt and s.bound and s.player.combat and t.combat
-        and t.relation=="hostile" and (t.tagged==true or s.attacker or s.groupTarget)
-        and cast and not cast.uninterruptible and not cast.expired
+-- Separate "usable now" from "cooldown ends inside this cast". Only
+-- the former can ever authorize button 6. Reserve a sample and aiming
+-- margin and never extrapolate past an unknown or paused cooldown.
+local function interruptWindow(s,d)
+    local t,cast=s.target,s.enemyCast
+    if not (s.interrupt and s.bound and s.player.combat and t.combat
+        and t.relation=="hostile" and (t.tagged==true or s.attacker or s.groupTarget)) then return end
+    local pending=cast and not cast.uninterruptible and not cast.expired
         and positive(cast.remaining) and cast.remaining>=.35
         and positive(cast.duration) and cast.remaining<=cast.duration
-        and ready(s,s.interrupt,d,{})
+    local why={}
+    if ready(s,s.interrupt,d,why) then return true,pending end
+    local a=s.abilities[s.interrupt.id]
+    if pending and why.wait and why.wait<=1.5 and why.wait+.35<=cast.remaining
+        and not a.unusable and taxi.affordable(s,a,{}) then return false,false,a end
+end
+
+-- Test each resource independently. Never convert health, infer regen,
+-- add costs across unrelated pools or manufacture a new ready button.
+local function leavesReserve(p,a,interrupt)
+    for key,field in pairs(resources) do
+        if positive(interrupt[key]) and (p[field] or 0)<(a[key] or 0)+interrupt[key] then
+            return false
+        end
+    end
+    return true
+end
+
+-- Order only the current locked row, never rebind a macro mid-fight.
+-- Preserve ordinary full-point spending and sustained throughput. Prefer
+-- an immediate answer when target HP or our own safety makes time matter.
+local function attackChoice(s,d,armed,reserve,why)
+    local p,t=s.player,s.target
+    local pressure=p.combat and p.health<.55*p.healthMax
+    local best,priority,early,damage=nil,-1,nil,0
+    for i,slot in ipairs(s.slots) do
+        if ready(s,slot,d,why) then
+            local a=s.abilities[slot.id]
+            if reserve and (not slot.immediate or not leavesReserve(p,a,reserve)) then
+                -- Reconsider on the next fresh tick. Avoid spending the
+                -- interrupt cost or occupying its reaction window.
+                why.interrupt=true
+            elseif slot.finisher and p.combo<slot.points then
+                local earned=slot.tiers[p.combo]
+                if slot.immediate and earned>damage then early,damage=i,earned end
+            else
+                local level=0
+                if slot.immediate and slot.amount>=t.health then level=4
+                elseif pressure and slot.sustain then level=3
+                elseif slot.finisher then level=2
+                -- Below half health keep the option to react, unless
+                -- the only usable damage requires committing to a cast.
+                elseif armed and p.health<.50*p.healthMax and slot.immediate then level=1 end
+                local prev=s.slots[best]
+                if level>priority or (level==priority and
+                        ((slot.finisher and not prev.finisher)
+                        or (slot.finisher==prev.finisher and slot.rank>prev.rank))) then
+                    best,priority=i,level
+                end
+            end
+        end
+    end
+    -- Use an earned tier early only for a likely immediate finish or
+    -- as the remaining option that keeps an imminent interrupt funded.
+    -- Raw group progress never supplies target health or combo points.
+    if early and priority<4 and (damage>=t.health or (reserve and not best and why.interrupt)) then
+        return early
+    end
+    return best
 end
 
 -- Reuse the same hold rules for combat, searches and non-combat guidance.
@@ -218,19 +298,15 @@ function taxi.decide(s)
     if not taxi.targetReason(s,t) then return nil, "Unconfirmed objective target" end
     local d = taxi.distance(p,t)
     if not d then return nil, "Unknown range" end
-    if shouldInterrupt(s,d) then
+    local armed,interrupt,reserve=interruptWindow(s,d)
+    if interrupt then
         return nil,string.format("Interrupt  %s    /    %.1fs left",s.interrupt.name,s.enemyCast.remaining),6
     end
     if #s.slots==0 then return nil,"No matching single-target attack" end
-    local best, why = nil, {}
-    for i, slot in ipairs(s.slots) do
-        if ready(s, slot, d, why) then
-            local prev=s.slots[best]
-            if not prev or (slot.finisher and not prev.finisher)
-                or (slot.finisher==prev.finisher and slot.rank>prev.rank) then best=i end
-        end
-    end
+    local why={}
+    local best=attackChoice(s,d,armed,reserve,why)
     if best then return best, s.slots[best].name end
+    if why.interrupt then return nil,"Saving resources for interrupt" end
     -- An unavailable builder matters even when every finisher also
     -- lacks points. RIFT reports unusable without a specific cause.
     -- Do not diagnose facing or line of sight from that flag alone.

@@ -45,7 +45,7 @@ from .facing import Facing
 from .guard import Guard, Scope, Stop, require_zero
 from .link import Frame, InvalidFrame, Point, fingerprint
 from .navigation import ApproachStop
-from .policy import unsupported_objective
+from .policy import COMBAT_TIMING, unsupported_objective
 from .screen import GridReader
 
 
@@ -443,7 +443,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
     out = path/"trial"
     out.mkdir(exist_ok=False)
     result = dict(admitted=False, completed=False, lateQuestEvent=False, released=False,
-                  foreground=False, actions=0)
+                  foreground=False, actions=0, combatTiming=COMBAT_TIMING)
     driver = None
     with (out/"events.jsonl").open("x", encoding="utf-8") as events:
         def log(event: str, **fields) -> None:
@@ -520,7 +520,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                         guard.gap(time.monotonic())
                         result["admitted"] = True
                         log("start", scope=asdict(scope), deadline=guard.deadline, facing=facing,
-                            sight=sight_map.PIN if sight else None)
+                            sight=sight_map.PIN if sight else None, combatTiming=COMBAT_TIMING)
                         while True:
                             driver.tick()
                             time.sleep(.023)

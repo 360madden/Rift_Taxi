@@ -41,7 +41,8 @@ def main() -> None:
     # The fake clients share the same local public API doubles and real
     # installed add-on. Keep the terrain entry point's three returns intact.
     fixtures = "\n".join(harness.with_name(name).read_text(encoding="utf-8") for name in
-                         ("live_addon.lua", "live_tasks.lua", "live_supplies.lua", "live_fieldwork.lua"))
+                         ("live_addon.lua", "live_rotation.lua", "live_tasks.lua", "live_supplies.lua",
+                          "live_fieldwork.lua"))
     supplies, fieldwork, samples, frames, start = lua.execute(
         fixtures + "\nlocal function encounters()\n" + scenario.read_text(encoding="utf-8")
         + "\nend\nreturn beginSupplies, beginFieldwork, encounters()")

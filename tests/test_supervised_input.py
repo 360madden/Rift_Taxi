@@ -46,11 +46,11 @@ class InertSender:
     def __init__(self):
         self.events = []
         self.refuse = set()
-        self.down_delay_s = 0.0
+        self.before_down = None
 
     def send(self, key, down):
-        if down and self.down_delay_s:
-            time.sleep(self.down_delay_s)
+        if down and self.before_down:
+            self.before_down()
         self.events.append((key, down))
         return (key, down) not in self.refuse
 
@@ -169,18 +169,33 @@ class SupervisedIntegrationTests(unittest.TestCase):
     def test_late_key_down_after_child_expiry_gets_compensating_up(self):
         # A slow parent OS insertion can finish AFTER the child expires and
         # sends its dry-run release. The parent MUST then try local key-up.
-        self.sender.down_delay_s = .34
-        b = self.backend()
-        with self.spawn(ttl_s=.20) as external:
+        # Isolate child expiry from an unrelated parent pose expiry under
+        # host load. Only the synthetic pose and inert controller share a
+        # fixed sample clock. The child and its lease use real time.
+        with self.spawn(ttl_s=.5) as external:
+            b = self.backend()
+            pose = self.pose(1)
+            b._clock = lambda: pose.observed_monotonic_s
+            # Wait inside the inert sender, after reserve and permission.
+            # A fixed sleep can end before the worker actually releases.
+            child_exit = []
+
+            def await_child_release():
+                external._process.join(timeout=3.)
+                child_exit.append(external._process.exitcode)
+
+            self.sender.before_down = await_child_release
             combined = SupervisedKeyBackend(b, external)
             with HeldInputController(self.session, combined, max_hold_s=.5,
-                                     max_pose_age_s=.40) as gate:
+                                     max_pose_age_s=.40, clock=b._clock) as gate:
                 with self.assertRaises(ControlRefused):
-                    gate.apply(("W",), self.pose(1))
+                    gate.apply(("W",), pose)
                 self.assertTrue(gate.status.stop_latched)
                 self.assertFalse(gate.status.game_response_verified)
+        self.assertEqual(child_exit, [0])
         self.assertEqual(self.sender.events, [("W", True), ("W", False)])
         audit = [json.loads(line) for line in self.path.read_text().splitlines()]
+        self.assertEqual(audit[-1]["reason"], "lease-expired")
         self.assertIn("simulated-key-up", [row["event"] for row in audit])
         self.assertNotIn("native-key-up-attempt", [row["event"] for row in audit])
 

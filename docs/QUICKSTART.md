@@ -71,7 +71,7 @@ Inside the game, use `/rifttaxi status` for the full text behind shortened label
 
 ## One supervised Instant Adventure
 
-Choose how to start a counted objective at zero. Use the **0.7.6** add-on with the matching companion and reload the RIFT UI after updating.
+Choose how to start a counted objective at zero. Use the **0.7.7** add-on with the matching companion and reload the RIFT UI after updating. The panel and `/rifttaxi status` show your five-second [personal damage rate](LIVE_ADVENTURES.md#combat) during a quest.
 
 | Where you are | Command |
 | --- | --- |

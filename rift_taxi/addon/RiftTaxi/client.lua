@@ -44,14 +44,41 @@ local function journal()
     return quests
 end
 
+-- Some retained books have ranged, learned records without tooltip
+-- text. Try the same public API with the canonical ID alone. Transfer
+-- text only across matching records, and preserve either read's veto.
+-- Nothing is recovered by guessing from a spell name or another role.
+local function supplement(api,id,d,a)
+    local one=detail(api.Detail,id)
+    if not one or type(one.description)~="string" or not one.description:find("%S")
+        or (one.idNew or one.id)~=id or one.id~=d.id or one.name~=d.name then return end
+    for _,key in ipairs({"passive","autoattack","positioned","continuous","stealthRequired",
+            "castingTime","channeled","cooldown","rangeMin","rangeMax","focusMin","focusMax",
+            "costEnergy","costPower","costMana","costCharge","costSpirit","costPlanarCharge"}) do
+        if one[key]~=d[key] then return end
+    end
+    a.description=one.description
+    if one.unusable or one.target~=d.target then a.unusable=true end
+    if one.outOfRange then a.outOfRange=true end
+    if one.currentCooldownPaused then a.currentCooldownPaused=true end
+    if (one.currentCooldownRemaining or 0)>(a.currentCooldownRemaining or 0) then
+        a.currentCooldownRemaining=one.currentCooldownRemaining
+    end
+    return true
+end
+
 -- Use the active role's learned set, including sparse keys. idNew is the
 -- canonical ID for New.Detail, while id may be the legacy ability ID.
-local function book()
+local function book(p,at)
     local api = Inspect.Ability.New
     local list = api.List()
     if type(list) ~= "table" then return end
     local records = detail(api.Detail, list)
     local learned, abilities, names = 0, {}, {}
+    local prior=taxi.current
+    local backoff=prior and at>=prior.at and taxi.sameOwner(p,prior.player)
+        and p.role==prior.player.role and prior.retryTooltips
+    local retry={}
     for key, val in pairs(list) do
         local id = type(key) == "number" and val or key
         local d = (records and records[id]) or detail(api.Detail, id)
@@ -67,13 +94,23 @@ local function book()
                 "rangeMax rangeMin costEnergy costPower costMana costCharge costSpirit costPlanarCharge " ..
                 "focusMin focusMax")
             a.id, a.legacyId = id, d.id ~= id and d.id or nil
+            -- Cache only failed lookup deadlines, never an ability,
+            -- cost or positive result. Recheck successes on every tick.
+            if records and records[id] and (not a.description or a.description=="")
+                and (a.rangeMax or 0)>0 and not a.stealthRequired then
+                if backoff and backoff[id] and at<backoff[id] then
+                    retry[id]=backoff[id]
+                elseif not supplement(api,id,d,a) then
+                    retry[id]=at+3
+                end
+            end
             abilities[id] = a
         end
     end
     for _,a in pairs(abilities) do
         if names[a.name:lower()]>1 then a.ambiguous=true end
     end
-    return abilities, learned
+    return abilities, learned, retry
 end
 
 local function fightingMember(key,p,id)
@@ -94,7 +131,7 @@ function taxi.sample(at)
         "player relation pvp combat zone tagged availability blocked offline loot")
     local quests = journal()
     if not quests then return nil, "Refreshing quest journal" end
-    local abilities, n = book()
+    local abilities, n, retry = book(p,at)
     if not abilities then return nil, "Refreshing ability book" end
     local after = taxi.player()
     if not after or after.id ~= p.id or after.zone ~= p.zone or after.shard ~= p.shard
@@ -102,7 +139,8 @@ function taxi.sample(at)
         or id ~= Inspect.Unit.Lookup("player.target") or (id and (not t or t.id ~= id)) then
         return nil, "Player or target changed"
     end
-    local s = {at=at, player=p, target=t, quests=quests, abilities=abilities, learned=n}
+    local s = {at=at, player=p, target=t, quests=quests, abilities=abilities, learned=n,
+        retryTooltips=retry}
     -- A cast bar is a separate signal from cooldowns, especially for channels.
     local ok, cast = pcall(Inspect.Unit.Castbar, p.id)
     s.casting = not ok or not not cast
