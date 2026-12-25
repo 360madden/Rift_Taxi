@@ -41,9 +41,81 @@ do
     expect("Defeat Black Wolves and loot Wolf Pelts","drop","black wolves")
     expect("Collect 3 Satchels and deliver them to Tara","collect","satchels")
     expect("Harvest Moon Lilies (1/4)","collect","moon lilies")
+    expect("2/3 Moon Lilies harvested","collect","moon lilies")
+    expect("Wolf Pelts looted from Black Wolves (1/2)","drop","black wolves")
+    expect("Supply Chests opened","operate","supply chests")
+    expect("Retrieve 4 Sealed Crates then deliver to Tara","collect","sealed crates")
+    expect("Pick up 3 Sealed Crates and then bring them back to Tara","deliver","tara")
+    expect("Broken Consoles repaired 0/4","operate","broken consoles")
     expect("Slay Black Wolves to collect Scout Orders","drop","black wolves")
     expect("Retrieve Scout Orders from Black Wolves and deliver them to Tara","drop","black wolves")
     expect("Deliver 4 Sealed Crates to Tara","need_items",nil)
+    expect("Bring 4 Sealed Crates from Iron Chests to Tara","container","iron chests")
+    expect("Bring 4 Sealed Crates from Town Guards to Tara","collect","town guards")
+    expect("Bring 4 Sealed Crates by defeating Bandits to Tara","drop","bandits")
+    local courier=task("Bring the Dispatch from Tall Scout to Tara")
+    do
+        local haul="Bring 3 Sealed Crates and 2 Wolf Pelts to Tara"
+        local reads,original=0,Inspect.Item.Detail
+        Inspect.Item.Detail=function(ids) reads=reads+1 return original(ids) end
+        local short=expect(haul,"need_items")
+        assert(reads==1 and short.task.supply=="wolf pelts")
+        slots.four="d"
+        bag.d={id="d",name="Wolf Pelt",type="P",stack=1}
+        assert(expect(haul,"need_items").task.supply=="wolf pelts")
+        bag.d.stack=2
+        expect(haul,"deliver","tara")
+        assert(reads==3)
+        bag.b.stack=1
+        assert(expect(haul,"need_items").task.supply=="sealed crates")
+        assert(expect("Bring the 3 Sealed Crates to Tara","need_items").task.supply=="sealed crates")
+        bag.b.stack=2
+        expect("Deliver 3 Sealed Crates and 2 Wolf Pelts and 1 Sealed Crate Lid to Tara","deliver","tara")
+        for _,text in ipairs({"Bring 3 Sealed Crates and Wolf Pelts to Tara",
+                "Bring 2 Sealed Crates and 2 Sealed Crates to Tara",
+                "Bring 2 Sealed Crates and 1 Sealed Crate to Tara",
+                "Bring 3 Sealed Crates and 0 Wolf Pelts to Tara",
+                "Bring 2 Sealed Crates or 2 Wolf Pelts to Tara"}) do
+            local job=task(text).task
+            assert(not job or not job.subject,text)
+        end
+        bag.d.stack=0
+        expect(haul,"unverified_bag")
+        slots.four,bag.d,Inspect.Item.Detail=false,nil,original
+    end
+    do
+        local s=task("Bring 4 Sealed Crates to Tara")
+        local handin=s.objective
+        local source={description="Obtain Sealed Crates from the Quartermaster"}
+        local rows={[1]=handin,[2]={description="Collect Sealed Crate Lids"},
+            [4]={description="Gather Sealed Crates",complete=true},
+            ["supply"]=source}
+        s.quest.objective=rows
+        local function choose(expected,index,mode,subject)
+            s.objective,s.index=taxi.openObjective(s,s.quest)
+            taxi.resolveTask(s)
+            assert(s.index==index and s.objective==expected and s.task.mode==mode
+                and s.task.subject==subject,"failed source choice "..tostring(s.index))
+        end
+        choose(source,"supply","drop","quartermaster")
+        -- Do not resolve conflicting, already finished, or unrelated
+        -- sources. A delivery with a full bag needs no more supplies.
+        rows[6]={description="Collect Sealed Crates from Iron Chests"}
+        choose(handin,1,"need_items")
+        rows[6].countDone,rows[6].count=3,3
+        source.complete=true
+        choose(handin,1,"need_items")
+        source.complete=false
+        bag.b.stack=3
+        choose(handin,1,"deliver","tara")
+        bag.b.stack=2
+        rows[6]={description="Collect Sealed Crates and deliver them to Nera"}
+        choose(source,"supply","drop","quartermaster")
+        local item=Inspect.Item
+        Inspect.Item=nil
+        choose(handin,1,"unverified_bag")
+        Inspect.Item=item
+    end
     local short=task("Bring 4 Sealed Crates to Tara")
     local crate={id="crate",name="Sealed Crate",zone=who.zone,availability="full",
         coordX=7,coordY=8,coordZ=3}
@@ -143,6 +215,38 @@ do
     local giver=task("Retrieve the Dispatch from Tall Scout")
     t.name="Tall Scout"
     assert(taxi.interactTarget(giver,t)=="collect")
+    assert(taxi.interactTarget(courier,t)=="collect")
+    t.relation="hostile"
+    assert(not taxi.targetReason(courier,t) and not taxi.interactTarget(courier,t))
+    t.relation=nil
+    assert(not taxi.interactTarget(courier,t))
+    do
+        local request="Pick up a Powder Keg then use it on the Iron Gate"
+        local job=expect(request,"need_tool")
+        job.beforeQuest={}
+        job.task=taxi.planTask(job)
+        assert(job.task.mode=="collect" and job.task.subject=="powder keg")
+        job.abilities.keg={id="keg",name="Powder Keg",description="Destroys the Iron Gate."}
+        assert(taxi.planTask(job).mode=="use")
+        job.objective.description="Collect a Powder Keg and use it to repair the Iron Gate"
+        assert(taxi.planTask(job).mode=="need_tool")
+        job.objective.description=request
+        job.beforeQuest.keg=true
+        assert(taxi.planTask(job).mode=="need_tool")
+        job.beforeQuest={}
+        job.abilities.other={id="other",name="Powder Keg",description="Repairs the gate."}
+        assert(taxi.planTask(job).mode=="need_tool")
+        job.abilities={}
+        job.objective.description="Use a Powder Keg to destroy the Iron Gate"
+        local obtain={description="Retrieve a Powder Keg from Supply Chests"}
+        job.quest.objective={[1]=job.objective,[4]=obtain}
+        taxi.resolveTask(job)
+        assert(job.index==4 and job.objective==obtain and job.task.mode=="container")
+        job.objective,job.index=job.quest.objective[1],1
+        job.abilities.keg={id="keg",name="Powder Keg",description="Destroys an Iron Gate."}
+        taxi.resolveTask(job)
+        assert(job.index==1 and job.task.mode=="use" and job.task.subject=="iron gate")
+    end
     -- A tool name and object alone cannot justify the opposite effect.
     local repair=task("Repair the Iron Gate with a Powder Keg")
     repair.beforeQuest={}

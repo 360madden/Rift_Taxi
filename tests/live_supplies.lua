@@ -52,12 +52,25 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         "Looted wolf pelt 1","Looted wolf pelt 2","Delivered both pelts",
         "Destroyed the den","Disabled the beacon","Repaired the console",
         "Used the keg on the gate","Released the scout","Defeated the commander"}
+    local acquire=mode=="fetch-tool" or mode=="no-grant"
     if mode=="props" or field then
         route[1][1]="Bring 2 Sealed Crates to Quartermaster Tia"
         route[10][1]="Destroy the Iron Gate using a Powder Keg"
+    elseif mode=="split" then
+        route[1][1]="Pick up 2 Sealed Crates then deliver to Quartermaster Tia"
+        route[4][1]="Wolf Pelts looted from Black Wolves (0/2)"
+        route[8][1]="Signal Beacon disabled"
+        route[9][1]="Broken Console repaired"
+    elseif mode=="cargo" then
+        route[1][1]="Bring 1 Sealed Crate and 1 Field Kit to Quartermaster Tia"
+        route[2][2]="Field Kit"
+    elseif acquire then
+        route[10][1]=false
+        table.insert(route,10,{"Retrieve a Powder Keg from Supply Chests and use it to destroy the Iron Gate",
+            "Supply Chest",87,"acquire"})
     end
     local world,bag,effects={},{},{}
-    local active,complete,goal,step,selected,hovered,pending,readyAt,unitNow
+    local active,complete,goal,step,selected,hovered,pending,readyAt,unitNow,grantAt
     local function advance()
         step=(step or 0)+1
         if unitNow then world[unitNow.id]=nil end
@@ -74,6 +87,16 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         if row[1] then
             goal={description=row[1],countDone=0,count=row[4]=="drop" and 2 or 1}
             quest.objective={[step]=goal}
+            if mode=="split" and step==4 then
+                -- Delivery is listed first. An open near match and an
+                -- exact but finished source must not shadow the loot.
+                quest.objective={
+                    [2]={description=route[6][1],countDone=0,count=1},
+                    [5]={description="Loot Wolf Pelt Scraps from Bears"},
+                    [9]={description="Gather Wolf Pelts from Lynxes",countDone=2,count=2},
+                    hides=goal,
+                }
+            end
         end
         local attackable=row[4]=="attack" or row[4]=="drop"
         unitNow=unit("u"..step,row[2],row[3],attackable and "hostile" or "friendly")
@@ -102,7 +125,17 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
                 t.coordX,t.coordY,t.coordZ=me.coordX,me.coordY,me.coordZ
             end
         end
-        if row[4]=="grant" then book.keg,readyAt=keg,now+2.6 end
+        if row[4]=="grant" then
+            readyAt=now+2.6
+            if acquire then
+                -- A second chest stays visible before the grant. The
+                -- original objective, count and text remain unchanged.
+                world.spare=unit("spare","Supply Chest",88,"friendly")
+                if mode~="no-grant" then grantAt=now+1.8 end
+            else
+                book.keg=keg
+            end
+        end
     end
     local function keys(source)
         local list={}
@@ -160,13 +193,15 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         -- not arrive in the same order in every client update.
         if pending and now>=pending then
             local verb=route[step][4]
-            if verb=="pickup" then store("Sealed Crate")
+            if verb=="pickup" then store(route[step][2])
+            elseif verb=="acquire" then store("Powder Keg")
             elseif verb=="drop" then
                 if mode~="group-only" then store("Wolf Pelt") end
                 goal.countDone=goal.countDone+1
             elseif verb=="deliver" then bag={} end
             advance()
         end
+        if grantAt and now>=grantAt then book.keg,grantAt=keg,nil end
         if retained then me[pool]=math.min(100,me[pool]+1.1) end
         for _,a in pairs(byCommand) do
             if type(a)=="table" then
@@ -228,7 +263,7 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
                 if recovery then me.health=30 end
                 return
             end
-            if verb=="drop" then
+            if verb=="drop" and mode~="auto-credit" then
                 unitNow.loot=mode=="no-rights" and "stranger" or me.id
                 if mode=="clear-target" then selected=nil end
                 return
@@ -242,10 +277,13 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
                 assert(command=="interact",command)
                 if verb=="drop" then assert(unitNow.health==0 and unitNow.loot==me.id) end
                 if verb=="deliver" then
-                    local expected=step==3 and "Sealed Crate" or "Wolf Pelt"
-                    local n=0
-                    for _,row in pairs(bag) do if row.name==expected then n=n+row.stack end end
-                    assert(n==2)
+                    local total={}
+                    for _,row in pairs(bag) do total[row.name]=(total[row.name] or 0)+row.stack end
+                    if step==3 and mode=="cargo" then
+                        assert(total["Sealed Crate"]==1 and total["Field Kit"]==1)
+                    else
+                        assert(total[step==3 and "Sealed Crate" or "Wolf Pelt"]==2)
+                    end
                 end
             end
         end

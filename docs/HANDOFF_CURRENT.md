@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Required items and tools, 25 December 2026 UTC
+
+[25c8ce2 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51727362126). The current package pairs add-on 0.7.1 with the local controller. Everything here ran offline. No game input or installation. The last recorded in-game version is 0.6.5 and the live allowance is spent.
+
+Run `python taxi.py ia practice --scenario supplies`. On LEGION use `python artifacts/ia-field/Run-IA.py --supplies` with the retained rogue book and numerical survey. The installed package passed 35 complete scripted supply adventures plus six expected stops. The new paths include mixed cargo, separate source objectives, automatic loot and a tool pickup before a delayed ability grant. See the [working prompt](IA_PROMPT.md) and [scope](LIVE_ADVENTURES.md#fetching-looting-and-using-quest-tools).
+
+The private review is `artifacts/ia-field/IA-Field-11/review.html#supplies`. Without a guide the default runs finished 15/15 and the directional repeats 12/12. With a guide the counts were 36/36 and 29/29. Separate directional trials finished 96/96 on Dens with the retained rogue and medium-range profiles. In a wider sample of 48 starts per Watch course across three profiles, Douse finished 48, Supplies 45, Hunt 33 and Camp 14. All released. The remaining failures involved cover or obstacles. Keep private surveys, profiles and results out of Git.
+
 ## Supply route on terrain, 25 December 2026 UTC
 
 [9b3ff62 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51723851659). This checkpoint is offline. The live allowance is spent. The last recorded game installation remains 0.6.5. Keep the packaged 0.7.0 add-on and controller together.

@@ -111,16 +111,24 @@ def opening(origin: Point, first: Point, pos: Point, goal: Point,
             return None
         return Opening(angle, budget-.35, diagonal=True)
 
-    # Without a measured approach, close straight before trying a short
-    # offset. A previous transverse move already spent this opportunity.
+    # Inside normal range a previous transverse move already spent
+    # this opportunity. Only change the line once here.
     if math.dist(pos, goal) > .8*reach:
         return None
     lateral = (pos[2]-first[2])*math.cos(axis) - (pos[0]-first[0])*math.sin(axis)
     if abs(lateral) > 2.:
         return None
     bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
+    side = -1 if cross < -1. else 1
+    remaining = horizontal(pos, goal)
+    if (budget >= 4. and gap >= 2.5*budget and remaining >= 1.5*budget
+            and horizontal(origin, first) >= budget and abs(cross) <= remaining/2):
+        # The target could still be behind cover after a short step.
+        # Aim tangent to this single retry's travel circle to maximize
+        # the change of angle. Never extend the four-attempt limit.
+        return Opening(bearing+side*math.acos(budget/remaining), budget-.35, diagonal=True)
     offset = 60 if moved > 3. else 75
-    return Opening(bearing + math.radians(-offset if cross < -1. else offset), min(5., .75*budget))
+    return Opening(bearing+side*math.radians(offset), min(5., .75*budget))
 
 
 FLANK_LIMIT = 8.  # measured travel, including escape probes and bends
@@ -145,6 +153,18 @@ class Contact:
     # Zero means the last retry needs no subsequent course probe.
     probe_reserve: float | None = None
     side: float | None = None
+    slid: bool = False
+
+    def note_slide(self, pos: Point) -> None:
+        """Keep lateral motion above settling jitter on a short failed probe.
+
+        A partial step can still show which way out of a corner is open.
+        It cannot establish a heading or clear the consecutive stall count.
+        """
+        if self.side is not None and self.point is None:
+            cross = ((pos[2]-self.origin[2])*math.cos(self.course)
+                     - (pos[0]-self.origin[0])*math.sin(self.course))
+            self.slid = cross*self.side > .06
 
     def plan_turn(self, origin: Point, rate: float, *, gap: float = math.inf,
                   previous: Contact | None = None) -> None:
@@ -204,9 +224,10 @@ class Contact:
             if abs(lateral) < .35:
                 if self.side is None or math.cos(course-self.course) >= 0:
                     return None
-                # The escape went straight back. Keep turning past the
-                # reversal instead of immediately driving into it again.
-                lateral = -self.side
+                # A straight retreat can open the side we slid toward.
+                # If that probe was completely blocked, keep turning
+                # past the reversal to try the other side.
+                lateral = self.side if self.slid else -self.side
             # Keep a little space behind the impact plane while moving
             # across. Reserve the rest of the eight units for arc error.
             angle = self.course+math.copysign(math.radians(110), lateral)

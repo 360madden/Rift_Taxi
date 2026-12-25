@@ -49,7 +49,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.7.0 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers reject the new objective kinds. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.7.1 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers reject the new objective kinds. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
@@ -115,9 +115,11 @@ Use `python taxi.py ia practice --scenario supplies` for a local rehearsal. The 
 | --- | --- |
 | Collect, gather, harvest, retrieve or open | Exact named unit or container, including a direct plural. A prop without health fields must be fully visible, neutral and within a precise 3D objective marker. |
 | Loot an item from a named creature | Eligible living hostile source for combat. Only a corpse explicitly assigned to the character can receive the loot attempt. An automatic journal update can advance the task without a click. |
-| Bring, deliver, give or return | Count matching stacks of the same item type in the quest bag. Look for missing supplies first. Select the exact friendly recipient only once stocked. |
+| Bring, deliver, give or return | Check every required quantity from one quest bag sample. Each item in a mixed delivery needs an explicit count. Choose the first missing supply, including a single matching open collection objective listed after the hand-in. Select the exact friendly recipient only once stocked. |
 | Destroy a structure | Use learned attacks on an eligible target. A matching friendly device or verified prop calls for interaction. An explicit tool instruction rules out ordinary attacks. |
-| Use a tool on a target | Require a unique, newly granted, resource-free ability with matching name, effect, current target, eligibility and range. Recheck the Quest button at three units or closer. |
+| Fetch a tool and use it | Follow an explicit pickup or one matching source objective. Wait for the new grant after collection. Require a unique, resource-free ability with matching name, effect, current target, eligibility and range. Recheck the Quest button at three units or closer. |
+
+The installed-package check covers seven variants for each of five callings. They include retained or cleared selections, props, a split journal with the delivery listed first, two different supplies, a thirteenth action to retrieve a tool and automatic item credit. Six separate checks withhold the quest bag, personal inventory, loot rights, a new ability, the grant after pickup or the completion event. None may produce a completed run.
 
 These decisions use the English journal. A released click records an attempt. The add-on suppresses repeated interaction with that unit for the same objective. A new stage or a second matching unit can still be handled. A missing quest bag, insufficient items, unavailable loot rights or missing targeted grant produces a specific wait reason. The controller stops after 30 seconds without a usable interaction, subject to the overall trial bounds.
 

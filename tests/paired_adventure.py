@@ -91,7 +91,7 @@ class Ridge(Paired):
 
 
 def check_supplies(start):
-    """Require all twelve effects and a separate completion from the client.
+    """Require all effects and a separate completion from the client.
 
     The quest ID is constant through the two pickups and their delivery.
     After the kill, selection either persists or must be recovered. Negative
@@ -103,23 +103,25 @@ def check_supplies(start):
                 ("Aster", "mage", "Arcane Bolt", 21, "mana"),
                 ("Ash", "primalist", "Totem Strike", 12, "energy"))
     for profile in profiles:
-        for mode in ("normal", "clear-target", "props"):
+        for mode in ("normal", "clear-target", "props", "split", "cargo", "fetch-tool", "auto-credit"):
             p = Paired(start(*profile, mode))
             outcome = p.run()
             assert outcome.completed, (profile, mode, str(outcome), p.frame)
-            assert p.game.receipt() == ("pickup,pickup,deliver,drop,drop,deliver,attack,"
-                                        "operate,operate,grant,operate,attack")
+            prefix = "pickup,pickup,deliver,drop,drop,deliver,attack,operate,operate,"
+            extra = int(mode == "fetch-tool")
+            assert p.game.receipt() == prefix+"acquire,"*extra+"grant,operate,attack"
             pilot = p.driver.pilot
-            assert (pilot.casts, pilot.interactions, pilot.placements) == (8, 10, 0)
-            assert pilot.selections == (14 if mode == "clear-target" else 12)
+            interactions = 8 if mode == "auto-credit" else 10+extra
+            assert (pilot.casts, pilot.interactions, pilot.placements) == (8, interactions, 0)
+            assert pilot.selections == (14 if mode == "clear-target" else 12+extra)
     for mode, effects, cause in (("no-bag", 0, "quest bag"), ("group-only", 5, "required items"),
                                  ("no-rights", 3, "loot rights"), ("old-tool", 9, "quest ability"),
-                                 ("no-event", 12, "expired")):
+                                 ("no-grant", 10, "quest ability"), ("no-event", 12, "expired")):
         p = Paired(start(*profiles[0], mode))
         outcome = p.run()
         assert not outcome.completed and cause in str(outcome), (mode, str(outcome), p.frame)
         assert len(p.game.effects) == effects and not p.frame.finished
-    print("Supply runs passed for all five callings, three targeting paths and five negative controls")
+    print("Supply runs passed for all five callings, seven journal/target paths and six negative controls")
 
 
 def check_encounters(start):

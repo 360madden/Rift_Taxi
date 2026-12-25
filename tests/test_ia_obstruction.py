@@ -124,6 +124,20 @@ class FeedbackTests(unittest.TestCase):
         unknown = Contact((0., 8., 0.), 0., 8., 10.)
         self.assertIsNone(unknown.flank((-.8, 8., 0.), math.pi, .8))
 
+    def test_distinguish_a_small_slide_into_a_gap_from_frozen_or_opposite_motion(self):
+        for rate in (math.pi, -2.4):
+            for side in (-1., 1.):
+                for slide in (.11, .03, 0., -.11):
+                    nav = Navigator()
+                    nav.observe(selected(), 0.)
+                    nav._measured, nav._rate = True, rate
+                    nav._note_contact(selected(position=(8., 8., side)), 1., stalled_run=True)
+                    nav._stalled = 1
+                    nav._note_contact(selected(position=(8., 8., side*(1.+slide))),
+                                      2., stalled_run=False)
+                    point = nav._contact.flank((7., 8., side), math.pi, 1.2)
+                    self.assertEqual((point[2]-side)*side > 0., slide > .06)
+
     def test_redirect_uses_actual_time_and_never_a_third_part(self):
         # The second release can happen much earlier than intended.
         # Leftover duration is not authorization for a third input.
@@ -183,6 +197,25 @@ class FeedbackTests(unittest.TestCase):
         close = opening(origin, first, first, (32., 8., 0.), 32., 8.)
         self.assertFalse(close.diagonal)
         self.assertLessEqual(close.length, 5.)
+
+    def test_medium_range_cover_uses_the_available_angle_after_an_approach(self):
+        # When a shot still has room to spare, a short sidestep followed
+        # by a straight run can intersect the same piece of cover. The
+        # second line should be tangent to the available retry circle.
+        first, goal = (12., 8., 0.), (36., 8., 0.)
+        for sign in (-1., 1.):
+            origin = (0., 8., -3.*sign)
+            for at in (first, (19., 8., 0.)):
+                aim = opening(origin, first, at, goal, 35., 8.)
+                self.assertTrue(aim.diagonal)
+                self.assertGreater(aim.angle*sign, 0.)
+                self.assertAlmostEqual(math.cos(aim.angle)*math.dist(at, goal), 8.)
+                self.assertLess(aim.length, 8.)
+        # No prior movement, prior transverse displacement or a late
+        # turn far off the approach line cannot authorize a long retry.
+        self.assertFalse(opening(first, first, first, goal, 35., 8.).diagonal)
+        self.assertFalse(opening((0., 8., 25.), first, first, goal, 35., 8.).diagonal)
+        self.assertIsNone(opening(origin, first, (14., 8., 6.), goal, 35., 8.))
 
     def test_ranged_retry_needs_a_clear_line_after_a_measured_approach(self):
         # The wall blocks the initial shot and often the first adjusted

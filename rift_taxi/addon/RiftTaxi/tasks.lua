@@ -15,6 +15,24 @@ local containers={chest=true,chests=true,crate=true,crates=true,cache=true,cache
 local articles={a=true,an=true,the=true}
 local location={at=true,["in"]=true,near=true,by=true,around=true,inside=true,outside=true,
     within=true,along=true,across=true,throughout=true}
+-- Trackers can show a result ("Pelts looted from Wolves") in place
+-- of a command. Only convert explicit verbs for a known type of task.
+local passive={collected="collect",gathered="gather",retrieved="retrieve",obtained="obtain",
+    harvested="harvest",recovered="recover",looted="loot",stolen="steal",opened="open",
+    repaired="repair",disabled="disable",cleansed="cleanse",extinguished="extinguish",
+    disarmed="disarm",sabotaged="sabotage",sealed="seal",purified="purify",
+    unlocked="unlock",activated="activate",released="release",rescued="rescue",freed="free"}
+local function instruction(o)
+    local text=taxi.label(o):gsub("^pick up ","collect "):gsub("^interact with ","interact ")
+    local verb,tail=text:match("^(%a+) (.+)$")
+    if pickups[verb] or deliveries[verb] or operations[verb] or verb=="use"
+        or taxi.interactSubject(o) or taxi.killSubject(o) then return verb,tail end
+    local goods,result,source=text:match("^(.+) (%a+) from (.+)$")
+    if pickups[passive[result]] then return passive[result],goods.." from "..source end
+    local unit,action=text:match("^(.+) (%a+)$")
+    if passive[action] then return passive[action],unit end
+    return verb,tail
+end
 local function noun(phrase)
     if not phrase then return end
     local name={}
@@ -28,11 +46,32 @@ local function noun(phrase)
     if #n>=3 and #n<=64 and not n:match("players?$") then return n end
 end
 
+local function sameItem(a,b)
+    return taxi.exactSubject(a,b) or taxi.exactSubject(b,a)
+end
+
+-- A journal count may measure hand-ins. Use it as a fallback only for
+-- one item. Require explicit, distinct quantities for a mixed shipment.
+local function shipment(goods,count)
+    local many=goods:find(" and ",1,true)
+    local items={}
+    for part in (goods.." and "):gmatch("(.-) and ") do
+        local name=noun(part)
+        local number=part:match("^(%d+) ") or part:match("^the (%d+) ")
+        if not name or (many and not number) then return end
+        local required=tonumber(number) or count or 1
+        if type(required)~="number" or required<1 or required>65535 or required%1~=0 then return end
+        for _,item in ipairs(items) do if sameItem(name,item.name) then return end end
+        items[#items+1]={name=name,required=required,have=0}
+    end
+    if #items>0 then return items end
+end
+
 -- Quest inventory is a separate slot specifier. Never fall back to
 -- Inspect.Item.List(nil), which would inspect unrelated belongings.
 -- Read all slots in one batch and aggregate only identical item types.
 -- Any incomplete, duplicated or contradictory row invalidates the count.
-local function quantity(item)
+local function countSupplies(items)
     local spec=Utility.Item.Slot.Quest()
     if not spec then return end
     local slots=Inspect.Item.List(spec)
@@ -46,37 +85,46 @@ local function quantity(item)
             ids[id]=true
         end
     end
-    if not next(ids) then return 0 end
+    if not next(ids) then return true end
     local details=Inspect.Item.Detail(ids)
     if type(details)~="table" then return end
-    local total,kind=0,nil
     for id in pairs(ids) do
         local row=details[id]
         if type(row)~="table" or row.id~=id or type(row.name)~="string" then return end
-        if taxi.exactSubject(item,row.name) then
-            local stack=row.stack
-            if stack==nil then stack=1 end
-            if type(row.type)~="string" or row.type=="" or (kind and kind~=row.type)
-                or type(stack)~="number" or stack<1 or stack>65535 or stack%1~=0 then return end
-            kind,total=row.type,total+stack
+        local matched=false
+        for _,item in ipairs(items) do
+            if taxi.exactSubject(item.name,row.name) then
+                if matched then return end
+                matched=true
+                local stack=row.stack
+                if stack==nil then stack=1 end
+                if type(row.type)~="string" or row.type=="" or (item.kind and item.kind~=row.type)
+                    or type(stack)~="number" or stack<1 or stack>65535 or stack%1~=0 then return end
+                item.kind,item.have=row.type,item.have+stack
+            end
         end
     end
-    return total
+    return true
 end
 
 -- A delivery verb alone never authorizes collecting an arbitrary object.
 -- A compound instruction can switch its destination with no tracker change.
 -- The tracker count for that instruction often measures deliveries, not items.
-local function fetch(o,verb,tail)
+local function fetch(o,verb,tail,sourceOnly)
     local item,recipient
     if deliveries[verb] then
+        if sourceOnly then return end
         item,recipient=tail:match("^(.+) to (.+)$")
         if not item then return end
     else
+        tail=tail:gsub(" and then "," and "):gsub(" then "," and ")
         local first,action,rest=tail:match("^(.+) and (%a+) (.+)$")
         if deliveries[action] then
-            local pronoun,where=rest:match("^(%a+) to (.+)$")
-            if pronoun~="it" and pronoun~="them" then return end
+            if sourceOnly then return end
+            local where=rest:match("^to (.+)$") or rest:match("^it to (.+)$")
+                or rest:match("^them to (.+)$") or rest:match("^it back to (.+)$")
+                or rest:match("^them back to (.+)$")
+            if not where then return end
             item,recipient=first,where
         else
             item=tail
@@ -90,71 +138,51 @@ local function fetch(o,verb,tail)
             goods,source,hunted=what,whom,true
         end
     end
-    local name=noun(goods or item)
-    if not name then return end
+    local name
     if recipient then
         local npc=noun(recipient)
-        if not npc then return end
-        local required=tonumber(item:match("^(%d+) ")) or o.count or 1
-        if type(required)~="number" or required<1 or required>65535 or required%1~=0 then return end
-        local ok,have=pcall(quantity,name)
-        if not ok or not have then return {mode="unverified_bag"} end
-        if have>=required then return {mode="deliver",subject=npc} end
-        if deliveries[verb] then
+        local items=shipment(goods or item,o.count)
+        if not npc or not items or (source and #items>1) then return end
+        local ok,known=pcall(countSupplies,items)
+        if not ok or not known then return {mode="unverified_bag"} end
+        for _,line in ipairs(items) do
+            if line.have<line.required then name=line.name break end
+        end
+        if not name then return {mode="deliver",subject=npc} end
+        if deliveries[verb] and not source then
             -- A hand-in can be the only instruction. Continue looking
             -- for the exact supplies, never the recipient, until stocked.
             return {mode="need_items",supply=name}
         end
+    else
+        name=noun(goods or item)
+        if not name then return end
     end
     if source then
         local unit=noun(source)
         if not unit then return end
         local container=containers[unit:match("%a+$")]
-        return {mode=container and "container" or "drop",subject=unit,
+        if deliveries[verb] and not container and not hunted then
+            -- "Bring ... from ..." may name a supplier. A delivery
+            -- does not by itself license attacking the named source.
+            return {mode="collect",subject=unit,item=name,friendly=true}
+        end
+        return {mode=container and "container" or "drop",subject=unit,item=name,
             giver=not hunted and (verb=="retrieve" or verb=="obtain" or verb=="fetch" or verb=="take")}
     end
-    return {mode="collect",subject=name,corpse=verb=="loot"}
+    return {mode="collect",subject=name,item=name,corpse=verb=="loot"}
 end
 
-function taxi.planTask(s)
-    if not s.quest or s.quest.domain~="instant" or not s.objective then return end
-    local o=s.objective
-    local text=taxi.label(o):gsub("^pick up ","collect "):gsub("^interact with ","interact ")
-    local verb,tail=text:match("^(%a+) (.+)$")
-    if not tail then return end
-    -- The existing water-barrel instruction names an implement in the
-    -- world. It is neither a cast nor an attack against the bonfire.
-    if taxi.interactSubject(o) and verb=="douse" then return end
-    local tool,unit
-    if verb=="use" then
-        tool,unit=tail:match("^(.+) on (.+)$")
-    elseif taxi.destructible(o) or operations[verb] or verb=="free" or verb=="rescue" then
-        unit,tool=tail:match("^(.+) using (.+)$")
-        if not tool then unit,tool=tail:match("^(.+) with (.+)$") end
-    end
-    if tool then
-        local subject,implement=noun(unit),noun(tool)
-        local grant=subject and implement and taxi.targetGrant(s,implement,subject,verb)
-        if not grant then return {mode="need_tool"} end
-        return {mode="use",subject=subject,grant=grant}
-    end
-    if pickups[verb] or deliveries[verb] then return fetch(o,verb,tail) end
-    if operations[verb] then
-        local subject=noun(tail)
-        if subject then return {mode="operate",subject=subject} end
-    end
+local function acquisition(o,verb,tail,sourceOnly)
+    if pickups[verb] or deliveries[verb] then return fetch(o,verb,tail,sourceOnly) end
     if taxi.killSubject(o) then
         local source,action,goods=tail:match("^(.+) to (%a+) (.+)$")
         if not action then source,action,goods=tail:match("^(.+) and (%a+) (.+)$") end
-        if pickups[action] and noun(source) and noun(goods) then
-            return {mode="drop",subject=noun(source)}
-        end
+        local unit,item=noun(source),noun(goods)
+        if pickups[action] and unit and item then return {mode="drop",subject=unit,item=item} end
     end
 end
 
--- Calls to the secure buttons are attempts. Do not infer collection,
--- hand-in, rescue, or any other credit from the click. A later stage may
--- legitimately refer to the same unit again, including under the same index.
 local function attempts(s)
     local c=s.contribution
     if not c then return end
@@ -164,6 +192,87 @@ local function attempts(s)
     return c.attempts[key]
 end
 
+local function toolTask(s,implement,unit,verb,source)
+    local subject=noun(unit)
+    if subject and implement then
+        local grant,missing=taxi.targetGrant(s,implement,subject,verb)
+        if grant then return {mode="use",subject=subject,grant=grant} end
+        if missing then
+            if not source then return {mode="need_tool",implement=implement} end
+            -- One pickup can precede the grant by several samples. A
+            -- second matching chest is not a reason to collect twice.
+            local used=attempts(s)
+            if used and not next(used) then return source end
+        end
+    end
+    return {mode="need_tool"}
+end
+
+function taxi.planTask(s)
+    if not s.quest or s.quest.domain~="instant" or not s.objective then return end
+    local o=s.objective
+    local verb,tail=instruction(o)
+    if not tail then return end
+    -- The existing water-barrel instruction names an implement in the
+    -- world. It is neither a cast nor an attack against the bonfire.
+    if taxi.interactSubject(o) and verb=="douse" then return end
+    local tool,unit,action
+    if pickups[verb] then
+        local first,use=tail:gsub(" and then "," and "):gsub(" then "," and "):match("^(.+) and use it (.+)$")
+        if use then
+            local source=fetch(o,verb,first,true)
+            unit=use:match("^on (.+)$")
+            if not unit then action,unit=use:match("^to (%a+) (.+)$") end
+            return toolTask(s,source and source.item,unit,action or "use",source)
+        end
+    end
+    if verb=="use" then
+        tool,unit=tail:match("^(.+) on (.+)$")
+        if not tool then tool,action,unit=tail:match("^(.+) to (%a+) (.+)$") end
+    elseif taxi.destructible(o) or operations[verb] or verb=="free" or verb=="rescue" then
+        unit,tool=tail:match("^(.+) using (.+)$")
+        if not tool then unit,tool=tail:match("^(.+) with (.+)$") end
+    end
+    if tool then return toolTask(s,noun(tool),unit,action or verb) end
+    if operations[verb] or (not taxi.interactSubject(o)
+        and (verb=="release" or verb=="activate" or verb=="rescue" or verb=="free")) then
+        local subject=noun(tail)
+        if subject then return {mode="operate",subject=subject} end
+    end
+    return acquisition(o,verb,tail)
+end
+
+-- A sparse journal can list a hand-in or tool use before its source.
+-- Follow only one open acquisition for that missing item. Retain its
+-- real index, marker and counters. Reconsider the requirement on the
+-- next sample. Scanning other rows must not inspect the bag again.
+function taxi.resolveTask(s)
+    s.task=taxi.planTask(s)
+    local needed=s.task and (s.task.supply or s.task.implement)
+    if not needed then return end
+    local source,index,plan
+    for i,o in pairs(s.quest.objective or {}) do
+        if i~=s.index and taxi.objectiveOpen(o) then
+            local verb,tail=instruction(o)
+            local job=tail and acquisition(o,verb,tail,true)
+            if job and sameItem(needed,job.item) then
+                if source then return end
+                source,index,plan=o,i,job
+            end
+        end
+    end
+    if source then
+        if s.task.implement then
+            local used=attempts({contribution=s.contribution,index=index,objective=source})
+            if not used or next(used) then return end
+        end
+        s.objective,s.index,s.task=source,index,plan
+    end
+end
+
+-- Calls to the secure buttons are attempts. Do not infer collection,
+-- hand-in, rescue, or any other credit from the click. A later stage may
+-- legitimately refer to the same unit again, including under the same index.
 function taxi.noteInteraction()
     local s=taxi.current
     if not (taxi.linkEpoch and s and s.quest and s.contribution and s.objective
@@ -225,7 +334,7 @@ function taxi.interactTarget(s,t)
         if not job.giver or t.relation~="friendly" then return end
         mode="collect"
     end
-    if mode=="deliver" and t.relation~="friendly" then return end
+    if (mode=="deliver" or (job and job.friendly)) and t.relation~="friendly" then return end
     if t.relation and t.relation~="friendly" and not (mode=="use" and t.relation=="hostile") then return end
     if type(t.health)=="number" and t.health>0 and t.health<math.huge then return mode end
     if (mode=="collect" or mode=="container" or mode=="operate") and markedProp(s.objective,t) then

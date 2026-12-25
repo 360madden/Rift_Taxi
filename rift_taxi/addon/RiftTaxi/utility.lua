@@ -69,21 +69,26 @@ local alternatives={destroy={shatters=true,breaks=true},repair={restores=true},f
     rescue={frees=true},cleanse={purifies=true},ignite={lights=true},sabotage={destroys=true,disables=true}}
 function taxi.targetGrant(s,implement,subject,verb)
     if not s.beforeQuest then return end
-    local match
+    local match,seen
     for id,a in pairs(s.abilities) do
-        if not s.beforeQuest[id] and eligible(a,id) and free(a)
-            and taxi.exactSubject(implement,taxi.words(a.name):gsub("^use ",""))
+        local named=taxi.exactSubject(implement,taxi.words(a.name):gsub("^use ",""))
+        -- The secure command addresses a name. Even if only one
+        -- description matches, a namesake would make it ambiguous.
+        if named and seen then return end
+        if named then seen=true end
+        if named and not s.beforeQuest[id] and eligible(a,id) and free(a)
             and not a.description:find("[\r\n]") and not a.description:find("%.%s*%S") then
             local effect,object=taxi.words(a.description):match("^(%a+) (.+)$")
             local fits=verb=="use" or effect==verb.."s" or effect==verb.."es"
                 or (alternatives[verb] and alternatives[verb][effect])
             if effects[effect] and fits and taxi.exactSubject(subject,object:gsub("^an? ",""):gsub("^the ","")) then
-                if match then return end
                 match=a
             end
         end
     end
-    return match
+    -- An old or incompatible tool with this name cannot justify
+    -- fetching a second copy. Only a wholly missing tool can do so.
+    return match,not seen
 end
 
 function taxi.canUseGrant(s,a)

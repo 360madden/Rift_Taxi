@@ -403,6 +403,8 @@ class Navigator:
         """
         self._obstruction = approach_state(frame)
         pos, goal = frame.position, frame.destination
+        if self._contact and self._stalled:
+            self._contact.note_slide(pos)
         if (self.guide is not None or self._contact or self._stalled or self._slope or not goal
                 or not fixed_approach(frame) or horizontal(pos, goal) < 7.):
             return

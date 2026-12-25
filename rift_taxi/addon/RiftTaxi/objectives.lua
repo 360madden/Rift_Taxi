@@ -215,12 +215,15 @@ local function earlier(i, j)
     return type(j)~="number" and tostring(i)<tostring(j)
 end
 
+function taxi.objectiveOpen(o)
+    return type(o)=="table" and not o.complete and not (type(o.count)=="number"
+        and o.count>0 and type(o.countDone)=="number" and o.countDone>=o.count)
+end
+
 function taxi.openObjective(s,q)
     local chosen, index, matched
     for i,o in pairs(q.objective or {}) do
-        local done = o.complete or (type(o.count)=="number" and o.count>0
-            and type(o.countDone)=="number" and o.countDone>=o.count)
-        if not done then
+        if taxi.objectiveOpen(o) then
             -- Only compare the actual named goal here. An assist or an
             -- attacker does not select an unrelated journal entry.
             local match = taxi.targetReason({player=s.player,objective=o,quest=s.quest},s.target) == "objective"
