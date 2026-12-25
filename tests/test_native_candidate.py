@@ -14,9 +14,12 @@ from rift_taxi.native_memory import MainModule, ProcessPin
 
 OLD = "1935a05c9db6d468e34e0055014a4a99c1b5afceb1695884e24600f5c20a4be8"
 NEW = "df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01"
+WINTER = "7f9d9708048799b4ece3b1eb8ac0cd2f8542b68df53ac1c1c2371b513e833b01"
 LAYOUTS = {
     OLD: (0x33624A8, 0x33623E0, 0x2F588A0, 0x26B4FB0, 0x2F58490),
     NEW: (0x3373C68, 0x3373BA0, 0x2F698A0, 0x26C35C0, 0x2F69490),
+    # A decoy actor slot makes accidental use of that component detectable.
+    WINTER: (0x3369968, 0x33698A0, 0x2F5F8A0, 0x26B86B0, 0x2F58490),
 }
 
 
@@ -108,6 +111,29 @@ class MemoryFixture:
 
 
 class DecoderTests(unittest.TestCase):
+    def test_1185_position_basis_available_without_enabling_unverified_components(self):
+        f = MemoryFixture(WINTER)
+        f.overwrite(f.component+0x60, f.matrix)
+        f.mutate_actor_matrix_after_read = True
+        candidate = decode_current_build_candidate(f, include_position_basis=True)
+        self.assertIsNone(candidate.matrix_copy_candidate)
+        self.assertTrue(f.mutate_actor_matrix_after_read)
+        self.assertFalse(candidate.actor_heading_qualified)
+        first, second = candidate.position_basis
+        self.assertEqual(first, second)
+        info = describe_ability_facing(WINTER, first)
+        self.assertAlmostEqual(info["planarBearingDegreesCandidate"], 30., places=4)
+        self.assertFalse(info["navigationAuthorized"] or info["bodyHeadingVerified"])
+        self.assertNotEqual(info["staticEvidenceSha256"], describe_ability_facing(NEW, first)["staticEvidenceSha256"])
+        for option in ("include_matrix_candidate", "include_zone_key_candidate",
+                       "include_actor_translation_candidate", "include_owned_havok_candidate",
+                       "include_refresh_guard_candidate"):
+            with self.subTest(option=option), self.assertRaises(NativeCandidateUnavailable):
+                decode_current_build_candidate(f, **{option: True})
+        f.mutate_on_yaw = True
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
+            decode_current_build_candidate(f, include_position_basis=True)
+
     def _build1182(self):
         """Move the fixture roots independently. No legacy globals remain mapped."""
         f = MemoryFixture(OLD)

@@ -1,5 +1,6 @@
-"""Offline running-turn demonstration. Only the public 10 Hz positions
-cross from the simulated character into the real adventure driver.
+"""Offline running-turn demonstration using public 10 Hz positions.
+
+Specific rehearsals can also opt into a synthetic stationary reader.
 
 All inputs terminate in the in-memory body below. No live adapter, add-on,
 desktop, run directory or process is required.
@@ -7,11 +8,13 @@ desktop, run directory or process is required.
 from __future__ import annotations
 
 import math
+import struct
 
 from ..release_supervisor import ReleaseState
 from .driver import Driver
+from .facing import Facing
 from .guard import Guard, Scope, Stop
-from .link import Frame, Kind, Source, fingerprint
+from .link import Frame, Kind, Point, Source, fingerprint
 from .navigation import horizontal
 from .screen import Layout
 
@@ -57,6 +60,19 @@ class MotionLab:
     @property
     def alive(self):
         return not self.lease.stopped
+
+    def simulated_facing(self, position: Point) -> Facing:
+        """Produce two orientation bases from the model, only with all inputs up.
+
+        Supply the model's own feet, independently of the last emitted
+        grid. The real driver still checks the sample against that grid.
+        """
+        if self.held:
+            raise Stop("Facing cannot be sampled during an input")
+        angle = self.heading-math.pi/2
+        c, s = math.cos(angle), math.sin(angle)
+        words = struct.unpack("<9I", struct.pack("<9f", c, 0., -s, 0., 1., 0., s, 0., c))
+        return Facing(self.frame.actor, position, words, words, self.time, self.time)
 
     def _render(self, tick):
         """Publish quantized location and guide data, withholding the actual yaw."""

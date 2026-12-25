@@ -160,6 +160,15 @@ local function ready(s, slot, d, why)
     if slot.finisher and (p.combo or 0) < slot.points then why.combo = true return false end
     if a.outOfRange or not (d <= a.rangeMax and d >= (a.rangeMin or 0)) then
         why.range = true
+        -- Actual client rejection inside the tooltip envelope is
+        -- different from the calculated distance check above. Only
+        -- report a builder that could otherwise hit this very unit.
+        -- A minimum range can mean "too close", so never chase it.
+        if a.outOfRange==true and not slot.finisher and d<=a.rangeMax and (a.rangeMin or 0)==0
+            and a.target==s.target.id and not a.unusable and not a.currentCooldownPaused
+            and not positive(a.currentCooldownRemaining) and taxi.affordable(s,a,{}) then
+            why.refused=math.max(why.refused or 0,a.rangeMax)
+        end
         return false
     end
     if a.target ~= s.target.id then why.target=true return false end
@@ -230,7 +239,9 @@ function taxi.decide(s)
     if why.paused then return nil, "Ability cooldown paused" end
     if why.wait then return nil, string.format("Cooldown %.1fs", why.wait) end
     if why.resource then return nil, "Check "..why.resource end
-    if why.range then return nil, string.format("Out of range (%.0f away)", d) end
+    -- Only the range diagnosis has a fourth result. It is a distance,
+    -- never an index into either secure action row.
+    if why.range then return nil, string.format("Out of range (%.0f away)", d), nil, why.refused end
     if why.combo then return nil, "Build combo points" end
     return nil, "Check target, facing and line of sight"
 end

@@ -20,11 +20,12 @@ COLS, ROWS = 52, 4
 LENGTH = 78
 Point = tuple[float, float, float]
 
-# The action byte normally holds zero or a ready button. These two
-# mutually exclusive observations in 0.6.6 replace zero only. Older
+# The action byte normally holds zero or a ready button. These
+# mutually exclusive observations replace zero only. Older
 # readers reject them as unknown, never as a usable control.
 _BEYOND = 64
 _WITHIN = 128
+_REFUSED = 192  # 0.7.6, explicit outOfRange despite sufficient nominal reach.
 _GRID_ERROR = math.sqrt(3)/64  # two endpoints, half a grid step per axis
 
 
@@ -130,6 +131,11 @@ class Frame:
     range_edge: int = 0  # Older recordings have no precise edge observation.
 
     @property
+    def range_refused(self) -> bool:
+        """Client refused a ranged builder. This never indicates a ready slot."""
+        return self.range_edge == _REFUSED
+
+    @property
     def outside_reach(self) -> bool:
         """Only for a selected unit without a ready action. Never infers readiness."""
         if self.range_edge:
@@ -137,7 +143,7 @@ class Frame:
         return bool(self.destination and math.dist(self.position, self.destination) > self.reach > 0)
 
     def _valid_edge(self) -> bool:
-        """Exact range may only override an ambiguous grid comparison.
+        """Check the two rounding corrections and the separate refusal signal.
 
         Each coordinate is quantized at 1/64. The published maximum
         reach is a whole byte rounded down, so only an inside observation
@@ -150,6 +156,11 @@ class Frame:
                 or not Source.OBJECTIVE <= self.source <= Source.ASSIST):
             return False
         gap = math.dist(self.position, self.destination)-self.reach
+        if self.range_refused:
+            return (self.source == Source.OBJECTIVE and self.kind == Kind.KILL
+                    and not self.flags and self.health >= 55 and self.reach >= 12
+                    and not (self.total and self.done is not None and self.done >= self.total)
+                    and -.4*self.reach < gap <= 0.)
         return ((self.range_edge == _BEYOND and -_GRID_ERROR <= gap <= 0)
                 or (self.range_edge == _WITHIN and 0 < gap <= 1.+_GRID_ERROR))
 
@@ -271,7 +282,7 @@ class Frame:
             kind, source = Kind(data[57]), Source(data[58])
         except ValueError as exc:
             raise InvalidFrame("unknown quest or destination type") from exc
-        edge = data[59] if data[59] in (_BEYOND, _WITHIN) else 0
+        edge = data[59] if data[59] in (_BEYOND, _WITHIN, _REFUSED) else 0
         result = cls(
             data[3], integer(4, 2), integer(6, 3),
             *(integer(i) for i in range(9, 37, 4)), point(37), point(46) if source else None,

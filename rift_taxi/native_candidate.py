@@ -16,7 +16,7 @@ import time
 from typing import Callable, Protocol
 
 from .native_memory import MainModule, ProcessPin
-from .ability_facing import ABILITY_FACING_BUILD, is_proper_rotation
+from .ability_facing import ABILITY_FACING_BUILD, IA_FACING_BUILD, is_proper_rotation
 from .owned_havok import HAVOK_BUILD, OwnedHavokCandidate, check_membership, read_owned_havok
 
 _MIN_ADDR = 0x10000
@@ -28,6 +28,10 @@ _MAX_ADDR = 0x00007FFF_FFFF_FFFF
 # Entries: manager, player system, position selector, position vtable, actor selector.
 _BUILD_1182 = "de789d4cbff7cad24f2dc8e065454e25401acaa5774a6dd3e68eb69f50378a79"
 _BUILD_LAYOUTS = {
+    # The STABLE-1-1185 compatibility check covers only the selected
+    # player's position component, including both orientation bases.
+    # Do not inherit an actor, zone or physics layout from another build.
+    IA_FACING_BUILD: (0x3369968, 0x33698A0, 0x2F5F8A0, 0x26B86B0, None),
     # RR2 PlayerLookup and PositionSampleCommand, LEGION 2026-12-19.
     # Only self position has a matching component type. None is intentional:
     # actor transforms require their own independent build evidence.
@@ -133,6 +137,7 @@ class PositionFacingCandidate:
     zone_key_candidate: ZoneKeyCandidate | None = None
     owned_havok_candidate: OwnedHavokCandidate | None = None
     native_read_started_monotonic_s: float | None = None
+    position_basis: tuple[tuple[int, ...], tuple[int, ...]] | None = None
 
 
 def _read_clock(clock: Callable[[], float]) -> float:
@@ -214,6 +219,7 @@ def decode_current_build_candidate(
     include_actor_translation_candidate: bool = False,
     include_zone_key_candidate: bool = False,
     include_owned_havok_candidate: bool = False,
+    include_position_basis: bool = False,
 ) -> PositionFacingCandidate:
     """Read an exact-known-build owner/XYZ/yaw candidate without game actions.
 
@@ -230,12 +236,20 @@ def decode_current_build_candidate(
         raise ValueError("include_zone_key_candidate must be bool")
     if type(include_owned_havok_candidate) is not bool:
         raise ValueError("include_owned_havok_candidate must be bool")
+    if type(include_position_basis) is not bool:
+        raise ValueError("include_position_basis must be bool")
     if not isinstance(source.pin, ProcessPin) or not isinstance(source.module, MainModule):
         raise NativeCandidateUnavailable("pinned process and module identity required")
     pin = source.pin
     base = source.module.base
     size = source.module.size
     build_sha = pin.executable_sha256.lower()
+    if include_position_basis and build_sha not in (ABILITY_FACING_BUILD, IA_FACING_BUILD):
+        raise NativeCandidateUnavailable("position basis unavailable for this executable")
+    if build_sha == IA_FACING_BUILD and (not include_position_basis or include_refresh_guard_candidate
+            or include_matrix_candidate or include_actor_translation_candidate
+            or include_zone_key_candidate or include_owned_havok_candidate):
+        raise NativeCandidateUnavailable("only a self position basis is available for this executable")
     if include_owned_havok_candidate and build_sha != HAVOK_BUILD:
         raise NativeCandidateUnavailable("owned Havok transform unavailable for this executable")
     layout = _BUILD_LAYOUTS.get(build_sha)
@@ -475,10 +489,14 @@ def decode_current_build_candidate(
     observed = _read_clock(clock)
     if observed < read_started:
         raise NativeCandidateUnavailable("candidate timestamp moved backwards during native read")
+    # Extract from the same twice-checked component bytes, avoiding any
+    # independent actor reads or an extra sample with a different epoch.
+    basis = ((struct.unpack_from("<9I", payload, 0x60), struct.unpack_from("<9I", payload, 0x94))
+             if include_position_basis else None)
     return PositionFacingCandidate(
         pin.pid, pin.start_utc_ticks, build_sha, key,
         xyz, yaw_rad, bearing, observed, matrix_copy_candidate=matrix_copy,
         refresh_guard_candidate=guard, actor_translation_candidate=translation,
         zone_key_candidate=zone_key, owned_havok_candidate=owned_havok,
-        native_read_started_monotonic_s=read_started,
+        native_read_started_monotonic_s=read_started, position_basis=basis,
     )

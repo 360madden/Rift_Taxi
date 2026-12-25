@@ -83,6 +83,24 @@ class PracticeTests(TestCase):
                 self.assertGreater(run["longestForward"], 3.)
                 self.assertIn("completion event", run["reason"])
 
+    def test_snow_furies_must_close_on_a_refusal_without_firing_through_cover(self):
+        # The private client rejects the third enemy within the tooltip
+        # distance. Only a fresh true ready state can expose a button.
+        for style in ("melee", "ranged"):
+            with self.subTest(style=style):
+                hunt = self.rehearsal("--scenario", "snow-furies", "--style", style)
+                self.assertTrue(hunt["modelCompleted"] and hunt["released"])
+                self.assertFalse(hunt["gameInputSent"])
+                self.assertEqual((hunt["firstDone"], hunt["lastDone"], hunt["lastTotal"]), (0, 8, 8))
+                self.assertEqual((hunt["killStepsWithHits"], hunt["distinctObjectiveTargets"]), (8, 8))
+                self.assertEqual(hunt["objectiveHits"], 80)
+                self.assertLess(hunt["seconds"], 360.)
+                if style == "ranged":
+                    events = [item["event"] for item in hunt["timeline"]]
+                    self.assertIn("Range refused inside learned reach", events)
+                    self.assertIn("Shot blocked by cover", events)
+                    self.assertGreater(hunt["casts"], hunt["objectiveHits"])
+
     def test_gustrider_hunt_requires_both_objectives_and_excludes_the_wildcat(self):
         # Two separate counters share one quest. Clearing an attacker
         # in between must contribute neither a kill nor a named hit.

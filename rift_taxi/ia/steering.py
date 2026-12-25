@@ -8,7 +8,7 @@ These calculations do not certify a clear path, legal cast or hit.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from .link import Frame, Kind, Point, Source
@@ -29,6 +29,23 @@ def approach_state(frame: Frame) -> tuple:
     return (frame.quest, frame.objective, frame.kind, frame.done, frame.total, frame.source,
             frame.target, frame.target_health, frame.destination, frame.radius, frame.reach,
             frame.hits, frame.controls, frame.action, frame.range_edge, frame.flags, frame.health >= 55)
+
+
+def same_range_refusal(first: Frame, current: Frame) -> bool:
+    """Allow a short patrol drift during an explicit range correction.
+
+    Compare both with the starting frame and between consecutive running
+    ticks. Cap total drift at three units and speed at four units/second
+    plus the worst rounding error of two published XYZs. A changed
+    recipient, hit, health, readiness or control still ends the hold.
+    """
+    start, goal = first.destination, current.destination
+    if (not first.range_refused or not current.range_refused or not start or not goal
+            or first.health != current.health or first.named_hits != current.named_hits
+            or approach_state(replace(first, destination=goal)) != approach_state(current)):
+        return False
+    elapsed = (current.clock-first.clock) % 2**24 / 100.
+    return start == goal or (0 < elapsed <= 8. and math.dist(start, goal) <= min(3., 4.*elapsed+.03))
 
 
 def fixed_approach(frame: Frame) -> bool:
@@ -213,6 +230,48 @@ def opening(origin: Point, first: Point, pos: Point, goal: Point,
 FLANK_LIMIT = 8.  # measured travel, including escape probes and bends
 
 
+def slope_deflection(origin: Point, course: float, path: list[Frame], intent: tuple) -> float | None:
+    """Detect a sustained lateral bend during a straight, short grade probe.
+
+    The first moving sample can span the input and its release. Require
+    two successive, separately published translations before treating a
+    sideways chord as contact. The final settling jitter adds no evidence.
+    Return a signed travel angle, never a new yaw or a free-speed estimate.
+    """
+    if len(path) < 3 or any(approach_state(f) != intent for f in path):
+        return None
+    if any((b.sequence-a.sequence) % 65536 != 1 or not 0 < (b.clock-a.clock) % 2**24 <= 20
+           for a, b in zip(path, path[1:])):
+        return None
+    last = path[-1].position
+    if horizontal(origin, last) < 1. or last[1] > origin[1]-.25:
+        return None
+    angle = wrap_angle(math.atan2(last[2]-origin[2], last[0]-origin[0])-course)
+    if not .55 <= abs(angle) <= 1.4:
+        return None
+    consecutive = 0
+    confirmed = False
+    previous = origin
+    for frame in path:
+        pos = frame.position
+        dx, dz = pos[0]-previous[0], pos[2]-previous[2]
+        previous = pos
+        if math.hypot(dx, dz) < .12:
+            consecutive = 0
+            continue
+        bend = wrap_angle(math.atan2(dz, dx)-course)
+        if bend*angle <= 0 or abs(bend-angle) > .55:
+            return None
+        if abs(bend) >= .40 and abs(dz*math.cos(course)-dx*math.sin(course)) >= .16:
+            consecutive += 1
+            # Inspect the entire settling path. A subsequent reversal
+            # vetoes two agreeing samples even if the net chord survives.
+            confirmed = confirmed or consecutive >= 2
+        else:
+            consecutive = 0
+    return angle if confirmed else None
+
+
 @dataclass
 class Contact:
     """A short search for lateral clearance after a stall or two rejected casts.
@@ -233,6 +292,50 @@ class Contact:
     probe_reserve: float | None = None
     side: float | None = None
     slid: bool = False
+    grade_target: Frame | None = None
+    stationary: bool = False  # in-place steering can turn back toward the wall sooner
+
+    def widen(self) -> None:
+        """Rotate an obstructed side path farther away without extending it.
+
+        A second contact after a real step can reveal a protruding corner.
+        Leave the origin, escape radius, side, time and travel limits fixed.
+        A spell retry, slide or unmeasured side never gets this adjustment.
+        """
+        if not self.stationary or not self.point or not self.side or self.grade_target:
+            return
+        x, y, z = self.origin
+        angle = math.atan2(self.point[2]-z, self.point[0]-x)
+        lateral = self.side*wrap_angle(angle-self.course)
+        if not 0 < lateral < 5*math.pi/6:
+            return
+        angle += self.side*math.pi/12
+        radius = horizontal(self.origin, self.point)
+        self.point = x+radius*math.cos(angle), y, z+radius*math.sin(angle)
+
+    def track_patrol(self, frame: Frame) -> bool:
+        """Revalidate a downhill escape point against the same moving NPC.
+
+        A new destination still interrupts a running retry. Between inputs
+        the physical edge can remain relevant while the patrol moves along
+        the same approach. Require a plausible displacement and direction
+        from the original contact. Never move the point or renew the budget.
+        """
+        prior, goal = self.grade_target, frame.destination
+        if (not prior or not prior.destination or not goal or not fixed_approach(frame)
+                or frame.health != prior.health
+                or approach_state(replace(prior, destination=goal)) != approach_state(frame)):
+            return False
+        if goal != prior.destination:
+            elapsed = (frame.clock-prior.clock) % 2**24 / 100.
+            bearing = math.atan2(goal[2]-self.origin[2], goal[0]-self.origin[0])
+            if (not 0 < elapsed <= .4 or math.dist(prior.destination, goal) > .12+12*elapsed
+                    or abs(wrap_angle(bearing-self.course)) > .45
+                    or horizontal(frame.position, goal) < 7.
+                    or math.dist(frame.position, goal) > frame.reach+.03):
+                return False
+        self.grade_target = frame
+        return True
 
     def note_slide(self, pos: Point) -> None:
         """Keep lateral motion above settling jitter on a short failed probe.
@@ -276,8 +379,10 @@ class Contact:
             x, y, z = self.origin
             tangent = math.atan2(z-previous.origin[2], x-previous.origin[0])
             if math.sin(tangent-self.course)*self.side > .65:
-                # Offset the aim ~1.3 units away from the observed edge.
-                angle = tangent+.23*self.side
+                # With measured turns we can pivot precisely onto this
+                # line. Leave half the radius outward for protrusions.
+                # The travel-only probe already adds some clearance.
+                angle = tangent+(math.pi/6 if self.stationary else .23)*self.side
                 self.point = x+5.7*math.cos(angle), y, z+5.7*math.sin(angle)
         self.turn = "D" if self.side*rate > 0 else "A"
         self.remaining = min(.77, (math.pi/2 if slope else 2.05)/abs(rate))
@@ -316,7 +421,10 @@ class Contact:
                 lateral = self.side if self.slid else -self.side
             # Keep a little space behind the impact plane while moving
             # across. Reserve the rest of the eight units for arc error.
-            angle = self.course+math.copysign(math.radians(110), lateral)
+            # A precise pivot has no incidental forward probe between
+            # corrections. Reserve half the radius for stepping back.
+            offset = 120 if self.stationary and self.side else 110
+            angle = self.course+math.copysign(math.radians(offset), lateral)
             x, y, z = self.origin
             self.point = x+6.4*math.cos(angle), y, z+6.4*math.sin(angle)
         length = horizontal(self.origin, self.point)

@@ -120,6 +120,53 @@ class CheckRunTests(unittest.TestCase):
         self.assertNotIn("verification", json.loads(out))
         self.assertNotIn("91238", out+err)
 
+    def test_file_free_replay_of_legacy_runs_cannot_skip_teleport_evidence(self):
+        from rift_taxi.ia.audit import _replay
+        proof = json.loads((self.root/"admission.json").read_text())
+        events = json.loads(json.dumps(self.events))
+
+        def play():
+            return _replay(proof, self.result, iter(events), iter(self.ledger))
+
+        self.assertTrue(play()["allKillStepsMatched"])
+        proof["teleport"] = True
+        with self.assertRaisesRegex(ValueError, "teleport"):
+            play()
+
+    def test_teleport_requires_a_separate_lease_stable_arrival_and_one_clock(self):
+        home = json.loads((self.root/"admission.json").read_text())
+        field = home["frame"].copy()
+        home["observed"] = 7.
+        home["scope"]["zone"] = home["frame"]["zone"] = 503
+        x, y, z = field["position"]
+        home["frame"]["position"] = [x+50, y, z]
+        self.save(self.root/"departure.json", home)
+        self.reject()
+        travel = self.root/"travel"
+        travel.mkdir()
+        meta = dict(started=8., deadline=70., attempted=True, clicked=True, clickedAt=8.3,
+                    released=True, arrived=True, arrivedAt=8.95, distance=50., origin=home["frame"],
+                    prior=dict(field, sequence=field["sequence"]-1, clock=field["clock"]-10))
+        self.save(travel/"result.json", meta)
+        self.reject()
+        # Copy a mouse reservation and shutdown into an earlier worker.
+        rows = [dict(row, monotonicSeconds=at) for row, at in
+                zip(self.ledger[:3]+self.ledger[-2:], [8.1, 8.2, 8.26, 8.33, 8.34])]
+        rows[1]["status"] = dict(rows[1]["status"], deadlineMonotonicSeconds=8.9)
+        log = travel/"release.jsonl"
+        log.write_text("".join(json.dumps(row)+"\n" for row in rows))
+        code, out, err = self.check("--json")
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual(json.loads(out)["verification"]["teleportSeconds"], 1.)
+        for change in (dict(deadline=69.), dict(clickedAt=8.19), dict(arrivedAt=8.27),
+                       dict(released=False), dict(prior=field), dict(prior=dict(meta["prior"], actor=9))):
+            self.save(travel/"result.json", dict(meta, **change))
+            self.reject()
+        self.save(travel/"result.json", meta)
+        rows[1]["key"] = "W"
+        log.write_text("".join(json.dumps(row)+"\n" for row in rows))
+        self.reject()
+
     def test_missing_and_inconsistent_receipts_fail_closed(self):
         for obj, key, value in (
                 (self.result, "released", False), (self.result, "actions", 42),
@@ -248,6 +295,21 @@ class CheckRunTests(unittest.TestCase):
                 self.flush()
                 self.reject()
 
+    def test_replay_stationary_facing_and_reject_substitutions(self):
+        from rift_taxi.ia.snow_furies import SnowFuries
+        for rate in (-3., 3.):
+            game = SnowFuries("ranged", rate=rate, facing=True)
+            self.record_hunt(game)
+            code, out, err = self.check("--verify-hunt", "--json")
+            self.assertEqual(code, 0, (out, err))
+            rows = [r for r in self.events if r["event"] == "facing"]
+            self.assertGreater(len(rows), 10)
+            self.assertLess(len(rows), len([r for r in self.events if r["event"] == "frame"]))
+            for field, value in (("actor", 999), ("started", 0.), ("primary", [0]*9)):
+                with self.subTest(field=field), patch.dict(rows[-1]["sample"], {field:value}):
+                    self.flush()
+                    self.reject()
+
     def record_hunt(self, game):
         # Build a disposable fixture from actual simulated edge times.
         # No production trial writer, installation or desktop is involved.
@@ -271,9 +333,13 @@ class CheckRunTests(unittest.TestCase):
         game.lease = RecordedLease(ttl_s=.7, clock=lambda: game.time, release=game._emergency)
         driver.log = log
         scope = asdict(driver.guard.scope)
+        desktop = dict(pid=42, foreground=True)
+        if driver.facing:
+            from rift_taxi.ability_facing import IA_FACING_BUILD
+            desktop["executable_sha256"] = IA_FACING_BUILD
         self.save(self.root/"admission.json", dict(scope=scope, observed=0.,
-                  desktop=dict(pid=42, foreground=True), frame=asdict(game.frame)))
-        log("start", scope=scope, deadline=driver.guard.deadline)
+                  desktop=desktop, frame=asdict(game.frame)))
+        log("start", scope=scope, deadline=driver.guard.deadline, facing=bool(driver.facing))
         with self.assertRaises(Stop) as stopped:
             while game.time <= driver.guard.deadline:
                 driver.tick()

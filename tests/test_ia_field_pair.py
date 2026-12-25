@@ -8,6 +8,8 @@ import math
 import unittest
 from dataclasses import replace
 
+from rift_taxi.ability_facing import IA_FACING_BUILD
+from rift_taxi.ia.guard import Stop
 from rift_taxi.ia.link import Frame, Kind, Source
 from scripts.ia_field.encounter import Encounter
 from scripts.ia_field.geometry import Field
@@ -26,6 +28,19 @@ class Travel(Encounter):
 
 
 class EncounterTests(unittest.TestCase):
+    def test_optional_sensor_checks_model_position_and_never_samples_a_hold(self):
+        plant = Travel(Field(floor(), wall(6., -2., 2.)), None, (0., 0.), heading=-1.5)
+        self.assertIsNone(plant.driver.facing)
+        sample = plant.stationary_facing()
+        self.assertAlmostEqual(sample.course(plant.frame, IA_FACING_BUILD, plant.time), -1.5)
+        plant.held.add("W")
+        with self.assertRaises(Stop):
+            plant.stationary_facing()
+        plant.held.clear()
+        plant.x += 1.
+        with self.assertRaises(ValueError):
+            plant.stationary_facing().course(plant.frame, IA_FACING_BUILD, plant.time)
+
     def test_only_the_simulated_client_can_reject_a_cast_for_facing(self):
         # The horizontal cone is a stress condition, independent of a
         # wall and independent of what the controller thinks it faces.

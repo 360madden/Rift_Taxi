@@ -51,6 +51,23 @@ class CommandTests(unittest.TestCase):
         self.new_session.assert_not_called()
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_opt_in_stationary_preview_distinguishes_facing_from_sight(self):
+        # +X is -90 degrees from the client's +Z. Put the NPC at +Z,
+        # 90 degrees from the player, without implying a clear shot.
+        f = combat(flags=0, position=(1., 2., 3.), destination=(1., 2., 10.),
+                   source=Source.OBJECTIVE, actor=34628952, target=95834651)
+        with patch.object(trial, "read_facing", return_value=(f, 0.)):
+            code, out, err = invoke("ia", "preview", "--facing", "--json")
+            self.assertEqual(code, 0, (out, err))
+            status = json.loads(out)
+            self.assertEqual(status["facingDegrees"], -90.)
+            self.assertEqual(status["targetAngleDegrees"], 90.)
+            self.assertIsNone(status["lineOfSight"])
+            self.assertNotIn(str(f.actor), out)
+            self.assertNotIn(str(f.target), out)
+            self.assertIn("Line of sight", invoke("ia", "preview", "--facing")[1])
+        self.session.start.assert_not_called()
+
     def test_one_launch_one_result_and_consistent_machine_output(self):
         code, out, err = invoke("ia", "start", "--minutes", "2", "--scale", "80",
                                 "--character", "Birch@World", "--json")

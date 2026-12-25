@@ -57,7 +57,9 @@ class Offer:
             # A completely flat word box cannot be a button or question.
             if max(old)-min(old) < 55:
                 return False
-            cutoff = (max(old)+min(old))//2
+            # The button's teal bevel brightens on hover. Compare its
+            # brighter gold lettering, not that changing background.
+            cutoff = round(max(old)*.76) if word in self.words[-2:] else (max(old)+min(old))//2
             ink = sum(n > cutoff for n in old)
             if ink < 3 or sum((a > cutoff) != (b > cutoff) for a, b in zip(old, new)) > ink*.19:
                 return False
@@ -68,6 +70,12 @@ class Offer:
 # generic Yes button, paid confirmation, return trip or party summon.
 _OUTBOUND = re.compile(
     r"(?:would you like to )?teleport to (?:the |your )?(?:instant )?adventure\?"
+)
+# The English client announces an IA by name rather than asking a
+# question. Accept a short proper place name only within the whole phrase.
+_PLACE = r"[A-Z][A-Za-z'\-]{1,26}"
+_ANNOUNCEMENT = re.compile(
+    rf"Your Adventure in {_PLACE}(?: (?:of |of the |the )?{_PLACE}){{0,4}} awaits!"
 )
 
 
@@ -112,9 +120,14 @@ def recognize(layout: Layout, words: list[Word]) -> Offer | None:
                             > 45*scale for row in rows):
         return None
     message = " ".join(v.word for row in rows for v in sorted(row, key=lambda v: v.x))
-    if not _OUTBOUND.fullmatch(message.casefold().replace(" ?", "?")):
+    if not (_OUTBOUND.fullmatch(message.casefold().replace(" ?", "?"))
+            or _ANNOUNCEMENT.fullmatch(message.replace(" !", "!"))):
         return None
-    return Offer(layout, tuple(visible), (x+yes.center[0], y+yes.center[1]))
+    # The in-game cursor extends down and right, potentially obscuring
+    # the label needed by the final check. Use the lower-right interior
+    # of the confirmed text, never an assumed width of a native control.
+    point = (x+yes.x+yes.w-max(1, round(2*scale)), y+yes.y+yes.h-max(1, round(3*scale)))
+    return Offer(layout, (*title, yes, no), point)
 
 
 # Windows PowerShell 5.1 supplies the .NET WinRT projection without pip
@@ -169,8 +182,15 @@ def _pixels(layout: Layout, pixels: bytes) -> tuple[int, bytes]:
     if len(pixels) != w*h:
         raise ValueError("short question scan")
     factor = max(1, round(3/layout.scale))
-    contrast = bytes(max(0, min(255, (194-n)*2)) for n in range(256))
-    gray = pixels.translate(contrast)
+    def contrast(low, high):
+        # Windows reads the thin white "in" as "tn" if too much of the
+        # stroke is lost. The button text needs the opposite treatment to
+        # suppress its teal background. Both bands share the same origin.
+        return bytes(max(0, min(255, (194-round(255*(n-low)/(high-low)))*2))
+                     for n in range(256))
+    top, middle, bottom = (round(h*row/240)*w for row in (64, 120, 174))
+    gray = (b"\xff"*top + pixels[top:middle].translate(contrast(0, 140))
+            + pixels[middle:bottom].translate(contrast(128, 195)) + b"\xff"*(w*h-bottom))
     # Expanding slices in C keeps the UI sampling thread responsive.
     data = bytearray(w*h*factor)
     for column in range(factor):

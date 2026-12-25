@@ -1,10 +1,24 @@
 # Current RIFT Taxi handoff
 
+## Snow Furies and stationary facing, 25 December 2026 UTC
+
+**The requested six-minute attempt was spent. The live result was 3/8.** The [tested departure build](https://github.com/360madden/Rift_Taxi/actions/runs/51811941409) with add-on 0.7.5 did not recognize the actual English announcement. The operator accepted outbound travel, verified zero after arrival, and provided no input during the local hunt. Taxi stopped at 128.77 seconds after two unreliable steering measurements. All 77 reservations cleared. The operator then left the group and took the return prompt. The same character reached the departure coordinates at full health with no IA, and the link was off after reload. Later passive samples showed a different position about 9.7 units away. Always recheck the current scene. No further gameplay is authorized by this run.
+
+Use matching **0.7.6** files. After installation, reload the UI and recheck the link before any new test. The local OCR replay now accepts the recorded Iron Pine Peak offer and refuses the recorded return using the same button labels. Travel has its own ledger and two destination observations. Verify both parts of a new hunt with `python taxi.py ia last --verify-hunt`. No autonomous in-game transfer or complete live hunt has been demonstrated.
+
+The new `--facing` option reads the local player's position component on the exact 1185 build. Sixteen stationary samples of the same actor had one XYZ and a bearing of 156.59 degrees from +Z toward −X. The two orientation bases agreed within 0.001 degrees. This was a passive read with the client minimized. The previous grid position failed the match, as intended. Simultaneous foreground grid matching, response to turns and combat use still need live evidence. The bases share a component. Do not promote this to verified body yaw, NPC line of sight or general M1 admission. See [stationary facing](LIVE_ADVENTURES.md#stationary-facing).
+
+The range refusal now distinguishes an explicit client report from an ordinary zero-action wait. The old recording cannot tell us whether the refusal happened. Incline recovery uses observed translation after key release and retains the measured turn direction. Rehearse the modeled hunt with `python taxi.py ia practice --scenario snow-furies --style ranged --facing`. Compare with the same command without `--facing`.
+
+Private evidence stays under `artifacts/live-ia-20261225-1547/`. The original controller reproduces the stop from 1,229 observations. The new controller first chooses a different turn at 98.836 seconds on the recorded path. Tests starting at the later slope preserve the historical controller up to that point, then use simulated consequences. The local compatibility comparison is `client-facing-1185.json`. The original stationary observation has SHA-256 `e0980841f33fd4b979398e85b47a824a6b675333e888187f5cfa05aba15ead55`. Keep all actor, desktop, game and journal records private.
+
+The paired terrain check now accepts `--stationary-facing` in place of `--compare-facing`. Compare the private `artifacts/ia-field/IA-Field-25` and `IA-Field-26` reports for matching Watch and Den inputs. Both completed 29 mapped and 12 unmapped directional cases. Simulated readings removed all 19 wrong-direction rejections. The unmapped runs still had collisions and blocked effects. Two experiments sampling earlier after W release each lost a supply case and were excluded.
+
 ## IA travel and zero-count launches, 25 December 2026 UTC
 
 The local CLI now has two opt-in safeguards. `ia start --fresh` holds a counted objective at zero through the first gameplay input. `ia start --teleport` requires zero before travel as well. It checks for the centered English IA question, verifies both controls and the title again at click time, releases before loading and requires a new destination admission. The clock runs through travel. See [travel checks](LIVE_ADVENTURES.md#travel-before-the-first-action).
 
-The 0.7.5 in-game files are unchanged. The initial tests cover synthetic questions, a local Windows OCR pass, a simulated transfer followed by a fight and rejected changes during travel. No real teleport or additional live completion is claimed by this checkpoint. Use a new, explicitly bounded test to check the actual dialog. Keep the original launch and destination evidence distinct.
+This earlier checkpoint kept the 0.7.5 in-game files unchanged. The initial tests cover synthetic questions, a local Windows OCR pass, a simulated transfer followed by a fight and rejected changes during travel. No real teleport or additional live completion is claimed by this checkpoint. The subsequent attempt is documented above. Keep the original launch and destination evidence distinct.
 
 ## Rimetaloned Gustriders, 25 December 2026 UTC
 

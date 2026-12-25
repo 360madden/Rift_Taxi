@@ -13,6 +13,8 @@ from dataclasses import asdict
 from typing import Callable, Protocol
 
 from ..release_supervisor import ExternalReleaseSupervisor, active_release_reservation
+from ..ability_facing import IA_FACING_BUILD
+from .facing import Facing
 from .evidence import Observations
 from .guard import Guard, Stop
 from .link import Frame, InvalidFrame, Kind, Source
@@ -50,10 +52,11 @@ class Driver:
 
     def __init__(self, guard: Guard, screen: GridReader, controls: Controls,
                  worker: ExternalReleaseSupervisor, log: Callable, *,
-                 clock=time.monotonic, sleep=time.sleep):
+                 clock=time.monotonic, sleep=time.sleep, facing: Callable[[], Facing] | None = None):
         self.guard, self.screen, self.controls, self.worker = guard, screen, controls, worker
         self.clock, self.sleep, self.log = clock, sleep, log
         self.pilot = Pilot()
+        self.facing = facing
         self.observations = Observations()
         self._pointer = screen.cursor()
         self._hover: tuple | None = None
@@ -116,8 +119,18 @@ class Driver:
             return
         if reason := unsupported_objective(frame):
             raise Stop(reason)
-        now = self.clock()
-        action = self.pilot.choose(frame, now)
+        # Optional orientation is a pre-decision observation only. No
+        # extra reads under an input lease or during W-up translation.
+        if self.facing is not None and not self.pilot.nav.settling_forward:
+            sample = self.facing()
+            now = self.clock()
+            heading = sample.course(frame, IA_FACING_BUILD, now)
+            self.log("facing", sequence=frame.sequence, sample=asdict(sample), observed=now)
+            self._check()
+            action = self.pilot.choose(frame, now, heading=heading)
+        else:
+            now = self.clock()
+            action = self.pilot.choose(frame, now, settle_only=self.facing is not None)
         if action is None:
             self._hover = None
             return

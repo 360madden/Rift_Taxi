@@ -70,9 +70,18 @@ Inside the game, use `/rifttaxi status` for the full text behind shortened label
 
 ## One supervised Instant Adventure
 
-To start from zero after travel, add `--fresh`. To let Taxi handle an initial English IA question, leave it visible and use `python taxi.py ia start --teleport --minutes 6` with the same launch gesture below. The travel option requires a counted objective at zero and includes travel in the six minutes. If the question is unrecognized, check the game immediately. See [travel and recovery](LIVE_ADVENTURES.md#travel-before-the-first-action).
+Choose how to start a counted objective at zero. Use the **0.7.6** add-on with the matching companion and reload the RIFT UI after updating.
 
-**Real input can put the game account at risk.** Only use this command for a deliberately supervised test. Join a single IA in RIFT, accept the initial travel and verify a clear, walkable area. Close chat and dialogs, stand still, check W forward and A/D turn, and leave **IA link** off.
+| Where you are | Command |
+| --- | --- |
+| At the objective after accepting travel | `python taxi.py ia start --fresh --minutes 6` |
+| At the initial English IA prompt, **Teleport** and **Ignore** visible | `python taxi.py ia start --teleport --minutes 6` |
+
+The second command includes recognition, the click and loading in the same six minutes. Taxi checks for a stable arrival at zero before it can move. **If it stops, check the prompt, group and position in RIFT immediately.** Leaving the group and accepting a return trip are separate. See [travel and recovery](LIVE_ADVENTURES.md#travel-before-the-first-action).
+
+On the supported Windows build 1185, add `--facing` for a read-only check of your character's ability direction while stationary. Try `python taxi.py ia preview --facing` with the link on for an input-free reading. See [stationary facing](LIVE_ADVENTURES.md#stationary-facing) for limits. For an offline run with no game or desktop access, use `python taxi.py ia practice --scenario snow-furies --style ranged --facing`.
+
+**Real input can put the game account at risk.** Only start a deliberately supervised test. Join one IA in RIFT, check the scene and leave **IA link** off. Stand still with W forward and A/D turn. Close chat and all dialogs except the initial question when using `--teleport`. For an ordinary run at a clear destination without the zero requirement, use the following command.
 
 ```powershell
 python taxi.py ia start --minutes 5 --scale 100

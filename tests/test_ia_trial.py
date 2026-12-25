@@ -5,6 +5,7 @@ native sender, moves a real cursor, starts a live worker or opens a game.
 """
 import io
 import json
+import struct
 import tempfile
 import time
 import unittest
@@ -142,7 +143,56 @@ class TrialTests(unittest.TestCase):
         self.assertFalse(self.client.events)
         self.assertFalse((self.path/"admission.json").exists())
 
+    def test_no_rearming_an_arrival_after_an_interrupted_travel_handover(self):
+        self.observe()
+        (self.path/"travel").mkdir()
+        self.assertNotEqual(self.invoke("--trial", self.path, "--current-character"), 0)
+        self.assertFalse((self.path/"trial").exists())
+        self.worker.assert_not_called()
+
+    def test_unsupported_facing_build_stops_before_teleport_or_movement(self):
+        self.initial = replace(self.initial, done=0)
+        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport"), 0)
+        with patch("rift_taxi.native_memory.ReadOnlyNativeSession.open") as op:
+            self.assertNotEqual(self.invoke("--trial", self.path, "--current-character",
+                                            "--teleport", "--facing"), 0)
+            op.assert_not_called()
+        self.assertFalse(self.client.events)
+        self.worker.assert_not_called()
+
     def test_travel_and_fight_share_one_deadline_but_use_separate_workers(self):
+        self._travel_and_fight()
+
+    def test_stationary_heading_is_reopened_and_measured_again_after_travel(self):
+        from test_native_candidate import MemoryFixture, WINTER
+        from rift_taxi.ia.link import fingerprint
+
+        self.pin = replace(self.pin, executable_sha256=WINTER)
+        self.inspect.return_value = self.pin
+        self.anchor.write_text(json.dumps(asdict(self.pin)))
+        preview, departure, field = [MemoryFixture(WINTER) for _ in range(3)]
+        self.initial = replace(self.initial, actor=fingerprint(f"u{field.key:016X}"))
+        for memory, position in ((preview, self.initial.position), (departure, self.initial.position),
+                                 (field, (20., 0., 51.))):
+            memory.overwrite(memory.component+0x48, struct.pack("<fff", *position))
+            memory.overwrite(memory.component+0x60, memory.matrix)
+        # Only the new field sample points directly at the objective (+Z).
+        for offset in (0x60, 0x94):
+            field.overwrite(field.component+offset, struct.pack("<9f", 1., 0., 0., 0., 1., 0., 0., 0., 1.))
+        with patch.object(trial.ReadOnlyNativeSession, "open",
+                          side_effect=[nullcontext(m) for m in (preview, departure, field)]) as op:
+            self._travel_and_fight("--facing")
+        self.assertEqual(op.call_count, 3)
+        self.assertGreater(field.calls, departure.calls)
+        self.assertGreater(departure.calls, 0)
+        self.assertGreater(preview.calls, 0)
+        events = [json.loads(line) for line in (self.path/"trial"/"events.jsonl").read_text().splitlines()]
+        fixes = [e["sample"]["position"] for e in events if e["event"] == "facing"]
+        self.assertTrue(fixes)
+        self.assertTrue(all(pos == [20., 0., 51.] for pos in fixes))
+        self.assertFalse(any(e[0] == "down" and e[1] != "MOUSE_LEFT" for e in self.client.events))
+
+    def _travel_and_fight(self, *options):
         from test_ia_prompt import words
         self.initial = replace(self.initial, done=0)
         self.client.question = lambda point=None: bytes([15, 235])*(520*120)
@@ -155,7 +205,7 @@ class TrialTests(unittest.TestCase):
                 return sample(self.initial, n)
             if count > 1 and self.confirm_at is None:
                 self.confirm_at = n+2
-            arrived = replace(self.initial, zone=356, position=(20., 0., 51.))
+            arrived = replace(self.initial, zone=356, position=(20., 0., 51.), destination=(20., 0., 71.))
             if count == 1:
                 return sample(arrived, n)
             if n < self.confirm_at:
@@ -163,9 +213,9 @@ class TrialTests(unittest.TestCase):
                               target=0, target_health=0, source=Source.MARKER, action=0)
             return sample(arrived, n+1, done=1, completed=222, finished=1, quest=999)
         self.client.read = read
-        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport"), 0)
+        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport", *options), 0)
         with patch("rift_taxi.ia.teleport.read_words", return_value=words()):
-            code = self.invoke("--trial", self.path, "--current-character", "--seconds", 8, "--teleport")
+            code = self.invoke("--trial", self.path, "--current-character", "--seconds", 8, "--teleport", *options)
         self.assertEqual(code, 0)
         self.assertEqual(self.worker.call_count, 2)
         self.assertFalse(self.client.held or self.client.ledger)

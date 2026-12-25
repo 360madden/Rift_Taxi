@@ -252,6 +252,31 @@ def pending(path: Path) -> bool:
         return False
 
 
+def _travel_stop(path: Path, trial: Path, error: str) -> Message | None:
+    """A departure click can precede a STOP or failed admission by many seconds."""
+    travel = path/"travel"
+    if not _plain(travel, folder=True):
+        return uncertain()
+    data = record(travel/"result.json")
+    flags = tuple(data.get(k) for k in ("attempted", "clicked", "arrived", "released"))
+    if not all(type(v) is bool for v in flags):
+        return uncertain()
+    attempted, clicked, arrived, released = flags
+    if (attempted and not released) or (clicked and not attempted) or (arrived and not clicked):
+        return uncertain()
+    if trial.exists():
+        return None if arrived else uncertain()
+    reason = clean(data.get("reason")) or clean(error)
+    if arrived:
+        return Message("Arrived in RIFT  /  Trial did not start",
+                       "Teleport released. Check your position and group. "+reason)
+    if attempted:
+        action = "Teleport clicked" if clicked else "Teleport attempted"
+        return Message("IA arrival unconfirmed",
+                       action+". Button released. Check the RIFT prompt and group now. "+reason)
+    return Message("No teleport click", reason or "Check the RIFT prompt and group now.")
+
+
 def read_run(path: Path, *, code: int | None = None, error: str = "") -> Message:
     """Use the same evidence priority at process exit and in later reviews."""
     try:
@@ -267,6 +292,12 @@ def read_run(path: Path, *, code: int | None = None, error: str = "") -> Message
             if (path/"STOP").exists():
                 return Message("Stop requested", "Awaiting input release. Hold F12 in RIFT.")
             return Message("Run pending", "Awaiting a final report. Hold F12 in RIFT to stop.")
+        travelled = (path/"travel").exists()
+        if travelled:
+            if message := _travel_stop(path, trial, error):
+                return message
+        elif (path/"departure.json").exists() and trial.exists():
+            return uncertain()
         if not trial.exists():
             if code is None:
                 return Message("No final report", "No trial record. Check RIFT before starting again.")
@@ -285,7 +316,11 @@ def read_run(path: Path, *, code: int | None = None, error: str = "") -> Message
                 return report
             return Message("Controller exit unconfirmed", "Check again for the final result.\n"+report.detail,
                            stats=report.stats)
-        return outcome(result, code if code is not None else 0)
+        report = outcome(result, code if code is not None else 0)
+        if travelled and not report.release_unknown:
+            return Message(report.title, "Teleport released. Arrival recorded.\n"+report.detail,
+                           report.success, stats=report.stats)
+        return report
     except (OSError, ValueError, RecursionError):
         return uncertain()
 

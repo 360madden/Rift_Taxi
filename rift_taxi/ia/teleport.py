@@ -20,6 +20,20 @@ from .prompt import Offer, read_words, recognize
 from .screen import GridReader
 
 
+def relocated(origin: Frame, frame: Frame) -> bool:
+    """Distinguish a transfer from a repaint or an ordinary position wobble."""
+    distance = math.dist(frame.position, origin.position)
+    return distance >= 25 or (frame.zone != origin.zone and distance >= 5)
+
+
+def stable_pair(previous: Frame, frame: Frame) -> bool:
+    """Two consecutive observations of the same destination, also used in review."""
+    return (Scope.from_frame(previous) == Scope.from_frame(frame)
+            and (frame.sequence-previous.sequence) % 65536 == 1
+            and 0 < (frame.clock-previous.clock) % 2**24 <= 25
+            and math.dist(frame.position, previous.position) <= Guard.max_idle_displacement)
+
+
 class Crossing:
     """Check actual screen ownership and game samples through one transfer."""
 
@@ -30,7 +44,8 @@ class Crossing:
         self.screen, self.controls, self.origin = screen, controls, origin
         self.pointer, self.deadline = pointer, deadline
         self.clock, self.sleep = clock, sleep
-        self.used = self.clicked = False
+        self.used = self.attempted = self.clicked = False
+        self.prior: Frame | None = None
         now = clock()
         if deadline-now < 1:
             raise Stop("no time left for IA travel")
@@ -98,7 +113,6 @@ class Crossing:
         confirm()
         key = "MOUSE_LEFT"
         ack = worker.reserve(key)
-        attempted = False
         try:
             confirm()
             now = self.clock()
@@ -107,7 +121,7 @@ class Crossing:
                     or min(self.deadline, ack["deadlineMonotonicSeconds"])-now < .20
                     or now-self.guard.last_change > .15):
                 raise Stop("insufficient coverage for IA travel")
-            attempted = True
+            self.attempted = True
             if self.controls.send(key, True) is not True:
                 raise Stop("OS refused IA travel click")
             while self.clock()-now < .045:
@@ -117,7 +131,7 @@ class Crossing:
                     raise Stop("IA travel worker exited during press")
         finally:
             # Do not clear a lease on an uncertain release, even after STOP.
-            if attempted:
+            if self.attempted:
                 release_control(self.controls, key, self.clock, self.sleep)
             status = worker.clear(key)
             if status.get("possibleHeld") != [] or status.get("stopped") is not False:
@@ -149,13 +163,10 @@ class Crossing:
                 require_zero(frame, origin)
                 if frame.blocked or not frame.health:
                     raise Stop("player unavailable during IA travel")
-                distance = math.dist(frame.position, origin.position)
-                if distance >= 25 or (frame.zone != origin.zone and distance >= 5):
-                    if (previous and frame.zone == previous.zone
-                            and (frame.sequence-previous.sequence) % 65536 == 1
-                            and 0 < (frame.clock-previous.clock) % 2**24 <= 25
-                            and math.dist(frame.position, previous.position) <= Guard.max_idle_displacement):
+                if relocated(origin, frame):
+                    if previous and stable_pair(previous, frame):
                         self._check()
+                        self.prior = previous
                         return frame
                     previous = frame
                 else:

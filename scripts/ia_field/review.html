@@ -122,7 +122,7 @@ footer{padding:17px 2px}footer p{margin:4px 0}
 <details><summary>What the model checks</summary>
  <p class="note" id="source"></p>
  <p class="note" id="recorded"></p>
- <p class="note">The arrow shows simulated facing. Taxi sees position updates only. The forward cone rejects shots more than 60° off center. This is a test assumption. Changing the checkbox loads another recorded simulation. Dousing and expected stops use the original run.</p>
+ <p class="note">The arrow shows simulated facing. <span id="headingSource">Taxi sees position updates only.</span> The forward cone rejects shots more than 60° off center. This is a test assumption. Changing the checkbox loads another recorded simulation. Dousing and expected stops use the original run.</p>
  <p class="note">Dashed lines show attempts from the sampled player position to the selected unit. A line stays visible briefly after release. The last sample shows the latest attempt on each target. Use Previous cast to inspect earlier attempts.</p>
  <p class="note">Each dot marks a rejected stationary probe. Empty space does not establish walkability. The terrain uses source coordinates, with +X to the right and +Z down. The paths show the positions published by the add-on. The player has a modeled radius of 0.25 and a height of 2.2.</p>
 </details>
@@ -145,6 +145,7 @@ const signature=v=>JSON.stringify([v.course,v.profile,v.heading,v.rate,v.speed,v
 const alternatives=new Map([...data.facingRuns,...data.facingComparisons].map(v=>[signature(v),v]));
 el("cone").hidden=!alternatives.size;
 el("facing").checked=alternatives.size>0;
+if(data.stationaryFacing) el("headingSource").textContent="The forward cone runs also supply stationary readings with all controls released.";
 const fmt=t=>Number(t).toFixed(1)+" s";
 function title(r){
  const style=r.profile==="Retained"?"Saved "+r.calling:r.profile+" "+r.calling;

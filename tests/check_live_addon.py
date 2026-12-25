@@ -48,13 +48,20 @@ def main() -> None:
     expected = {"search": 7, "interact": 8, "attack": 1, "defend": 1,
                 "recovery": 9, "hurtDefense": 9, "tool": 10, "travel": "W", "escort": "W",
                 "interactEdge": "W", "toolEdge": "W", "beyond": "W", "within": None,
-                "complete": None}
+                "refused": "W", "complete": None}
     assert set(samples.keys()) == set(expected)
     for name, command in expected.items():
         packet = samples[name]
         assert len(packet) == LENGTH
         frame = Frame.decode(bytes(packet[i] for i in range(1, LENGTH+1)))
-        action = Pilot().choose(frame, 1.)
+        pilot = Pilot()
+        action = pilot.choose(frame, 1.)
+        if name == "refused":
+            # Corroborate on another publication before advancing.
+            from dataclasses import replace
+            assert action is None and frame.range_refused and not frame.action and not frame.outside_reach
+            frame = replace(frame, sequence=frame.sequence+1, clock=frame.clock+10)
+            action = pilot.choose(frame, 1.1)
         if name == "within":
             assert action is None and not frame.action and frame.range_edge and not frame.outside_reach
         elif command is None:

@@ -11,8 +11,9 @@ Run on the game machine with an unobstructed foreground client, ordinary
 W/A/D bindings, no active text field, clear terrain and the opt-in grid.
 Only --trial and --start-current can create senders and issue inputs.
 Hold F12 or create NEW_FOLDER/STOP to interrupt. Private JSON receipts are
-exclusive and contain process and location information. No game memory,
-network, admin rights or external dependencies are used.
+exclusive and contain process and location information. Only explicit
+--facing opens a read-only session on a known client. No writes to the
+game, admin rights, network or external dependencies are used.
 """
 from __future__ import annotations
 
@@ -26,15 +27,19 @@ import stat
 import sys
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 
+from ..ability_facing import IA_FACING_BUILD
 from ..key_observation import Win32KeySnapshot
+from ..native_memory import ProcessPin, ReadOnlyNativeSession
 from ..release_supervisor import ExternalReleaseSupervisor
 from ..win32_identity import DesktopCandidate, Win32DesktopProbe, inspect_desktop, sha256_file
 from ..win32_input import Win32ScanSender
 from ..win32_mouse import Win32MouseSender
 from .driver import Driver
+from .facing import Facing
 from .guard import Guard, Scope, Stop, require_zero
 from .link import Frame, InvalidFrame, Point, fingerprint
 from .navigation import ApproachStop
@@ -191,6 +196,19 @@ def read_current(scale: float = 1.) -> Frame:
         return frame
 
 
+def read_facing(scale: float = 1.) -> tuple[Frame, float]:
+    """One input-free facing preview, checked against two current grid reads."""
+    desktop = _select_desktop(argparse.Namespace(pin=None, pid=None))
+    with GridReader(desktop, scale) as screen, ExitStack() as resources:
+        frame = _preview(screen)
+        _, sample = _stationary_reader(resources, desktop, frame)
+        latest = screen.read()
+        screen.verify()
+        if Scope.from_frame(frame) != Scope.from_frame(latest):
+            raise Stop("player or adventure changed during facing preview")
+        return latest, sample.course(latest, desktop.executable_sha256, time.monotonic())
+
+
 def _switch_delay(path: Path, launcher_lost: threading.Event | None = None) -> None:
     """Give the operator time to switch from a terminal to the intended game.
 
@@ -253,6 +271,25 @@ def _await_link(screen: GridReader, path: Path, *, announce=False,
     raise Stop("no IA link click during launch window")
 
 
+def _stationary_reader(stack: ExitStack, desktop: DesktopCandidate, frame: Frame):
+    """Open one pinned self-only reader and verify it before further setup.
+
+    Reopen after a teleport. The old zone's reader and its last heading
+    do not follow the player through loading or across trials.
+    """
+    if desktop.executable_sha256 != IA_FACING_BUILD or not desktop.foreground:
+        raise Stop("Stationary facing requires the supported foreground RIFT build")
+    pin = ProcessPin(desktop.pid, desktop.start_utc_ticks, desktop.executable_path, IA_FACING_BUILD)
+    source = stack.enter_context(ReadOnlyNativeSession.open(pin))
+
+    def sample():
+        return Facing.read(source)
+
+    initial = sample()
+    initial.course(frame, desktop.executable_sha256, time.monotonic())
+    return sample, initial
+
+
 def observe(args: argparse.Namespace, *, launcher_lost: threading.Event | None = None) -> tuple[int, int] | None:
     """Capture a read-only preview. Carry a launch gesture only in memory."""
     pointer = None
@@ -277,6 +314,11 @@ def observe(args: argparse.Namespace, *, launcher_lost: threading.Event | None =
         proof = dict(desktop=asdict(desktop), layout=asdict(screen.layout),
                      scope=asdict(Scope.from_frame(frame)), observed=time.monotonic(),
                      frame=asdict(frame))
+        if args.facing and not args.start_current:
+            with ExitStack() as resources:
+                _, initial = _stationary_reader(resources, desktop, frame)
+                screen.verify()
+                proof["facing"] = asdict(initial)
     if not args.start_current:
         path.mkdir(parents=True, exist_ok=False)
     # Read-only travel previews cannot authorize an ordinary movement run.
@@ -309,7 +351,7 @@ def _admit(path: Path, character: str | None, seconds: int, *,
     return proof, scope, desktop
 
 
-def _travel(path: Path, character: str | None, seconds: int, *, current: bool,
+def _travel(path: Path, character: str | None, seconds: int, *, current: bool, facing: bool = False,
             launch_pointer: tuple[int, int] | None, launcher_lost: threading.Event | None) -> int:
     """Consume one departure ticket. Only a real arrival creates a normal trial."""
     from .teleport import Crossing
@@ -321,7 +363,7 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool,
     out.mkdir(exist_ok=False)
     start = time.monotonic()
     deadline = start+seconds
-    result = dict(started=start, deadline=deadline, clicked=False, arrived=False, released=False)
+    result = dict(started=start, deadline=deadline, attempted=False, clicked=False, arrived=False, released=False)
     try:
         with GridReader(desktop, proof["layout"]["scale"]) as screen:
             if asdict(screen.layout) != proof["layout"]:
@@ -332,6 +374,10 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool,
             require_zero(frame, first)
             if reason := unsupported_objective(frame):
                 raise Stop(reason)
+            if facing:
+                # Refuse an unsupported build before leaving the origin.
+                with ExitStack() as resources:
+                    _stationary_reader(resources, desktop, frame)
             controls = WindowsControls(path/"STOP", launcher_lost)
             trip = Crossing(screen, controls, frame, pointer, deadline)
             offer, pixels = trip.identify()
@@ -344,6 +390,7 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool,
                     trip.press(worker, offer, pixels)
                     result.update(clicked=True, clickedAt=time.monotonic())
                 finally:
+                    result["attempted"] = trip.attempted
                     status = worker.stop()
                     result["released"] = (status.get("stopped") is True
                                           and status.get("possibleHeld") == []
@@ -353,10 +400,12 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool,
             # No release worker or held input during loading. The arrival
             # ticket is new. Do not mutate or relax the origin's zone guard.
             arrived = trip.arrive()
-            result.update(arrived=True, arrivedAt=time.monotonic(),
+            result.update(arrived=True, arrivedAt=time.monotonic(), prior=asdict(trip.prior),
+                          origin=asdict(frame),
                           distance=round(math.dist(first.position, arrived.position), 3))
             proof.update(scope=asdict(Scope.from_frame(arrived)), observed=time.monotonic(),
-                         frame=asdict(arrived))
+                         frame=asdict(arrived), teleport=True)
+            proof.pop("facing", None)
             _json(path/"admission.json", proof)
     except (KeyboardInterrupt, Exception) as exc:
         result["reason"] = str(exc) or type(exc).__name__
@@ -367,15 +416,17 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool,
     # Rehash the executable, recheck layout and acquire a separate input
     # worker at the destination. Time spent loading is charged to this run.
     return execute(path, character, seconds, current=current, fresh=True, launch_pointer=trip.pointer,
-                   launcher_lost=launcher_lost, deadline=deadline)
+                   launcher_lost=launcher_lost, deadline=deadline, facing=facing)
 
 
 def execute(path: Path, character: str | None, seconds: int, *, current: bool = False,
-            fresh: bool = False,
+            fresh: bool = False, facing: bool = False,
             deadline: float | None = None,
             launch_pointer: tuple[int, int] | None = None,
             launcher_lost: threading.Event | None = None) -> int:
     """Explicitly armed, single-use execution with a private verification trail."""
+    if deadline is None and (path/"travel").exists():
+        raise Stop("a travel arrival cannot be restarted with a new deadline")
     proof, scope, desktop = _admit(path, character, seconds, current=current)
     opening = Frame(**proof["frame"]) if fresh else None
     if opening is not None:
@@ -392,7 +443,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
             events.flush()
 
         try:
-            with GridReader(desktop, proof["layout"]["scale"]) as screen:
+            with GridReader(desktop, proof["layout"]["scale"]) as screen, ExitStack() as resources:
                 if asdict(screen.layout) != proof["layout"]:
                     raise Stop("client geometry changed after preview")
                 # For a single-command launch, retain the point at which
@@ -410,6 +461,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                     raise Stop(reason)
                 if launcher_lost is not None and launcher_lost.is_set():
                     raise Stop("launcher disconnected before admission")
+                sensor = _stationary_reader(resources, desktop, frame)[0] if facing else None
                 controls = WindowsControls(path/"STOP", launcher_lost)
                 if controls.stopping() or controls.pressed():
                     raise Stop("stop or user input before admission")
@@ -444,12 +496,12 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                         # Driver reads the cursor when constructed. Compare
                         # it with the original preview before authorizing
                         # the first tick, including that final handover.
-                        driver = Driver(guard, screen, controls, worker, log)
+                        driver = Driver(guard, screen, controls, worker, log, facing=sensor)
                         check_startup()
                         # Require two new updates after worker readiness.
                         guard.gap(time.monotonic())
                         result["admitted"] = True
-                        log("start", scope=asdict(scope), deadline=guard.deadline)
+                        log("start", scope=asdict(scope), deadline=guard.deadline, facing=facing)
                         while True:
                             driver.tick()
                             time.sleep(.023)
@@ -525,6 +577,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Require a counted IA at zero through the first action")
     parser.add_argument("--teleport", action="store_true",
                         help="Expect a fresh IA travel question. With --observe only save a departure preview.")
+    parser.add_argument("--facing", action="store_true",
+                        help="Use the read-only player orientation on the supported build 1185 client.")
     args = parser.parse_args(argv)
     try:
         if args.fresh and args.observe:
@@ -540,10 +594,11 @@ def main(argv: list[str] | None = None) -> int:
             pointer = observe(args, launcher_lost=lost)
             if args.teleport:
                 return _travel(args.start_current, args.character, args.seconds,
-                               current=args.character is None, launch_pointer=pointer, launcher_lost=lost)
+                               current=args.character is None, launch_pointer=pointer, launcher_lost=lost,
+                               facing=args.facing)
             return execute(args.start_current, args.character, args.seconds,
                            current=args.character is None, launch_pointer=pointer, launcher_lost=lost,
-                           fresh=args.fresh)
+                           fresh=args.fresh, facing=args.facing)
         if args.observe:
             observe(args)
             return 0
@@ -551,9 +606,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("the trial must use its existing preview settings")
         if args.teleport:
             return _travel(args.trial, args.character, args.seconds, current=args.current_character,
-                           launch_pointer=None, launcher_lost=None)
+                           launch_pointer=None, launcher_lost=None, facing=args.facing)
         return execute(args.trial, args.character, args.seconds, current=args.current_character,
-                       fresh=args.fresh)
+                       fresh=args.fresh, facing=args.facing)
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         print(f"RIFT Taxi: {exc}", file=sys.stderr)
         return 2

@@ -16,7 +16,8 @@ from typing import Protocol
 from .guard import Guard, Stop
 from .link import Frame, Kind, Point, Source
 from .steering import (FLANK_LIMIT, Contact, Slide, approach_state, close_attacker, fixed_approach,
-                       high_marker_turn, horizontal, opening, search_turn, wrap_angle)
+                       high_marker_turn, horizontal, opening, same_range_refusal, search_turn,
+                       slope_deflection, wrap_angle)
 
 _RADIUS = 210.
 _HEIGHT = 24.
@@ -165,6 +166,7 @@ class _Pending:
     intent: tuple
     running: bool = False
     stalled_run: bool = False
+    facing: float | None = None
 
 
 class ApproachGuide(Protocol):
@@ -198,6 +200,7 @@ class Navigator:
     def __init__(self, *, guide: ApproachGuide | None = None):
         self.guide = guide
         self._pending: _Pending | None = None
+        self._settling_path: list[Frame] = []
         self._leg: tuple[Frame, Point, float, float | None] | None = None
         self._running: ForwardRun | None = None
         self._rest: tuple[float, Point] | None = None
@@ -209,6 +212,7 @@ class Navigator:
         self._changed: _Turn | None = None
         self._rate = math.pi  # initial hypothesis in rad/s, never a pose
         self._measured = False
+        self.facing: float | None = None  # fresh for one stationary decision only
         self._speed = 6.0
         self._expires = 0.
         self._stalled = 0
@@ -241,8 +245,14 @@ class Navigator:
         """An issued movement still needs its post-release measurements."""
         return self._pending is not None
 
+    @property
+    def settling_forward(self) -> bool:
+        """A translated XYZ may still be newer than the visible grid."""
+        return bool(self._pending and self._pending.move.key == "W")
+
     def sent(self, frame: Frame, move: Move, released: float, duration: float) -> None:
         """Record only an accepted and released move, using actual held time."""
+        self._settling_path.clear()
         run, self._running = self._running, None
         if run and run.distance >= .28:
             # The measured arc is already accounted for. Only the tail
@@ -253,13 +263,13 @@ class Navigator:
             self.travelled += run.distance
             self._pending = _Pending(run.last.position, move, released,
                                      released-run.observed+.12, _Area.search(run.last),
-                                     approach_state(frame), True, run.stalled(released))
+                                     approach_state(frame), True, run.stalled(released), self.facing)
             self._rest = None
             return
         if self._pending or not 0 < duration <= .52:
             raise Stop("unresolved or excessively delayed movement")
         self._pending = _Pending(frame.position, move, released, duration, _Area.search(frame),
-                                 approach_state(frame))
+                                 approach_state(frame), facing=self.facing)
         self._rest = None
 
     def begin_run(self, frame: Frame, move: Move, now: float) -> ForwardRun | None:
@@ -332,7 +342,13 @@ class Navigator:
         # An ordinary stalled approach can start outside the circle.
         # The in-area condition belongs only to an active search flank.
         left_search = self._contact and _Area.combat_marker(frame) and not area
-        if self._obstruction is not None and (self._obstruction != approach_state(frame) or left_search):
+        # Moving the goal invalidates a turn's intent above. Only an
+        # observed grade can retain the same world-space escape point,
+        # after checking the patrol separately on the latest sample.
+        grade = self._contact is not None and self._contact.grade_target is not None
+        if grade and self._contact.track_patrol(frame):
+            self._obstruction = approach_state(frame)
+        elif self._obstruction is not None and (grade or left_search or self._obstruction != approach_state(frame)):
             self._obstruction = self._contact = self._last_wall = None
             self._detour, self._stalled = False, 0
         if self._bypass and self._bypass.area != area:
@@ -363,6 +379,8 @@ class Navigator:
         elapsed = now - pending.released
         if elapsed > .60:
             raise ApproachStop("movement did not settle after release")
+        if self._slope and pending.move.key == "W" and not pending.running:
+            self._settling_path.append(frame)
         if elapsed < .04:
             return False
         if self._rest is None or math.dist(self._rest[1], pos) > .06:
@@ -386,7 +404,13 @@ class Navigator:
             # Retain a rise through a small correction. The next W
             # must independently confirm that the bearings still align.
             signed = duration if pending.move.key == "D" else -duration
-            if self._course is not None:
+            if pending.facing is not None and self.facing is not None:
+                # Stationary turns can measure a sign without sending W.
+                # Keep the measured translation history separate. Never
+                # infer a displacement from a change in orientation.
+                self._changed = None
+                self._turn_response(wrap_angle(self.facing-pending.facing)/signed)
+            elif self._course is not None:
                 intent = pending.intent if pending.intent == approach_state(frame) else None
                 self._changed = _Turn(self._course, signed, pending.released, intent)
             elif self._changed:
@@ -407,13 +431,17 @@ class Navigator:
                 # says nothing about the new approach.
                 self._course = self._changed = None
                 return True
-            self._note_contact(frame, now, stalled_run=stalled_run)
+            # The starting sample indicates the steering mode, never
+            # the current direction at the end of a curved run.
+            self._note_contact(frame, now, stalled_run=stalled_run, stationary=pending.facing is not None)
             self._course = self._changed = None
             self._stalled += 1
             if self._stalled >= 3 or not self.can_recover:
                 raise ApproachStop("approach obstructed")
             self._detour = True
             self.recoveries += 1
+            return True
+        if self._grade_contact(frame, pending, now):
             return True
         # Reduce exposure on uneven ground before the hard grade limit.
         # Each later step still needs its own stability and fall checks.
@@ -429,7 +457,51 @@ class Navigator:
         self._measure_course(course, now)
         return True
 
-    def _note_contact(self, frame: Frame, now: float, *, stalled_run: bool) -> None:
+    def _grade_contact(self, frame: Frame, pending: _Pending, now: float) -> bool:
+        """Avoid calibrating a turn from a downhill slide on a ranged retry.
+
+        After a rejected shot W can run against a building while the client
+        reports an oblique downhill translation. There was no A/D input.
+        Redirect on the observed side, retaining the usual retry allowance,
+        obstruction budget and immediate cancellation on a changed target.
+        """
+        goal, course = frame.destination, self._course
+        if (not self._slope or self.guide or self._contact or self._bypass
+                or self._changed or not self._measured or course is None or now > self._expires
+                or frame.source != Source.OBJECTIVE or not fixed_approach(frame) or not goal
+                or frame.action not in (1, 2, 3, 4) or frame.reach < 12
+                or not 7. <= horizontal(pending.origin, goal) <= frame.reach+.03):
+            return False
+        x, _, z = pending.origin
+        if abs(wrap_angle(math.atan2(goal[2]-z, goal[0]-x)-course)) > .34:
+            return False
+        bend = slope_deflection(pending.origin, course, self._settling_path, pending.intent)
+        if bend is None:
+            return False
+        if not self.can_recover:
+            raise ApproachStop("grade recovery budget exhausted")
+        # Follow the observed tangent with a small outward angle. A fixed
+        # perpendicular retreat can waste the remaining retry distance
+        # before clearing even a short face. The lateral aim stays inside
+        # the same eight-unit allowance as other contacts. Do not reuse
+        # the distorted displacement as the basis for a turn measurement.
+        x, y, z = frame.position
+        # Aim 2.5 units clear of the tangent across a normal 6.4-unit
+        # flank. This leaves room for error in a short observed chord.
+        span = .8*FLANK_LIMIT
+        correction = abs(bend)+math.asin(2.5/span)
+        angle = course+math.copysign(correction, bend)
+        point = x+span*math.cos(angle), y, z+span*math.sin(angle)
+        self._contact = Contact(frame.position, course, self.travelled+FLANK_LIMIT, now+8., point,
+                                "D" if self._rate*bend > 0 else "A", min(.77, correction/abs(self._rate)),
+                                grade_target=frame)
+        self._obstruction, self._detour = pending.intent, True
+        self._course = self._rise = None
+        self._stalled = 0
+        self.recoveries += 1
+        return True
+
+    def _note_contact(self, frame: Frame, now: float, *, stalled_run: bool, stationary=False) -> None:
         """Require prior travel toward a stationary selected unit or tool point.
 
         A marker at unknown height, a short alignment probe, or a player
@@ -440,6 +512,10 @@ class Navigator:
         pos, goal = frame.position, frame.destination
         if self._contact and self._stalled:
             self._contact.note_slide(pos)
+        elif self._contact:
+            # We translated, then hit another surface on the same flank.
+            # Give the corner more space within the existing allowance.
+            self._contact.widen()
         if (self.guide is not None or self._contact or self._stalled or not goal
                 or (self._slope and not (self._measured and self._origin))
                 or not fixed_approach(frame) or horizontal(pos, goal) < 7.):
@@ -451,7 +527,7 @@ class Navigator:
         if not stalled_run and (self._course is None or now > self._expires
                                 or abs(wrap_angle(self._course-bearing)) > .5):
             return
-        self._contact = Contact(pos, bearing, self.travelled+FLANK_LIMIT, now+8.)
+        self._contact = Contact(pos, bearing, self.travelled+FLANK_LIMIT, now+8., stationary=stationary)
         if self._measured and self._origin:
             # A selected unit has a stable identity. The nearest placement
             # marker can switch as we walk and has no unit to bind. Keep
@@ -477,19 +553,29 @@ class Navigator:
         """
         pos, goal = frame.position, frame.destination
         budget = min(8., frame.reach/3.)
+        course = self.facing if self.facing is not None else self._course if now <= self._expires else None
+        # A stationary re-aim can skip the final W probe which used
+        # to retire the first diagonal. A new rejected shot can spend
+        # its own allowance once the previous path has less than a step
+        # left. This never retires a physical obstacle or a live flank.
+        prior = self._contact
+        spent = (final and self.facing is not None and prior is not None
+                 and prior.probe_reserve is not None and prior.probe_reserve > 0
+                 and 0. <= prior.limit-self.travelled < .9 and now < prior.expires
+                 and self._obstruction == approach_state(frame))
         # A medium-range spell can leave less than ten units after the
         # first sidestep. Preserve the second bearing while two full
         # strides still fit. Never offer this correction in melee.
         if (self.guide is not None or self._origin is None or self._pending or self._slope
-                or self._contact or self._stalled or not self.can_recover
-                or self._course is None or now > self._expires or not goal
+                or (self._contact and not spent) or self._stalled or not self.can_recover
+                or course is None or not goal
                 or approach_state(first) != approach_state(frame) or approach_state(second) != approach_state(frame)
                 or frame.source != Source.OBJECTIVE or not fixed_approach(frame)
                 or not frame.action or frame.reach < 12
                 or not min(10., 2*budget) <= math.dist(pos, goal) <= frame.reach+.03):
             return
         bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
-        if abs(wrap_angle(self._course-bearing)) > .34:
+        if abs(wrap_angle(course-bearing)) > .34:
             return
         aim = opening(self._origin, first.position, pos, goal, frame.reach, budget)
         if aim is None:
@@ -541,18 +627,19 @@ class Navigator:
         # actual release, even if the turn used the last fresh course.
         if turn and 0. <= now-turn.released <= 3.:
             previous, signed = turn.before, turn.held
-            rate = wrap_angle(course-previous)/signed
-            if .5 <= abs(rate) <= 7.5:
-                # Short turns incur higher relative timing error. Smooth
-                # those only after a direction has actually been measured.
-                if self._measured and self._rate*rate > 0:
-                    rate = .70*self._rate + .30*rate
-                self._rate, self._measured, self._failed_turns = rate, True, 0
-            else:
-                self._failed_turns += 1
-                if self._failed_turns >= 2:
-                    raise ApproachStop("two turns without reliable course feedback")
+            self._turn_response(wrap_angle(course-previous)/signed)
         self._course, self._expires = course, now+3.
+
+    def _turn_response(self, rate: float) -> None:
+        """Learn either key layout, never swap it on a deflected chord."""
+        if .5 <= abs(rate) <= 7.5 and (not self._measured or self._rate*rate > 0):
+            if self._measured:
+                rate = .70*self._rate + .30*rate
+            self._rate, self._measured, self._failed_turns = rate, True, 0
+        else:
+            self._failed_turns += 1
+            if self._failed_turns >= 2:
+                raise ApproachStop("two turns without reliable course feedback")
 
     def aim(self, frame: Frame, now: float) -> Move | None:
         """Turn toward a ready enemy outside the recent direction of travel.
@@ -566,6 +653,15 @@ class Navigator:
         The next approach must still measure displacement.
         """
         goal, pos = frame.destination, frame.position
+        # Check the actual recipient of a ready assist or interrupt too.
+        # Pilot still applies ordinary target and combat eligibility before
+        # issuing any turn and checks the interrupt again after settling.
+        if (self.facing is not None and goal and frame.target and frame.target_health and frame.bound
+                and frame.source in (Source.OBJECTIVE, Source.ATTACKER, Source.ASSIST)
+                and frame.action in (1, 2, 3, 4, 6)
+                and not (frame.blocked or frame.casting or self._pending or self._stalled)
+                and horizontal(pos, goal) >= 1.5):
+            return self._stationary_aim(frame, goal)
         if (not self._measured or now > self._expires or self._pending or self._stalled
                 or not fixed_approach(frame) or frame.source != Source.OBJECTIVE
                 or frame.action not in (1, 2, 3, 4) or not goal or horizontal(pos, goal) < 1.5):
@@ -581,9 +677,12 @@ class Navigator:
         The ordinary cap on accumulated turning applies across releases.
         """
         goal = frame.destination
-        if (not goal or not close_attacker(frame) or not self._measured or now > self._expires
+        if (not goal or not close_attacker(frame)
+                or (self.facing is None and (not self._measured or now > self._expires))
                 or self._pending or self._running or self._stalled or self._contact):
             return None
+        if self.facing is not None:
+            return self._stationary_aim(frame, goal)
         if self._course is not None:
             # The absence of a button alone says nothing about facing.
             # Skip small adjustments within the forward field of view.
@@ -600,6 +699,16 @@ class Navigator:
         eligibility check. This cannot authorize walking on inferred yaw.
         """
         pos = frame.position
+        if self.facing is not None:
+            # Direct stationary observations are never integrated across
+            # releases. A new tap needs an independently checked basis.
+            error = wrap_angle(math.atan2(goal[2]-pos[2], goal[0]-pos[0])-self.facing)
+            if abs(error) < .25:
+                return None
+            turn = error/self._rate
+            return Move("D" if turn > 0 else "A",
+                        min(.28 if self._measured else .19, max(.045, abs(turn)*.94)),
+                        "face selected enemy")
         course, held = self._course, 0.
         if course is None:
             turn = self._changed
@@ -659,6 +768,8 @@ class Navigator:
         if ((frame.source != Source.MARKER or dest[1] != 0)
                 and abs(dest[1]-pos[1]) > max(4., .45*distance)):
             return None
+        if self.facing is not None and face and distance <= stop_at and frame.action:
+            return self._stationary_aim(frame, dest) if distance >= 1.5 else None
         # A W probe between each turn can circle a nearby attacker.
         # Only after a rejected cast, allow a brief stationary response
         # to this same engaged unit. An ongoing turn has its own short
@@ -703,6 +814,15 @@ class Navigator:
             return Move("D", .19, "clear obstruction") if self._stalled == 1 else Move(
                 "A", .37, "try opposite side")
         point = self._flank(pos, dest, now, stop_at)
+        # After a recovery turn the bearing to the target still points
+        # into the obstacle. Give the new direction one short clearance
+        # measurement before normal aiming resumes. No held run, no
+        # extrapolation and no extra travel on a zero-budget retry.
+        if (self.facing is not None and self._stalled and self._measured
+                and self._course is None and not self._failed_turns
+                and self.guide is None and self._obstruction == approach_state(frame)
+                and distance-stop_at >= .9):
+            return Move("W", min(.14, (distance-stop_at)/self._speed), "check clearance after turn")
         # Remember the smaller of the pilot's remaining allowance and
         # the arc the approach would have taken toward the real target.
         allowance = max(0., distance-stop_at) if face else None
@@ -717,7 +837,7 @@ class Navigator:
         # guidance only. It never becomes a target or an arrival condition.
         desired = math.atan2(dest[2]-pos[2], dest[0]-pos[0])
         open_run = True
-        course = self._course if now <= self._expires else None
+        course = self.facing if self.facing is not None else self._course if now <= self._expires else None
         if self.guide is not None and not face:
             desired, remaining = self.guide.steer(frame, dest, stop_at)
             if remaining <= 0.:
@@ -729,7 +849,7 @@ class Navigator:
         turn = self._changed
         aligning = face and frame.action in (1, 2, 3, 4) and fixed_approach(frame)
         aligned_turn = False
-        if turn and self._measured and (not face or aligning):
+        if self.facing is None and turn and self._measured and (not face or aligning):
             course = turn.before+self._rate*turn.held
             offset = wrap_angle(desired-course)
             if self.guide is not None:
@@ -768,8 +888,11 @@ class Navigator:
         if (open_run and not (self._bypass or self._slope or self._stalled or frame.secure or frame.combat)
                 and distance > stop_at+2. and frame.health >= 55
                 and (retry or (not face and (not frame.action or covered)))):
-            self._leg = frame, dest, stop_at, allowance if retry else None
-        if self._course is None or now > self._expires:
+            # The explicit range correction is also distance-limited.
+            # A steering arc must not spend more than the direct leg.
+            budget = distance-stop_at if frame.range_refused else allowance if retry else None
+            self._leg = frame, dest, stop_at, budget
+        if self.facing is None and (self._course is None or now > self._expires):
             self._course = None
             probe = .055 if not open_run else .10 if self._bypass else .14
             if ((face and frame.combat and distance <= stop_at)
@@ -783,7 +906,7 @@ class Navigator:
                         and self._measured and self._speed >= 5.)
                 probe = min(probe, .04 if fast else .06)
             return Move("W", probe, "measure forward course")
-        error = wrap_angle(desired-self._course)
+        error = wrap_angle(desired-(self.facing if self.facing is not None else self._course))
         if abs(error) > (.11 if not open_run else .34 if face or distance < 7 else .19):
             time_to_turn = error/self._rate
             # Avoid aliasing an unknown turn speed past +/- pi. Observe
@@ -839,10 +962,10 @@ class ForwardRun:
                      now: float) -> tuple[float, float, float] | None:
         """Find the observed course, signed correction and free speed.
 
-        A search marker must still describe the same approach. For a
-        selected enemy, require an unchanged, out-of-range unit and
-        adjacent publications. A previously moving patrol can qualify
-        after it stops. Never use a missed cast as collision evidence.
+        A search marker must still describe the same approach. A selected
+        enemy must be outside reach or the same ready target of a bounded
+        ranged retry. Both require adjacent publications and two compatible
+        physical displacements. A rejected cast alone cannot show contact.
         """
         nav, frame = self.nav, self.last
         pos, goal = frame.position, frame.destination
@@ -855,12 +978,18 @@ class ForwardRun:
             if (not goal[1] or frame.target or area != _Area.search(previous)
                     or approach_state(frame) != approach_state(self.start)):
                 return None
-        elif (frame.source != Source.OBJECTIVE or not fixed_approach(frame)
-              or frame.action or not frame.outside_reach or frame.range_edge
-              or horizontal(pos, goal) < frame.reach+2. or self.retry_limit is not None
-              or (frame.sequence-previous.sequence) % 65536 != 1
-              or approach_state(frame) != approach_state(previous)):
-            return None
+        else:
+            if (frame.source != Source.OBJECTIVE or not fixed_approach(frame) or frame.range_edge
+                    or (frame.sequence-previous.sequence) % 65536 != 1
+                    or approach_state(frame) != approach_state(previous)):
+                return None
+            if self.retry_limit is None:
+                if frame.action or not frame.outside_reach or horizontal(pos, goal) < frame.reach+2.:
+                    return None
+            elif (frame.reach < 12 or frame.action not in (1, 2, 3, 4)
+                  or approach_state(frame) != approach_state(self.start)
+                  or math.dist(pos, goal) > frame.reach+.03):
+                return None
         course, correction = nav._course, 0.
         if course is None:
             # The edge can interrupt a running turn before a single
@@ -1014,10 +1143,15 @@ class ForwardRun:
                              or nav.travelled+self.distance >= nav._contact.limit):
             self.until = now
             return None
-        if self.retry_limit is not None and (approach_state(frame) != approach_state(self.start)
-                                             or self.distance >= self.retry_limit):
-            self.until = now
-            return None
+        if self.retry_limit is not None:
+            if self.start.range_refused:
+                continuous = (same_range_refusal(self.start, frame)
+                              and same_range_refusal(previous, frame))
+            else:
+                continuous = approach_state(frame) == approach_state(self.start)
+            if not continuous or self.distance >= self.retry_limit:
+                self.until = now
+                return None
         if self._free_turn and (approach_state(frame) != self._free_turn[0]
                                 or (frame.sequence-previous.sequence) % 65536 != 1):
             self._free_turn = None
@@ -1120,6 +1254,14 @@ class ForwardRun:
         bend = 1.95 if min(room, left) > self._speed*2. and not area else _BEND
         if abs(error) > bend:
             self.until = now
+        elif (previous is self.start and self.retry_limit is not None and nav.facing is not None
+              and not nav._contact and abs(wrap_angle(desired-nav.facing)) < .13
+              and abs(error) <= .13+math.atan2(math.sqrt(2.)/64, baseline)):
+            # We set out already aligned. Endpoint rounding alone can put
+            # the first short chord just across the steering threshold.
+            # Keep the current W lease and check the next projection before
+            # issuing a turn. No deadline or travel limit is extended.
+            return None
         elif (left > 2.5 and gap > 4. and now-self._turn_end > .25
               and abs(error) > max(.13, math.atan2(.35, gap))):
             # Many corrections are normal over a long winding leg. A

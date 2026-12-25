@@ -3,7 +3,7 @@
 import unittest
 from dataclasses import replace
 
-from rift_taxi.ia.prompt import Word, recognize
+from rift_taxi.ia.prompt import Word, recognize, _pixels
 from rift_taxi.ia.screen import Layout
 
 
@@ -21,11 +21,45 @@ class PromptTests(unittest.TestCase):
     def setUp(self):
         self.layout = Layout(-1910, 23, 1910, 1060)
 
+    def test_live_english_offer_and_return_are_distinct(self):
+        # Both actual questions used exactly the same two small gold
+        # labels. Neither a destination nor those labels alone suffice.
+        for zone in ("Iron Pine Peak", "Cape Jule", "The Dendrome", "Scarwood Reach"):
+            row = words(f"Your Adventure in {zone} awaits!")
+            row[:2] = [Word("Teleport", 156, 137, 49, 12), Word("Ignore", 333, 137, 36, 12)]
+            offer = recognize(self.layout, row)
+            self.assertIsNotNone(offer, zone)
+            x, y, _, _ = self.layout.question
+            # Stay inside the recognized word. The game's software pointer
+            # grows down and right from the hotspot, across any text there.
+            self.assertTrue(196 <= offer.point[0]-x < 205 and 145 <= offer.point[1]-y < 149)
+        for text in ("Return to Sanctum?", "Your Adventure in Iron Pine Peak costs 5!",
+                     "Your Adventure in a guild hall awaits!", "Your Adventure tn Iron Pine Peak awaits!",
+                     "Your Adventure in Iron Pine Peak awaits! OK", "Your Adventure in awaits!"):
+            self.assertIsNone(recognize(self.layout, words(text)), text)
+
+    def test_gold_text_over_teal_and_thin_white_text_need_different_contrast(self):
+        # Synthetic brightness values sampled from the two types of text.
+        # Use the same enlargement path as the Windows reader on all hosts.
+        data = bytearray([255])*(520*240)
+        for row in (90, 141):
+            data[row*520:row*520+4] = bytes([2, 91, 142, 205])
+        scale, image = _pixels(self.layout, data)
+        def level(row, column):
+            return image[8+(row*520*scale+column)*scale]
+        self.assertEqual(level(38, 10), 255)  # Player name above the dialog.
+        self.assertEqual(level(90, 0), 255)
+        self.assertLess(level(90, 1), 90)
+        self.assertGreater(level(141, 2), 215)
+        self.assertLess(level(141, 3), 15)
+        with self.assertRaises(ValueError):
+            _pixels(self.layout, data[:-1])
+
     def test_requires_a_positive_and_negative_control_on_the_same_row(self):
         left, top, w, h = self.layout.question
         self.assertEqual((left, top, w, h), (-1215, 433, 520, 240))
         offer = recognize(self.layout, list(reversed(words())))
-        self.assertEqual(offer.point, (left+174, top+142))
+        self.assertEqual(offer.point, (left+200, top+147))
         self.assertIsNone(recognize(self.layout, words()[:-1]))
         self.assertIsNone(recognize(self.layout, words()[1:]))
         self.assertIsNone(recognize(self.layout, words()+words()[:1]))
@@ -50,7 +84,7 @@ class PromptTests(unittest.TestCase):
         self.assertEqual((w, h), (780, 360))
         scaled = [Word(row.word, *(round(n*1.5) for n in (row.x, row.y, row.w, row.h)))
                   for row in words("Would you like to teleport to the adventure?")]
-        self.assertEqual(recognize(layout, scaled).point, (left+261, top+213))
+        self.assertEqual(recognize(layout, scaled).point, (left+300, top+220))
         self.assertIsNone(recognize(self.layout, []))
         self.assertIsNone(recognize(self.layout, [*words(), Word("?", -1, 15, 10, 10)]))
 

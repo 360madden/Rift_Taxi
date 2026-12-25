@@ -1429,6 +1429,31 @@ do
         assert(samplesForPython.within[60]==128)
         a.currentCooldownRemaining=old
         assert(taxi.linkPacket(s,17)[60]==1)
+        -- A target may be geometrically within range yet rejected by
+        -- the learned ranged builder. Only an explicit refusal for the
+        -- correct target, with no other blocker, warrants closing in.
+        t.coordX,t.coordZ=p.coordX+reach-4,p.coordZ
+        a.outOfRange=true
+        samplesForPython.refused=taxi.linkPacket(s,18)
+        assert(samplesForPython.refused[60]==192,"lost range rejection inside learned reach")
+        for key,value in pairs({target="other",currentCooldownPaused=true,currentCooldownRemaining=1,
+                costEnergy=900,rangeMin=10,unusable=true}) do
+            local save=a[key]
+            a[key]=value
+            assert(taxi.linkPacket(s,18)[60]==0,"range rejection masked "..key)
+            a[key]=save
+        end
+        for key,value in pairs({combat=true,afk=true,pvp=true,health=40}) do
+            local save=p[key]
+            p[key]=value
+            assert(taxi.linkPacket(s,18)[60]==0,"range while "..key)
+            p[key]=save
+        end
+        t.coordX=p.coordX+reach/2
+        assert(taxi.linkPacket(s,18)[60]==0,"too close to advance")
+        t.coordX=p.coordX+reach-4
+        a.outOfRange=nil
+        assert(taxi.linkPacket(s,18)[60]==1)
         -- A matching name can outlive its unit coordinates. A marker
         -- with no height remains a marker and has no spell range.
         local markers=s.objective.indicator

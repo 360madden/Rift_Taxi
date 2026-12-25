@@ -1,10 +1,10 @@
-"""Decode and replay the read-only build-1179 ability-facing direction.
+"""Decode the client ability-facing direction on two verified builds.
 
 Input is nine little-endian float32 bit patterns from an already owner-checked
 position component. Output is JSON-safe research metadata. These pure functions
 do not access the client, invoke an ability, qualify body yaw or send input.
-The pinned offline disassembly lives in Taxi's private research artifacts at
-artifacts/facing-semantics-1179-20261206/verified-evidence.json.
+See docs/LIVE_ADVENTURES.md for the build 1185 compatibility check. Keep
+the 1179 evidence digest intact for exact replay of older receipts.
 """
 from __future__ import annotations
 
@@ -14,6 +14,11 @@ import struct
 
 ABILITY_FACING_BUILD = "df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01"
 _EVIDENCE_SHA = "2b7dec3ac48da3bfb4e064527284e0371136bffb4fc615160b7955c545c87ae8"
+IA_FACING_BUILD = "7f9d9708048799b4ece3b1eb8ac0cd2f8542b68df53ac1c1c2371b513e833b01"
+_EVIDENCE = {
+    ABILITY_FACING_BUILD: _EVIDENCE_SHA,
+    IA_FACING_BUILD: "33e8649ed9b61ad3e07d8231f8ae6088cb23bbf381f8cf42229ce37de114f7f5",
+}
 
 
 def describe_ability_facing(build: str, words: tuple[int, ...] | list[int]) -> dict:
@@ -27,7 +32,7 @@ def describe_ability_facing(build: str, words: tuple[int, ...] | list[int]) -> d
     axis a horizontal length <= 1e-4 makes planar bearing too sensitive to
     small changes. These are diagnostic display limits, not game thresholds.
     """
-    if build.lower() != ABILITY_FACING_BUILD:
+    if build.lower() not in _EVIDENCE:
         raise ValueError("ability-facing semantics unavailable for this executable")
     if (not isinstance(words, (tuple, list)) or len(words) != 9
             or any(type(word) is not int or not 0 <= word <= 0xffffffff for word in words)):
@@ -49,7 +54,7 @@ def describe_ability_facing(build: str, words: tuple[int, ...] | list[int]) -> d
         bearing = math.degrees(math.atan2(-xyz[0], xyz[2]))
     return {
         "status": status, "source": "position-primary-matrix-third-column",
-        "staticEvidenceSha256": _EVIDENCE_SHA,
+        "staticEvidenceSha256": _EVIDENCE[build.lower()],
         "positionPrimaryRawBits": list(words), "forwardXYZCandidate": list(xyz) if finite else None,
         "planarBearingDegreesCandidate": bearing,
         "bodyHeadingVerified": False, "navigationAuthorized": False,

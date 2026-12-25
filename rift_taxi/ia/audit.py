@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass
+import math
 from pathlib import Path
 
 from . import runs
 from .evidence import Observations
-from .guard import Guard, Scope, Stop
+from .facing import Facing
+from .guard import Guard, Scope, Stop, require_zero
 from .link import Frame, Kind, Source
 from .navigation import Move
 from .policy import Click, Pilot, can_continue, permits, unsupported_objective
@@ -190,7 +192,57 @@ def _same_action(choice, action) -> bool:
             and abs(choice.seconds-action.seconds) <= .00001)
 
 
-def _replay(proof, result, events, ledger) -> dict:
+def _travel(path: Path, proof: dict, deadline: float) -> float:
+    """Reconcile an outbound trip before accepting a successful field run.
+
+    This proves consistency of the recorded transfer, not what the dialog
+    looked like. Only text locations in memory are used for the live click.
+    """
+    from .teleport import relocated, stable_pair
+    old = runs.record(path/"departure.json")
+    travel = path/"travel"
+    meta = runs.record(travel/"result.json")
+    _require(all(meta[k] is True for k in ("attempted", "clicked", "released", "arrived"))
+             and old["desktop"] == proof["desktop"] and old.get("layout") == proof.get("layout"),
+             "teleport status and desktop")
+    first, origin = _frame(old["frame"]), _frame(meta["origin"])
+    prior, arrived = _frame(meta["prior"]), _frame(proof["frame"])
+    for observed in (first, origin):
+        Scope(**old["scope"]).require(observed)
+    _require(math.dist(first.position, origin.position) <= Guard.max_idle_displacement
+             and not (origin.combat or origin.secure or origin.casting), "teleport origin")
+    for observed in (prior, arrived):
+        Scope(**proof["scope"]).require(observed)
+        _require((observed.actor, observed.character, observed.epoch, observed.finished) ==
+                 (origin.actor, origin.character, origin.epoch, origin.finished)
+                 and relocated(origin, observed), "teleport identity and displacement")
+    for observed in (origin, prior, arrived):
+        require_zero(observed, first)
+    _require(stable_pair(prior, arrived)
+             and meta["distance"] == round(math.dist(first.position, arrived.position), 3),
+             "consecutive arrival frames")
+    start, click, stop = (_time(meta[k]) for k in ("started", "clickedAt", "arrivedAt"))
+    observed = _time(proof["observed"])
+    _require(0 <= start-_time(old["observed"]) <= 90 and start < click < stop <= observed < deadline
+             and abs(_time(meta["deadline"])-deadline) <= .00001 and deadline-start <= 600.00001,
+             "shared teleport deadline")
+    with closing(runs.records(travel/"release.jsonl")) as ledger:
+        ready = next(ledger)
+        at = _time(ready["monotonicSeconds"])
+        _require(ready["event"] == "ready" and ready["pid"] == old["desktop"]["pid"]
+                 and ready["dryRun"] is False and start <= at < click, "teleport worker")
+        lease = _reservation(ledger, "MOUSE_LEFT", at, deadline)
+        command, stopped = next(ledger), next(ledger)
+        _require(lease.end <= click <= _time(command["monotonicSeconds"])
+                 <= _time(stopped["monotonicSeconds"]) <= stop and command["event"] == "command"
+                 and command["action"] == "stop" and _released(command["status"], stopped=True)
+                 and stopped["event"] == "stop" and _released(stopped, stopped=True)
+                 and next(ledger, None) is None, "teleport release")
+    return round(observed-start, 3)
+
+
+def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
+    """Legacy field-only streams need no folder. A trip requires both ledgers."""
     start, ready = next(events), next(ledger)
     t0, deadline = _time(start["at"]), _time(start["deadline"])
     scope, preview = Scope(**proof["scope"]), _frame(proof["frame"])
@@ -201,7 +253,14 @@ def _replay(proof, result, events, ledger) -> dict:
              and proof["desktop"]["foreground"] is True and _time(ready["monotonicSeconds"]) <= t0,
              "release worker identity")
     guard = Guard(scope, preview, start=t0, seconds=max(1., deadline-t0))
+    if proof.get("teleport") or (path is not None and (path/"travel").exists()):
+        _require(path is not None, "teleport records")
+        teleport = _travel(path, proof, deadline)
+    else:
+        teleport = None
     pilot, obs = Pilot(), Observations()
+    with_facing = start.get("facing", False)
+    _require(type(with_facing) is bool, "facing mode")
     first = current = choice = pending = finish = None
     count = presses = turns = 0
     forward = 0.
@@ -244,7 +303,20 @@ def _replay(proof, result, events, ledger) -> dict:
             choice = None
             if confirmed and not deferred:
                 _require(not unsupported_objective(current), "objective")
-                choice = pilot.choose(current, now)
+                if with_facing and not pilot.nav.settling_forward:
+                    # Reconstruct every observation, including stationary
+                    # ticks which led to no action. Never consult a live client.
+                    note = next(events)
+                    when, logged = _time(note["observed"]), _time(note["at"])
+                    _require(note["event"] == "facing" and note["sequence"] == current.sequence
+                             and at <= when <= logged < deadline and logged-at < guard.max_age,
+                             "stationary facing order")
+                    sample = Facing(**note["sample"])
+                    heading = sample.course(current, proof["desktop"]["executable_sha256"], when)
+                    _require(sample.started >= at, "stationary facing age")
+                    choice = pilot.choose(current, when, heading=heading)
+                else:
+                    choice = pilot.choose(current, now, settle_only=with_facing)
         elif event == "point":
             _require(isinstance(choice, Click) and current.sequence == row["sequence"]
                      and row["button"] in (choice.button, 5), "button location")
@@ -315,6 +387,8 @@ def _replay(proof, result, events, ledger) -> dict:
     if stages:
         stats["killStageCounts"] = list(stages)
         complete = fresh and stages[0] == preview.total
+    if teleport is not None:
+        stats["teleportSeconds"] = teleport
     return dict(seconds=round(logged-t0, 3), releasedInputs=count, combatAtCompletion=finish.combat,
                 forwardPresses=presses, forwardSeconds=round(forward, 3), runningTurns=turns,
                 recoveries=pilot.nav.recoveries, observedTravel=travel, missed=pilot.missed,
@@ -334,7 +408,7 @@ def verify(path: Path) -> dict:
                  "an uninterrupted run")
         with closing(runs.records(trial/"events.jsonl")) as events, \
              closing(runs.records(trial/"release.jsonl")) as ledger:
-            return _replay(proof, result, events, ledger)
+            return _replay(proof, result, events, ledger, path=path)
     except _Mismatch:
         raise
     except (KeyError, TypeError, AttributeError, ValueError, OSError, StopIteration,

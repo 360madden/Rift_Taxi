@@ -1,6 +1,6 @@
 # Instant Adventure field check
 
-Use `python taxi.py ia practice` for the bundled practice encounter. For development, this field check runs Taxi's Python driver and Lua add-on together on existing local numerical terrain. It needs no RIFT session, desktop control, account login, service or AI. All key, pointer, clock, cooldown, damage and quest events are simulated. The driver gets the sampled add-on cells and observations of its own controls. It never gets body yaw or the next spawn.
+Use `python taxi.py ia practice` for the bundled practice encounter. For development, this field check runs Taxi's Python driver and Lua add-on together on existing local numerical terrain. It needs no RIFT session, desktop control, account login, service or AI. All key, pointer, clock, cooldown, damage and quest events are simulated. The driver gets the sampled add-on cells and observations of its own controls. Only `--stationary-facing` provides orientation samples with all inputs released. The next spawn stays private to the simulation.
 
 ## Run locally
 
@@ -22,6 +22,7 @@ The following switches can be combined.
 | `--matrix` | Also vary the starting angle in 30° steps, speed at 5.8 or 7.3 units/s and turn response at π or −2.4 radians/s. |
 | `--compare-matrix` | Run the same matrix with and without the optional terrain guide. The simulated client checks collision in both. |
 | `--compare-facing` | Repeat each combat case with a 120° forward firing cone. The client rejects shots more than 60° off center, including defense. The checkbox loads the paired result in the review. |
+| `--stationary-facing` | Run the same cone comparison with synthetic orientation readings at rest. Check for zero direction rejections and completion with and without the map. Use a separate report to compare against `--compare-facing`. No live reader or game is opened. |
 
 The detailed cases include five synthetic ability profiles. The Lua add-on chooses attacks from the available book for each new character. The optional saved profile supplies ability facts, including costs and cast times, with a simulated resource pool and regeneration. Every simulated enemy takes two successful hits. This test does not infer live damage, available roles or an effective rotation for every specialization. For combat, the matrix covers short, medium and long range plus the optional saved profile. Dousing uses the same three-unit interaction at every reach, so only one profile is needed in its matrix.
 
@@ -37,13 +38,13 @@ The detailed cases include five synthetic ability profiles. The Lua add-on choos
 
 The Watch courses use invented spawns on the retained Watch surface. Hunt and Douse exercise conditions seen in earlier adventures elsewhere. Dens uses Freemarch data from a separate survey. Only the starting position, three markers, three den positions and two attackers come from the previous encounter. The model restarts the character at that position and runs a new controller. It never plays back earlier inputs. Spawn timing, auto-selection of attackers and the end event are modeled.
 
-On the review page, select a run, play the route or scrub the forward-hold bar. Choose an objective effect or step through casts. The arrow shows the model's private facing. A numbered point shows a possible recipient or site. Attacks can land before the character reaches that point. Sparse dots show rejected stationary probes. The player can still encounter obstacles between those dots.
+On the review page, select a run, play the route or scrub the forward-hold bar. Choose an objective effect or step through casts. The arrow shows the model's facing. A numbered point shows a possible recipient or site. Attacks can land before the character reaches that point. Sparse dots show rejected stationary probes. The player can still encounter obstacles between those dots.
 
 Open `review.html#supplies` to start at the ordinary controller's supply run. It must perform ten distinct interactions and land eight hits on four objective targets. The client verifies range, inventory, ownership, delayed updates, cover and the final event. The field layout is hypothetical. The [quick supply rehearsal](../../docs/QUICKSTART.md) works without Lupa or terrain files.
 
 ## Scoring and limits
 
-A completed drill requires the expected personal actions, the objective sequence, a matching event and verified release. A clean result additionally requires no collision, blocked effect or unanswered cast. The directional challenge permits recovered facing rejections only. Missing credit, a changed actor during a hold and missing interaction units are separate negative controls. A full objective counter alone cannot pass.
+A completed drill requires the expected personal actions, the objective sequence, a matching event and verified release. A clean result additionally requires no collision, blocked effect or unanswered cast. The default directional challenge allows recovered facing rejections. Runs with stationary readings must aim correctly on every cast. Unmapped comparisons may still encounter objects or blocked sight lines. Missing credit, a changed actor during a hold and missing interaction units are separate negative controls. A full objective counter alone cannot pass.
 
 The check requires the guided reference runs to be clean and the guided directional runs to meet the recovery criteria. The comparisons without a map are benchmarks. A failure to release, an unexpected planner in an unguided run or any real input fails verification. The JSON keeps unsuccessful outcomes. A passing field check does not mean the ordinary controller finished every comparison.
 

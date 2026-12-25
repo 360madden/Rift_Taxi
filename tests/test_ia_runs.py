@@ -161,6 +161,33 @@ class RunFolderTests(unittest.TestCase):
             (path/"STOP").touch()
             self.assertEqual(launcher.stage(path).name, "stopping")
 
+    def test_teleport_stops_report_the_click_even_if_no_trial_started(self):
+        path = self.folder()
+        (path/"travel").mkdir()
+        (path/"STOP").touch()
+        (path/"exit.json").write_text('{"code":2}')
+
+        def review(**fields):
+            data = dict(attempted=False, clicked=False, arrived=False, released=False,
+                        reason="Check the RIFT prompt now")
+            (path/"travel"/"result.json").write_text(json.dumps(dict(data, **fields)))
+            return self.read_json("ia", "last")["run"]
+
+        skipped = review()
+        self.assertIn("prompt", skipped["detail"])
+        self.assertFalse(skipped["releaseUnknown"])
+        self.assertTrue(review(attempted=True)["releaseUnknown"])
+        waiting = review(attempted=True, clicked=True, released=True)
+        self.assertIn("Teleport", waiting["detail"])
+        self.assertIn("arrival", waiting["title"].lower())
+        self.assertNotIn("before game input", waiting["detail"])
+        self.assertFalse(waiting["success"] or waiting["releaseUnknown"])
+        landed = review(attempted=True, clicked=True, arrived=True, released=True)
+        self.assertIn("arrived", landed["title"].lower())
+        self.assertFalse(landed["success"])
+        self.result(path)
+        self.assertTrue(review(attempted=True, clicked=True, arrived=True)["releaseUnknown"])
+
     def test_history_uses_the_child_exit_code_and_never_prints_raw_identifiers(self):
         path = self.folder()
         self.result(path, reason="server\n\033[2J", actor=12344321, device="private-id")

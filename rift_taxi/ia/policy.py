@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from .guard import Scope, Stop
 from .link import Frame, Kind, Point, Source
 from .navigation import Move, Navigator
-from .steering import close_attacker, fixed_approach, horizontal
+from .steering import close_attacker, fixed_approach, horizontal, same_range_refusal
 
 
 @dataclass(frozen=True)
@@ -95,6 +95,10 @@ def can_continue(frame: Frame, action: Move, newer: Frame) -> bool:
     travel destination must still be exactly the one originally selected.
     Identity and observation freshness are separately checked by Guard.
     """
+    if frame.range_refused or newer.range_refused:
+        # A patrol can keep walking. Even one ordinary wait still
+        # ends the correction and requires another confirmed pair.
+        return same_range_refusal(frame, newer) and permits(newer, action)
     if (action.key != "W" and frame.source == Source.ATTACKER
             and not frame.action and not frame.outside_reach):
         # Never finish turning toward an old point after an ambush.
@@ -172,6 +176,8 @@ class Pilot:
         self._last_miss: Frame | None = None
         self._last_stop = -math.inf
         self._ambush: _Ambush | None = None
+        self._range_sample: Frame | None = None
+        self._range_limits: dict[int, tuple[float, float]] = {}
 
     def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
         """Advance only once after a successfully released and observed input."""
@@ -298,6 +304,8 @@ class Pilot:
             # any queued realignment even if the attempt has been retired.
             self._failures, self._face, self._expect = 0, False, None
             self._progress_at, self._goal = now, goal
+            self._range_limits.clear()
+            self._range_sample = None
             self._last_hits = frame.hits
             self._last_select, self._retries = None, 0
         self._escort_progress(frame, now)
@@ -349,11 +357,34 @@ class Pilot:
             return None
         return Click(7, "select objective or engaged ally target")
 
+    def _close_range(self, frame: Frame, now: float) -> Move | None:
+        """Approach only after two matching client refusals for this NPC.
+
+        Keep a per-recipient allowance until actual feedback. Toggling
+        through an ordinary wait or a brief loss of selection cannot buy
+        another eight units of movement. Retain a ranged stand-off even
+        when the height difference accounts for part of the distance.
+        """
+        previous, self._range_sample = self._range_sample, frame
+        if (previous is None or not same_range_refusal(previous, frame)
+                or (frame.sequence-previous.sequence) % 65536 != 1
+                or not 0 < (frame.clock-previous.clock) % (2**24) <= 20):
+            return None
+        limit, expires = self._range_limits.setdefault(
+            frame.target, (self.nav.travelled+min(8., frame.reach/3.), now+8.))
+        remaining = limit-self.nav.travelled
+        if remaining < .9 or now >= expires:
+            raise Stop("RIFT still reports out of range after a bounded approach")
+        gap = horizontal(frame.position, frame.destination)
+        return self.nav.approach(frame, now, stop_at=max(.60*frame.reach, gap-remaining))
+
     def _engage(self, frame: Frame, now: float) -> Action | None:
         if not frame.bound or not frame.destination or not frame.target_health:
             return None
         if self._expect:
             return None
+        if frame.range_refused:
+            return self._close_range(frame, now)
         if self.nav.covered(frame):
             # A ready button does not establish line of sight. Only an
             # explicit offline field can supply this extra observation.
@@ -393,9 +424,20 @@ class Pilot:
             return self.nav.face_attacker(frame, now)
         return None  # resource cost, cooldown or unavailable spell
 
-    def choose(self, frame: Frame, now: float) -> Action | None:
-        """Return a single current proposal. Poll again during any hold."""
+    def choose(self, frame: Frame, now: float, *, heading: float | None = None,
+               settle_only: bool = False) -> Action | None:
+        """Return a single proposal or just record motion after W-up.
+
+        With the optional sensor, the observation that proves forward
+        travel has stopped has no current heading. Wait for the next
+        measurement before issuing a turn or casting from that position.
+        """
+        # Never carry direct orientation across a missing sample. The
+        # ordinary optical path uses only independently measured travel.
+        self.nav.facing = heading
         self._feedback(frame, now)
+        if not frame.range_refused:
+            self._range_sample = None
         # Group progress can advance indefinitely while our own character
         # has no usable target. Allow time for the rotating unit scan but
         # never keep a motionless search alive on other players' counters.
@@ -407,7 +449,7 @@ class Pilot:
             self._waiting_for_unit = now
         elif now - self._waiting_for_unit >= 30:
             raise Stop(frame.waiting_for or "no usable interaction target for 30 seconds")
-        if not self.nav.observe(frame, now) or now < self._next:
+        if not self.nav.observe(frame, now) or settle_only or now < self._next:
             return None
         if (not frame.quest or not frame.objective or frame.blocked or frame.casting
                 or frame.kind in (Kind.IDLE, Kind.CONFIRM) or complete):

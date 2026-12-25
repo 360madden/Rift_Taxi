@@ -7,6 +7,7 @@ for a literal ability book, --den-run RECORDING for the private three-den
 survey, and --matrix for all heading, speed, reach and turn variations.
 --compare-matrix also repeats each case without supplying a map to Taxi.
 --compare-facing repeats combat courses with a client-side direction test.
+--stationary-facing runs that comparison with the simulated self-only reader.
 Only a new report under Taxi's ignored artifacts/ia-field is written.
 The game, native devices, network and sibling code are never opened.
 """
@@ -27,7 +28,8 @@ def _digest(runtime):
     """Fingerprint the actual policy, add-on and test code, not private paths."""
     sha = hashlib.sha256()
     sources = ((runtime/"rift_taxi/ia", "*.py"), (runtime/"rift_taxi/addon/RiftTaxi", "*.*"),
-               (runtime/"rift_taxi", "release_supervisor.py"), (TESTS, "live_*.lua"),
+               (runtime/"rift_taxi", "release_supervisor.py"), (runtime/"rift_taxi", "ability_facing.py"),
+               (TESTS, "live_*.lua"),
                (TESTS, "check_ia_field.py"), (ROOT/"scripts", "pack_planner_geometry.py"),
                (ROOT/"scripts/ia_field", "*.py"), (ROOT/"scripts/ia_field", "review.html"),
                (runtime/"rift_taxi", "adventure_layers.py"), (runtime/"rift_taxi", "contracts.py"))
@@ -50,6 +52,8 @@ def main():
                         help="run the matrix both with and without terrain guidance")
     parser.add_argument("--compare-facing", action="store_true",
                         help="also reject attacks outside a simulated 120-degree forward cone")
+    parser.add_argument("--stationary-facing", action="store_true",
+                        help="also run the cone test with simulated stationary readings and require correct aim")
     args = parser.parse_args()
     if not __debug__ or not sys.flags.isolated:
         parser.error("run with python -I -B and assertions enabled")
@@ -97,7 +101,7 @@ def main():
         _, _, begin = lua.execute("\n".join((TESTS/file).read_text("utf-8")
                                          for file in ("live_addon.lua", "live_supplies.lua", "live_encounter.lua")))
     data = dict(schema="taxi.ia-field/1", source=source, denSource=den_source, gameInputSent=False,
-                classification="OFFLINE_IA_MODEL_ONLY", addon=version(),
+                classification="OFFLINE_IA_MODEL_ONLY", addon=version(), stationaryFacing=args.stationary_facing,
                 codeSha256=_digest(runtime), bookSha256=book.sha256 if book else None,
                 runs=[], matrix=[], checks=[], comparisons=[], unmappedMatrix=[], probes={},
                 facingRuns=[], facingMatrix=[], facingComparisons=[], facingUnmappedMatrix=[])
@@ -106,7 +110,7 @@ def main():
         """Keep failures visible. No favorable selection from the matrix."""
         detail = not group.lower().endswith("matrix")
         result = exercise(lua, begin, fields[case.course], case, book=book, mapped=mapped,
-                          details=detail, require_facing=facing)
+                          details=detail, require_facing=facing, stationary=facing and args.stationary_facing)
         data[group].append(result)
         qualified = facing_passed(result) if facing and mapped else result["passed"]
         if detail or (mapped and not qualified):
@@ -121,7 +125,8 @@ def main():
                   f"  {result['runningTurns']:2} running turns{reason}", flush=True)
         # Only attacks have a directional challenge. Recreate the
         # client, controller and release ledger from scratch each time.
-        if args.compare_facing and not facing and not case.control and case.course.mode != "douse":
+        if ((args.compare_facing or args.stationary_facing) and not facing
+                and not case.control and case.course.mode != "douse"):
             check(case, "facing"+group[0].upper()+group[1:], mapped=mapped, facing=True)
 
     profiles = ((Profile.retained(book),)+PROFILES) if book else PROFILES
@@ -168,6 +173,15 @@ def main():
                         and all(r["released"] and not r["gameInputSent"] and r["plans"] == 0
                                 for group in ("comparisons", "unmappedMatrix", "facingComparisons",
                                               "facingUnmappedMatrix") for r in data[group]))
+    if args.stationary_facing:
+        # Unmapped runs can still hit real geometry. Require personal
+        # participation through completion and zero directional refusals.
+        comparisons = data["facingComparisons"]+data["facingUnmappedMatrix"]
+        data["verified"] &= all(r["participated"] and not r["directionRejections"] for r in comparisons)
+        cases = data["facingRuns"]+data["facingMatrix"]+comparisons
+        print("Stationary reader", len(cases), "cases,",
+              sum(r["directionRejections"] for r in cases), "directional refusals,",
+              sum(r["forwardPresses"] for r in cases), "forward presses")
     if args.report:
         root = ROOT/"artifacts"
         if root.resolve() != root:

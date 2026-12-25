@@ -209,17 +209,19 @@ def facing_passed(result: dict) -> bool:
     missing effect, unexplained miss or incomplete release still fails.
     """
     return (result["requireFacing"] and result["mapped"] and result["participated"]
+            and (not result.get("stationaryFacing") or not result["directionRejections"])
             and result["released"] and not result["gameInputSent"] and not result["contacts"]
             and result["rejectedEffects"] == result["directionRejections"] == result["missed"])
 
 
 def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
-             mapped=True, details=False, require_facing=False) -> dict:
+             mapped=True, details=False, require_facing=False, stationary=False) -> dict:
     """Use one profile and the real Lua target/cast logic, with no preselected slots.
 
     The client and the optional planner issue independent geometry queries.
     In particular, no enemy gets damage simply because a plan has ended.
-    The driver has no reference to this setup table or the true body angle.
+    Only an explicit stationary test supplies a simulated orientation pair
+    at rest. The driver has no access to this setup table or collision test.
     """
     course, profile = case.course, case.profile
     douse = course.mode == "douse"
@@ -254,6 +256,8 @@ def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
     plant = plant_type(field, game, course.points[0], heading=case.heading,
                        speed=case.speed, rate=case.rate)
     plant.require_facing = require_facing
+    if stationary:
+        plant.driver.facing = plant.stationary_facing
     start = plant.frame
     # The opening supply stack is an exposed prop without health fields.
     first = Kind.PROP if supplies else Kind.INTERACT if douse else Kind.KILL
@@ -291,7 +295,8 @@ def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
                   reach=reach, heading=round(math.degrees(case.heading), 5),
                   speed=case.speed, rate=case.rate, control=case.control, mapped=mapped,
                   plans=guide.plans if guide else 0, rejectedEffects=len(rejected), effects=plant.effects,
-                  requireFacing=require_facing, directionRejections=rejected.count("facing"),
+                  requireFacing=require_facing, stationaryFacing=stationary,
+                  directionRejections=rejected.count("facing"),
                   defenses=game.defenses(), mode=course.mode,
                   spells=[game.used[i] for i in range(1, len(game.used)+1)])
     # These are durations of actual W holds, independent of rejected

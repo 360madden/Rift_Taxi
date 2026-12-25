@@ -42,6 +42,7 @@ PRACTICE_SCENARIOS = {
     "council": ("Goblin War Council", "Face a surprise attacker, defend yourself and resume the two-leader hunt."),
     "winterguard": ("Winterguard Assassins", "Clear an angled wall and find all eight enemies from a standing start."),
     "gustriders": ("Rimetaloned Gustriders", "Clear a wildcat, round cover, defeat six enemies and the empowered target."),
+    "snow-furies": ("Snow Furies", "Close on an out-of-range patrol, get past cover and defeat eight enemies."),
     "movement": ("Movement", "Follow a guide around three bends while holding forward."),
     "missing-credit": ("No quest credit", "Withhold quest credit after the rescue to check the timeout."),
 }
@@ -83,7 +84,8 @@ def options(argv: list[str]) -> argparse.Namespace:
         "history": "Show recent attempts in UTC, newest first. No game access.",
         "stop": "Request a stop. Hold F12 in RIFT for an immediate stop. Review release separately.",
         "preview": "Enable IA link in RIFT first. Read the current objective and health without input.",
-        "start": ("Start one Windows Instant Adventure with real input. Join and accept travel first. "
+        "start": ("Start one Windows Instant Adventure with real input. Join first. Accept travel "
+                  "yourself or leave the initial IA offer open for --teleport. "
                   "Leave IA link off. Switch to RIFT within five seconds. Click IA link once in "
                   "the next 25 seconds. Hold F12 to stop. Gameplay automation risks account penalties."),
         "ui": "Open the optional Windows launcher. Opening the window sends no game input.",
@@ -100,11 +102,15 @@ def options(argv: list[str]) -> argparse.Namespace:
     if command == "ui":
         parser.add_argument("--check", action="store_true", help="verify setup without showing the window")
     if command == "practice":
+        parser.add_argument("--facing", action="store_true",
+                            help="simulate stationary facing with --scenario snow-furies")
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
                             help="compare ranged and melee attacks in combat scenarios (default ranged)")
         parser.add_argument("--scenario", choices=tuple(PRACTICE_SCENARIOS),
                             default="standard", help="try supplies, gems, defense, an ambush or a winter hunt")
     if command in ("start", "preview"):
+        parser.add_argument("--facing", action="store_true",
+                            help="read this character's stationary facing on RIFT build 1185 (read-only)")
         parser.add_argument("--scale", default="100", metavar="PERCENT",
                             help="RIFT UI scale, 50 to 200 (default 100)")
         parser.add_argument("--character", metavar="NAME@SHARD",
@@ -174,6 +180,8 @@ def _show_verification(check: dict, term: Terminal) -> None:
     term.heading("Offline verification")
     fields = {"Elapsed": f"{check['seconds']:.2f} seconds",
               "Inputs": f"{check['releasedInputs']} decisions and releases matched"}
+    if "teleportSeconds" in check:
+        fields["IA teleport"] = f"One released click and stable arrival in {check['teleportSeconds']:.2f} seconds"
     if check["forwardPresses"]:
         n = check["forwardPresses"]
         fields["Forward"] = f"{check['forwardSeconds']:.2f} seconds in {n} {'hold' if n == 1 else 'holds'}"
@@ -207,8 +215,8 @@ def _review(args, term: Terminal) -> dict:
         return {"runs": reports}
     if getattr(args, "folder", None) is not None:
         path = args.folder.expanduser()
-        if not (path/"trial"/"result.json").is_file():
-            raise ValueError("Choose the run folder containing trial/result.json.")
+        if not any((path/phase/"result.json").is_file() for phase in ("trial", "travel")):
+            raise ValueError("Choose the run folder containing trial/result.json or travel/result.json.")
     elif getattr(args, "run_id", None) is not None:
         path = runs.directory(args.run_id)
     else:
@@ -259,6 +267,8 @@ def _review(args, term: Terminal) -> dict:
 
 def practice_data(args: argparse.Namespace) -> dict:
     """Run the same in-memory controller for either local presentation."""
+    if getattr(args, "facing", False) and args.scenario != "snow-furies":
+        raise ValueError("simulated --facing requires --scenario snow-furies")
     if args.scenario == "movement":
         from .motion_lab import MotionLab
         return MotionLab().run()
@@ -268,6 +278,9 @@ def practice_data(args: argparse.Namespace) -> dict:
     if args.scenario == "gustriders":
         from .gustriders import Gustriders
         return Gustriders(args.style).run()
+    if args.scenario == "snow-furies":
+        from .snow_furies import SnowFuries
+        return SnowFuries(args.style, facing=getattr(args, "facing", False)).run()
     from .practice import rehearse
     return rehearse(args.style, args.scenario)
 
@@ -357,7 +370,18 @@ def preview_context(data: dict) -> str:
 
 def preview_data(args):
     """One read for both interfaces. Never persist a preview or send inputs."""
-    frame = trial.read_current(args.scale)
+    orientation = {}
+    if getattr(args, "facing", False):
+        frame, direction = trial.read_facing(args.scale)
+        angle = None
+        if frame.target and frame.destination and frame.source >= Source.OBJECTIVE:
+            dx, dz = (frame.destination[i]-frame.position[i] for i in (0, 2))
+            if math.hypot(dx, dz) >= 1.5:
+                angle = round(abs(math.degrees(math.remainder(math.atan2(dz, dx)-direction, math.tau))), 1)
+        orientation = dict(facingDegrees=round(math.remainder(math.degrees(direction)-90., 360.), 2),
+                           targetAngleDegrees=angle, lineOfSight=None)
+    else:
+        frame = trial.read_current(args.scale)
     if args.character and trial.fingerprint(args.character) != frame.character:
         raise ValueError("The active character does not match --character. Check the name and shard.")
     objective = frame.kind.name.lower() if frame.quest else "idle"
@@ -375,7 +399,8 @@ def preview_data(args):
                 blockedReason=_blocked_reason(frame), control=_reported_control(frame),
                 reach=frame.reach if frame.objective else None,
                 targetSource="escort" if frame.following else frame.source.name.lower(),
-                done=frame.done, total=frame.total, characterMatched=True if args.character else None)
+                done=frame.done, total=frame.total, characterMatched=True if args.character else None,
+                **orientation)
 
 
 def _preview(args, term):
@@ -389,6 +414,11 @@ def _preview(args, term):
         state = ("Unavailable" if data["blocked"] or not data["health"]
                  else "In combat" if data["combat"] else "Out of combat")
         summary = {"Character": f"{data['health']}% health  /  {state}"}
+        if "facingDegrees" in data:
+            summary["Facing"] = f"{data['facingDegrees']:.2f} degrees from +Z toward -X"
+            if data["targetAngleDegrees"] is not None:
+                summary["Target angle"] = f"{data['targetAngleDegrees']:.1f} degrees off center"
+                summary["Line of sight"] = "Unknown"
         if data["blockedReason"]:
             summary["Check"] = data["blockedReason"]
         elif data["active"]:
@@ -421,6 +451,8 @@ def _start(args, term):
         term.line("Gameplay automation risks account penalties. Leave IA link off.")
         if args.teleport:
             term.line("Leave the fresh IA travel prompt open. Travel counts toward the time limit.")
+        if args.facing:
+            term.line("Stationary facing uses a read-only connection to your RIFT character.")
         term.line("Switch to RIFT within 5 seconds. Click IA link once after the countdown.")
         term.stream.flush()
     options = {}
@@ -428,6 +460,8 @@ def _start(args, term):
         options["fresh"] = True
     if args.teleport:
         options["teleport"] = True
+    if args.facing:
+        options["facing"] = True
     session.start(args.addon or installation.addon_directory(), args.seconds, args.scale,
                   character=args.character, **options)
     previous = None

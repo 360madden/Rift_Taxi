@@ -26,6 +26,8 @@ class ScenarioTests(unittest.TestCase):
         recovered = dict(receipt(), casts=6, rejectedEffects=2, missed=2, requireFacing=True,
                          directionRejections=2, participated=True, plans=1, mapped=True)
         self.assertTrue(facing_passed(recovered))
+        # Paired stationary readings must eliminate directional misses.
+        self.assertFalse(facing_passed(dict(recovered, stationaryFacing=True)))
         self.assertFalse(passed(Case(CAMP, PROFILES[2]), recovered))
         for key, value in (("directionRejections", 1), ("missed", 3), ("contacts", {"tree": 2}),
                            ("participated", False), ("released", False), ("gameInputSent", True),

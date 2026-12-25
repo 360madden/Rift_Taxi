@@ -74,6 +74,7 @@ function taxi.linkPacket(s,seq)
     local reason=o and taxi.targetReason(s,t)
     local mark=o and taxi.activeMarker(s)
     local source,dest,action=0,nil,0
+    local refused
     if s.interaction and t.coordX and t.coordY and t.coordZ then
         source,dest=6,{x=t.coordX,y=t.coordY,z=t.coordZ}
         if closeOnGrid(p,dest) then
@@ -82,7 +83,8 @@ function taxi.linkPacket(s,seq)
         end
     elseif reason and t.coordX and t.coordY and t.coordZ then
         source,dest=destinations[reason],{x=t.coordX,y=t.coordY,z=t.coordZ}
-        local slot,_,utility=taxi.decide(s)
+        local slot,_,utility,range=taxi.decide(s)
+        refused=range
         if s.bound and hp(t)>0 then action=slot or utility or 0 end
     elseif o and s.nearby then
         source,dest=2,s.nearby
@@ -122,9 +124,10 @@ function taxi.linkPacket(s,seq)
         push(type(n)=="number" and math.min(65534,math.max(n,0)) or 65535,2)
     end
     local unavailable=not p.health or not p.healthMax or p.healthMax<=0
-    push((p.combat and 1 or 0)+(s.casting and 2 or 0)+(p.afk and 4 or 0)
+    local flags=(p.combat and 1 or 0)+(s.casting and 2 or 0)+(p.afk and 4 or 0)
         +(p.pvp and 8 or 0)+(s.ambiguous and 16 or 0)+(interacting() and 32 or 0)
-        +(unavailable and 64 or 0)+(Inspect.System.Secure()~=false and 128 or 0),1)
+        +(unavailable and 64 or 0)+(Inspect.System.Secure()~=false and 128 or 0)
+    push(flags,1)
     push(seq,2)
     push(math.floor(s.at*100),3)
     push(tag(p.name.."@"..p.shard),4)
@@ -152,6 +155,16 @@ function taxi.linkPacket(s,seq)
     -- while that source is still selected and no alternative is visible.
     if mode=="drop" and not s.nearby and not reason and t and t.health==0
         and t.loot~=p.id and taxi.exactSubject(s.task.subject,t.name) then goal=17 end
+    -- 0.7.6 reserves a third non-button observation. Only approach a
+    -- living selected hunt target in the outer part of learned reach.
+    -- An ordinary wait, a shorter fallback spell or an imprecise grid
+    -- boundary must not become a reason to advance.
+    if refused==reach and action==0 and source==3 and goal==1 and flags==0
+        and s.bound and hp(p)>=55 and hp(t)>0 and reach>=12 and reach<=255
+        and not (o.count and o.countDone and o.count>0 and o.countDone>=o.count)
+        and closeOnGrid(p,dest,math.floor(reach)) and not closeOnGrid(p,dest,.6*math.floor(reach)) then
+        action=192
+    end
     push(goal,1)
     push(source,1)
     push(action,1)

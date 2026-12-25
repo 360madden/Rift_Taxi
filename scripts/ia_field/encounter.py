@@ -47,6 +47,10 @@ class Encounter(MotionLab):
         """Withhold body yaw. Sample authoritative model feet, never a waypoint."""
         return self.x, self.field.terrain.height((self.x, self.z)), self.z
 
+    def stationary_facing(self):
+        """Only opt-in field checks expose a separate at-rest orientation."""
+        return self.simulated_facing(self.coordinates())
+
     def _render(self, tick):
         grid = self.game.render(*self.coordinates())
         self.frame = read_grid(tuple(grid[i].to_bytes(3, "big")) for i in range(1, 209))
