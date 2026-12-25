@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## IA rotation under pressure, 25 December 2026 UTC
+
+Use the matching **0.7.7** files from this revision. The game installation remains at 0.7.6. The [combat guide](LIVE_ADVENTURES.md#combat) describes the direct shot before a channel, interrupt funding and health cutoffs. The local choice uses only the current observations. It has no character names or assumptions about future resource gain.
+
+The private results under `artifacts/ia-combat-20261225/` compare `installed-27` (0.7.6), `installed-29c` and `installed-30` using the same retained book. `final30.log` uses seed 5090127. Across 12,000 modeled fights without incoming damage, aggregate DPS rose from 268.56 to 271.01. Of the same number under pressure, 4,908 versus 5,005 finished before the 35% cutoff. There were 129 gains and 32 losses. The middle build finished 4,990.
+
+In `varied30.log`, seed 624713, 15,000 pressure trials vary cast duration, period and extra delay between attacks. Finishes rose from 7,322 to 7,474 with 218 gains and 66 losses. Aggregate DPS rose from 297.71 to 298.92. Successful modeled interrupts rose from 16,333 to 16,803. `multi30.log`, seed 238457, compares 1,300 sequences of eight targets per setting with cooldowns and energy carried forward. Mean time fell from 152.78 to 150.27 seconds with combo points reset, and from 148.40 to 146.67 with points retained.
+
+These are Lua decision tests with hypothetical target health, mitigation, cast schedules, tick timing and resource regeneration. They omit physical input and server confirmation. A channel can still overlap a later hostile cast. Live DPS, survival and unassisted completion remain unverified. The last recorded live result is 3/8.
+
 ## IA approach and close defense, 25 December 2026 UTC
 
 The companion in `installed-29c` retains the 0.7.7 add-on. Search and steering share the same arrival radius. A covered approach cannot turn back to a consumed bend or return via another node to an opening too close to use. Shorter direct facing checks require a fresh stationary sample. The [sight notes](LIVE_ADVENTURES.md#local-line-of-sight) describe the body checks and hunt marker limits.

@@ -9,6 +9,13 @@ end
 local resources = {costPower="power", costMana="mana", costEnergy="energy", costSpirit="spirit",
     costCharge="charge"}
 
+-- An absent cost is ordinary for an unused pool. Reject malformed
+-- observations before ordering the book or summing reserves. In Lua a
+-- NaN would otherwise pass a simple "balance < cost" rejection test.
+local function validCost(x)
+    return x==nil or x==0 or positive(x)
+end
+
 -- Accept only explicit, numbered damage tiers. RIFT can report three
 -- Attack Points or five Combo Points. Flavor text such as "lasts 15s"
 -- before the amount should never be interpreted as the damage value.
@@ -40,7 +47,11 @@ local function describe(a)
     if type(a.id)~="string" or type(a.description)~="string"
         or type(name) ~= "string" or #name > 64 or not name:match("^[%a][%a%d ':%-]*$")
         or name:match(" $") or a.ambiguous or a.passive or a.autoattack or a.continuous or a.stealthRequired
-        or a.positioned or positive(a.costPlanarCharge) or not positive(a.rangeMax) then return end
+        or a.positioned or (a.costPlanarCharge~=nil and a.costPlanarCharge~=0)
+        or not positive(a.rangeMax) then return end
+    for key in pairs(resources) do
+        if not validCost(a[key]) then return end
+    end
     -- English tooltips group thousands but also use commas to separate
     -- point durations from damage. Only remove digit-group separators.
     local text = a.description:lower():gsub("(%d),(%d%d%d)", "%1%2")
@@ -80,8 +91,15 @@ local function describe(a)
         or text:match("%. heals you for (%d+) health%.?$"))
     -- Estimated throughput only orders suggestions. It never creates damage,
     -- credit, readiness, a missing cost or a missing cooldown observation.
+    -- These point awards are deliberately narrow. A proc, a duration by
+    -- itself or another class's Attack Points cannot establish a sequence.
+    local buildsOne=immediate and not tiers and text:find(". awards 1 combo point.",1,true)~=nil
+    local buildsSeveral=a.channeled and duration and duration>=2 and (a.castingTime or 0)>=2
+        and text:find(". awards 1 combo point each second.",1,true)~=nil
     return {id=a.id, name=name, finisher=tiers ~= nil, points=points, tiers=tiers,
         immediate=immediate, sustain=positive(heal), amount=amount,
+        buildsOne=buildsOne, buildsSeveral=buildsSeveral,
+        spendsCombo=tiers~=nil and text:find("combo point",1,true)~=nil,
         rank=amount / math.max(1, a.castingTime or 0, duration or 0),
         reach=a.rangeMax, repeatable=not positive(a.cooldown)}
 end
@@ -167,7 +185,11 @@ function taxi.affordable(s, a, why)
         return false
     end
     for key, field in pairs(resources) do
-        if positive(a[key]) and (p[field] or 0) < a[key] then why.resource = field return false end
+        local cost=a[key]
+        if not validCost(cost) or (positive(cost) and (not positive(p[field]) or p[field]<cost)) then
+            why.resource=field
+            return false
+        end
     end
     return true
 end
@@ -223,13 +245,26 @@ end
 
 -- Test each resource independently. Never convert health, infer regen,
 -- add costs across unrelated pools or manufacture a new ready button.
-local function leavesReserve(p,a,interrupt)
+local function leavesReserve(p,a,following,interrupt)
     for key,field in pairs(resources) do
-        if positive(interrupt[key]) and (p[field] or 0)<(a[key] or 0)+interrupt[key] then
-            return false
-        end
+        local reserve=(following[key] or 0)+(interrupt and interrupt[key] or 0)
+        if reserve>0 and (p[field] or 0)<(a[key] or 0)+reserve then return false end
     end
     return true
+end
+
+-- Avoid wasting a long channel's point awards at the cap. Compare the
+-- tooltip minimums only on a target durable enough for all three actions.
+-- The only proposal here is an already usable direct shot. Never queue
+-- the spender or assume the point was earned. Recheck on the next sample.
+local function buildBeforeChannel(s,channel,builder,spender,armed)
+    if not (channel and channel.buildsSeveral and builder and spender) then return false end
+    local shot,finish=s.slots[builder],s.slots[spender]
+    if not finish.spendsCombo or s.player.combo~=finish.points-1
+        or finish.amount<=channel.rank or finish.amount<=finish.tiers[s.player.combo]
+        or s.target.health<=channel.amount+shot.amount+finish.amount then return false end
+    local interrupt=armed and s.abilities[s.interrupt.id]
+    return leavesReserve(s.player,s.abilities[shot.id],s.abilities[finish.id],interrupt)
 end
 
 -- Order only the current locked row, never rebind a macro mid-fight.
@@ -237,8 +272,10 @@ end
 -- an immediate answer when target HP or our own safety makes time matter.
 local function attackChoice(s,d,armed,reserve,why)
     local p,t=s.player,s.target
-    local pressure=p.combat and p.health<.55*p.healthMax
+    -- Cross-multiply so exactly 55/100 does not round into pressure.
+    local pressure=p.combat and 100*p.health<55*p.healthMax
     local best,priority,early,damage=nil,-1,nil,0
+    local builder,quick
     for i,slot in ipairs(s.slots) do
         if ready(s,slot,d,why) then
             local a=s.abilities[slot.id]
@@ -250,6 +287,12 @@ local function attackChoice(s,d,armed,reserve,why)
                 local earned=slot.tiers[p.combo]
                 if slot.immediate and earned>damage then early,damage=i,earned end
             else
+                if slot.buildsOne and (not builder or slot.rank>s.slots[builder].rank) then
+                    builder=i
+                end
+                if armed and pressure and slot.immediate and not slot.finisher
+                    and leavesReserve(p,a,s.abilities[s.interrupt.id])
+                    and (not quick or slot.rank>s.slots[quick].rank) then quick=i end
                 local level=0
                 if slot.immediate and slot.amount>=t.health then level=4
                 elseif pressure and slot.sustain then level=3
@@ -271,6 +314,17 @@ local function attackChoice(s,d,armed,reserve,why)
     -- Raw group progress never supplies target health or combo points.
     if early and priority<4 and (damage>=t.health or (reserve and not best and why.interrupt)) then
         return early
+    end
+    if priority==0 then
+        local slot=s.slots[best]
+        local a=s.abilities[slot.id]
+        -- Near the end of a dangerous fight, favor a direct attack
+        -- that leaves the interrupt usable over a long channel. No
+        -- change to a lethal hit, self-sustain or full finisher above.
+        if quick and a.channeled and (a.castingTime or 0)>=2 and t.health<=slot.amount then
+            return quick
+        end
+        if buildBeforeChannel(s,slot,builder,early,armed) then return builder end
     end
     return best
 end

@@ -73,6 +73,70 @@ do
     expect(s,"volley")
     assert(not s.eligible.finish)
 
+    -- A full channel would waste three points. On a durable target
+    -- use the ready one-point builder first, then decide again from
+    -- actual points. Never queue the finisher on a predicted award.
+    s=scene()
+    s.player.combo=4
+    expect(s,"bolt")
+    s.player.combo=5
+    expect(s,"finish")
+    s.player.combo=4
+    s.target.health=2860 -- exactly the three tooltip minimums
+    expect(s,"volley")
+    s.target.health=4000
+    s.player.energy=41 -- short of builder + finisher + ready interrupt
+    expect(s,"volley")
+    s.player.energy=42
+    expect(s,"bolt")
+    s.enemyCast={remaining=.9,duration=1.6}
+    expect(s,"silence")
+    s.enemyCast=nil
+    s.abilities.finish.costCharge=2
+    s.abilities.bolt.costCharge=2
+    s.player.charge=3
+    expect(s,"volley")
+    s.player.charge=4
+    expect(s,"bolt")
+    for _,item in ipairs({"bolt","finish"}) do
+        local a=s.abilities[item]
+        a.target="other"
+        expect(s,"volley")
+        a.target="npc"
+        a.currentCooldownRemaining=.2
+        expect(s,"volley")
+        a.currentCooldownRemaining=nil
+    end
+    s.abilities.volley.description="Deals 2,000 damage over 4s. May award 1 Combo Point each second."
+    expect(s,"volley")
+    s=scene()
+    s.player.combo=4
+    s.abilities.bolt.description="Deals 210 damage. May award 1 Combo Point."
+    expect(s,"volley")
+    s.abilities.bolt.description="Deals 210 damage. Awards 1 Attack Point."
+    expect(s,"volley")
+    s=scene()
+    s.player.combo=4
+    s.abilities.finish.description=s.abilities.finish.description:gsub("Combo Point","Attack Point")
+    expect(s,"volley")
+
+    -- A malformed cost must neither look free nor break resource
+    -- arithmetic. An independent, affordable attack stays available.
+    for _,invalid in ipairs({-1,0/0,math.huge,"14",false}) do
+        s=scene()
+        s.player.combo=4
+        s.abilities.finish.costEnergy=invalid
+        expect(s,"volley")
+        assert(not s.eligible.finish)
+        s.abilities.bolt.costEnergy=invalid
+        expect(s,"volley")
+        assert(not s.eligible.bolt)
+    end
+    s=scene()
+    s.player.combo=4
+    s.player.energy=0/0
+    expect(s,nil)
+
     -- Protect a near-ready interrupt for a real cast. Missing, expired,
     -- long-cooldown and unfunded interrupts do not justify early spending.
     s=scene()
@@ -114,6 +178,28 @@ do
     expect(s,"silence")
     s.enemyCast.uninterruptible=true
     expect(s,"bolt")
+
+    -- Below the existing sustain threshold, keep a ready interrupt
+    -- usable near the end of a fight. A routine long fight, an unusable
+    -- interrupt or a shot consuming its reserve keeps normal throughput.
+    s=scene()
+    s.player.health=54
+    s.target.health=2001
+    expect(s,"volley")
+    s.target.health=2000
+    expect(s,"bolt")
+    s.abilities.silence.currentCooldownRemaining=6
+    expect(s,"volley")
+    s.abilities.silence.currentCooldownRemaining=nil
+    s.player.health=55
+    expect(s,"volley")
+    s.player.health,s.player.energy=54,40
+    s.abilities.bolt.costEnergy=33
+    expect(s,"volley")
+    s.abilities.bolt.costEnergy=32
+    expect(s,"bolt")
+    s.enemyCast={remaining=.9,duration=1.6}
+    expect(s,"silence")
 
     -- Prefer an explicit single-target drain under pressure. Never bind
     -- life trades, infer healing from a name or preempt emergency holds.
