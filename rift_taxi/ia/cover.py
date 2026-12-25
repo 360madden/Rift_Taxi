@@ -21,6 +21,7 @@ from .steering import FLANK_LIMIT, fixed_approach, horizontal
 
 
 _APPROACH = 60.  # maximum measured travel, inclusive of bends
+_ARRIVAL = .35  # horizontal radius shared by search and steering
 
 
 def _task(f: Frame) -> bool:
@@ -145,8 +146,12 @@ class _Search:
                     other = u, v
                     length = math.dist(point, other)
                     distance = cost+length
-                    if (length < .35 or distance > self.limit
-                            or distance >= self.cost.get(other, math.inf)):
+                    # A grid point already within our arrival radius is
+                    # unusable even if reached via a different neighbor.
+                    # Otherwise steering consumes the entire new path
+                    # without moving and the same search repeats.
+                    if (distance > self.limit or distance >= self.cost.get(other, math.inf)
+                            or math.dist(self.start, other) < _ARRIVAL):
                         continue
                     if not self.lane(point, other, self.width):
                         continue
@@ -335,12 +340,20 @@ class SightGuide:
                 or math.dist(goal, self._goal) > 2.):
             return 0., 0.
         p = f.position[::2]
+        # Once we have reached a bend, it and its predecessors are no
+        # longer steering targets. A small stop offset can temporarily
+        # hide the next chord. Replan there instead of repeatedly turning
+        # around toward a stale fallback and then back toward this bend.
+        for i in reversed(range(min(6, len(self._route)))):
+            if math.dist(p, self._route[i]) < _ARRIVAL:
+                del self._route[:i+1]
+                break
         # Look through several grid points using a swept chord. Do not
         # require a full stop at each vertex or shortcut through a wall.
         for i in reversed(range(min(6, len(self._route)))):
             q = self._route[i]
             length = math.dist(p, q)
-            if length < .35 or not self._lane(p, q, self._width):
+            if length < _ARRIVAL or not self._lane(p, q, self._width):
                 continue
             distance = length+sum(math.dist(a, b) for a, b in zip(self._route[i:], self._route[i+1:]))
             # Keep the preceding bend until we actually pass it. The
@@ -350,6 +363,54 @@ class SightGuide:
             return math.atan2(q[1]-p[1], q[0]-p[0]), distance
         self._route = []
         return 0., 0.
+
+    def marker_turn(self, f: Frame, course: float, error: float, angle: float) -> float:
+        """Choose one of two short forward arcs on an existing hunt approach.
+
+        Only a known triangle on our current heading and positive room on
+        the alternative justify turning. Neither the far marker nor the
+        sampled direction is a walkable route or a recipient.
+        """
+        if (f.zone != self.zone or f.flags or f.action or f.target or f.health < 55
+                or f.source != Source.MARKER or f.kind not in (Kind.KILL, Kind.DEFEND)
+                or not (f.bound and f.can_target and f.reach and f.destination and f.destination[1])
+                or not 0 < f.radius < horizontal(f.position, f.destination)
+                or not self.scene.matches(f.position)):
+            return 0.
+        p = f.position[::2]
+
+        def ahead(bearing):
+            return p[0]+3.*math.cos(bearing), p[1]+3.*math.sin(bearing)
+
+        if self.scene.clearance(p, ahead(course), .32) is False:
+            toward = math.copysign(angle, error)
+            for delta in (toward, -toward):
+                # Keep a body radius and a small angular reserve on
+                # either side of the measured turn response.
+                if all(self.scene.lane(p, ahead(course+delta+r), .32)
+                       for r in (0., -.08, .08)):
+                    return delta
+        return 0.
+
+    def straight_room(self, f: Frame, previous: Point, speed: float) -> bool:
+        """Check one measured chord ahead for an otherwise unplanned W hold.
+
+        A search marker supplies no NPC or firing position. Its approach
+        can still meet an obstacle. This is strictly a braking check on
+        existing movement, never authority to start a route or turn.
+        """
+        if (f.zone != self.zone or f.flags or f.action or f.health < 55
+                or not (fixed_approach(f) or f.source in (Source.MARKER, Source.NEARBY))
+                or not self.scene.matches(f.position)):
+            return True
+        p, origin = f.position[::2], previous[::2]
+        length = math.dist(p, origin)
+        if length < .14:
+            return True
+        # Cover the same renewal and braking horizon as a planned
+        # corridor. Avoid doing a path search while keys are held.
+        end = interpolate(p, origin, -.27*speed/length)
+        return self.scene.lane(p, end, .32)
 
     def room(self, f: Frame, course: float | None, speed: float) -> bool:
         """Reject a held run near a blind corner. Short controls remain guarded."""

@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## IA approach and close defense, 25 December 2026 UTC
+
+The companion in `installed-29c` retains the 0.7.7 add-on. Search and steering share the same arrival radius. A covered approach cannot turn back to a consumed bend or return via another node to an opening too close to use. Shorter direct facing checks require a fresh stationary sample. The [sight notes](LIVE_ADVENTURES.md#local-line-of-sight) describe the body checks and hunt marker limits.
+
+The offline matrix in `artifacts/ia-combat-20261225/` pairs `baseline` with `grid29c` on the same 1,584 cases. Clean completions rose from 1,484 to 1,584. The earlier controller finished 1,565 including recoveries. Cases with contact fell from 90 to zero, rejected effects from 12 to zero and directional refusals from four to zero. For the 1,565 shared finishes, average elapsed time fell from 45.01 to 44.00 seconds and average forward presses from 13.07 to 12.98. Both averaged 94.9% of forward time in holds of at least half a second. Some individual runs used more presses.
+
+The separate `terrainExtra` set uses seed 943678, varying speed, turn rate and heading across five callings and a retained book. All 252 finished. One close-range hunt brushed a modeled barrel for six simulation steps before selection became available. No effects were rejected. The field report `IA-Field-S29c` passed 36 standard and 29 stationary-facing cases plus three expected stops. All 240 synthetic Snow Furies runs completed from zero with 80 qualifying hits each. These checks establish local modeled behavior only. No new live run, UI reload or installation into the active game.
+
 ## IA combat and personal DPS, 25 December 2026 UTC
 
 Use matching **0.7.7** files for the next authorized test. The changes are verified offline. They have not been installed into the active game or reloaded. The previous live result remains **3/8**. The [combat notes](LIVE_ADVENTURES.md#combat) cover the five-second personal damage rate, target health, earned point tiers, self-care and interrupt windows. Four ranged attacks in the retained book lacked descriptions. The new individual lookup is verified with a test double only.
@@ -7,8 +15,6 @@ Use matching **0.7.7** files for the next authorized test. The changes are verif
 The local controller now records `combatTiming=1` in both the start event and result. Older receipts replay with their original timing. In 90 attack and interrupt releases across three earlier recordings, 13 pairs repeated a continuously offered button on the same target in under 0.84 seconds. The new policy suppressed all 13 repeat proposals in isolated replays. That observation cannot predict how the rest of the actual fight would have unfolded.
 
 The private checks in `artifacts/ia-combat-20261225/` compare the previous wheel with `installed-28b`. They use the same filtered ability book, explicit minimum damage, modeled channel ticks, energy regeneration, cooldowns, target health and a 0.4 second acquisition cost. In the 312 fixed damage trials, aggregate simulated DPS rose from 303.54 to 308.67. In 5,000 further damage trials it rose from 267.05 to 268.86. In 5,000 pressure trials, finishes before the health cutoff rose from 2,115 to 2,147. There were 34 gains and two losses. Use seed 829317 for that comparison. These are modeled rotations, with no game input, party credit or measured live DPS.
-
-The previous broad terrain sweep revealed stops near Camp crates, on the Hunt approach and in Dens. The smaller course checks alone missed them. Preserve the same physical input and travel limits while investigating those cases.
 
 ## Local line of sight, 25 December 2026 UTC
 

@@ -205,6 +205,9 @@ class Navigator:
     def __init__(self, *, guide: ApproachGuide | None = None):
         self._field = guide
         self.sight: SightGuide | None = None
+        # The admitted scene can also veto a drifting forward hold
+        # when the originally straight approach needed no detour.
+        self.clearance: SightGuide | None = None
         self._pending: _Pending | None = None
         self._settling_path: list[Frame] = []
         self._leg: tuple[Frame, Point, float, float | None] | None = None
@@ -677,11 +680,14 @@ class Navigator:
         # Check the actual recipient of a ready assist or interrupt too.
         # Pilot still applies ordinary target and combat eligibility before
         # issuing any turn and checks the interrupt again after settling.
+        # With a fresh stationary bearing the grid error at 0.8 units is
+        # under two degrees. Keep the more conservative travel-only gate
+        # below and avoid aim corrections on nearly overlapping positions.
         if (self.facing is not None and goal and frame.target and frame.target_health and frame.bound
                 and frame.source in (Source.OBJECTIVE, Source.ATTACKER, Source.ASSIST)
                 and frame.action in (1, 2, 3, 4, 6)
                 and not (frame.blocked or frame.casting or self._pending or self._stalled)
-                and horizontal(pos, goal) >= 1.5):
+                and horizontal(pos, goal) >= .8):
             return self._stationary_aim(frame, goal)
         if (not self._measured or now > self._expires or self._pending or self._stalled
                 or not fixed_approach(frame) or frame.source != Source.OBJECTIVE
@@ -957,6 +963,21 @@ class Navigator:
                         min(cap, max(.045, abs(time_to_turn)*.94)), "correct course")
         if distance <= stop_at:
             return None
+        if (search_area and self.clearance is not None and self.guide is None
+                and dest == frame.destination and distance-stop_at > 7. and abs(error) <= .19
+                and self._measured and not (face or self._failed_turns or self._contact
+                                           or self._bypass or self._stalled or self._slope)
+                and self.can_recover and self.recoveries == self._prior_recoveries):
+            # Only change an imminent straight W into one observed turn.
+            # Keep the actual marker, the usual turn cap and the existing
+            # stage budget. Recheck on a fresh frame before moving.
+            duration = min(.28, .70/abs(self._rate))
+            delta = self.clearance.marker_turn(frame, course, error, duration*abs(self._rate))
+            if delta:
+                self._leg = None
+                self.recoveries += 1
+                return Move("D" if delta*self._rate > 0 else "A",
+                            duration, "avoid obstacle on search approach")
         cap = .11 if not open_run else .14 if self._slope else .25 if self._bypass else .38
         reason = "cross incline" if self._bypass else "close distance"
         return Move("W", min(cap, max(.075, (distance-stop_at)/self._speed)), reason)
@@ -1267,6 +1288,12 @@ class ForwardRun:
         self.until = now+min(self.horizon, max(0., left/self._speed-.035))
         if nav._contact:
             self.until = min(self.until, nav._contact.expires)
+        if (nav.guide is None and nav.clearance is not None and moved >= .14
+                and not nav.clearance.straight_room(frame, previous.position, self._speed)):
+            # Brake now. Keep processing this observation so a first
+            # straight probe still teaches us which way we were facing.
+            # As usual a turn or slide cannot teach a straight course.
+            self.until = now
         if turning or now-self._turn_end < .12:
             # A short chord through a running turn is not a new calibrated
             # course. It can still veto travel toward a modeled obstacle.
@@ -1285,6 +1312,8 @@ class ForwardRun:
         course = math.atan2(pos[2]-self._from[2], pos[0]-self._from[0])
         self._from = pos
         nav._measure_course(course, now)
+        if self.until <= now:
+            return None  # wait for settlement before any new steering
         error = wrap_angle(desired-course)
         if nav.guide is not None and not nav.guide.room(frame, course, self._speed):
             self.until = now

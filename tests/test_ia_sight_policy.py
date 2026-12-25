@@ -9,6 +9,7 @@ import math
 import unittest
 
 from rift_taxi.ia.cover import SightGuide, prediction
+from rift_taxi.ia.geometry import Surface
 from rift_taxi.ia.guard import Stop
 from rift_taxi.ia.link import Frame, Kind, Source
 from rift_taxi.ia.navigation import Move
@@ -37,6 +38,36 @@ def decide(p, f, heading=0.):
 
 
 class SightPolicyTests(unittest.TestCase):
+    def test_search_does_not_return_to_a_firing_spot_inside_the_arrival_radius(self):
+        # Through a narrow opening the nearest lattice point has a clear
+        # shot. The actual stopping position a fraction away does not.
+        # A loop via an adjacent cell must not resurrect that near point.
+        scene = flat(*wall(1., z1=-.16), *wall(1., z0=.16))
+        f = ready(position=(0., 8., .34))
+        self.assertTrue(scene.predict((0., 8., 0.), f.destination).window)
+        self.assertEqual(scene.predict(f.position, f.destination).state, "blocked")
+        p = pilot(scene)
+        self.assertIsInstance(decide(p, f), Move)
+        self.assertEqual(p.sight.plans, 1)
+        self.assertEqual((p.casts, p.missed), (0, 0))
+
+    def test_arriving_beside_a_bend_cannot_pull_us_back_to_the_previous_one(self):
+        # The next chord was safe from the planned bend but the actual
+        # character stopped 0.20 units short of it. Retaining the PREVIOUS
+        # node as a fallback produced repeated 180-degree turns at crates.
+        scene = flat(*wall(.75, z0=.49, z1=2.))
+        f = ready(position=(0., 8., .2), destination=(5., 8., 5.))
+        guide = SightGuide(scene, f.zone)
+        guide.bind(f)
+        guide._goal = f.destination
+        guide._route = [(0., 1.5), (0., 0.), (1.5, 0.)]
+        self.assertTrue(scene.lane((0., 0.), (1.5, 0.), .45))
+        self.assertFalse(scene.lane(f.position[::2], (1.5, 0.), .45))
+        self.assertTrue(guide.covered(f))
+        angle, remaining = guide.steer(f, f.destination, 3.)
+        self.assertTrue(remaining == 0. or math.sin(angle) < 0.)
+        self.assertNotIn((0., 1.5), guide._route)
+
     def test_reposition_before_first_attempt_and_recheck_target(self):
         f = ready()
         p = pilot(flat(*wall(4., z0=-1., z1=4.)))
@@ -100,9 +131,25 @@ class SightPolicyTests(unittest.TestCase):
         self.assertEqual(prediction(flat(), f.zone+1, f).state, "unknown")
         self.assertEqual(prediction(flat(), f.zone, replace(f, target=0)).state, "unknown")
 
+    def test_thin_vertical_clearance_favors_a_better_opening_before_combat(self):
+        # The nominal chest ray passes over a railing, but the midpoint
+        # between waist and chest is hidden. A lower railing stays usable.
+        f = ready()
+        for height, expected in ((9.08, Click), (9.14, Move)):
+            p = pilot(flat(*wall(4., high=height)))
+            view = prediction(p.sight.scene, f.zone, f)
+            self.assertEqual(view.state, "uncertain")
+            self.assertIsInstance(decide(p, f), expected)
+            self.assertEqual(p.sight.blocks, 0)
+            enemy = replace(f, source=Source.ATTACKER, flags=129, action=6)
+            self.assertIsInstance(p.choose(enemy, 1., heading=0.), Click)
+
     def test_look_for_a_better_angle_when_only_the_head_or_one_side_is_visible(self):
         f = ready()
-        for faces in (wall(4., high=9.55), wall(4., z0=-2., z1=.02)):
+        # A hanging flap can hide chest and head along the centerline
+        # even when one edge and the waist are exposed.
+        for faces in (wall(4., high=9.55), wall(4., z0=-2., z1=.02),
+                      wall(4., low=9.14, z0=-2., z1=.02)):
             p = pilot(flat(*faces))
             view = prediction(p.sight.scene, f.zone, f)
             self.assertEqual(view.state, "uncertain")
@@ -305,6 +352,71 @@ class SightPolicyTests(unittest.TestCase):
                                        heading=0.), Click)
         with self.assertRaisesRegex(Stop, "budget"):
             p.choose(f, 5.1)
+
+    def test_open_direct_approach_brakes_before_drifting_into_side_cover(self):
+        # Straight to the target was clear. The actual W chord skews
+        # toward a low rack beside that lane. Only veto renewal here.
+        f = ready(action=0, reach=4)
+        for obstacle in (False, True):
+            p = pilot(flat(*wall(2., high=8.8, z0=.7, z1=1.7)) if obstacle else flat())
+            move = p.choose(f, 0., heading=0.)
+            self.assertEqual(move.key, "W")
+            self.assertFalse(p.sight.active)
+            run = p.nav.begin_run(f, move, .01)
+            newer = replace(f, position=(.60, 8., .18), sequence=f.sequence+1, clock=f.clock+10)
+            run.advance(newer, .11, turning=False)
+            self.assertEqual(run.until <= .11, obstacle)
+            self.assertEqual(p.sight.plans, 0)
+
+    def test_braking_on_the_first_straight_probe_preserves_the_measured_course(self):
+        # With no stationary facing feed, the first probe can reveal that
+        # we are pointing away from the target and toward a fence. Reuse
+        # that measurement to turn instead of probing into it again.
+        f = ready(action=0, reach=4)
+        p = pilot(flat(*wall(-2., high=8.8)))
+        move = p.choose(f, 0.)
+        run = p.nav.begin_run(f, move, .01)
+        newer = replace(f, position=(-.60, 8., 0.), sequence=f.sequence+1, clock=f.clock+10)
+        self.assertIsNone(run.advance(newer, .11, turning=False))
+        self.assertLessEqual(run.until, .11)
+        p.nav.sent(f, move, .11, .10)
+        self.assertIsNone(p.choose(replace(newer, sequence=f.sequence+2, clock=f.clock+20), .21))
+        next_move = p.choose(replace(newer, sequence=f.sequence+3, clock=f.clock+30), .31)
+        self.assertIn(next_move.key, ("A", "D"))
+
+    def test_straight_marker_approach_can_turn_away_from_a_confirmed_edge(self):
+        # The last motion and the marker point through the end of a
+        # fence. One forward-facing correction clears it. No selected
+        # target, shot or firing-position route can be inferred here.
+        f = ready(action=0, reach=4, source=Source.MARKER, destination=(60., 8., 0.),
+                  radius=15, target=0, target_health=0, controls=7)
+        scene = flat(*wall(1.5, z0=-2., z1=.2))
+
+        def approach(layer, rate, frame=f, *, calibrated=True, recoveries=0):
+            p = pilot(layer)
+            nav = p.nav
+            nav.clearance, nav.facing = p.sight, 0.
+            nav._rate, nav._measured = rate, calibrated
+            nav.recoveries = recoveries
+            move = nav.approach(frame, 0., stop_at=3., search_area=True)
+            self.assertFalse(p.sight.active)
+            self.assertEqual(p.sight.plans, 0)
+            if move.key != "W":
+                self.assertLessEqual(move.seconds, .28)
+                self.assertEqual(nav.recoveries, recoveries+1)
+                self.assertIsNone(nav.begin_run(frame, Move("W", .1, "no pending run"), 0.))
+            return move.key
+
+        self.assertEqual(approach(scene, -2.4), "A")
+        self.assertEqual(approach(scene, 3.1), "D")
+        self.assertEqual(approach(flat(), 3.1), "W")
+        box = Surface.box("approximate", (1.5, 8., -2.), (1.6, 10., .2))
+        self.assertEqual(approach(flat(box), 3.1), "W")
+        self.assertEqual(approach(scene, 3.1, recoveries=1), "W")
+        self.assertEqual(approach(scene, 3.1, calibrated=False), "W")
+        self.assertEqual(approach(flat(floor=lambda x, z: None), 3.1), "W")
+        self.assertEqual(approach(scene, 3.1, replace(f, destination=(60., 0., 0.))), "W")
+        self.assertEqual(approach(scene, 3.1, replace(f, zone=f.zone+1)), "W")
 
     def test_losing_sight_while_running_brakes_without_replanning_held(self):
         f = ready()

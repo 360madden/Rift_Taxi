@@ -491,6 +491,7 @@ class Pilot:
         # Never carry direct orientation across a missing sample. The
         # ordinary optical path uses only independently measured travel.
         self.nav.facing = heading
+        self.nav.clearance = self.sight
         if self.sight is not None:
             self.sight.bind(frame)
             if not self.sight.active:

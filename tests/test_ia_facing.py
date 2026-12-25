@@ -117,6 +117,23 @@ class HeadingTests(unittest.TestCase):
                     self.assertIsNone(Pilot().choose(replace(enemy, action=0), 1., heading=math.pi))
         self.assertIsNone(Pilot().choose(replace(f, source=Source.ATTACKER), 1., heading=math.pi))
 
+    def test_stationary_aim_can_turn_to_an_attacker_just_behind_us(self):
+        # A simulated ambush at 1.38 units exhausted four attempts
+        # because the old 1.5-unit cutoff ignored a fresh facing sample.
+        f = fixture()[1]
+        for button in (1, 6):
+            enemy = replace(f, source=Source.ATTACKER, flags=129, action=button,
+                            destination=(f.position[0]-1.375, *f.position[1:])).validated()
+            turn = Pilot().choose(enemy, 1., heading=0.)
+            self.assertIsInstance(turn, Move)
+            self.assertIn(turn.key, ("A", "D"))
+            self.assertLessEqual(turn.seconds, .28)
+            self.assertEqual(Pilot().choose(enemy, 1., heading=math.pi).button, button)
+            # No walking or blind turn for a nearly overlapping target.
+            near = replace(enemy, destination=(f.position[0]-.25, *f.position[1:]))
+            self.assertIsInstance(Pilot().choose(near, 1., heading=0.), Click)
+            self.assertIsNone(Pilot().choose(replace(enemy, action=0), 1., heading=0.))
+
     def test_a_second_obstruction_changes_the_escape_point_without_resetting_its_limits(self):
         from rift_taxi.ia.steering import Contact
 

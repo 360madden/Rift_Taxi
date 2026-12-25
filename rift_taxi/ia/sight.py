@@ -55,8 +55,8 @@ class View:
     # A low sill can leave an opening for the center, both sides and
     # upper body. A single visible point above cover is insufficient.
     window: bool = False
-    # A head or one edge can be visible while the central strip from
-    # waist to chest is obscured. Prefer a better angle on approach,
+    # Part of the target can be visible with little vertical clearance
+    # along the centerline. Prefer a better angle on approach,
     # but do not count this as a definite block or delay self-defense.
     screened: bool = False
 
@@ -231,22 +231,29 @@ class Scene:
             sx, sz = -offset*dz/span, offset*dx/span
             check = self._ray((x+sx, y+height, z+sz), (u+sx, v+height, w+sz))
             if check.state != first.state:
+                # A clear side ray after a blocked head and chest can
+                # mean a hanging edge. A clear head instead needs both
+                # waist and chest corroboration. Keep both predictions
+                # uncertain so they never veto an emergency response.
                 screened = (first.state == "blocked" and check.state == "open"
-                            and all(self._ray((x, y+h, z), (u, v+h, w)).state == "blocked"
-                                    for h in (1., 1.4)))
+                            and self._ray((x, y+1.4, z), (u, v+1.4, w)).state == "blocked"
+                            and (height == 1.2 or self._ray((x, y+1., z), (u, v+1., w)).state == "blocked"))
                 window = first.state == "open" and height == 1. and check.state == "blocked"
                 if window:
-                    # Keep one link increment of vertical reserve over a
-                    # low lip, including a positive observed foot offset.
-                    # A higher floor elsewhere must not create clearance.
+                    # Check halfway between the waist and chest before
+                    # relying on a narrow gap over a low lip. A higher
+                    # floor elsewhere must not create clearance.
                     base = min(y, self.floor((x, z))[0])
                     tip = v if airborne else min(v, floor[0])
+                    mid = self._ray((x, base+1.1, z), (u, tip+1.1, w))
+                    screened = mid.state == "blocked"
                     reserve = 1.2-1/64
                     # Retain space for a small settling translation when
                     # emerging from behind a post. Only shift the shooter.
-                    window = all(self._ray((x-dz*r/span, base+reserve, z+dx*r/span),
-                                           (u, tip+reserve, w)).state == "open"
-                                 for r in (0., -.18, .18))
+                    window = mid.state == "open" and all(
+                        self._ray((x-dz*r/span, base+reserve, z+dx*r/span),
+                                  (u, tip+reserve, w)).state == "open"
+                        for r in (0., -.18, .18))
                 return View("uncertain", "partial cover", first.distance, window, screened)
         return View(first.state, first.reason, first.distance, first.state == "open")
 
@@ -304,23 +311,32 @@ class Scene:
         Use swept horizontal caps and the full 2.2-unit actor height over
         every linear piece. No inferred water, jumping or alternate floor.
         """
+        return self.clearance(a, b, radius, support) is True
+
+    def clearance(self, a: XZ, b: XZ, radius: float, support=frozenset()) -> bool | None:
+        """True for a clear lane, False for body contact with a modeled face.
+
+        Unknown cells, steep or uncertain ground and approximate bounds
+        cannot establish either result. A planner needs positive clearance.
+        A steering correction away from a wall needs actual face contact.
+        """
         for piece in self._pieces(a, b):
             if piece is None:
-                return False
+                return None
             _, _, p, q, h0, h1, _ = piece
             if (max(abs(h0[0]-h1[0]), abs(h0[1]-h1[1])) > .70*math.dist(p, q)+1e-8
                     or max(abs(h0[0]-h0[1]), abs(h1[0]-h1[1])) > .40):
-                return False
+                return None
             low, high = min(*h0, *h1), max(*h0, *h1)+2.2
             if support:
                 # Keep head clearance even at the top of a raised ramp.
                 high += .55
             for tile in _tiles(p, q, radius):
                 if self.cell(*tile) is None:
-                    return False
+                    return None
                 for face in self.faces(*tile):
                     if support and face in support:
                         continue
                     if face.touches(p, q, radius, low, high):
-                        return False
+                        return None if face.box_bound else False
         return True
