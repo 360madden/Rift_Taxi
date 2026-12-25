@@ -220,6 +220,33 @@ function taxi.objectiveOpen(o)
         and o.count>0 and type(o.countDone)=="number" and o.countDone>=o.count)
 end
 
+-- Only independent, plain bounties can share a visibility scan. Keep
+-- the ordinary journal order for escorts, loot instructions, structures,
+-- creature families and anything qualified by a place or a second verb.
+local function bounty(o)
+    local subject=taxi.killSubject(o)
+    if not subject or taxi.destructible(o) or taxi.creatureFamily(subject) then return end
+    local verb,tail=taxi.label(o):match("^(%a+) (.+)$")
+    if not kills[verb] then return end
+    tail=tail:gsub("^%d+ ",""):gsub("^the ",""):gsub("^an? ","")
+    if tail==subject then return subject end
+end
+
+function taxi.otherBounties(s)
+    if not taxi.linkEpoch or not s.quest or s.quest.domain~="instant" or s.task
+        or not bounty(s.objective) then return end
+    local others
+    for i,o in pairs(s.quest.objective or {}) do
+        if i~=s.index and taxi.objectiveOpen(o) then
+            local subject=bounty(o)
+            if not subject then return end
+            others=others or {}
+            others[i]=subject
+        end
+    end
+    return others
+end
+
 function taxi.openObjective(s,q)
     local chosen, index, matched
     for i,o in pairs(q.objective or {}) do

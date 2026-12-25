@@ -405,7 +405,8 @@ class Navigator:
         pos, goal = frame.position, frame.destination
         if self._contact and self._stalled:
             self._contact.note_slide(pos)
-        if (self.guide is not None or self._contact or self._stalled or self._slope or not goal
+        if (self.guide is not None or self._contact or self._stalled or not goal
+                or (self._slope and not (self._measured and self._origin))
                 or not fixed_approach(frame) or horizontal(pos, goal) < 7.):
             return
         bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
@@ -426,8 +427,10 @@ class Navigator:
             previous = self._last_wall
             if previous and (now >= previous.expires or self.travelled >= previous.limit+6.):
                 previous = None
-            self._contact.plan_turn(self._origin, self._rate, gap=gap, previous=previous)
-            self._last_wall = self._contact
+            self._contact.plan_turn(self._origin, self._rate, gap=gap, previous=previous,
+                                    slope=self._slope)
+            if not self._slope:
+                self._last_wall = self._contact
 
     def seek_opening(self, first: Frame, second: Frame, frame: Frame, now: float, *, final: bool) -> None:
         """Consider a different line after facing a stationary target did not help.

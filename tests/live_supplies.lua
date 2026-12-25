@@ -64,6 +64,9 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
     elseif mode=="cargo" then
         route[1][1]="Bring 1 Sealed Crate and 1 Field Kit to Quartermaster Tia"
         route[2][2]="Field Kit"
+    elseif mode=="bounty" then
+        route[7][1],route[7][2]="Kill the Scoutmaster","Scoutmaster"
+        table.insert(route,8,{"Defeat the Outpost Captain","Outpost Captain",72,"attack"})
     elseif acquire then
         route[10][1]=false
         table.insert(route,10,{"Retrieve a Powder Keg from Supply Chests and use it to destroy the Iron Gate",
@@ -96,6 +99,20 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
                     [9]={description="Gather Wolf Pelts from Lynxes",countDone=2,count=2},
                     hides=goal,
                 }
+            elseif mode=="bounty" and step==7 then
+                quest.objective={
+                    [1]={description=route[8][1],countDone=0,count=1},
+                    [3]={description="Slay Mercenary",complete=true},
+                    scout=goal,
+                }
+                -- The earlier goal is only visible as somebody else's
+                -- target. Complete the second open goal first.
+                world.taken=unit("taken",route[8][2],60,"hostile")
+                world.taken.tagged="other"
+                world.done=unit("done","Mercenary",61,"hostile")
+            elseif mode=="bounty" and step==8 then
+                world.taken,world.done=nil,nil
+                quest.objective={[1]=goal,scout={description=route[7][1],count=1,countDone=1}}
             end
         end
         local attackable=row[4]=="attack" or row[4]=="drop"
@@ -294,7 +311,8 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         assert(complete and not active and #effects==#route)
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
-        assert(entry.objectiveHits==8 and entry.learnedDamage==400)
+        local hits=mode=="bounty" and 10 or 8
+        assert(entry.objectiveHits==hits and entry.learnedDamage==hits*50)
         if hovered then hovered.leave() end
         if field then return entry.hits end
         return table.concat(effects,",")

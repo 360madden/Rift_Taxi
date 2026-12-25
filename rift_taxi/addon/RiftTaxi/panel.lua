@@ -237,9 +237,8 @@ local function update()
     last, seq = now, seq + 1
     local frame, reason = taxi.sample(now)
     if not frame then waiting(reason) return end
-    local s = taxi.observe(frame, prior)
+    local s = taxi.observe(frame, prior, card:GetVisible() and taxi.findNearby)
     prior = nil
-    if card:GetVisible() then s.nearby=taxi.findNearby(s) end
     s.slots, s.eligible, s.interrupt = taxi.profile(s.abilities)
     s.bound = taxi.sync(s, card:GetVisible())
     taxi.syncTarget(s,card:GetVisible())

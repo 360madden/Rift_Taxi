@@ -154,22 +154,32 @@ end
 -- A batch can be a second old by the time the next target click is
 -- ready. Recheck only its winner between scans. The unit can move, die,
 -- change ownership or cease to be relevant to the current objective.
-local function candidate(s,t,id,spec)
+local function candidate(s,t,id,spec,bounties)
     if type(t)~="table" or t.id~=id or t.zone~=s.player.zone then return end
     if type(spec)=="string" and (Inspect.Unit.Lookup(spec)~=id
         or Inspect.Unit.Lookup(spec..".owner")) then return end
     local interaction=taxi.linkEpoch and taxi.interactTarget(s,t)
+    local bounty
     if taxi.targetReason(s,t)~="objective" and not interaction then
-        return
+        if not bounties or t.relation~="hostile" then return end
+        for i,subject in pairs(bounties) do
+            if taxi.exactSubject(subject,t.name) then
+                if bounty~=nil then return end
+                bounty=i
+            end
+        end
+        if bounty==nil then return end
+        local trial={player=s.player,quest=s.quest,objective=s.quest.objective[bounty]}
+        if taxi.targetReason(trial,t)~="objective" then return end
     end
     local d=taxi.distance(s.player,t)
     if d and d<=120 then
         return {id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,spec=spec,
-            interaction=interaction}
+            interaction=interaction,bounty=bounty}
     end
 end
 
-local function findCandidate(s, cache)
+local function findCandidate(s, cache, bounties)
     local list = Inspect.Unit.List()
     if type(list)~="table" then return end
     local ids={}
@@ -196,7 +206,7 @@ local function findCandidate(s, cache)
             -- An unaddressable NPC (false specifier) may still be useful
             -- to look for. Owner and ability target checks run independently
             -- on the real selection before showing any attack suggestion.
-            local found=candidate(s,t,id,list[id])
+            local found=candidate(s,t,id,list[id],bounties)
             -- Retrieve an owned drop before pulling another living
             -- source. Recheck ownership again on the actual selection.
             if found and (not best or (found.interaction=="loot" and best.interaction~="loot")
@@ -249,20 +259,26 @@ function taxi.findNearby(s)
         return assistCandidate(s)
     end
     if not subject or p.combat then search=nil return end
+    -- Rebuild from this journal, including on a cached unit recheck.
+    -- Rescan as soon as a multi-kill list becomes a single objective.
+    local bounties=taxi.otherBounties(s)
+    s.multipleBounties=bounties~=nil
     if not search or search.run~=s.contribution or search.index~=s.index
+        or search.multiple~=s.multipleBounties
         or search.subject~=subject or search.escort~=guide or search.mode~=mode then
-        search={run=s.contribution,index=s.index,subject=subject,cursor=0,escort=guide,mode=mode}
+        search={run=s.contribution,index=s.index,subject=subject,cursor=0,escort=guide,
+                mode=mode,multiple=s.multipleBounties}
     end
     if not search.at or s.at-search.at>=1 then
         search.at=s.at
-        local ok, result=pcall(findCandidate,s,search)
+        local ok, result=pcall(findCandidate,s,search,bounties)
         search.best=ok and result or nil
     elseif not guide and search.best then
         local best=search.best
         if best.assist then
             search.best=assistCandidate(s)
         else
-            search.best=candidate(s,detail(Inspect.Unit.Detail,best.id),best.id,best.spec)
+            search.best=candidate(s,detail(Inspect.Unit.Detail,best.id),best.id,best.spec,bounties)
         end
     end
     if guide then

@@ -124,6 +124,39 @@ class FeedbackTests(unittest.TestCase):
         unknown = Contact((0., 8., 0.), 0., 8., 10.)
         self.assertIsNone(unknown.flank((-.8, 8., 0.), math.pi, .8))
 
+    def test_stall_on_a_grade_takes_a_short_cross_slope_probe_after_calibration(self):
+        # A moderate slope ends the long run. On a subsequent stall,
+        # short opposite turns can both point into the same incline.
+        # Steer across the approach, with no long hold until level again.
+        for rate in (math.pi, -2.4):
+            for measured in (True, False):
+                nav = Navigator()
+                f = selected()
+                nav.observe(f, 0.)
+                nav._rate, nav._measured = rate, measured
+                nav.sent(f, Move("W", .14, "approach"), .14, .14)
+                f = replace(f, position=(.9, 7.5, 0.))
+                nav.observe(f, .21)
+                self.assertTrue(nav.observe(f, .33))
+                move = nav.approach(f, .33, stop_at=3.)
+                self.assertEqual(move.key, "W")
+                self.assertIsNone(nav.begin_run(f, move, .33))
+                nav.sent(f, move, .47, move.seconds)
+                nav.observe(f, .54)
+                self.assertTrue(nav.observe(f, .65))
+                redirect = nav.approach(f, .65, stop_at=3.)
+                if not measured:
+                    self.assertIsNone(nav._contact)
+                    continue
+                self.assertEqual(redirect.key, "D" if rate>0 else "A")
+                self.assertAlmostEqual(nav._contact.point[0], f.position[0])
+                self.assertAlmostEqual(nav._contact.point[2], 4.5)
+                self.assertLessEqual(nav._contact.expires, .65+8.)
+                self.assertLessEqual(nav._contact.limit, nav.travelled+8.)
+                self.assertEqual(nav.recoveries, 1)
+                nav.observe(replace(f, target=402), .75)
+                self.assertIsNone(nav._contact)
+
     def test_distinguish_a_small_slide_into_a_gap_from_frozen_or_opposite_motion(self):
         for rate in (math.pi, -2.4):
             for side in (-1., 1.):

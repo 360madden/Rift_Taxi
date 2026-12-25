@@ -103,17 +103,19 @@ def check_supplies(start):
                 ("Aster", "mage", "Arcane Bolt", 21, "mana"),
                 ("Ash", "primalist", "Totem Strike", 12, "energy"))
     for profile in profiles:
-        for mode in ("normal", "clear-target", "props", "split", "cargo", "fetch-tool", "auto-credit"):
+        for mode in ("normal", "clear-target", "props", "split", "cargo", "fetch-tool",
+                     "auto-credit", "bounty"):
             p = Paired(start(*profile, mode))
             outcome = p.run()
             assert outcome.completed, (profile, mode, str(outcome), p.frame)
-            prefix = "pickup,pickup,deliver,drop,drop,deliver,attack,operate,operate,"
+            bounty = int(mode == "bounty")
+            prefix = "pickup,pickup,deliver,drop,drop,deliver,"+"attack,"*(1+bounty)+"operate,operate,"
             extra = int(mode == "fetch-tool")
             assert p.game.receipt() == prefix+"acquire,"*extra+"grant,operate,attack"
             pilot = p.driver.pilot
             interactions = 8 if mode == "auto-credit" else 10+extra
-            assert (pilot.casts, pilot.interactions, pilot.placements) == (8, interactions, 0)
-            assert pilot.selections == (14 if mode == "clear-target" else 12+extra)
+            assert (pilot.casts, pilot.interactions, pilot.placements) == (8+2*bounty, interactions, 0)
+            assert pilot.selections == (14 if mode == "clear-target" else 12+extra+bounty)
     for mode, effects, cause in (("no-bag", 0, "quest bag"), ("group-only", 5, "required items"),
                                  ("no-rights", 3, "loot rights"), ("old-tool", 9, "quest ability"),
                                  ("no-grant", 10, "quest ability"), ("no-event", 12, "expired")):
@@ -121,7 +123,7 @@ def check_supplies(start):
         outcome = p.run()
         assert not outcome.completed and cause in str(outcome), (mode, str(outcome), p.frame)
         assert len(p.game.effects) == effects and not p.frame.finished
-    print("Supply runs passed for all five callings, seven journal/target paths and six negative controls")
+    print("Supply runs passed for all five callings, eight journal/target paths and six negative controls")
 
 
 def check_encounters(start):

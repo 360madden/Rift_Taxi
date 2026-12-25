@@ -258,5 +258,64 @@ do
     assert(taxi.interactTarget(repair,t)=="use" and not taxi.targetReason(repair,t))
     t.tagged="other"
     assert(not taxi.interactTarget(repair,t))
+    do
+        -- Revalidate the rotating unit scan against each fresh journal
+        -- row. A cached second bounty cannot outlive its target or tag.
+        local prior,epoch=Inspect.Unit,taxi.linkEpoch
+        taxi.linkEpoch=77
+        local one={description="Kill the Scoutmaster"}
+        local two={description="Defeat the Outpost Captain"}
+        local rows={[2]=one,second=two,[7]={description="Kill Sniper",complete=true}}
+        local snap={quest={domain="instant",objective=rows},objective=one,index=2,
+            contribution={},player=who,at=0}
+        local enemy={id="foe",name="Outpost Captain",relation="hostile",health=40,zone=who.zone,
+            availability="full",coordX=3,coordY=0,coordZ=2}
+        local owner,scans=nil,0
+        Inspect.Unit={
+            Lookup=function(k)
+                if k=="focus" then return "foe" end
+                if k=="focus.owner" then return owner end
+            end,
+            List=function() scans=scans+1 return {foe="focus"} end,
+            Detail=function(k)
+                if k=="foe" then return enemy end
+                if type(k)=="table" and k.foe then return {foe=enemy} end
+            end,
+        }
+        local function visible()
+            snap.at=snap.at+1.1
+            local before=scans
+            local nearby=assert(taxi.findNearby(snap))
+            assert(nearby.bounty=="second" and scans==before+1)
+            snap.at=snap.at+.12
+        end
+        visible()
+        owner="pet-owner"
+        assert(not taxi.findNearby(snap) and scans==1)
+        owner=nil
+        for k,v in pairs({tagged="other",health=0,player=true,zone="elsewhere",relation="friendly",
+                name="Young Outpost Captain",pvp=true,offline=true,blocked=true}) do
+            visible()
+            local old=enemy[k]
+            enemy[k]=v
+            assert(not taxi.findNearby(snap),k)
+            enemy[k]=old
+        end
+        visible()
+        two.count,two.countDone=2,2
+        assert(not taxi.findNearby(snap))
+        two.countDone=1
+        visible()
+        for _,other in ipairs({"Collect Lockboxes", "Escort the Outpost Captain",
+                "Kill the Outpost Captain for Orders","Destroy the Outpost Captain",
+                "Kill the Bandits in the camp", "Kill the Bandits and collect maps"}) do
+            two.description=other
+            assert(not taxi.otherBounties(snap),other)
+        end
+        two.description="Slay Outpost Captain"
+        taxi.linkEpoch=nil
+        assert(not taxi.otherBounties(snap))
+        Inspect.Unit,taxi.linkEpoch=prior,epoch
+    end
     print("Quest bag, fetch, drop ownership and interaction checks passed")
 end

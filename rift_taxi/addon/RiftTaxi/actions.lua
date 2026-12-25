@@ -154,7 +154,11 @@ function taxi.syncTarget(s,shown)
             -- owned corpse above are still independently eligible.
             local stale=s.target and (s.target.health==0 or s.target.relation=="friendly")
                 and taxi.matches(target,s.target.name)
-            if s.nearby or not stale then command=taxi.targetCommand(s.nearby,target) end
+            -- Between two open kills the journal can lag behind the
+            -- dead selection. Never guess a partial name in that gap.
+            if s.nearby or not (stale or s.multipleBounties) then
+                command=taxi.targetCommand(s.nearby,target)
+            end
         end
     end
     if safe then interactButton.frame:SetVisible(not not (usable and interactButton.bound)) end

@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Concurrent kill objectives, 25 December 2026 UTC
+
+[1a36227 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51729366889). The 0.7.2 package handles independent named enemies in the same unit scan, rejects stale or claimed units and uses a short cross-slope aim after a measured stall. No change to the live allowance, installation or trial bounds. The last recorded game version of the add-on is 0.6.5.
+
+The installed build passed 40 complete simulated supply adventures and six expected stops. The private `artifacts/ia-field/IA-Field-12/review.html#supplies` shows 15/15 default and 12/12 directional completions without a map. Dens finished 96/96 varied directional starts. The 48-start Watch samples finished 23 Camp, 33 Hunt, 45 Supplies and 48 Douse runs. These are modeled outcomes. The saved objectives for Gnar Gems, Drilling for Gems and Planar Defense still need more specific coverage.
+
 ## Required items and tools, 25 December 2026 UTC
 
 [25c8ce2 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51727362126). The current package pairs add-on 0.7.1 with the local controller. Everything here ran offline. No game input or installation. The last recorded in-game version is 0.6.5 and the live allowance is spent.

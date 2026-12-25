@@ -116,7 +116,7 @@ function taxi.invalidate()
     taxi.current = nil
 end
 
-function taxi.observe(s, saved)
+function taxi.observe(s, saved, scan)
     local previous = taxi.current
     if not owner or owner.id ~= s.player.id or owner.shard ~= s.player.shard
         or owner.name ~= s.player.name or owner.calling ~= s.player.calling
@@ -180,6 +180,14 @@ function taxi.observe(s, saved)
             -- Resolve after selecting the actual IA objective, before
             -- search, attribution or any button state can use its nouns.
             if taxi.linkEpoch and s.quest then taxi.resolveTask(s) end
+            if scan then
+                s.nearby=scan(s)
+                -- A second open bounty can be visible before the first.
+                -- Use its actual journal row for recording and controls.
+                -- A candidate never becomes the player's selection.
+                local index=s.nearby and s.nearby.bounty
+                if index~=nil then s.objective,s.index=active.objective[index],index end
+            end
         end
         local old = previous and previous.objective
         -- A kill can clear the selection just before Event.Combat.Damage.

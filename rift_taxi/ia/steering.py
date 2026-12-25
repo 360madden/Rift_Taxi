@@ -167,7 +167,7 @@ class Contact:
             self.slid = cross*self.side > .06
 
     def plan_turn(self, origin: Point, rate: float, *, gap: float = math.inf,
-                  previous: Contact | None = None) -> None:
+                  previous: Contact | None = None, slope: bool = False) -> None:
         """Use a measured turn response to continue on the current side.
 
         Aim just behind perpendicular to escape a head-on obstruction.
@@ -182,7 +182,14 @@ class Contact:
         if abs(cross) > 2*gap:
             cross = -cross
         self.side = math.copysign(1., cross)
-        if (previous and previous.side is not None
+        if slope:
+            # On uneven ground stay near the last stable sample. A short
+            # perpendicular aim avoids retracing the grade. Navigator
+            # still requires a new, settled step before allowing a run.
+            angle = self.course+self.side*math.pi/2
+            x, y, z = self.origin
+            self.point = x+4.5*math.cos(angle), y, z+4.5*math.sin(angle)
+        elif (previous and previous.side is not None
                 and 2. < horizontal(previous.origin, self.origin) < FLANK_LIMIT):
             # Don't zigzag at the next post of the same fence. Only two
             # distinct, mainly lateral contacts suggest an edge to follow.
@@ -194,7 +201,7 @@ class Contact:
                 angle = tangent+.23*self.side
                 self.point = x+5.7*math.cos(angle), y, z+5.7*math.sin(angle)
         self.turn = "D" if self.side*rate > 0 else "A"
-        self.remaining = min(.77, 2.05/abs(rate))
+        self.remaining = min(.77, (math.pi/2 if slope else 2.05)/abs(rate))
 
     def after_turn(self, key: str, duration: float) -> bool:
         """Permit only the second part of a two-part redirect.
