@@ -2,7 +2,7 @@
 -- event handlers and UI frames as live_addon.lua. Model the effects of
 -- actual bound macros. No script strings are evaluated, no real controls
 -- are used, and no state is read from a RIFT installation.
-local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,councilBook)
+local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,retainedBook)
     -- A field supplies only the fake client's spawn points and line of
     -- effect. Its surfaces and the locations of later stages are never
     -- published to the driver as movement or objective progress.
@@ -12,6 +12,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
     end
     local ridge=mode=="ridge" or (field and field.hunt)
     local council=mode=="council"
+    local winter=mode=="winterguard"
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
     local dens=field and field.den
     local me=player("actor-"..name)
@@ -41,7 +42,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
         end
         world[id]=t
     end
-    if not council and not (field and (field.hunt or field.douse or field.den)) then
+    if not (council or winter) and not (field and (field.hunt or field.douse or field.den)) then
         spawn("first","Sentry",20,"hostile")
         if not field then spawn("second","Sentry",35,"hostile") end
         spawn("captive","Captive",46,"friendly")
@@ -55,7 +56,13 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
         objective={[1]=kill,[4]=rescue,[8]=deploy}}
     local douse,ambushAt
     local defenses=0
-    if council then
+    local aroundCorner=false
+    if winter then
+        kill.description="Kill Winterguard Assassins at the Chancel of Labors"
+        kill.count=8
+        kill.indicator={{x=64,y=22,z=0,radius=75}}
+        quest.objective={[1]=kill}
+    elseif council then
         kill.description="Kill leaders of the Goblin War Council in Sterling Hills 0/2"
         kill.indicator={{x=131,y=8,z=0,radius=20}}
         quest.objective={[1]=kill}
@@ -93,7 +100,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
     local cost="cost"..resource:sub(1,1):upper()..resource:sub(2)
     -- A private offline run may supply inert learned abilities without
     -- changing the modeled encounter geometry or any production code.
-    local retained=(council and councilBook) or (field and field.book)
+    local retained=((council or winter) and retainedBook) or (field and field.book)
     local abilities=retained or {}
     if not retained then
         local attack={id="specific-"..name,name=spell,rangeMax=reach,description="Deals 50 damage."}
@@ -157,7 +164,17 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
         -- outer loop. Every grid cell uses the real frame's display color.
         now=now+.11
         me.coordX,me.coordY,me.coordZ=x,y,z
-        if council and kill.countDone<kill.count then
+        if winter and kill.countDone<kill.count then
+            -- Until the blind corner is cleared the name macro yields
+            -- nothing. The real add-on must discover each new unit.
+            aroundCorner=aroundCorner or (x>=31 and z>=2)
+            local id="assassin"..kill.countDone
+            if aroundCorner and not world[id] then
+                local at=45+5*kill.countDone
+                spawn(id,"Winterguard Assassin",at,"hostile")
+                world[id].coordY,world[id].coordZ=8+.045*at,6+3*(kill.countDone%2)
+            end
+        elseif council and kill.countDone<kill.count then
             if x>=28 and not ambushAt then
                 ambushAt=now
                 local angle=heading+math.rad(108)
@@ -238,7 +255,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
             end
         end
         if finishAt and now>=finishAt then
-            if not (douse or ridge or dens or council) and deploy.countDone==0 then
+            if not (douse or ridge or dens or council or winter) and deploy.countDone==0 then
                 deploy.countDone,finishAt=1,nil
             elseif field and field.noCredit then
                 -- Even a full counter does not justify a receipt.
@@ -281,6 +298,10 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
         elseif dens and (command=="targetexact Wolf Den" or command=="target wolf den") then
             assert(not locked and kill.countDone<3)
             local id="den"..kill.countDone
+            if world[id] then selected=id end
+        elseif winter and (command=="target winterguard assassin" or command=="targetexact Winterguard Assassin") then
+            assert(not locked and kill.countDone<8)
+            local id="assassin"..kill.countDone
             if world[id] then selected=id end
         elseif council and command:match("^targetexact ") then
             local id="leader"..kill.countDone
@@ -346,7 +367,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
                     effects[#effects+1]="Defeated "..unit.name
                     if field and not ridge and kill.countDone==1 then spawn("second","Sentry",35,"hostile") end
                 end
-                if (ridge or dens or council) and kill.countDone==kill.count then finishAt=now+.55 end
+                if (ridge or dens or council or winter) and kill.countDone==kill.count then finishAt=now+.55 end
             end
         elseif command=="cast Self Care" then
             assert(recovery and locked)
@@ -394,7 +415,10 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,co
         assert(complete and not active)
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
-        if council then
+        if winter then
+            assert(aroundCorner and kill.countDone==8 and entry.hits==16)
+            assert(entry.objectiveHits==16 and entry.learnedDamage==800)
+        elseif council then
             assert(kill.countDone==2 and defenses==1 and entry.hits==6)
             assert(entry.objectiveHits==4 and entry.learnedDamage==300)
         elseif dens then

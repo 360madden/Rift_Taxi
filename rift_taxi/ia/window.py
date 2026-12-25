@@ -90,8 +90,8 @@ def preview_message(data: dict) -> tuple[str, str]:
     control = "Controls bound" if data["bound"] else "Controls unavailable"
     summary = commands.preview_context(data)
     note = data.get("objectiveNote") or control+". Turn IA link off before starting."
-    return (f"{data['objective'].title()} objective{count}",
-            state+"\n"+summary+"\n"+note)
+    title = "Hunt already started" if data.get("huntInProgress") else data["objective"].title()+" objective"
+    return title+count, state+"\n"+summary+"\n"+note
 
 
 class Window:
@@ -491,7 +491,7 @@ class Window:
                       f"Select Preview link, then switch back within {job.args.delay} seconds.\n"
                       "Leave Character empty to use the active player.")
         else:
-            self.show("Before you start", "Join an IA, accept travel and stand still. Leave IA link off.\n"
+            self.show("Before you start", "Check IA progress before travel. Stand still with IA link off.\n"
                       "Close chat. Select Start one IA and switch back within 5 seconds.\n"
                       "Click IA link once in the next 25 seconds.", self.amber)
 

@@ -322,6 +322,10 @@ class FeedbackTests(unittest.TestCase):
                         self.assertFalse(nav.observe(f, t+.08))
                         self.assertTrue(nav.observe(f, t+.18))
                     turn = nav.approach(f, 1.72, stop_at=3., search_area=True)
+                    # A second idle observation outside the area does
+                    # not cancel this ordinary stall response.
+                    self.assertTrue(nav.observe(f, 1.8))
+                    self.assertEqual(nav.approach(f, 1.8, stop_at=3., search_area=True), turn)
                     self.assertEqual(nav.recoveries, 1)
                     self.assertLessEqual(turn.seconds, .39)
                     if height:
@@ -607,6 +611,12 @@ class FeedbackTests(unittest.TestCase):
                 self.assertLess(math.dist((p.x, p.z), (22., 0.)), 3.)
                 self.assertEqual(r["placements"]+r["interactions"], 0)
                 self.assertTrue(r["released"])
+                # The tool's point marker and a named interaction both
+                # permit a continuous traverse. A point has no search
+                # circle and must not fail its in-area test every tick.
+                holds = [dt for _, key, _, dt, _ in p.commands if key == "W"]
+                self.assertGreater(max(holds[1:-1]), .4)
+                self.assertLessEqual(len(holds), 6)
 
     def test_stopped_run_needs_settled_feedback_and_the_original_target(self):
         # A fresh moving sample followed by a stationary one and the

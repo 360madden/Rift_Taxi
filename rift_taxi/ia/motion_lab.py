@@ -69,12 +69,17 @@ class MotionLab:
             kind=Kind.ESCORT, source=Source.NEARBY, action=0, hover=0, reach=0,
             done=0, total=1, hits=0, named_hits=0, finished=0, radius=0, controls=37).validated()
 
+    def _walk(self, dx, dz):
+        """Default to open ground. Other offline scenes can constrain the step."""
+        self.x += dx
+        self.z += dz
+
     def advance(self, seconds):
         """Integrate small arcs about their midpoint between screen samples."""
         turn = self.rate*seconds*(int("D" in self.held)-int("A" in self.held))
         if "W" in self.held:
-            self.x += self.speed*seconds*math.cos(self.heading+turn/2)
-            self.z += self.speed*seconds*math.sin(self.heading+turn/2)
+            self._walk(self.speed*seconds*math.cos(self.heading+turn/2),
+                       self.speed*seconds*math.sin(self.heading+turn/2))
         self.heading += turn
         self.time += seconds
         self.lease.expire()

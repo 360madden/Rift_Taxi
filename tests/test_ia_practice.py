@@ -66,6 +66,23 @@ class PracticeTests(TestCase):
             held = self.rehearsal("--scenario", "supplies", expected=1)
             self.assertFalse(held["modelCompleted"] or held["selections"] or held["interactions"])
 
+    def test_winterguard_rounds_a_wall_before_the_first_of_eight_personal_kills(self):
+        # The name search initially fails. Only the simulated game knows
+        # where cover ends. The recorded steps require direct hits and
+        # separate counter changes before the completion event.
+        for style in ("melee", "ranged"):
+            with self.subTest(style=style):
+                run = self.rehearsal("--scenario", "winterguard", "--style", style)
+                self.assertTrue(run["modelCompleted"] and run["released"])
+                self.assertGreater(run["selections"], 8)
+                self.assertGreater(run["recoveries"], 0)
+                self.assertLessEqual(run["recoveries"], 3)
+                self.assertEqual((run["playerHits"], run["objectiveHits"]), (16, 16))
+                self.assertEqual((run["firstDone"], run["killStepsWithHits"]), (0, 8))
+                self.assertEqual(run["distinctObjectiveTargets"], 8)
+                self.assertGreater(run["longestForward"], 3.)
+                self.assertIn("completion event", run["reason"])
+
     def test_council_ambush_needs_local_turn_then_resumes_without_false_credit(self):
         for style in ("melee", "ranged"):
             data = self.rehearsal("--style", style, "--scenario", "council")

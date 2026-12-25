@@ -287,6 +287,15 @@ def _replay(proof, result, events, ledger) -> dict:
              and result["interactions"] == pilot.interactions and result["placements"] == pilot.placements
              and result["selections"] == pilot.selections and result["heals"] == pilot.heals,
              "control totals")
+    # Some early logs omit these fields. When recorded, verify each
+    # against the reconstructed controller, including curved travel
+    # within W holds and the tail that settles after W-up.
+    travel = round(pilot.nav.travelled, 3)
+    for key, expected in (("missed", pilot.missed), ("recoveries", pilot.nav.recoveries),
+                          ("observedTravel", travel)):
+        if key in result:
+            allowed = (float, int) if key == "observedTravel" else (int,)
+            _require(type(result[key]) in allowed and result[key] == expected, "motion and combat totals")
     # Keep older receipts intact. Permit precisely the old computation
     # that did not examine the terminal frame, never an arbitrary delta.
     prior = obs.summary(completed=True)
@@ -296,10 +305,14 @@ def _replay(proof, result, events, ledger) -> dict:
         _require(result["combatAtCompletion"] is finish.combat, "final combat state")
     _require(result["observations"] in (prior, stats), "saved hit and progress counts")
     steps = stats.get("killStepsWithHits")
-    complete = (preview.done == stats["firstDone"] == 0 and preview.total == steps == stats["firstTotal"]
-                and preview.objective == first.objective) if steps is not None else None
+    # Identical counters alone cannot join a previous stage to this
+    # hunt. Require the same kill objective from admission onward.
+    complete = (preview.kind == first.kind == Kind.KILL and preview.objective == first.objective
+                and preview.done == stats["firstDone"] == 0
+                and preview.total == steps == stats["firstTotal"]) if steps is not None else None
     return dict(seconds=round(logged-t0, 3), releasedInputs=count, combatAtCompletion=finish.combat,
                 forwardPresses=presses, forwardSeconds=round(forward, 3), runningTurns=turns,
+                recoveries=pilot.nav.recoveries, observedTravel=travel, missed=pilot.missed,
                 allKillStepsMatched=complete, **stats)
 
 

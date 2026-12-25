@@ -168,6 +168,91 @@ class CheckRunTests(unittest.TestCase):
         self.assertEqual(check["killStepsWithHits"], 1)
         self.assertFalse(check["allKillStepsMatched"])
 
+    def test_full_hunt_requires_zero_at_admission_and_hits_on_every_step(self):
+        # A successful party event and a valid replay can still cover
+        # only part of the hunt. Keep that review available on failure.
+        args = ("ia", "last", "--folder", str(self.root), "--verify-hunt")
+        code, out, err = invoke(*args, "--json")
+        self.assertEqual(code, 0, (out, err))
+        self.assertTrue(json.loads(out)["verification"]["allKillStepsMatched"])
+        admission = self.root/"admission.json"
+        proof = json.loads(admission.read_bytes())
+        for changes in (dict(done=1), dict(kind=Kind.DEFEND), dict(objective=651)):
+            with self.subTest(change=changes), patch.dict(proof["frame"], changes):
+                self.save(admission, proof)
+                code, out, err = invoke(*args, "--json")
+                self.assertEqual(code, 1, (out, err))
+                self.assertIs(json.loads(out)["verification"]["allKillStepsMatched"], False)
+        self.save(admission, proof)
+        self.frames[-1].update(target=445, target_health=4)
+        self.flush()
+        code, out, err = invoke(*args)
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("1/2", out)
+        self.assertIn("Partial", out)
+
+    def test_other_quest_events_cannot_pass_as_verified_hunts(self):
+        from test_ia_stride import recorded_road
+        proof, self.result, self.events, self.ledger = recorded_road()
+        self.save(self.root/"admission.json", proof)
+        self.flush()
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 1, (out, err))
+        self.assertIsNone(json.loads(out)["verification"]["allKillStepsMatched"])
+
+    def test_replay_an_entire_synthetic_hunt_with_movement_and_independent_leases(self):
+        # Build a disposable fixture from actual simulated edge times.
+        # No production trial writer, installation or desktop is involved.
+        from rift_taxi.ia.guard import Stop
+        from rift_taxi.ia.winterguard import Winterguard
+        from rift_taxi.release_supervisor import ReleaseState
+        game = Winterguard("ranged")
+        driver, pilot = game.driver, game.driver.pilot
+        self.events = []
+        ledger = self.ledger = [dict(event="ready", pid=42, dryRun=False, monotonicSeconds=0.)]
+
+        class RecordedLease(ReleaseState):
+            def command(self, action, key=None):
+                status = super().command(action, key)
+                ledger.append(dict(event="command", action=action, key=key,
+                                   status=status, monotonicSeconds=game.time))
+                return status
+
+        def log(event, **fields):
+            self.assertFalse(game.held)
+            self.events.append(dict(event=event, at=game.time, **fields))
+
+        game.lease = RecordedLease(ttl_s=.7, clock=lambda: game.time, release=game._emergency)
+        driver.log = log
+        scope = asdict(driver.guard.scope)
+        self.save(self.root/"admission.json", dict(scope=scope, observed=0.,
+                  desktop=dict(pid=42, foreground=True), frame=asdict(game.frame)))
+        log("start", scope=scope, deadline=driver.guard.deadline)
+        with self.assertRaises(Stop) as stopped:
+            while game.time <= 90:
+                driver.tick()
+                game.advance(.023)
+        self.assertTrue(stopped.exception.completed)
+        status = game.lease.command("stop")
+        ledger.append(dict(event="stop", monotonicSeconds=game.time, **status))
+        log("stop", status=status, released=True)
+        self.result = dict(admitted=True, foreground=True, completed=True, lateQuestEvent=False,
+                           released=True, actions=driver.actions, invalid=driver.invalid,
+                           selections=pilot.selections, casts=pilot.casts, missed=pilot.missed,
+                           heals=pilot.heals, placements=pilot.placements, interactions=pilot.interactions,
+                           recoveries=pilot.nav.recoveries, observedTravel=round(pilot.nav.travelled, 3),
+                           observations=driver.observations.summary(completed=True))
+        self.flush()
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 0, (out, err))
+        check = json.loads(out)["verification"]
+        self.assertEqual((check["killStepsWithHits"], check["objectiveHits"]), (8, 16))
+        self.assertGreater(check["runningTurns"], 0)
+        for field, value in (("recoveries", 0), ("observedTravel", 0.), ("missed", 2)):
+            with self.subTest(field=field), patch.dict(self.result, {field:value}):
+                self.flush()
+                self.reject()
+
     def test_continuous_forward_and_turns_need_overlapping_release_coverage(self):
         from test_ia_stride import recorded_road
         proof, self.result, self.events, self.ledger = recorded_road()

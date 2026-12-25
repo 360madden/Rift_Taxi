@@ -80,6 +80,16 @@ class CommandTests(unittest.TestCase):
             self.assertIn(expected, invoke("ia", "preview")[1])
         self.session.start.assert_not_called()
 
+    def test_preview_warns_when_the_group_has_started_a_counted_hunt(self):
+        for done, partial in ((0, False), (4, True), (None, False)):
+            self.read_current.return_value = combat(flags=0, kind=Kind.KILL, done=done, total=11)
+            data = json.loads(invoke("ia", "preview", "--json")[1])
+            self.assertEqual(data["huntInProgress"], partial)
+            result = invoke("ia", "preview")[1]
+            self.assertEqual("already started" in result.lower(), partial)
+            self.assertIn("level", result.lower())
+        self.session.start.assert_not_called()
+
     def test_preview_never_implies_readiness_while_blocked_or_without_an_objective(self):
         for flag, expected in ((4, "AFK"), (8, "PvP"), (16, "Multiple"), (32, "service"),
                                (64, "health")):

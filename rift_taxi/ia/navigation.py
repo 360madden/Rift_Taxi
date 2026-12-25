@@ -15,8 +15,8 @@ from typing import Protocol
 
 from .guard import Guard, Stop
 from .link import Frame, Kind, Point, Source
-from .steering import (FLANK_LIMIT, Contact, approach_state, close_attacker, fixed_approach,
-                       horizontal, opening, search_turn, wrap_angle)
+from .steering import (FLANK_LIMIT, Contact, Slide, approach_state, close_attacker, fixed_approach,
+                       high_marker_turn, horizontal, opening, search_turn, wrap_angle)
 
 _RADIUS = 210.
 _HEIGHT = 24.
@@ -91,10 +91,14 @@ class _Area:
     center: Point
     radius: int
 
+    @staticmethod
+    def combat_marker(frame: Frame) -> bool:
+        """A point for a placed tool also uses MARKER, but has no search circle."""
+        return frame.source == Source.MARKER and frame.kind in (Kind.KILL, Kind.DEFEND)
+
     @classmethod
     def search(cls, frame: Frame) -> _Area | None:
-        if (frame.source == Source.MARKER and frame.destination
-                and frame.kind in (Kind.KILL, Kind.DEFEND) and frame.objective
+        if (cls.combat_marker(frame) and frame.destination and frame.objective
                 and frame.bound and frame.reach and 16 <= frame.radius < 255
                 and not (frame.blocked or frame.secure or frame.combat or frame.casting)
                 and horizontal(frame.position, frame.destination) < frame.radius):
@@ -297,7 +301,10 @@ class Navigator:
         area = _Area.search(frame)
         if self._changed and self._changed.intent != approach_state(frame):
             self._changed.intent = None
-        if self._obstruction is not None and self._obstruction != approach_state(frame):
+        # An ordinary stalled approach can start outside the circle.
+        # The in-area condition belongs only to an active search flank.
+        left_search = self._contact and _Area.combat_marker(frame) and not area
+        if self._obstruction is not None and (self._obstruction != approach_state(frame) or left_search):
             self._obstruction = self._contact = self._last_wall = None
             self._detour, self._stalled = False, 0
         if self._bypass and self._bypass.area != area:
@@ -703,6 +710,10 @@ class Navigator:
                 finish = abs(offset) > .14
                 aligned_turn = (self._contact is not None and turn.intent == approach_state(frame)
                                 and abs(offset) < .40)
+            elif self._contact and _Area.search(frame):
+                # A short first turn may still point into the face. Finish
+                # turning toward the measured flank before probing with W.
+                finish = abs(offset) > .14
             else:
                 finish = (not frame.action and abs(offset) > _BEND and distance > stop_at+2.
                           and not (self._stalled or self._slope or self._contact)
@@ -786,6 +797,82 @@ class ForwardRun:
         self._from = frame.position
         self._turns: deque[float] = deque(maxlen=6)
         self._speed = nav._speed
+        self._slide: Slide | None = None
+
+    def _search_edge(self, area: _Area, previous: Frame, elapsed: float,
+                     speed: float, now: float) -> bool:
+        """Check for sideways contact or a narrowing uphill approach.
+
+        Preserve the last forward course while testing a second adjacent
+        sample against the same free speed. A confirmed pair ends W.
+        Reuse the ordinary contact lifetime, travel limit and intent checks
+        so even a transient subject change cancels the turn during settling.
+        """
+        nav, frame = self.nav, self.last
+        pos, goal = frame.position, area.center
+        first, self._slide = self._slide, None
+        if (not goal[1] or frame.flags or frame.target or nav._origin is None
+                or frame.health < 55 or nav.guide is not None or nav._contact or nav._bypass
+                or not nav._measured or now > nav._expires or nav.travelled+self.distance < .8
+                or horizontal(pos, goal) < 7. or area != _Area.search(previous)
+                or approach_state(frame) != approach_state(self.start)):
+            return False
+        course, correction = nav._course, 0.
+        if course is None:
+            # A small running correction can end right at the edge. Use
+            # the last *observed* course to test the projection, never
+            # calibrate from the slide. Reject an unresolved large turn
+            # or a turn from any earlier leg.
+            turn = nav._changed
+            if not turn or turn.released != self._turn_end or abs(turn.held*nav._rate) > .20:
+                return False
+            course, correction = turn.before, turn.held*nav._rate
+        bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
+        if abs(wrap_angle(bearing-course)) > .32:
+            return False
+        # Account for a small known hold only in the projection test.
+        # It cannot replace the last measured course in the navigator.
+        step = Slide.sample(previous.position, pos, course+correction,
+                            first.speed if first else speed, elapsed)
+        if step and not first:
+            self._from = pos
+            self._slide = step
+            return True
+
+        if first and step and step.confirms(first):
+            # Turn along the edge and slightly away from it. Keep the
+            # actual marker for all selection and goal checks.
+            angle = step.angle+correction
+            offset = math.copysign(max(1.48, abs(angle)+.35), angle)
+            direction = course+offset
+        elif (not first and not correction and frame.can_target
+              and nav.recoveries == nav._prior_recoveries):
+            # One anticipatory traverse per stage, only before any
+            # recovery on it. No detour for a lower or unknown marker.
+            direction = high_marker_turn(nav._origin, previous.position, pos, goal, speed*self.horizon)
+            if direction is None:
+                return False
+        else:
+            return False
+        self.until = now
+        if not nav.can_recover:
+            raise ApproachStop("search approach obstructed")
+        point = pos[0]+6.4*math.cos(direction), pos[1], pos[2]+6.4*math.sin(direction)
+        spent = nav.travelled+self.distance
+        if (horizontal(point, nav._origin) >= _RADIUS-1.
+                or horizontal(point, goal) >= area.radius-1. or spent+FLANK_LIMIT > _PATH):
+            raise ApproachStop("no room to clear search obstruction")
+        nav._obstruction = approach_state(frame)
+        nav._contact = Contact(pos, course, spent+FLANK_LIMIT, now+8., point)
+        if correction:
+            # Deduct the actual preceding hold from the ordinary bounded
+            # redirect. Reacquire a course by moving after the turn.
+            offset = wrap_angle(direction-course)
+            nav._contact.turn = "D" if offset*nav._rate > 0 else "A"
+            nav._contact.remaining = min(.77, abs((offset-correction)/nav._rate))
+            nav._detour = True
+        nav.recoveries += 1
+        return True
 
     def stalled(self, released: float) -> bool:
         """Recognize a possible stall only on a previously closing run.
@@ -832,9 +919,11 @@ class ForwardRun:
         if now >= self.until or not 0 < elapsed <= self.horizon:
             self.until = now
             return None
-        # A flank is valid only for the original stationary point.
-        # Cancel on a subject change even before the first moving tick.
+        # A flank is valid only for the original stationary point or
+        # inside the same confirmed search circle. Cancel on a subject
+        # change even before the first moving tick.
         if nav._contact and (approach_state(frame) != nav._obstruction or now >= nav._contact.expires
+                             or (_Area.combat_marker(frame) and not _Area.search(frame))
                              or nav.travelled+self.distance >= nav._contact.limit):
             self.until = now
             return None
@@ -843,6 +932,7 @@ class ForwardRun:
             self.until = now
             return None
         if moved < .08:
+            self._slide = None
             # A frozen frame never gets here. Later stationary ticks
             # cannot extend the fixed limit or renew the worker lease.
             if (previous is self.start and abs(rise) < .08 and not frame.secure
@@ -850,6 +940,7 @@ class ForwardRun:
                 self.until = self._startup_limit
             return None
         self.last_motion = now
+        prior_speed = self._speed
         self._speed = min(10., max(3., self._speed*.65+.35*moved/elapsed))
         nav._speed = self._speed
         nav._stalled = 0
@@ -877,9 +968,10 @@ class ForwardRun:
             return None
         gap = horizontal(pos, goal)
         stop_at = self.stop_at
-        # Once inside likely range, stop to select. Repeating the same
-        # unsuccessful name search every few yards breaks the approach.
-        if frame.can_target and frame.source == Source.MARKER and frame.kind in (Kind.KILL, Kind.DEFEND):
+        # Stop to select when the real area enters likely range. A
+        # temporary flank is never an NPC. A real unit appearing during
+        # the traverse still interrupts W through can_continue().
+        if not nav._contact and frame.can_target and _Area.combat_marker(frame):
             probe = max(stop_at, min(35., frame.reach*.9))
             if horizontal(self.start.position, goal) > probe+2.:
                 stop_at = probe
@@ -915,6 +1007,9 @@ class ForwardRun:
                 if not nav.guide.room(frame, chord, self._speed):
                     self.until = now
             self._from = pos
+            self._slide = None
+            return None
+        if area and self._search_edge(area, previous, elapsed, prior_speed, now):
             return None
         baseline = horizontal(self._from, pos)
         if baseline < .32:

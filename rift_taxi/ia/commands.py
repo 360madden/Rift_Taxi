@@ -26,6 +26,11 @@ from .navigation import area_distance
 from .policy import Click, permits, unsupported_objective
 
 
+# Leaving an adventure can remove a level boost before the return
+# teleport. Even a fresh out-of-combat sample cannot establish safety.
+LEAVE_HINT = "Get clear of enemies before leaving the party. Your level may drop."
+
+
 # One list drives console validation, the simulation title and the
 # optional window. The window copies the same inert tokens it executes.
 PRACTICE_SCENARIOS = {
@@ -35,6 +40,7 @@ PRACTICE_SCENARIOS = {
     "probe": ("Gnar Gems", "Use the Gnar Probe, defeat ten monarchs and loot their drops."),
     "defense": ("Planar Defense", "Assist an ally through four waves and wait for rift closure."),
     "council": ("Goblin War Council", "Face a surprise attacker, defend yourself and resume the two-leader hunt."),
+    "winterguard": ("Winterguard Assassins", "Clear an angled wall and find all eight enemies from a standing start."),
     "movement": ("Movement", "Follow a guide around three bends while holding forward."),
     "missing-credit": ("No quest credit", "Withhold quest credit after the rescue to check the timeout."),
 }
@@ -94,9 +100,9 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--check", action="store_true", help="verify setup without showing the window")
     if command == "practice":
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
-                            help="combat scenarios only, compare 25 and 4 units of reach (default ranged)")
+                            help="compare ranged and melee attacks in combat scenarios (default ranged)")
         parser.add_argument("--scenario", choices=tuple(PRACTICE_SCENARIOS),
-                            default="standard", help="try supplies, gems, a hunt, rift defense or a council ambush")
+                            default="standard", help="try supplies, gems, defense, a council ambush or Winterguard")
     if command in ("start", "preview"):
         parser.add_argument("--scale", default="100", metavar="PERCENT",
                             help="RIFT UI scale, 50 to 200 (default 100)")
@@ -116,9 +122,13 @@ def options(argv: list[str]) -> argparse.Namespace:
             source.add_argument("--folder", type=Path, help="read an older run folder without importing it")
             parser.add_argument("--verify", action="store_true",
                                 help="check a completed run against recorded frames and releases offline")
+            parser.add_argument("--verify-hunt", action="store_true",
+                                help="also require one kill counter from zero with hits on every step")
     if command == "history":
         parser.add_argument("--limit", type=int, default=5, help="show 1 to 50 runs (default 5)")
     args = parser.parse_args(rest)
+    if command == "last" and args.verify_hunt:
+        args.verify = True
     if args.addon is not None:
         if not args.addon.strip():
             raise ValueError("Choose the installed RiftTaxi folder.")
@@ -164,6 +174,7 @@ def _show_verification(check: dict, term: Terminal) -> None:
         n = check["forwardPresses"]
         fields["Forward"] = f"{check['forwardSeconds']:.2f} seconds in {n} {'hold' if n == 1 else 'holds'}"
         fields["Running turns"] = str(check["runningTurns"])
+        fields["Travel"] = f"{check['observedTravel']:.1f} units, {check['recoveries']} detours"
     if check["allKillStepsMatched"] is not None:
         fields["Kill steps"] = f"{check['killStepsWithHits']}/{check['firstTotal']} with direct hits"
         fields["Coverage"] = ("From zero through the quest event" if check["allKillStepsMatched"]
@@ -209,6 +220,9 @@ def _review(args, term: Terminal) -> dict:
             _show(last, term)
             if args.verify:
                 _show_verification(data["verification"], term)
+                if args.verify_hunt and data["verification"]["allKillStepsMatched"] is not True:
+                    term.line("Full hunt unverified. This requires one kill counter from zero "
+                              "with a direct hit on every step.", code="1;33")
             if not last:
                 term.line(f"Older attempts   {program()} ia last --folder RUN_FOLDER", indent=2)
         return data
@@ -241,6 +255,9 @@ def practice_data(args: argparse.Namespace) -> dict:
     if args.scenario == "movement":
         from .motion_lab import MotionLab
         return MotionLab().run()
+    if args.scenario == "winterguard":
+        from .winterguard import Winterguard
+        return Winterguard(args.style).run()
     from .practice import rehearse
     return rehearse(args.style, args.scenario)
 
@@ -339,6 +356,8 @@ def preview_data(args):
         note = ("Waiting for a verified target. A marker alone cannot be used." if frame.named_interaction
                 else "No named interaction. The marker provides guidance only.")
     return dict(objective=objective, health=frame.health, blocked=frame.blocked,
+                huntInProgress=bool(frame.kind == Kind.KILL and frame.objective and frame.total
+                                    and frame.done is not None and frame.done > 0),
                 objectiveNote=note, areaDistance=math.ceil(gap) if gap is not None else None,
                 active=bool(frame.quest), combat=frame.combat, bound=frame.bound,
                 blockedReason=_blocked_reason(frame), control=_reported_control(frame),
@@ -371,9 +390,13 @@ def _preview(args, term):
             summary["Adventure"] = "No active Instant Adventure"
         if data["done"] is not None and data["total"]:
             summary["Progress"] = f"{data['done']}/{data['total']} shared"
+        if data["huntInProgress"] and not data["blockedReason"]:
+            summary["Hunt"] = "Already started. A full hunt check requires a zero start."
         if args.character:
             summary["Player"] = "Matches the requested name and shard"
         term.rows(summary)
+        if data["active"]:
+            term.line(LEAVE_HINT, code="1;33")
         term.line("Turn IA link off before a separate start.")
     return data
 
@@ -429,6 +452,7 @@ def _start(args, term):
     if not args.json:
         term.line()
         _show(report, term)
+        term.line(LEAVE_HINT, code="1;33")
     return (0 if result.success else 1), {"run": report}
 
 
@@ -442,6 +466,11 @@ def run(argv: list[str]) -> int:
         code = 0
         if args.command in ("last", "history", "status"):
             data = _review(args, term)
+            # A faithful replay can still show only partial participation.
+            # Keep the evidence in both outputs when the stricter check fails.
+            if (args.command == "last" and args.verify_hunt
+                    and data["verification"]["allKillStepsMatched"] is not True):
+                code = 1
         elif args.command == "install-addon":
             from .installer import install
             data = install(args.addon or installation.addon_directory(), update=args.update)

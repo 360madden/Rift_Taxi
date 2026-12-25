@@ -181,6 +181,8 @@ Run `python taxi.py ia last --verify` to cross-check an uninterrupted completion
 
 The original report and the offline check are separate. With `--json`, look under `verification`. A true `allKillStepsMatched` requires zero at preview and first sample plus a match at every step of one counted kill objective. Partial coverage is false. Other objectives lack this comparison. The check never rewrites the files.
 
+For one counted hunt, `python taxi.py ia last --verify-hunt` requires `allKillStepsMatched` to be true. It returns 1 for an otherwise consistent replay with incomplete or unavailable coverage and 2 when the replay fails. The original `--verify` still permits partial coverage. Both options now check recorded travel, recoveries and missed casts when those totals are present. Neither can exclude group help.
+
 For a single counted kill objective, `killStepsWithHits` measures advances preceded by a released attack, a matching direct hit and the target clearing or reaching zero health. Each step needs a different eligible NPC. The counter must advance by exactly one. An in-run completion can supply the last increment when only one remained. The hit must be within four seconds of the cast and the counter within four seconds of the hit. A reset makes the measurement unknown. Mixed objectives and earlier receipts omit it.
 
 Zero or unknown coverage for a measured kill objective returns exit code 1 even when the game confirms the group event. Partial coverage can confirm participation. To evaluate a full run, check for a zero starting count, all steps with hits, the matching quest event, confirmed input release and no manual help. Shared counters cannot identify who dealt the final blow.
@@ -238,6 +240,18 @@ The driver stopped while the game still reported combat. The group was left with
 Taxi saw the same selected attacker with no usable action for 617 updates over 64 seconds. The group's matching completion event stopped the five-minute trial after 70.34 seconds. All four inputs were released. Taxi attempted zero casts. The run and saved journal both show zero player hits and zero objective hits. The command exited unsuccessfully. RIFT advanced to another IA with the driver closed and removed the inactive character from the group. Combat initially blocked the return teleport. After combat cleared, the return restored the original position in Sanctum of the Vigil at full health. The link was switched off. Setup and cleanup were separate from the measured run.
 
 Replaying the original observations with the corrected controller first changes the decision at 7.20 seconds. A nearby attacker was about 108 degrees off the measured travel direction. Taxi proposes a 0.28-second stationary turn. The original recording cannot establish why RIFT withheld readiness or whether that turn would have restored it. The revised controller and 0.7.5 add-on have only been tested offline on this case.
+
+### Winterguard Assassins, 25 December UTC
+
+**The live run stopped at 0/8.** The 0.7.5 add-on was installed and verified after reload. During setup an operator accepted transport for an ordinary hunt already at 4/11. Leaving the group removed the level increase from 33 to 60. A nearby enemy killed the character before the return teleport. After Soul Walk and return, a second hunt at 1/11 was declined before travel. Neither used the driver. Check progress before travel and move clear of hostiles before leaving a scaled group. A current out-of-combat reading cannot establish safety after the level changes.
+
+The measured run used a fresh featured hunt at the Chancel of Labors. The character was alone and scaled to 35. After setup, the local controller alone handled decisions and inputs. It moved 37.10 units in 9.97 seconds of the 360-second limit. Three name searches produced no target. Taxi recorded 96 samples, zero invalid updates, zero casts and zero hits. It stopped after two turns without reliable course feedback. All 12 inputs were released. The operator left the party and returned to the exact starting position in Sanctum at full health, then turned off the link.
+
+The position trace changed direction and slowed sharply while only forward was held. The controller interpreted a slide as a turn, then steered back into the wall. Replaying the same observations first changes the decision at 7.58 seconds. The new controller calls for releasing forward and waiting for settled measurements before turning. The recording cannot show how RIFT would have responded to that choice.
+
+The controller now checks two adjacent displacements against the speed and direction before contact. A confirmed slide within a known combat search circle can use a short lateral approach on the observed side. A high center on gently rising ground can warrant an earlier traverse on the current side before the height limit. Both use the existing eight-unit, eight-second flank allowance. Changes of subject or readiness cancel the aim. The terrain, unreliable-turn and trial limits still apply.
+
+Run `python taxi.py ia practice --scenario winterguard` or add `--style melee`. This offline exercise passes only simulated frames to the local driver. The marker and objective resemble the field observation. The wall, visibility, spawns, damage and timing are hypotheses. A separate Lua client simulation checks actual add-on target selection and ability choice. Reaching 8/8 offline does not establish a live clear.
 
 ## Developer verification
 

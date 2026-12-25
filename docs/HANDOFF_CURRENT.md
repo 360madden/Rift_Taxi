@@ -1,5 +1,15 @@
 # Current RIFT Taxi handoff
 
+## Winterguard Assassins and wall contact, 25 December 2026 UTC
+
+[25a8283 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51784880313). The requested 0.7.5 installation and UI reload were confirmed. The one authorized six-minute attempt is spent. The local controller started at 0/8, traveled 37.10 units, found no target and stopped at 9.97 seconds after two unreliable turn measurements. The run ended with all 12 inputs released. The character returned to the exact starting spot in Sanctum at full health, out of the group with the link off. **No live clear.** See the [field report](LIVE_ADVENTURES.md#winterguard-assassins-25-december-utc) for the separate setup death after loss of level scaling.
+
+The controller changes keep the installed add-on intact. `python taxi.py ia practice --scenario winterguard` uses the local driver on a synthetic wall and eight enemies. Try `--style melee` for the shorter reach. The paired test uses the actual Lua add-on with a simulated client. The private `artifacts/live-ia-20261225-1249/replay.py` checks the original logs and release ledger. It stops at the first changed decision, 7.58 seconds into the recording. The private `winterguard.py` there repeats the paired test with the retained rogue book.
+
+For a separately authorized attempt, inspect the shared count before accepting travel. Start from zero and recheck the active character, scene, input ownership and independent release. Get clear of nearby enemies before leaving a level-scaled group. Use `python taxi.py ia last --verify-hunt` for a single counted hunt. The earlier Den of Danger run still verifies all three steps. The current Winterguard run fails verification. Keep all raw evidence local.
+
+The packaged controller completed 1,396 synthetic corner hunts. The paired runs covered ten hunts across five callings and six with the retained rogue book. The private terrain report at `artifacts/ia-field/IA-Field-19/review.html` recorded 36/36 guided routes and 15/15 without guidance. With the facing check enabled it recorded 29/29 guided and 12/12 without guidance. Some routes required recovery. All three negative controls stopped as expected. These are offline results.
+
 ## Goblin War Council and an attacker on approach, 25 December 2026 UTC
 
 [946e6fe passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51735104622). The game still has the requested 0.7.4 install, confirmed after UI reload. The one authorized five-minute run ended after 70.34 seconds. The party was already at 1/2 on the first controlled frame. The local driver moved 32.67 units and released all four inputs, but recorded no casts or hits. The party finished while an attacker was still present. After combat cleared, the return teleport restored the original location at full health. Link off. See the [field report](LIVE_ADVENTURES.md#goblin-war-council-25-december-utc). The live allowance is spent.

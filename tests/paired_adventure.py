@@ -92,6 +92,30 @@ class Council(Paired):
         self.heading += change
 
 
+class Assassins(Council):
+    """Independent 110 ms Lua client with a finite slanted obstacle.
+
+    Project the attempted XZ position onto a line through (35.5, 0)
+    until reaching the end at Z=2. The turn angle is unchanged on
+    impact. The game alone handles visibility, spells and counters.
+    """
+
+    def __init__(self, game, rate):
+        self.touched = False
+        super().__init__(game, rate)
+        self.heading = -.82
+
+    def coordinates(self):
+        return self.x, 8.+.045*self.x, self.z, self.heading
+
+    def advance(self, seconds):
+        super().advance(seconds)
+        if self.z < 2. and 35.5+.55*self.z < self.x < 36.7:
+            self.touched = True
+            along = (.55*(self.x-35.5)+self.z)/(1.+.55**2)
+            self.x, self.z = 35.5+.55*along, along
+
+
 class Ridge(Paired):
     keys = ("W", "A", "D", "MOUSE_LEFT")
 
@@ -255,6 +279,18 @@ def check_encounters(start):
             assert facts["objectiveHits"] == 4 and facts["killStepsWithHits"] == 2
             assert facts["firstDone"] == 0 and facts["distinctObjectiveTargets"] == 2
     print("Paired council passed a facing-gated ambush and two objectives for five callings and both turn signs")
+    for profile in profiles[:5]:
+        for rate in (math.pi, -2.4):
+            p = Assassins(start(*profile[:-1], False, "winterguard"), rate)
+            assert (p.frame.done, p.frame.total, p.frame.can_target) == (0, 8, True)
+            result = p.run()
+            assert result.completed and p.touched, (profile, rate, result, p.frame)
+            assert p.game.receipt() == 16
+            facts = p.driver.observations.summary(completed=True)
+            assert p.driver.pilot.selections > 8 and p.driver.pilot.nav.recoveries == 1
+            assert (facts["firstDone"], facts["killStepsWithHits"]) == (0, 8)
+            assert (facts["objectiveHits"], facts["distinctObjectiveTargets"]) == (16, 8)
+    print("Paired Winterguard passed the corner and eight targets for five callings and both turn signs")
     # The game swaps actors in the middle of W. The incoming player
     # must receive neither a follow-up click nor another movement edge.
     p = Paired(start(*profiles[1]), switch=True)

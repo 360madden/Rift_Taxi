@@ -94,6 +94,7 @@ class WindowTests(TestCase):
                 ("Gnar Gems", "probe", ("20 hits", "bellygem x 10")),
                 ("Planar Defense", "defense", ("8 hits", "0 on named targets")),
                 ("Goblin War Council", "council", ("6 hits", "4 on named targets")),
+                ("Winterguard Assassins", "winterguard", ("16 hits", "16 on named targets")),
                 ("Movement", "movement", ("running turns", "released")),
                 ("No quest credit", "missing-credit", ("4 hits",))):
             app.reach.get.return_value = "Melee"
@@ -208,6 +209,9 @@ class WindowTests(TestCase):
         self.assertIn("Slot 3", detail)
         self.assertIn("25", detail)
         self.assertLessEqual(len(detail.splitlines()), 3)
+        title, detail = self.window.preview_message(dict(data, huntInProgress=True))
+        self.assertIn("already started", title.lower())
+        self.assertIn("Slot 3", detail)
         title, detail = self.window.preview_message(dict(data, blocked=True,
                                                         blockedReason="Multiple Instant Adventures"))
         self.assertIn("Multiple", title+detail)

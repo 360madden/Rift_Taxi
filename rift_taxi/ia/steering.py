@@ -64,7 +64,7 @@ def search_turn(frame: Frame, origin: Point, rate: float) -> str | None:
     """Choose a side after stalling outside a known-height combat area.
 
     The sign of the horizontal cross product points back toward the
-    original approach line. No marker authorizes a lateral waypoint.
+    original approach line. This test alone cannot authorize a waypoint.
     Unknown elevation, a changed or selected target and actual combat
     retain the ordinary short probes. Rate is the measured D response.
     """
@@ -77,6 +77,70 @@ def search_turn(frame: Frame, origin: Point, rate: float) -> str | None:
     if not toward:
         return None
     return "A" if toward*rate < 0 else "D"
+
+
+def high_marker_turn(origin: Point, previous: Point, pos: Point, center: Point,
+                     lookahead: float) -> float | None:
+    """Consider a level traverse before the direct approach runs out.
+
+    An area marker can be high above locally gentle ground. Leave the
+    original height limit intact. Only consider a turn when straight
+    travel would consume the remaining margin within one forward lease,
+    and the actor is already making progress on a definite side of the
+    approach line. Never descend, reverse sides or infer a climbable wall.
+    """
+    height = center[1]-pos[1]
+    gap = horizontal(pos, center)
+    if (height <= 4. or not 0. < gap-height/.45 <= lookahead
+            or horizontal(previous, center)-gap < .25
+            or not 0. <= pos[1]-previous[1] <= .2*horizontal(previous, pos)):
+        return None
+    axis = math.atan2(center[2]-origin[2], center[0]-origin[0])
+    side = (pos[2]-origin[2])*math.cos(axis)-(pos[0]-origin[0])*math.sin(axis)
+    if abs(side) <= 1.:
+        return None
+    bearing = math.atan2(center[2]-pos[2], center[0]-pos[0])
+    # A small outward bias leaves room for an imprecise measured turn.
+    return bearing+math.copysign(math.pi/2+.15, side)
+
+
+@dataclass(frozen=True)
+class Slide:
+    """A single slowed, sideways step in the last free course's basis.
+
+    A collision can remove movement normal to an edge partway through a
+    tick. The missing velocity must be nearly perpendicular to the next
+    step along that edge. Testing this dot product avoids treating a very
+    short quantized loss as an accurate angle. Neither sample describes
+    the wall's extent or proves a passable route.
+    """
+    speed: float  # expected free speed, world units per second
+    ratio: float  # measured speed divided by that reference speed
+    angle: float  # signed radians from the approach direction
+
+    @classmethod
+    def sample(cls, start: Point, end: Point, course: float, speed: float, elapsed: float) -> Slide | None:
+        distance = horizontal(start, end)
+        if distance < .14 or speed*elapsed <= 0.:
+            return None
+        angle = wrap_angle(math.atan2(end[2]-start[2], end[0]-start[0])-course)
+        ratio = distance/(speed*elapsed)
+        # A late contact may only deflect the first step slightly. Still
+        # require lateral travel greater than three 1/64-unit grid cells.
+        if (.08 <= abs(angle) <= 1.38 and .18 <= ratio <= .95
+                and distance*abs(math.sin(angle)) > 3/64):
+            return cls(speed, ratio, angle)
+        return None
+
+    def confirms(self, first: Slide) -> bool:
+        """Require compatible projections in two adjacent publications."""
+        # Both samples should carry the same component along the edge
+        # as the free approach. Only the second must lie entirely along
+        # it. Allow for publication timing, especially the start of W.
+        tangent = math.cos(self.angle)
+        return (self.angle*first.angle > 0 and .63 <= abs(self.angle) <= 1.36
+                and self.ratio <= .82 and abs(self.ratio-tangent) <= .25
+                and abs(first.ratio*math.cos(self.angle-first.angle)-tangent) <= .18)
 
 
 @dataclass(frozen=True)
