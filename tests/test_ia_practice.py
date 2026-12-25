@@ -83,6 +83,28 @@ class PracticeTests(TestCase):
                 self.assertGreater(run["longestForward"], 3.)
                 self.assertIn("completion event", run["reason"])
 
+    def test_gustrider_hunt_requires_both_objectives_and_excludes_the_wildcat(self):
+        # Two separate counters share one quest. Clearing an attacker
+        # in between must contribute neither a kill nor a named hit.
+        for style in ("melee", "ranged"):
+            with self.subTest(style=style):
+                hunt = self.rehearsal("--scenario", "gustriders", "--style", style)
+                self.assertTrue(hunt["modelCompleted"] and hunt["released"])
+                self.assertEqual((hunt["firstDone"], hunt["firstTotal"]), (0, 6))
+                self.assertEqual((hunt["lastDone"], hunt["lastTotal"]), (1, 1))
+                self.assertEqual(hunt["killStageCounts"], [6, 1])
+                self.assertEqual((hunt["playerHits"], hunt["objectiveHits"]), (68, 60))
+                self.assertEqual(hunt["distinctObjectiveTargets"], 7)
+                self.assertEqual(hunt["selections"], 7)
+                self.assertGreaterEqual(hunt["recoveries"], 1)
+                self.assertGreater(hunt["longestForward"], 3.)
+                events = [row["event"] for row in hunt["timeline"]]
+                self.assertLess(events.index("Cleared the wildcat, still 1/6"),
+                                events.index("Defeated Gustrider 2/6"))
+                self.assertLess(events.index("Reached cover"), events.index("Cleared cover"))
+                self.assertLess(events.index("Defeated Gustrider 6/6"), events.index("Defeated Empowered Gustrider"))
+                self.assertIn("completion event", hunt["reason"])
+
     def test_council_ambush_needs_local_turn_then_resumes_without_false_credit(self):
         for style in ("melee", "ranged"):
             data = self.rehearsal("--style", style, "--scenario", "council")

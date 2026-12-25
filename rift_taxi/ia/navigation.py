@@ -830,9 +830,71 @@ class ForwardRun:
         self._turns: deque[float] = deque(maxlen=6)
         self._speed = nav._speed
         self._slide: Slide | None = None
+        # Freeze the pre-turn speed only for a selected hunt target. The
+        # regular speed estimate includes motion through the bend, which
+        # may already be constrained by the very obstacle being tested.
+        self._free_turn: tuple[tuple, float] | None = None
 
-    def _search_edge(self, area: _Area, previous: Frame, elapsed: float,
-                     speed: float, now: float) -> bool:
+    def _edge_motion(self, area: _Area | None, previous: Frame, speed: float,
+                     now: float) -> tuple[float, float, float] | None:
+        """Find the observed course, signed correction and free speed.
+
+        A search marker must still describe the same approach. For a
+        selected enemy, require an unchanged, out-of-range unit and
+        adjacent publications. A previously moving patrol can qualify
+        after it stops. Never use a missed cast as collision evidence.
+        """
+        nav, frame = self.nav, self.last
+        pos, goal = frame.position, frame.destination
+        if (not goal or frame.flags
+                or frame.health < 55 or nav.guide is not None or nav._contact or nav._bypass
+                or not nav._measured or now > nav._expires or nav.travelled+self.distance < .8
+                or horizontal(pos, goal) < 7.):
+            return None
+        if area:
+            if (not goal[1] or frame.target or area != _Area.search(previous)
+                    or approach_state(frame) != approach_state(self.start)):
+                return None
+        elif (frame.source != Source.OBJECTIVE or not fixed_approach(frame)
+              or frame.action or not frame.outside_reach or frame.range_edge
+              or horizontal(pos, goal) < frame.reach+2. or self.retry_limit is not None
+              or (frame.sequence-previous.sequence) % 65536 != 1
+              or approach_state(frame) != approach_state(previous)):
+            return None
+        course, correction = nav._course, 0.
+        if course is None:
+            # The edge can interrupt a running turn before a single
+            # unconstrained sample arrives. A selected unit may have
+            # patrolled earlier in the run, but must have stayed put
+            # since the turn began. The predicted bearing is only for
+            # the projection test. Never store it as measured course.
+            turn = nav._changed
+            if not turn or turn.released != self._turn_end:
+                return None
+            course, correction = turn.before, turn.held*nav._rate
+            if area:
+                if abs(correction) > .20:
+                    return None
+            else:
+                # At most ~53 degrees of modeled rotation and half a
+                # second of ambiguity, including the settling interval.
+                if (not self._free_turn or abs(correction) > .93
+                        or now-self._turn_end > .50 or nav._failed_turns):
+                    return None
+                speed = self._free_turn[1]
+        bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
+        if not area and correction:
+            # A quarter-second running bend may be only part of the
+            # desired turn. Require it to be closing the angular error.
+            error = wrap_angle(bearing-course)
+            if correction*error <= 0 or abs(wrap_angle(error-correction)) > .60:
+                return None
+        elif abs(wrap_angle(bearing-course)) > .32:
+            return None
+        return course, correction, speed
+
+    def _edge(self, area: _Area | None, previous: Frame, elapsed: float,
+              speed: float, now: float) -> bool:
         """Check for sideways contact or a narrowing uphill approach.
 
         Preserve the last forward course while testing a second adjacent
@@ -841,29 +903,12 @@ class ForwardRun:
         so even a transient subject change cancels the turn during settling.
         """
         nav, frame = self.nav, self.last
-        pos, goal = frame.position, area.center
+        pos, goal = frame.position, frame.destination
         first, self._slide = self._slide, None
-        if (not goal[1] or frame.flags or frame.target or nav._origin is None
-                or frame.health < 55 or nav.guide is not None or nav._contact or nav._bypass
-                or not nav._measured or now > nav._expires or nav.travelled+self.distance < .8
-                or horizontal(pos, goal) < 7. or area != _Area.search(previous)
-                or approach_state(frame) != approach_state(self.start)):
+        motion = self._edge_motion(area, previous, speed, now)
+        if motion is None or not goal or nav._origin is None:
             return False
-        course, correction = nav._course, 0.
-        if course is None:
-            # A small running correction can end right at the edge. Use
-            # the last *observed* course to test the projection, never
-            # calibrate from the slide. Reject an unresolved large turn
-            # or a turn from any earlier leg.
-            turn = nav._changed
-            if not turn or turn.released != self._turn_end or abs(turn.held*nav._rate) > .20:
-                return False
-            course, correction = turn.before, turn.held*nav._rate
-        bearing = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
-        if abs(wrap_angle(bearing-course)) > .32:
-            return False
-        # Account for a small known hold only in the projection test.
-        # It cannot replace the last measured course in the navigator.
+        course, correction, speed = motion
         step = Slide.sample(previous.position, pos, course+correction,
                             first.speed if first else speed, elapsed)
         if step and not first:
@@ -873,11 +918,15 @@ class ForwardRun:
 
         if first and step and step.confirms(first):
             # Turn along the edge and slightly away from it. Keep the
-            # actual marker for all selection and goal checks.
-            angle = step.angle+correction
+            # actual destination for all selection and goal checks.
+            # For a wide bend the deflection is relative to the exit
+            # direction. Limit the combined turn below a reversal.
+            angle = step.angle+correction if area else step.angle
             offset = math.copysign(max(1.48, abs(angle)+.35), angle)
+            if not area:
+                offset = min(2.45, max(-2.45, offset+correction))
             direction = course+offset
-        elif (not first and not correction and frame.can_target
+        elif (area and not first and not correction and frame.can_target
               and nav.recoveries == nav._prior_recoveries):
             # One anticipatory traverse per stage, only before any
             # recovery on it. No detour for a lower or unknown marker.
@@ -892,7 +941,8 @@ class ForwardRun:
         point = pos[0]+6.4*math.cos(direction), pos[1], pos[2]+6.4*math.sin(direction)
         spent = nav.travelled+self.distance
         if (horizontal(point, nav._origin) >= _RADIUS-1.
-                or horizontal(point, goal) >= area.radius-1. or spent+FLANK_LIMIT > _PATH):
+                or (area and horizontal(point, goal) >= area.radius-1.)
+                or spent+FLANK_LIMIT > _PATH):
             raise ApproachStop("no room to clear search obstruction")
         nav._obstruction = approach_state(frame)
         nav._contact = Contact(pos, course, spent+FLANK_LIMIT, now+8., point)
@@ -968,6 +1018,10 @@ class ForwardRun:
                                              or self.distance >= self.retry_limit):
             self.until = now
             return None
+        if self._free_turn and (approach_state(frame) != self._free_turn[0]
+                                or (frame.sequence-previous.sequence) % 65536 != 1):
+            self._free_turn = None
+            self._slide = None
         if moved < .08:
             self._slide = None
             # A frozen frame never gets here. Later stationary ticks
@@ -1046,7 +1100,7 @@ class ForwardRun:
             self._from = pos
             self._slide = None
             return None
-        if area and self._search_edge(area, previous, elapsed, prior_speed, now):
+        if (area or frame.source == Source.OBJECTIVE) and self._edge(area, previous, elapsed, prior_speed, now):
             return None
         baseline = horizontal(self._from, pos)
         if baseline < .32:
@@ -1083,6 +1137,11 @@ class ForwardRun:
                 # nominal turn rate, with the same minimum tap as below.
                 margin = bend - abs(error)
                 limit = min(.13, max(.04, .5*margin/abs(nav._rate)))
+            self._free_turn = None
+            if (frame.source == Source.OBJECTIVE and nav._measured and not nav._failed_turns
+                    and not nav._contact and fixed_approach(frame) and frame.outside_reach
+                    and not frame.action and .80 <= moved/(elapsed*self._speed) <= 1.20):
+                self._free_turn = approach_state(frame), self._speed
             return Move("D" if delta > 0 else "A",
                         min(limit, max(.04, abs(delta)*.91)), "steer while running")
         return None

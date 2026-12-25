@@ -305,11 +305,16 @@ def _replay(proof, result, events, ledger) -> dict:
         _require(result["combatAtCompletion"] is finish.combat, "final combat state")
     _require(result["observations"] in (prior, stats), "saved hit and progress counts")
     steps = stats.get("killStepsWithHits")
-    # Identical counters alone cannot join a previous stage to this
-    # hunt. Require the same kill objective from admission onward.
-    complete = (preview.kind == first.kind == Kind.KILL and preview.objective == first.objective
-                and preview.done == stats["firstDone"] == 0
-                and preview.total == steps == stats["firstTotal"]) if steps is not None else None
+    # Compare the independent admission with the first real counter.
+    # A second line needs its own zero and disjoint recipients. Never
+    # attribute a boss to the original counter, even if totals match.
+    fresh = (preview.kind == first.kind == Kind.KILL and preview.objective == first.objective
+             and preview.done == stats["firstDone"] == 0 and preview.total == stats["firstTotal"])
+    complete = fresh and steps == stats["firstTotal"] if steps is not None else None
+    stages = obs.kill_stages()
+    if stages:
+        stats["killStageCounts"] = list(stages)
+        complete = fresh and stages[0] == preview.total
     return dict(seconds=round(logged-t0, 3), releasedInputs=count, combatAtCompletion=finish.combat,
                 forwardPresses=presses, forwardSeconds=round(forward, 3), runningTurns=turns,
                 recoveries=pilot.nav.recoveries, observedTravel=travel, missed=pilot.missed,

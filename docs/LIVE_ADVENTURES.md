@@ -137,7 +137,7 @@ The inventory read uses [RIFT's quest bag](https://support.gamigo.com/en/support
 
 ### Rehearsing journal objectives
 
-Run `python taxi.py ia practice --scenario drill`, substituting `probe`, `defense` or `council` for the other exercises. Add `--style melee` to compare reach. The offline package checks feed the recorded English instructions to the add-on, then pass the resulting color grid to the local controller. Spells, eligible units, timing and credit are simulated.
+Run `python taxi.py ia practice --scenario drill`, substituting `probe`, `defense`, `council`, `winterguard` or `gustriders` for the other exercises. Add `--style melee` to compare reach. The offline package checks feed the recorded English instructions to the add-on, then pass the resulting color grid to the local controller. Spells, eligible units, timing and credit are simulated.
 
 | Adventure | What the offline check requires |
 | --- | --- |
@@ -145,6 +145,8 @@ Run `python taxi.py ia practice --scenario drill`, substituting `probe`, `defens
 | Gnar Gems | Verify that the newly granted Gnar Probe uproots the selected Gorging Monarch. Hunt the named sources and loot ten individually assigned drops. Ignore unowned corpses. |
 | Planar Defense | Recognize “Close an Earth Rift in Freemarch” as a combat event. Test a nearby ally and an approach from outside the area using its recorded radius and distance. Assist against verified threats, count defensive hits separately and wait for the completion event. |
 | Goblin War Council | Respond to a caster approaching from behind while no spell is usable. Resume travel at 0/2 and defeat two simulated leaders. The encounter models a facing requirement and two example names. The actual leaders were never seen during the trial. |
+| Winterguard Assassins | Follow a high area marker, get around a corner, then find and defeat eight enemies. |
+| Rimetaloned Gustriders | Defend against a wildcat at 1/6, resume the hunt, round cover on the way to the third patrol and finish six regular enemies plus the empowered target. Only the final quest event ends the exercise successfully. |
 
 The saved drill marker was about 40 units above the player, outside the current approach limit. The test with that height stops. The saved journal did not establish that the game exposes a suitable grant, a selectable gem or a specific number of defensive waves. The successful rehearsals use reachable sites and modeled responses. Missing pickups, an incompatible probe effect and an idle ally cannot produce a completed run.
 
@@ -159,6 +161,8 @@ Use `python taxi.py ia last --verify` to cross-check a successful uninterrupted 
 ### Obstructions and facing
 
 On a stable approach to a selected objective, named interaction or tool site, Taxi can recognize a stall during an existing forward hold. It checks for earlier closing progress, a fresh stationary sample and settled positions after release. A final delayed translation cancels that inference. The controller can turn away and try a short lateral approach. A new goal, hit, readiness change or transition into combat cancels that offset. The measured path, grade, recovery count and time limits still apply.
+
+A character sliding along a face can still be moving quickly. In pursuit of a selected enemy outside attack range, Taxi compares two adjacent steps with the previous free speed and measured turn response. The target must stay put through the turn and both steps. If the speed loss and side motion agree, Taxi releases forward, waits for settling and attempts a lateral turn. A projected exit angle can never calibrate the turn rate. The detour still has at most eight seconds and eight units of travel. Two unreliable turn measurements still stop the approach.
 
 Before a ready attack, a recent measured direction can justify turning in place. If a nearby attacker is behind the player and a cast goes unanswered, Taxi can correct the angle without walking a circle around the attacker. For an unchanged ranged objective, two unanswered casts can justify a diagonal approach. Each retry has a separate closing allowance of at most eight units or a third of learned range, whichever is smaller. An uphill approach can keep its forward bearing. The fourth unanswered attempt stops the trial. A turn or a movement estimate cannot authorize a cast.
 
@@ -180,9 +184,11 @@ In 0.6.4 Taxi recognizes instructions to douse fires using nearby water barrels.
 
 Run `python taxi.py ia last --verify` to cross-check an uninterrupted completion against the admission, frame log and independent release ledger. Add a run ID or `--folder` to select a different attempt. Verification reads local files and uses the decision policy without opening RIFT or sending inputs. It checks the character and quest, advancing clocks, command eligibility, original proposals, released controls, observed hits and the matching in-run event. A managed launch also needs a successful child exit. Missing evidence or a decision incompatible with the installed policy can prevent verification. Local files cannot authenticate themselves or exclude help from another player.
 
-The original report and the offline check are separate. With `--json`, look under `verification`. A true `allKillStepsMatched` requires zero at preview and first sample plus a match at every step of one counted kill objective. Partial coverage is false. Other objectives lack this comparison. The check never rewrites the files.
+The original report and the offline check are separate. With `--json`, look under `verification`. A true `allKillStepsMatched` requires zero at preview and first sample plus a match at every step of each observed kill counter. The check never rewrites the files.
 
-For one counted hunt, `python taxi.py ia last --verify-hunt` requires `allKillStepsMatched` to be true. It returns 1 for an otherwise consistent replay with incomplete or unavailable coverage and 2 when the replay fails. The original `--verify` still permits partial coverage. Both options now check recorded travel, recoveries and missed casts when those totals are present. Neither can exclude group help.
+For a counted hunt, `python taxi.py ia last --verify-hunt` requires `allKillStepsMatched` to be true. It returns 1 for an otherwise consistent replay with incomplete or unavailable coverage and 2 when the replay fails. The original `--verify` still permits partial coverage. Both options check recorded travel, recoveries and missed casts when those totals are present. Neither can exclude group help.
+
+For successive counted hunts in one quest, `killStageCounts` keeps each fully matched line separate. For example, `[6, 1]` means six distinct enemies followed by one more on a new objective. Each line must start at zero. The next open line can replace a full counter, so a switch can close one remaining step only with a fresh hit and an empty target. Returning to an old line, selecting a new unit immediately, reusing a recipient, losing a count or switching to a different kind of task prevents this result. A matching quest event is still required. This check covers only objectives the grid actually displayed.
 
 For a single counted kill objective, `killStepsWithHits` measures advances preceded by a released attack, a matching direct hit and the target clearing or reaching zero health. Each step needs a different eligible NPC. The counter must advance by exactly one. An in-run completion can supply the last increment when only one remained. The hit must be within four seconds of the cast and the counter within four seconds of the hit. A reset makes the measurement unknown. Mixed objectives and earlier receipts omit it.
 
@@ -259,6 +265,14 @@ Run `python taxi.py ia practice --scenario winterguard` or add `--style melee`. 
 The featured adventure began at 0/8 in Kestrel's Cry Ravine. Two read-only samples showed the same position, a center about 142.5 horizontal units away and 36.3 higher, and a radius of 140. The player returned to the exact starting point in Sanctum at full health without starting the controller. The old decision code would wait after three unanswered selection attempts because it evaluated the height of the center as a condition for any movement.
 
 The uphill search now checks for a reachable part of the circle before proposing a move. A local simulation using the journal wording tests selection of a Winter Yeti, eight distinct targets and the separate completion event. It uses invented positions, line of sight and combat effects. No live casts or kills were observed in this preview.
+
+### Rimetaloned Gustriders, 25 December UTC
+
+**The live retry reached 2/6.** The empowered objective also remained open. The local driver began at zero in the Yule Village and controlled all movement, selection and combat during the measured interval. It defeated two Gustriders, fought a Frostpaw Wildcat between them and selected a third Gustrider. Of 52 recorded player hits, 28 were on the hunt targets. Both counter steps had direct hit evidence. The character was alone in the group.
+
+At 66.70 seconds of the 360-second maximum, the second unreliable turn measurement stopped the run. The log shows 47.827 units of movement, 28 cast attempts, 642 valid frames, zero invalid frames and 65 released inputs. The operator saw a stack of presents beside the character after release. The operator waited for full health, left the group and returned to the exact starting position in Sanctum. The link was off after the UI reload. No live completion event arrived.
+
+Offline replay reproduced the stop. After a running turn, two slower steps deflected about 41 and 43 degrees from the projected course. The old controller treated that motion as the result of steering and reversed the turn. The new controller releases forward instead at 65.04 seconds. Only that decision is observable on replay. Obstacle dimensions, the response to the new turn, later targets and the empowered fight have been tested in simulation only.
 
 ## Developer verification
 

@@ -18,6 +18,37 @@ def cleared(f, **kwargs):
 
 
 class KillStepTests(unittest.TestCase):
+    def test_new_counter_cannot_hide_a_missed_or_repeated_recipient(self):
+        # Every line must have its own zero, direct hits, distinct
+        # targets and a clear. A single event can finish only the last.
+        for case in ("valid", "partial", "missing cast", "wrong target", "repeated", "no boss hit",
+                     "reset", "skipped", "mixed", "admission", "no event", "changed back"):
+            with self.subTest(case=case):
+                o = Observations()
+                a = opponent(total=2 if case in ("admission", "skipped") else 1,
+                             done=int(case == "admission"))
+                o.record(a)
+                if case != "missing cast":
+                    o.released_cast(a)
+                b = cleared(a, objective=555, total=2 if case == "partial" else 1,
+                            done=int(case == "partial"), hits=1, named_hits=1,
+                            kind=Kind.USE if case == "mixed" else Kind.KILL)
+                if case == "wrong target":
+                    b = replace(b, target=992, target_health=60)
+                o.record(b)
+                c = sample(b, source=Source.OBJECTIVE, target=a.target if case == "repeated" else 997,
+                           action=2, hover=2, target_health=100,
+                           objective=a.objective if case == "changed back" else b.objective)
+                o.record(c)
+                o.released_cast(c)
+                count = 0 if case == "reset" else 1 if case == "no boss hit" else 2
+                d = cleared(c, hits=count, named_hits=count)
+                o.record(d)
+                if case != "no event":
+                    o.confirm(sample(d, quest=0, objective=0, kind=Kind.IDLE))
+                self.assertEqual(o.kill_stages(), (1, 1) if case == "valid" else ())
+                self.assertNotIn("killStepsWithHits", o.summary(completed=True))
+
     def test_matching_event_may_supply_only_the_last_pending_step(self):
         obs = Observations()
         a = opponent(clock=2**24-5)

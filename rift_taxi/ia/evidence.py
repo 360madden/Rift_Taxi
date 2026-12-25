@@ -26,11 +26,8 @@ class _KillSteps:
         self.cleared = False
         self.counted: set[int] = set()
 
-    def accept(self, before: Frame, frame: Frame) -> bool:
-        """Reject changes of stage and resets instead of combining counters."""
-        if frame.objective and (frame.kind != Kind.KILL or frame.objective != self.objective
-                or frame.total != self.total or frame.done is None or frame.done < self.done):
-            return False
+    def observe_target(self, before: Frame, frame: Frame) -> None:
+        """One final damage update can coincide with a change of journal line."""
         cast = self.cast
         if cast:
             if (before.target != cast.target or before.source != Source.OBJECTIVE
@@ -45,6 +42,13 @@ class _KillSteps:
                 self.hit = None
             else:
                 self.cleared = not frame.target or not frame.target_health
+
+    def accept(self, before: Frame, frame: Frame) -> bool:
+        """Reject changes of stage and resets instead of combining counters."""
+        if frame.objective and (frame.kind != Kind.KILL or frame.objective != self.objective
+                or frame.total != self.total or frame.done is None or frame.done < self.done):
+            return False
+        self.observe_target(before, frame)
         if frame.objective and frame.done > self.done:
             if frame.done == self.done+1 and self.hit and self.cleared:
                 self.counted.add(self.hit[0])
@@ -67,9 +71,15 @@ class _KillSteps:
 
     def matched(self, completed: bool) -> int:
         # RIFT frequently removes the objective at N-1 before publishing
-        # Event.Quest.Complete. Only the bound in-run event can close it.
-        final = (completed and self.done+1 == self.total and self.hit is not None and self.cleared)
-        return len(self.counted)+int(final)
+        # Event.Quest.Complete. For a single counted hunt, only the
+        # bound in-run event can supply that final boundary.
+        return len(self.recipients() if completed else self.counted)
+
+    def recipients(self) -> set[int]:
+        """Unique recipients at a verified boundary, including one pending clear."""
+        if self.done+1 == self.total and self.hit and self.cleared:
+            return self.counted | {self.hit[0]}
+        return self.counted
 
 
 class Observations:
@@ -84,6 +94,10 @@ class Observations:
         self._goal: Frame | None = None
         self._steps: _KillSteps | None = None
         self._counted_kill = False
+        # Keep the ordinary per-counter result unchanged for older logs.
+        # A different objective can never add to that single counter.
+        self._closed: dict[int, int] = {}
+        self._recipients: set[int] = set()
         self.combat_at_completion: bool | None = None
 
     def released_cast(self, frame: Frame) -> None:
@@ -101,6 +115,41 @@ class Observations:
         self.combat_at_completion = event.combat
         if self._steps:
             self._steps.confirm(event)
+
+    def _next_counter(self, before: Frame, frame: Frame) -> _KillSteps | None:
+        """Close an old hunt line only on a clean switch to a new one.
+
+        The add-on shows the next open objective in place of a full
+        counter. Allow its first frame to carry the previous target's
+        clear. A selected new unit, repeated line, missing cast or hit,
+        skipped count or nonzero start disqualifies the entire sequence.
+        The group quest event is still independently required.
+        """
+        old = self._steps
+        if (not old or not self._first or self._first.done != 0
+                or frame.kind != Kind.KILL or frame.done != 0 or not frame.total
+                or frame.objective in self._closed or frame.target or frame.target_health):
+            return None
+        old.observe_target(before, frame)
+        recipients = old.recipients()
+        if len(recipients) != old.total or not self._recipients.isdisjoint(recipients):
+            return None
+        self._closed[old.objective] = old.total
+        self._recipients.update(recipients)
+        return _KillSteps(frame)
+
+    def kill_stages(self) -> tuple[int, ...]:
+        """Return separate counts for a fully matched multi-line hunt only.
+
+        Guard must have accepted the actual quest event. There is no
+        inference of personal final blows or absence of group help.
+        """
+        if not self._closed or not self._steps or not self._valid or self.combat_at_completion is None:
+            return ()
+        recipients = self._steps.recipients()
+        if len(recipients) != self._steps.total or not self._recipients.isdisjoint(recipients):
+            return ()
+        return (*self._closed.values(), self._steps.total)
 
     def record(self, frame: Frame) -> None:
         before = self._last
@@ -134,8 +183,13 @@ class Observations:
                 self._valid = False
             self._hits += hits
             self._objective_hits += objective
-            if self._steps and (not self._valid or not self._steps.accept(before, frame)):
-                self._steps = None
+            if self._steps:
+                if not self._valid:
+                    self._steps = None
+                elif frame.objective and frame.objective != self._steps.objective:
+                    self._steps = self._next_counter(before, frame)
+                elif not self._steps.accept(before, frame):
+                    self._steps = None
         self._last = frame
 
     def summary(self, *, completed: bool = False) -> dict[str, int | None]:

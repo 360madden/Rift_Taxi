@@ -81,6 +81,11 @@ def exercise(runtime: Path):
     hunt = json.loads(run("ia", "practice", "--scenario", "winterguard", "--json"))
     assert hunt["modelCompleted"] and hunt["released"] and not hunt["gameInputSent"]
     assert (hunt["firstDone"], hunt["killStepsWithHits"], hunt["objectiveHits"]) == (0, 8, 16)
+    village = json.loads(run("ia", "practice", "--scenario", "gustriders", "--json"))
+    assert village["modelCompleted"] and village["released"] and not village["gameInputSent"]
+    assert (village["firstTotal"], village["lastTotal"], village["distinctObjectiveTargets"]) == (6, 1, 7)
+    assert village["playerHits"] == 68 and village["objectiveHits"] == 60
+    assert village["killStageCounts"] == [6, 1]
     for name, held in (("drill", {"gem": 8}), ("probe", {"bellygem": 10}), ("defense", {})):
         field = json.loads(run("ia", "practice", "--scenario", name, "--json"))
         assert field["modelCompleted"] and not field["gameInputSent"] and field["itemsHeld"] == held

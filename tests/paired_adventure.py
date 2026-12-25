@@ -120,6 +120,17 @@ class Assassins(Ravine):
             self.x, self.z = 35.5+.55*along, along
 
 
+class Village(Assassins):
+    """A level variant with a visible target on the far side of the face.
+
+    The player can select the patrol while still behind cover. The Lua
+    client's range and line checks govern whether a shot actually lands.
+    """
+
+    def coordinates(self):
+        return self.x, 8., self.z, self.heading
+
+
 class Ridge(Paired):
     keys = ("W", "A", "D", "MOUSE_LEFT")
 
@@ -299,6 +310,23 @@ def check_encounters(start):
                 assert (facts["firstDone"], facts["killStepsWithHits"]) == (0, 8)
                 assert (facts["objectiveHits"], facts["distinctObjectiveTargets"]) == (16, 8)
         print(f"Paired {mode} passed eight targets for five callings and both turn signs")
+    # Start with the main kill counter and the empowered enemy open
+    # together. The driver must handle a wildcat, then resume hunting
+    # and switch targets when the first counter leaves the journal.
+    for profile in profiles[:5]:
+        for rate in (math.pi, -2.4):
+            p = Village(start(*profile[:-1], False, "gustriders"), rate)
+            assert (p.frame.done, p.frame.total) == (0, 6)
+            result = p.run()
+            assert result.completed, (profile, rate, str(result), p.frame)
+            assert p.game.receipt() == 16 and p.game.defenses() == 1
+            facts = p.driver.observations.summary(completed=True)
+            assert (facts["firstTotal"], facts["distinctObjectiveTargets"]) == (6, 7)
+            assert (facts["playerHits"], facts["objectiveHits"]) == (16, 14)
+            assert p.driver.observations.kill_stages() == (6, 1)
+            assert p.driver.pilot.selections == 7
+            assert p.touched and p.driver.pilot.nav.recoveries
+    print("Paired village hunt cleared a wildcat, cover, six Gustriders and the empowered target")
     # The game swaps actors in the middle of W. The incoming player
     # must receive neither a follow-up click nor another movement edge.
     p = Paired(start(*profiles[1]), switch=True)

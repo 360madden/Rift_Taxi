@@ -200,13 +200,59 @@ class CheckRunTests(unittest.TestCase):
         self.assertEqual(code, 1, (out, err))
         self.assertIsNone(json.loads(out)["verification"]["allKillStepsMatched"])
 
+    def test_counted_hunt_with_a_new_boss_needs_each_stage_from_zero(self):
+        # Replay the full driver, independent release ledger and final
+        # event. The first counter disappears at 5/6 on the last hit.
+        from rift_taxi.ia.gustriders import Gustriders
+        self.record_hunt(Gustriders("ranged"))
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 0, (out, err))
+        check = json.loads(out)["verification"]
+        self.assertTrue(check["allKillStepsMatched"])
+        self.assertEqual(check["killStageCounts"], [6, 1])
+        self.assertNotIn("killStepsWithHits", check)
+        code, out, err = self.check("--verify-hunt")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("6/6, 1/1", out)
+        # An otherwise valid replay cannot certify a run whose
+        # preview was already in progress.
+        path = self.root/"admission.json"
+        proof = json.loads(path.read_bytes())
+        proof["frame"]["done"] = 1
+        self.save(path, proof)
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 1, (out, err))
+        self.assertFalse(json.loads(out)["verification"]["allKillStepsMatched"])
+
+    def test_immediate_target_swap_cannot_supply_missing_kill_evidence(self):
+        # The synthetic server awards the kill. No empty frame separates
+        # the first enemy from the cat, so the replay cannot confirm it.
+        from rift_taxi.ia.gustriders import Gustriders
+        game = Gustriders("ranged")
+        game.ambush_ticks = 0
+        self.record_hunt(game)
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 1, (out, err))
+        self.assertIsNone(json.loads(out)["verification"]["allKillStepsMatched"])
+
     def test_replay_an_entire_synthetic_hunt_with_movement_and_independent_leases(self):
+        from rift_taxi.ia.winterguard import Winterguard
+        self.record_hunt(Winterguard("ranged"))
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 0, (out, err))
+        check = json.loads(out)["verification"]
+        self.assertEqual((check["killStepsWithHits"], check["objectiveHits"]), (8, 16))
+        self.assertGreater(check["runningTurns"], 0)
+        for field, value in (("recoveries", 0), ("observedTravel", 0.), ("missed", 2)):
+            with self.subTest(field=field), patch.dict(self.result, {field:value}):
+                self.flush()
+                self.reject()
+
+    def record_hunt(self, game):
         # Build a disposable fixture from actual simulated edge times.
         # No production trial writer, installation or desktop is involved.
         from rift_taxi.ia.guard import Stop
-        from rift_taxi.ia.winterguard import Winterguard
         from rift_taxi.release_supervisor import ReleaseState
-        game = Winterguard("ranged")
         driver, pilot = game.driver, game.driver.pilot
         self.events = []
         ledger = self.ledger = [dict(event="ready", pid=42, dryRun=False, monotonicSeconds=0.)]
@@ -229,7 +275,7 @@ class CheckRunTests(unittest.TestCase):
                   desktop=dict(pid=42, foreground=True), frame=asdict(game.frame)))
         log("start", scope=scope, deadline=driver.guard.deadline)
         with self.assertRaises(Stop) as stopped:
-            while game.time <= 90:
+            while game.time <= driver.guard.deadline:
                 driver.tick()
                 game.advance(.023)
         self.assertTrue(stopped.exception.completed)
@@ -243,15 +289,6 @@ class CheckRunTests(unittest.TestCase):
                            recoveries=pilot.nav.recoveries, observedTravel=round(pilot.nav.travelled, 3),
                            observations=driver.observations.summary(completed=True))
         self.flush()
-        code, out, err = self.check("--verify-hunt", "--json")
-        self.assertEqual(code, 0, (out, err))
-        check = json.loads(out)["verification"]
-        self.assertEqual((check["killStepsWithHits"], check["objectiveHits"]), (8, 16))
-        self.assertGreater(check["runningTurns"], 0)
-        for field, value in (("recoveries", 0), ("observedTravel", 0.), ("missed", 2)):
-            with self.subTest(field=field), patch.dict(self.result, {field:value}):
-                self.flush()
-                self.reject()
 
     def test_continuous_forward_and_turns_need_overlapping_release_coverage(self):
         from test_ia_stride import recorded_road

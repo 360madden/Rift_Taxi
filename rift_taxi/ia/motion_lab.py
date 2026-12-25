@@ -13,6 +13,7 @@ from .driver import Driver
 from .guard import Guard, Scope, Stop
 from .link import Frame, Kind, Source, fingerprint
 from .navigation import horizontal
+from .screen import Layout
 
 
 def _ground(x, z):
@@ -156,3 +157,78 @@ class MotionLab:
                     forwardPresses=len(starts), runningTurns=turning, renewals=self.renewals,
                     forwardSeconds=round(forward, 3), forwardDuty=round(forward/span, 4) if span else 0.,
                     finalGap=round(horizontal(self.frame.position, _guide(83.)), 3))
+
+
+class HuntLab(MotionLab):
+    """Reusable in-memory battle controls and terminal receipt for local hunts.
+
+    Each subclass provides its own synthetic journal, terrain, accepted
+    button effects and separate quest completion event. Neither the
+    controller nor the observations get access to that private state.
+    """
+
+    scenario: str
+    inputs = MotionLab.inputs + ("MOUSE_LEFT",)
+    layout = Layout(0, 0, 1920, 1080)
+
+    def __init__(self, style, side, rate, speed, heading, seconds):
+        self.style, self.side = style, side
+        self.reach = {"melee": 4, "ranged": 35}[style]
+        self.point, self.hover = (0, 0), 0
+        self.contact = self.selected = False
+        self.kills = self.hits = self.ready = 0
+        self.finish = math.inf
+        self.timeline = []
+        super().__init__(speed, rate, heading=heading, seconds=seconds)
+
+    def _note(self, event):
+        self.timeline.append(dict(seconds=round(self.time, 1), event=event))
+
+    def cursor(self):
+        return self.point
+
+    def position(self, x, y):
+        self.point = x, y
+        self.hover = next(i for i in range(1, 11) if self.layout.control(i) == self.point)
+        return True
+
+    def verify(self, control=0):
+        if control and control not in (1, 5, 7):
+            raise Stop("Unexpected practice button")
+
+    def send(self, key, down):
+        super().send(key, down)
+        if key == "MOUSE_LEFT" and not down:
+            self._click()
+        return True
+
+    def _click(self):
+        raise NotImplementedError
+
+    def run(self):
+        """Wait for a separate event, then reconcile every simulated release."""
+        try:
+            while True:
+                self.driver.tick()
+                self.advance(.023)
+        except Stop as end:
+            completed, reason = end.completed, str(end)
+        finally:
+            status = self.lease.stop("end of hunt rehearsal")
+        released = not (self.held or status["possibleHeld"] or status["releaseAttempts"])
+        pilot = self.driver.pilot
+        counts = self.driver.observations.summary(completed=completed)
+        if stages := self.driver.observations.kill_stages():
+            counts["killStageCounts"] = list(stages)
+        starts = [t for t, k, down, _ in self.keys if k == "W" and down]
+        stops = [t for t, k, down, _ in self.keys if k == "W" and not down]
+        longest = max((up-down for down, up in zip(starts, stops)), default=0.)
+        return dict(classification="SYNTHETIC_MODEL_ONLY", gameInputSent=False,
+                    style=self.style, scenario=self.scenario, modelCompleted=completed and released,
+                    reason=reason, released=released, seconds=round(self.time, 2),
+                    travel=round(pilot.nav.travelled, 2), recoveries=pilot.nav.recoveries,
+                    turns=sum(down and k in ("A", "D") for _, k, down, _ in self.keys),
+                    forwardPresses=len(starts), longestForward=round(longest, 3),
+                    casts=pilot.casts, heals=pilot.heals, selections=pilot.selections,
+                    placements=pilot.placements, interactions=pilot.interactions,
+                    itemsHeld={}, timeline=self.timeline, **counts)

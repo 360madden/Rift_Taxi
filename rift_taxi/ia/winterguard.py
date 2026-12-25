@@ -12,11 +12,10 @@ import math
 
 from .guard import Stop
 from .link import Frame, Kind, Source, fingerprint
-from .motion_lab import MotionLab
-from .screen import Layout
+from .motion_lab import HuntLab
 
 
-class Winterguard(MotionLab):
+class Winterguard(HuntLab):
     """A finite diagonal wall blocks a straight approach inside an area.
 
     The fake client projects colliding motion along the face without
@@ -24,21 +23,11 @@ class Winterguard(MotionLab):
     before the corner can fail and each later enemy needs its own click.
     """
 
-    inputs = MotionLab.inputs + ("MOUSE_LEFT",)
-    layout = Layout(0, 0, 1920, 1080)
+    scenario = "winterguard"
 
     def __init__(self, style: str, *, side=1, rate=math.pi, speed=6.4):
-        self.style, self.side = style, side
-        self.reach = {"melee": 4, "ranged": 35}[style]
-        self.point, self.hover = (0, 0), 0
-        self.contact = self.visible = self.selected = False
-        self.kills = self.hits = self.ready = 0
-        self.finish = math.inf
-        self.timeline = []
-        super().__init__(speed, rate, heading=-.82*side, seconds=90)
-
-    def _note(self, event):
-        self.timeline.append(dict(seconds=round(self.time, 1), event=event))
+        self.visible = False
+        super().__init__(style, side, rate, speed, heading=-.82*side, seconds=90)
 
     def _walk(self, dx, dz):
         # Reflect the whole scene for the opposite approach. In the wall
@@ -90,24 +79,6 @@ class Winterguard(MotionLab):
             hits=self.hits, named_hits=self.hits, finished=int(finish), radius=75,
             controls=5 if self.selected or done else 7).validated()
 
-    def cursor(self):
-        return self.point
-
-    def position(self, x, y):
-        self.point = x, y
-        self.hover = next(i for i in range(1, 11) if self.layout.control(i) == self.point)
-        return True
-
-    def verify(self, control=0):
-        if control and control not in (1, 5, 7):
-            raise Stop("Unexpected practice button")
-
-    def send(self, key, down):
-        super().send(key, down)
-        if key == "MOUSE_LEFT" and not down:
-            self._click()
-        return True
-
     def _click(self):
         """Resolve only a released control against the latest synthetic frame."""
         f = self.frame
@@ -126,29 +97,3 @@ class Winterguard(MotionLab):
                     self.finish = f.sequence+5
         else:
             raise Stop("Unexpected action in Winterguard rehearsal")
-
-    def run(self):
-        """Wait for a separate event, then reconcile every simulated release."""
-        try:
-            while True:
-                self.driver.tick()
-                self.advance(.023)
-        except Stop as end:
-            completed, reason = end.completed, str(end)
-        finally:
-            status = self.lease.stop("end of hunt rehearsal")
-        released = not (self.held or status["possibleHeld"] or status["releaseAttempts"])
-        pilot = self.driver.pilot
-        counts = self.driver.observations.summary(completed=completed)
-        starts = [t for t, k, down, _ in self.keys if k == "W" and down]
-        stops = [t for t, k, down, _ in self.keys if k == "W" and not down]
-        longest = max((up-down for down, up in zip(starts, stops)), default=0.)
-        return dict(classification="SYNTHETIC_MODEL_ONLY", gameInputSent=False,
-                    style=self.style, scenario="winterguard", modelCompleted=completed and released,
-                    reason=reason, released=released, seconds=round(self.time, 2),
-                    travel=round(pilot.nav.travelled, 2), recoveries=pilot.nav.recoveries,
-                    turns=sum(down and k in ("A", "D") for _, k, down, _ in self.keys),
-                    forwardPresses=len(starts), longestForward=round(longest, 3),
-                    casts=pilot.casts, heals=pilot.heals, selections=pilot.selections,
-                    placements=pilot.placements, interactions=pilot.interactions,
-                    itemsHeld={}, timeline=self.timeline, **counts)

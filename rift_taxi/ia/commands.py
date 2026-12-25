@@ -41,6 +41,7 @@ PRACTICE_SCENARIOS = {
     "defense": ("Planar Defense", "Assist an ally through four waves and wait for rift closure."),
     "council": ("Goblin War Council", "Face a surprise attacker, defend yourself and resume the two-leader hunt."),
     "winterguard": ("Winterguard Assassins", "Clear an angled wall and find all eight enemies from a standing start."),
+    "gustriders": ("Rimetaloned Gustriders", "Clear a wildcat, round cover, defeat six enemies and the empowered target."),
     "movement": ("Movement", "Follow a guide around three bends while holding forward."),
     "missing-credit": ("No quest credit", "Withhold quest credit after the rescue to check the timeout."),
 }
@@ -102,7 +103,7 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
                             help="compare ranged and melee attacks in combat scenarios (default ranged)")
         parser.add_argument("--scenario", choices=tuple(PRACTICE_SCENARIOS),
-                            default="standard", help="try supplies, gems, defense, a council ambush or Winterguard")
+                            default="standard", help="try supplies, gems, defense, an ambush or a winter hunt")
     if command in ("start", "preview"):
         parser.add_argument("--scale", default="100", metavar="PERCENT",
                             help="RIFT UI scale, 50 to 200 (default 100)")
@@ -123,7 +124,7 @@ def options(argv: list[str]) -> argparse.Namespace:
             parser.add_argument("--verify", action="store_true",
                                 help="check a completed run against recorded frames and releases offline")
             parser.add_argument("--verify-hunt", action="store_true",
-                                help="also require one kill counter from zero with hits on every step")
+                                help="also require each kill counter from zero with hits on every step")
     if command == "history":
         parser.add_argument("--limit", type=int, default=5, help="show 1 to 50 runs (default 5)")
     args = parser.parse_args(rest)
@@ -176,7 +177,10 @@ def _show_verification(check: dict, term: Terminal) -> None:
         fields["Running turns"] = str(check["runningTurns"])
         fields["Travel"] = f"{check['observedTravel']:.1f} units, {check['recoveries']} detours"
     if check["allKillStepsMatched"] is not None:
-        fields["Kill steps"] = f"{check['killStepsWithHits']}/{check['firstTotal']} with direct hits"
+        if stages := check.get("killStageCounts"):
+            fields["Kill steps"] = ", ".join(f"{n}/{n}" for n in stages)+" with direct hits"
+        else:
+            fields["Kill steps"] = f"{check['killStepsWithHits']}/{check['firstTotal']} with direct hits"
         fields["Coverage"] = ("From zero through the quest event" if check["allKillStepsMatched"]
                               else "Partial evidence")
     term.rows(fields)
@@ -221,7 +225,7 @@ def _review(args, term: Terminal) -> dict:
             if args.verify:
                 _show_verification(data["verification"], term)
                 if args.verify_hunt and data["verification"]["allKillStepsMatched"] is not True:
-                    term.line("Full hunt unverified. This requires one kill counter from zero "
+                    term.line("Full hunt unverified. This requires each kill counter from zero "
                               "with a direct hit on every step.", code="1;33")
             if not last:
                 term.line(f"Older attempts   {program()} ia last --folder RUN_FOLDER", indent=2)
@@ -258,6 +262,9 @@ def practice_data(args: argparse.Namespace) -> dict:
     if args.scenario == "winterguard":
         from .winterguard import Winterguard
         return Winterguard(args.style).run()
+    if args.scenario == "gustriders":
+        from .gustriders import Gustriders
+        return Gustriders(args.style).run()
     from .practice import rehearse
     return rehearse(args.style, args.scenario)
 
@@ -290,6 +297,8 @@ def _practice(args, term):
         term.line()
         for entry in result["timeline"]:
             term.line(f"{entry['seconds']:5.1f}s   {entry['event']}", indent=2)
+        if stages := result.get("killStageCounts"):
+            term.line("Direct hits by objective    "+", ".join(f"{n}/{n}" for n in stages), indent=2)
         term.line()
         label = "Simulation complete" if result["modelCompleted"] else "Simulation stopped"
         term.line(label+"    /    "+result["reason"], code="1;32" if result["modelCompleted"] else "1;33")

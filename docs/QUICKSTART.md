@@ -14,6 +14,7 @@ python taxi.py ia practice --scenario probe
 python taxi.py ia practice --scenario defense
 python taxi.py ia practice --scenario council
 python taxi.py ia practice --scenario winterguard
+python taxi.py ia practice --scenario gustriders
 python taxi.py ia practice --scenario movement
 python taxi.py status
 ```
@@ -25,6 +26,8 @@ The first command shows the short guide. Practice shows the local controller wor
 **Try an ambush** with `python taxi.py ia practice --scenario council`. The attacker starts behind the player and the model withholds spells until the player turns. The counter should still read 0/2 after the attacker falls. The two leaders bring the total to six hits, four on named targets. Try `--style melee` to see the difference in approach distance.
 
 **Try Winterguard Assassins** with `python taxi.py ia practice --scenario winterguard`. This uses the local driver and simulated controls. The first name search fails. Watch Taxi detect a slide, clear the corner and find eight enemies. Try `--style melee` for a closer approach. Add `--json` to check the eight distinct targets, 16 hits, eight matched counter steps and final release. The wall and enemies are simulated.
+
+**Try the village hunt** with `python taxi.py ia practice --scenario gustriders`. Taxi fights off a wildcat at 1/6, goes around cover on the way to the third patrol and finishes the empowered enemy after 6/6. The simulated wildcat adds eight defensive hits without advancing either objective. Look for `6/6, 1/1` and the separate completion event. Add `--json` to inspect `killStageCounts`, travel, detours and release.
 
 **Try other journal objectives** with the same command. Use `drill` for eight placements and eight gem pickups, `probe` for a targeted tool followed by ten creature drops or `defense` for four simulated waves. Check **Items held** after collection and **Combat** for hits on named targets versus all hits. Each run needs a separate simulated completion event.
 
@@ -93,7 +96,7 @@ python taxi.py ia last --json
 
 Use `--verify` on a successful run to check its original frames, decisions and input releases offline. Add a run ID or `--folder` to check a specific run. The original result stays intact. Check **Coverage** separately from the group event. If the last update showed combat, check the game before trying to teleport.
 
-Use `--verify-hunt` for a single counted kill objective. Exit 0 requires the same hunt from zero, a direct hit on a different eligible target for each step, its clear and the matching quest event. An otherwise valid replay with partial or unavailable coverage returns 1. An unverifiable run returns 2. The shared journal cannot rule out help from other players.
+Use `--verify-hunt` for a counted hunt, including a sequence of counted kill objectives. Exit 0 requires each counter from zero, a direct hit on a different eligible target for each step, its clear and the matching quest event. A switch between counters must show an empty target. An otherwise valid replay with partial or unavailable coverage returns 1. An unverifiable run returns 2. The shared journal cannot rule out help from other players.
 
 When available, **start** and **last count** show the first and last shared objective readings. They can refer to different stages. If the game reports credit without any controller input, Taxi marks the run unsuccessful. An attack attempt does not prove damage.
 

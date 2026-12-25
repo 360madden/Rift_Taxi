@@ -1,5 +1,17 @@
 # Current RIFT Taxi handoff
 
+## Rimetaloned Gustriders, 25 December 2026 UTC
+
+**Both six-minute attempts are spent. No live IA clear.** The [retry build](https://github.com/360madden/Rift_Taxi/actions/runs/51794354905) used the installed 0.7.5 add-on. The local controller alone took the hunt from 0/6 to 2/6, defended against a wildcat, selected a third enemy and stopped at 66.70 seconds after two unreliable turn measurements. The empowered target remained open. All 65 inputs were released. The operator returned the character to the exact starting spot in Sanctum at 100% health, out of the group with the link off. The [field report](LIVE_ADVENTURES.md#rimetaloned-gustriders-25-december-utc) separates this from the earlier [setup death](LIVE_ADVENTURES.md#winterguard-assassins-25-december-utc). No further live run was authorized.
+
+Taxi now checks for glancing contact while chasing a selected enemy, including just after a running turn. The controller and CLI changed. The in-game files still match 0.7.5. `python taxi.py ia practice --scenario gustriders` tests the wildcat, cover and the second counter locally. `python taxi.py ia last --verify-hunt` now checks successive counted kill lines independently when their starts, targets and clears are observable. It rejects both actual attempts. Preserve the original logs.
+
+The private files are in `artifacts/live-ia-20261225-1347/`. Use `replay.py` for the original decisions up to the first difference at 65.04 seconds. `follow.py` starts a synthetic continuation there. The initial `fork.py` harness used mismatched simulation clocks and the release guard refused movement. With both clocks synchronized in `follow.py`, all 324 continuations reached the modeled end event. `verified-village.py` passed 384 full modeled hunts, including 380 contacts. `verified-book.py` passed six paired runs using the private rogue ability book. The packaged Lua and Python tests also passed all five synthetic callings in both turn directions. None establish what the game would do after the changed input.
+
+The local [terrain checks](../scripts/ia_field/README.md) wrote `artifacts/ia-field/IA-Field-21/review.html`. The installed wheel completed 36/36 guided and 15/15 unguided routes. With facing required it completed 29/29 guided and 12/12 unguided. All unguided runs needed recovery. Three negative controls stopped. These scenarios use Sanctum Watch terrain, separate from the synthetic village geometry.
+
+Any future live attempt needs separate authorization. Check the character and fresh counts before travel, verify ownership and release protection again, and check nearby enemies before dropping a level boost. Keep setup and cleanup outside the measured controller interval.
+
 ## Winter Yetis preview, 25 December 2026 UTC
 
 [28368d8 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51792869195). A separate six-minute retry was authorized on a fresh objective. During the setup preview the hunt was only about three units away at the rim but too high at the center. The controller did not start. The character returned to the exact starting spot with full health and the link off. The [preview report](LIVE_ADVENTURES.md#winter-yetis-preview-25-december-utc) describes the geometry and the new local search.

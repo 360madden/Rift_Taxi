@@ -95,6 +95,7 @@ class WindowTests(TestCase):
                 ("Planar Defense", "defense", ("8 hits", "0 on named targets")),
                 ("Goblin War Council", "council", ("6 hits", "4 on named targets")),
                 ("Winterguard Assassins", "winterguard", ("16 hits", "16 on named targets")),
+                ("Rimetaloned Gustriders", "gustriders", ("68 hits", "60 on named targets")),
                 ("Movement", "movement", ("running turns", "released")),
                 ("No quest credit", "missing-credit", ("4 hits",))):
             app.reach.get.return_value = "Melee"
