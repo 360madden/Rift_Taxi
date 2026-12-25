@@ -21,6 +21,9 @@ from .steering import (FLANK_LIMIT, Contact, Slide, approach_state, close_attack
 _RADIUS = 210.
 _HEIGHT = 24.
 _PATH = 320.
+# Leave six units of the measured height budget in reserve when
+# searching the near side of a hunt whose center is above the scene.
+_SEARCH_HEIGHT = .75*_HEIGHT
 # Keep the original ceiling on one unresolved approach. Multiple
 # completed stages can warrant more detours within the *same* radius,
 # distance and time limits. Never grant more than three full allowances.
@@ -44,6 +47,31 @@ def area_distance(frame: Frame) -> float | None:
     if frame.source == Source.MARKER and frame.destination and 0 < frame.radius < 255:
         return max(0., horizontal(frame.position, frame.destination)-frame.radius)
     return None
+
+
+def _uphill_hunt_stop(frame: Frame, origin: Point) -> float | None:
+    """Remaining XZ distance to the real marker at the end of a local search.
+
+    A hunt's center height is not the ground elevation at the rim. A
+    broad uphill area can overlap the player even when its center is
+    too high. Limit radial progress to what an ordinary .45 grade would
+    cover on three quarters of the height budget. Require a band at
+    least eight units inside the circle and two units short of the
+    grade cutoff. Recomputing from the admission position keeps the
+    endpoint fixed through turns, selections and counter changes.
+    """
+    center = frame.destination
+    if (not center or not center[1] or frame.source != Source.MARKER
+            or frame.kind not in (Kind.KILL, Kind.DEFEND) or not 16 <= frame.radius < 255
+            or not frame.bound or not frame.can_target or not frame.reach or frame.target
+            or frame.flags or frame.action or frame.health < 55
+            or abs(frame.position[1]-origin[1]) >= _SEARCH_HEIGHT):
+        return None
+    span, rise = horizontal(origin, center), center[1]-origin[1]
+    if rise <= _HEIGHT or span > _RADIUS:
+        return None
+    remaining = max(span-_SEARCH_HEIGHT/.45, rise/.45+2.)
+    return remaining if remaining <= frame.radius-8. and remaining < span else None
 
 
 def _area_entry(frame: Frame, origin: Point) -> Point | None:
@@ -616,12 +644,16 @@ class Navigator:
         covered = self.covered(frame)
         if distance > _RADIUS or distance < .8 or (distance <= stop_at and not face and not covered):
             return None
-        # Never start toward a fixed marker known to be outside the
-        # admission envelope. Check against the initial scene, even
-        # when the local slope is gentle. A zero map height is unknown.
+        # An inaccessible point stays inaccessible. For an eligible area
+        # only, stop well short of a high center. Keep its actual XYZ for
+        # grade, direction and continuity checks during the forward hold.
         if frame.source == Source.MARKER and self._origin is not None:
+            if dest[1] and abs(dest[1]-self._origin[1]) > _HEIGHT:
+                limit = _uphill_hunt_stop(frame, self._origin) if search_area else None
+                if limit is None or distance <= limit:
+                    return None
+                stop_at = max(stop_at, limit)
             if (horizontal(dest, self._origin) > _RADIUS
-                    or (dest[1] != 0 and abs(dest[1]-self._origin[1]) > _HEIGHT)
                     or self.travelled + distance - stop_at > _PATH):
                 return None
         if ((frame.source != Source.MARKER or dest[1] != 0)
@@ -916,6 +948,11 @@ class ForwardRun:
             raise ApproachStop("implausible speed for a walking approach")
         if abs(rise) > max(.85, .85*moved):
             raise ApproachStop("unsafe grade or fall")
+        if (_Area.combat_marker(frame) and frame.destination and frame.destination[1]
+                and frame.destination[1]-nav._origin[1] > _HEIGHT
+                and abs(pos[1]-nav._origin[1]) >= _SEARCH_HEIGHT):
+            self.until = now
+            return None
         if now >= self.until or not 0 < elapsed <= self.horizon:
             self.until = now
             return None

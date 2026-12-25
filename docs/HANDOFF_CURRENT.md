@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Winter Yetis preview, 25 December 2026 UTC
+
+[28368d8 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51792869195). A separate six-minute retry was authorized on a fresh objective. During the setup preview the hunt was only about three units away at the rim but too high at the center. The controller did not start. The character returned to the exact starting spot with full health and the link off. The [preview report](LIVE_ADVENTURES.md#winter-yetis-preview-25-december-utc) describes the geometry and the new local search.
+
+The installed wheel passed 480 simulated approaches and 14 empty searches. The paired add-on and controller finished eight modeled kills for five callings and both turn signs, plus six runs with the private rogue book. The first private slope harness used different heights for spell readiness and unit position. Use the corrected `artifacts/live-ia-20261225-1333/verified-sweep.py` with an installed package root. Keep the original previews private. No live clear is established by this evidence.
+
 ## Winterguard Assassins and wall contact, 25 December 2026 UTC
 
 [25a8283 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51784880313). The requested 0.7.5 installation and UI reload were confirmed. The one authorized six-minute attempt is spent. The local controller started at 0/8, traveled 37.10 units, found no target and stopped at 9.97 seconds after two unreliable turn measurements. The run ended with all 12 inputs released. The character returned to the exact starting spot in Sanctum at full health, out of the group with the link off. **No live clear.** See the [field report](LIVE_ADVENTURES.md#winterguard-assassins-25-december-utc) for the separate setup death after loss of level scaling.

@@ -12,7 +12,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
     end
     local ridge=mode=="ridge" or (field and field.hunt)
     local council=mode=="council"
-    local winter=mode=="winterguard"
+    local yetis=mode=="yetis"
+    local winter=mode=="winterguard" or yetis
+    local winterName=yetis and "Winter Yeti" or "Winterguard Assassin"
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
     local dens=field and field.den
     local me=player("actor-"..name)
@@ -56,11 +58,15 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         objective={[1]=kill,[4]=rescue,[8]=deploy}}
     local douse,ambushAt
     local defenses=0
-    local aroundCorner=false
+    local inView=false
     if winter then
-        kill.description="Kill Winterguard Assassins at the Chancel of Labors"
+        -- The ravine's high area marker and objective are based on a
+        -- stationary preview. Visibility and every spawn are invented.
+        kill.description=yetis and "Kill Winter Yetis at Kestrel's Cry Ravine"
+            or "Kill Winterguard Assassins at the Chancel of Labors"
         kill.count=8
-        kill.indicator={{x=64,y=22,z=0,radius=75}}
+        kill.indicator=yetis and {{x=142.5,y=44.25,z=0,radius=140}}
+            or {{x=64,y=22,z=0,radius=75}}
         quest.objective={[1]=kill}
     elseif council then
         kill.description="Kill leaders of the Goblin War Council in Sterling Hills 0/2"
@@ -165,13 +171,13 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         now=now+.11
         me.coordX,me.coordY,me.coordZ=x,y,z
         if winter and kill.countDone<kill.count then
-            -- Until the blind corner is cleared the name macro yields
-            -- nothing. The real add-on must discover each new unit.
-            aroundCorner=aroundCorner or (x>=31 and z>=2)
-            local id="assassin"..kill.countDone
-            if aroundCorner and not world[id] then
+            -- A macro cannot see through cover. Reveal the first unit
+            -- on entry into the ravine or after clearing the corner.
+            inView=inView or (x>=31 and (yetis or z>=2))
+            local id="winter"..kill.countDone
+            if inView and not world[id] then
                 local at=45+5*kill.countDone
-                spawn(id,"Winterguard Assassin",at,"hostile")
+                spawn(id,winterName,at,"hostile")
                 world[id].coordY,world[id].coordZ=8+.045*at,6+3*(kill.countDone%2)
             end
         elseif council and kill.countDone<kill.count then
@@ -299,9 +305,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             assert(not locked and kill.countDone<3)
             local id="den"..kill.countDone
             if world[id] then selected=id end
-        elseif winter and (command=="target winterguard assassin" or command=="targetexact Winterguard Assassin") then
+        elseif winter and (command=="target "..winterName:lower() or command=="targetexact "..winterName) then
             assert(not locked and kill.countDone<8)
-            local id="assassin"..kill.countDone
+            local id="winter"..kill.countDone
             if world[id] then selected=id end
         elseif council and command:match("^targetexact ") then
             local id="leader"..kill.countDone
@@ -416,7 +422,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
         if winter then
-            assert(aroundCorner and kill.countDone==8 and entry.hits==16)
+            assert(inView and kill.countDone==8 and entry.hits==16)
             assert(entry.objectiveHits==16 and entry.learnedDamage==800)
         elseif council then
             assert(kill.countDone==2 and defenses==1 and entry.hits==6)

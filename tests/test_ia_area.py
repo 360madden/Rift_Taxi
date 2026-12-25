@@ -18,6 +18,115 @@ def area(**fields):
     return replace(base, **fields)
 
 
+class HighHuntTests(unittest.TestCase):
+    """An area on an uphill approach with no visible enemy at admission."""
+
+    @staticmethod
+    def ravine(**fields):
+        # Rounded relative X/Z and elevation from Winter Yetis. Only
+        # the shape and count matter. No game session data is needed.
+        return replace(search(position=(0., 8., 0.), destination=(89., 44.25, 111.5),
+                              done=0, total=8, radius=140, reach=35, health=100,
+                              hits=0, named_hits=0), **fields)
+
+    def test_missed_selection_allows_a_local_search_but_never_a_trip_to_the_center(self):
+        f, pilot = self.ravine(), Pilot()
+        select = pilot.choose(f, 1.)
+        self.assertEqual(select.button, 7)
+        pilot.sent(f, select, 1.1, .05)
+        move = pilot.choose(f, 1.6)
+        self.assertIsInstance(move, Move)
+        self.assertTrue(permits(f, move))
+        run = pilot.nav.begin_run(f, move, 1.6)
+        self.assertIsNotNone(run)
+        self.assertEqual(run.goal, f.destination)
+        self.assertLessEqual(run.stop_at, f.radius-8)
+        self.assertGreaterEqual(run.stop_at, horizontal(f.position, f.destination)-40)
+        self.assertIsNone(pilot.nav.approach(f, 2., stop_at=8))
+
+    def test_limited_to_an_eligible_uphill_search_near_the_player(self):
+        for changes in (dict(kind=Kind.TRAVEL), dict(kind=Kind.TOOL), dict(kind=Kind.ESCORT),
+                        dict(kind=Kind.INTERACT), dict(kind=Kind.UNKNOWN), dict(radius=0),
+                        dict(radius=255), dict(radius=110), dict(flags=1), dict(flags=128),
+                        dict(controls=0), dict(controls=5), dict(health=54), dict(target=87),
+                        dict(reach=0), dict(action=1), dict(destination=(89., -28., 111.5)),
+                        dict(destination=(89., 74., 111.5)), dict(destination=(240., 45., 0.))):
+            nav, f = Pilot().nav, self.ravine(**changes)
+            nav.observe(f, 1.)
+            self.assertIsNone(nav.approach(f, 1.2, stop_at=8, search_area=True), changes)
+
+    def test_search_has_one_fixed_end_and_keeps_path_and_height_guards(self):
+        nav = Pilot().nav
+        start = self.ravine(destination=(143., 44., 0.))
+        nav.observe(start, 1.)
+
+        def approach(f):
+            return nav.approach(f, 2., stop_at=8, search_area=True)
+
+        # A new tick, a kill or a closer position must not slide the
+        # end of this search forward. Landing past it must not backtrack.
+        for x in (40., 50., 82.):
+            there = replace(start, position=(x, 18., 0.), done=1, hits=3)
+            self.assertIsNone(approach(there))
+        self.assertIsNone(approach(replace(start, position=(20., 26., 0.))))
+        nav.travelled = 290.
+        self.assertIsNone(approach(start))
+        nav.travelled = 0.
+        self.assertIsInstance(approach(start), Move)
+        with self.assertRaisesRegex(Stop, "left the trial area"):
+            nav.observe(replace(start, position=(20., 33., 0.)), 3.)
+
+    def test_rising_ground_ends_a_running_search_with_room_to_settle(self):
+        nav, start = Pilot().nav, self.ravine(destination=(143., 44., 0.))
+        nav.observe(start, 1.)
+        # Start an otherwise ordinary leg just below the search ceiling.
+        # The next tick stays well under the slope and overall height caps.
+        f = replace(start, position=(32., 25.875, 0.))
+        nav.observe(f, 2.)
+        step = nav.approach(f, 2., stop_at=8., search_area=True)
+        run = nav.begin_run(f, step, 2.)
+        self.assertIsNotNone(run)
+        after = replace(f, position=(32.625, 26., 0.), clock=f.clock+10, sequence=f.sequence+1)
+        self.assertIsNone(run.advance(after, 2.1, turning=False))
+        self.assertEqual(run.until, 2.1)
+
+    def test_real_driver_searches_until_an_enemy_is_visible_or_stops_at_the_near_band(self):
+        # Change only the simulated marker and when the first enemy is
+        # exposed. No yaw, encounter geometry or spawn list goes to Taxi.
+        from rift_taxi.ia.winterguard import Winterguard
+
+        class Hill(Winterguard):
+            expose = True
+
+            def _walk(self, dx, dz):
+                self.x += dx
+                self.z += dz
+                self.visible = self.expose and self.x >= 29.
+
+            def _render(self, tick):
+                super()._render(tick)
+                if self.frame.source == Source.MARKER:
+                    self.frame = replace(self.frame, destination=(142.5, 44.25, 0.), radius=140)
+
+        for style, rate in (("ranged", math.pi), ("melee", -2.5)):
+            with self.subTest(style=style):
+                result = Hill(style, rate=rate).run()
+                self.assertTrue(result["released"])
+                self.assertTrue(result["modelCompleted"], result["reason"])
+                self.assertEqual(result["killStepsWithHits"], 8)
+                self.assertGreater(result["longestForward"], 3.)
+        field = Hill("ranged")
+        field.expose = False
+        result = field.run()
+        self.assertFalse(result["modelCompleted"])
+        self.assertTrue(result["released"])
+        self.assertEqual(result["casts"], 0)
+        self.assertGreater(field.x, 35.)
+        self.assertLess(field.x, 42.)
+        self.assertLess(result["travel"], 47.)
+        self.assertLessEqual(result["forwardPresses"], 3)
+
+
 class AreaTests(unittest.TestCase):
     def test_stops_at_the_near_side_then_requires_a_real_interaction(self):
         for heading, rate in ((0., math.pi), (math.pi, -2.3), (-1.1, 4.)):
