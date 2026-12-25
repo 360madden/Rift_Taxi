@@ -10,9 +10,34 @@ from __future__ import annotations
 
 import math
 
+from .cover import SightGuide
+from .geometry import Surface
+
 from .guard import Stop
 from .link import Frame, Kind, Source, fingerprint
 from .motion_lab import HuntLab
+from .sight import Cell, Scene
+
+
+def _survey(side: int) -> Scene:
+    """An invented two-triangle barrier for the optional visibility reader.
+
+    The simulated client still uses its independent analytical plane,
+    unrounded movement, facing and real click callbacks. Never provide a
+    spawn list or call the client's collision oracle from the controller.
+    """
+    def point(u, y):
+        return (13.+u*.5, y, side*u*math.sqrt(.75))
+
+    a, b = point(-12., 7.), point(3., 7.)
+    c, d = point(3., 13.), point(-12., 13.)
+    faces = (Surface("wall", (a, b, c)), Surface("wall", (a, c, d)))
+
+    def floor(x, z):
+        low, high = (8.+max(0., 2.-.28*abs(u-12.)) for u in (x, x+2))
+        return Cell(low, high, low, high)
+
+    return Scene(floor, lambda x, z: faces)
 
 
 class SnowFuries(HuntLab):
@@ -22,12 +47,20 @@ class SnowFuries(HuntLab):
     _roster = ((8., 4.), (17., 9.), (29., 9.), (34., 0.),
                (38., 4.), (42., 7.), (51., 4.), (59., 5.))
 
-    def __init__(self, style: str, *, side=1, rate=math.pi, speed=6.2, facing=False):
+    def __init__(self, style: str, *, side=1, rate=math.pi, speed=6.2, facing=False, sight=False):
         self.refused = False
         self._selected_at = 0.
         super().__init__(style, side, rate, speed, heading=.15*side, seconds=360)
         if facing:
             self.driver.facing = self._basis
+        if sight:
+            self.driver.pilot.sight = SightGuide(_survey(side), self.frame.zone)
+
+    def run(self):
+        result = super().run()
+        if self.driver.pilot.sight:
+            result["sight"] = self.driver.pilot.sight.summary()
+        return result
 
     def _basis(self):
         """Model a read of the two bases at rest, never during a press."""

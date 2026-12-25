@@ -8,6 +8,8 @@ survey, and --matrix for all heading, speed, reach and turn variations.
 --compare-matrix also repeats each case without supplying a map to Taxi.
 --compare-facing repeats combat courses with a client-side direction test.
 --stationary-facing runs that comparison with the simulated self-only reader.
+--sight uses the installed visibility layer in place of the field planner.
+The simulated client still builds its own collider from the source data.
 Only a new report under Taxi's ignored artifacts/ia-field is written.
 The game, native devices, network and sibling code are never opened.
 """
@@ -31,6 +33,7 @@ def _digest(runtime):
                (runtime/"rift_taxi", "release_supervisor.py"), (runtime/"rift_taxi", "ability_facing.py"),
                (TESTS, "live_*.lua"),
                (TESTS, "check_ia_field.py"), (ROOT/"scripts", "pack_planner_geometry.py"),
+               (ROOT/"scripts", "pack_adventure_objects.py"),
                (ROOT/"scripts/ia_field", "*.py"), (ROOT/"scripts/ia_field", "review.html"),
                (runtime/"rift_taxi", "adventure_layers.py"), (runtime/"rift_taxi", "contracts.py"))
     for folder, pattern in sources:
@@ -54,6 +57,8 @@ def main():
                         help="also reject attacks outside a simulated 120-degree forward cone")
     parser.add_argument("--stationary-facing", action="store_true",
                         help="also run the cone test with simulated stationary readings and require correct aim")
+    parser.add_argument("--sight", action="store_true",
+                        help="test Taxi's installed private sight layer against original posed obstacles")
     args = parser.parse_args()
     if not __debug__ or not sys.flags.isolated:
         parser.error("run with python -I -B and assertions enabled")
@@ -70,7 +75,7 @@ def main():
         parser.error("wrong Taxi package loaded")
     sys.path.append(str(ROOT))
     from scripts.ia_field.book import MAX_BYTES, read_book
-    from scripts.ia_field.den import load_den
+    from scripts.ia_field.den import load_den, posed_field
     from scripts.ia_field.review import probes, publish
     from scripts.ia_field.scenarios import (CAMP, DOUSE, HUNT, SUPPLIES, PROFILES, Case, Profile,
                                             exercise, facing_passed, matrix)
@@ -84,13 +89,35 @@ def main():
     field, source = load_watch(args.watch)
     print(f"Watch  {source['terrainFaces']:,} ground faces   {source['obstacleFaces']:,} obstacle faces")
     fields = {CAMP: field, HUNT: field, DOUSE: field, SUPPLIES: field}
+    scenes = {}
+    outline_client = None
     den_source = None
     if args.den_run:
-        den_field, den_course, den_source = load_den(args.den_run, ROOT/"artifacts/route-planner/links")
+        links = ROOT/"artifacts/route-planner/links"
+        den_field, den_course, den_source = load_den(args.den_run, links)
+        if args.sight:
+            outline_client = den_field
+            den_field, den_source["posedIndexSha256"] = posed_field(outline_client, links)
         fields[den_course] = den_field
         print(f"Dens   {den_source['sampleCount']:,} earlier position checks   "
               f"{den_source['rejectedReadyLines']}/{den_source['firstReadyLines']} "
-              "earlier ready sight lines blocked in model")
+              "earlier ready sight lines blocked in outline model")
+    if args.sight:
+        from rift_taxi.ia import sight_map
+        from rift_taxi.ia.link import fingerprint
+        from rift_taxi.ia.sight import Scene
+
+        # The fixtures use a fictional zone identifier in Lua. Admit
+        # the two real source neighborhoods here. Give the driver only
+        # their numerical data and the synthetic client's own zone.
+        for course, surface in fields.items():
+            if surface in scenes:
+                continue
+            zone = "z00000013CAF21BE3" if course.mode == "den" else "z487C9102D2EA79BE"
+            x, z = course.points[0]
+            layer = sight_map.load(fingerprint(zone), (x, surface.terrain.height((x, z)), z))
+            scenes[surface] = Scene(layer.cell, layer.faces)
+        print("Local sight", sight_map.PIN, flush=True)
     if book:
         print(f"Retained {book.calling}  {len(book.abilities)} unambiguous abilities")
     # Only execute the trusted test harness and the bundled Lua files.
@@ -105,18 +132,22 @@ def main():
                 codeSha256=_digest(runtime), bookSha256=book.sha256 if book else None,
                 runs=[], matrix=[], checks=[], comparisons=[], unmappedMatrix=[], probes={},
                 facingRuns=[], facingMatrix=[], facingComparisons=[], facingUnmappedMatrix=[])
+    if args.sight:
+        data.update(sightPin=sight_map.PIN, outlineComparisons=[])
 
     def check(case, group, *, mapped=True, facing=False):
         """Keep failures visible. No favorable selection from the matrix."""
         detail = not group.lower().endswith("matrix")
-        result = exercise(lua, begin, fields[case.course], case, book=book, mapped=mapped,
+        surface = fields[case.course]
+        result = exercise(lua, begin, surface, case, book=book, mapped=mapped,
+                          sight=scenes.get(surface) if mapped else None,
                           details=detail, require_facing=facing, stationary=facing and args.stationary_facing)
         data[group].append(result)
         qualified = facing_passed(result) if facing and mapped else result["passed"]
         if detail or (mapped and not qualified):
             status = "pass" if result["passed"] else "recovered" if result["participated"] else "stop"
             tag = case.control or case.profile.label
-            label = "map" if mapped else "no map"
+            label = ("sight" if args.sight else "map") if mapped else "no map"
             if facing:
                 label += " + facing"
             reason = "" if result["passed"] else "   "+result["reason"]
@@ -130,6 +161,15 @@ def main():
             check(case, "facing"+group[0].upper()+group[1:], mapped=mapped, facing=True)
 
     profiles = ((Profile.retained(book),)+PROFILES) if book else PROFILES
+    if outline_client:
+        # Change the client, not the controller. A filled convex outline
+        # can block a line through a real gap. Require participation and
+        # release even when the models disagree. Report all rejections.
+        for profile in profiles:
+            result = exercise(lua, begin, outline_client, Case(den_course, profile),
+                              book=book, sight=scenes[den_field], stationary=args.stationary_facing,
+                              require_facing=args.stationary_facing or args.compare_facing)
+            data["outlineComparisons"].append(result)
     for course, surface in fields.items():
         data["probes"][course.name] = probes(surface, course)
         for profile in profiles:
@@ -173,6 +213,14 @@ def main():
                         and all(r["released"] and not r["gameInputSent"] and r["plans"] == 0
                                 for group in ("comparisons", "unmappedMatrix", "facingComparisons",
                                               "facingUnmappedMatrix") for r in data[group]))
+    if args.sight:
+        extra = data["outlineComparisons"]
+        data["verified"] &= all(r["participated"] and r["released"] and not r["gameInputSent"]
+                                and (not args.stationary_facing or not r["directionRejections"])
+                                for r in extra)
+        if extra:
+            print("Dens outline comparison", sum(r["participated"] for r in extra), "of", len(extra),
+                  "completed,", sum(r["rejectedEffects"] for r in extra), "rejected effects")
     if args.stationary_facing:
         # Unmapped runs can still hit real geometry. Require personal
         # participation through completion and zero directional refusals.

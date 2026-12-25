@@ -101,6 +101,24 @@ class PracticeTests(TestCase):
                     self.assertIn("Shot blocked by cover", events)
                     self.assertGreater(hunt["casts"], hunt["objectiveHits"])
 
+    def test_sight_rehearsal_uses_a_private_client_and_separate_decision_map(self):
+        with patch("rift_taxi.ia.sight_map.load", side_effect=AssertionError("local files")):
+            for style in ("ranged", "melee"):
+                hunt = self.rehearsal("--scenario", "snow-furies", "--style", style,
+                                      "--sight", "--facing")
+                self.assertEqual(hunt["killStepsWithHits"], 8)
+                self.assertEqual(hunt["objectiveHits"], 80)
+                self.assertTrue(hunt["modelCompleted"] and hunt["released"])
+                # The approach can find a firing position before a
+                # blocked button appears. Require the delivered result.
+                self.assertEqual(hunt["casts"], 80)
+                events = {r["event"] for r in hunt["timeline"]}
+                self.assertTrue({"Shot blocked by cover", "Shot rejected",
+                                 "Sliding along the face"}.isdisjoint(events))
+                self.assertGreater(hunt["sight"]["plans"], 0)
+                self.assertGreater(hunt["sight"]["openings"], 0)
+                self.assertEqual(hunt["sight"]["unknown"], 0)
+
     def test_gustrider_hunt_requires_both_objectives_and_excludes_the_wildcat(self):
         # Two separate counters share one quest. Clearing an attacker
         # in between must contribute neither a kill nor a named hit.

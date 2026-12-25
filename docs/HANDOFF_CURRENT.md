@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Local line of sight, 25 December 2026 UTC
+
+The optional [sight layer](LIVE_ADVENTURES.md#local-line-of-sight) is installed privately on LEGION. Its SHA-256 starts with `f9501e3c34c9`. Use `--sight --facing` for a combined preview. The add-on is unchanged for this step. No new live run or UI reload. The previous 3/8 result below still stands.
+
+The local review found 9 predicted blocks among 85 ordinary attacks in three older trials. One had a hit-counter increase within two seconds, after another cast. The build 1182 surfaces do not establish server collision. The paired offline field check in `artifacts/ia-field/IA-Field-S01/review.html` completed all 36 reference and 29 stationary-facing cases cleanly. The six alternate Dens clients with filled outlines all finished but rejected twelve effects. The synthetic Snow Furies sweep with sight and simulated stationary facing completed 240/240 with 80 hits on 80 attempts each.
+
 ## Snow Furies and stationary facing, 25 December 2026 UTC
 
 **The requested six-minute attempt was spent. The live result was 3/8.** The [tested departure build](https://github.com/360madden/Rift_Taxi/actions/runs/51811941409) with add-on 0.7.5 did not recognize the actual English announcement. The operator accepted outbound travel, verified zero after arrival, and provided no input during the local hunt. Taxi stopped at 128.77 seconds after two unreliable steering measurements. All 77 reservations cleared. The operator then left the group and took the return prompt. The same character reached the departure coordinates at full health with no IA, and the link was off after reload. Later passive samples showed a different position about 9.7 units away. Always recheck the current scene. No further gameplay is authorized by this run.

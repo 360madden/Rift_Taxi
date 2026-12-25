@@ -34,6 +34,7 @@ python taxi.py
 python taxi.py ia practice
 python taxi.py ia practice --style melee
 python taxi.py ia practice --scenario movement
+python taxi.py ia practice --scenario snow-furies --sight --facing
 python taxi.py status
 ```
 

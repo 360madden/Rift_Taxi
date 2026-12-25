@@ -38,6 +38,8 @@ from ..release_supervisor import ExternalReleaseSupervisor
 from ..win32_identity import DesktopCandidate, Win32DesktopProbe, inspect_desktop, sha256_file
 from ..win32_input import Win32ScanSender
 from ..win32_mouse import Win32MouseSender
+from . import sight_map
+from .cover import SightGuide
 from .driver import Driver
 from .facing import Facing
 from .guard import Guard, Scope, Stop, require_zero
@@ -352,6 +354,7 @@ def _admit(path: Path, character: str | None, seconds: int, *,
 
 
 def _travel(path: Path, character: str | None, seconds: int, *, current: bool, facing: bool = False,
+            sight: bool = False,
             launch_pointer: tuple[int, int] | None, launcher_lost: threading.Event | None) -> int:
     """Consume one departure ticket. Only a real arrival creates a normal trial."""
     from .teleport import Crossing
@@ -359,9 +362,15 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool, f
     proof, scope, desktop = _admit(path, character, seconds, current=current, departure=True)
     first = Frame(**proof["frame"])
     require_zero(first, first)
+    # Charge verification to this same trip. Recheck the stationary
+    # preview and offer after disk access, before any input worker.
+    start = time.monotonic()
+    if sight:
+        if desktop.executable_sha256 != IA_FACING_BUILD:
+            raise Stop("Local sight predictions require the supported RIFT build 1185")
+        sight_map.check_installation()
     out = path/"travel"
     out.mkdir(exist_ok=False)
-    start = time.monotonic()
     deadline = start+seconds
     result = dict(started=start, deadline=deadline, attempted=False, clicked=False, arrived=False, released=False)
     try:
@@ -416,11 +425,11 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool, f
     # Rehash the executable, recheck layout and acquire a separate input
     # worker at the destination. Time spent loading is charged to this run.
     return execute(path, character, seconds, current=current, fresh=True, launch_pointer=trip.pointer,
-                   launcher_lost=launcher_lost, deadline=deadline, facing=facing)
+                   launcher_lost=launcher_lost, deadline=deadline, facing=facing, sight=sight)
 
 
 def execute(path: Path, character: str | None, seconds: int, *, current: bool = False,
-            fresh: bool = False, facing: bool = False,
+            fresh: bool = False, facing: bool = False, sight: bool = False,
             deadline: float | None = None,
             launch_pointer: tuple[int, int] | None = None,
             launcher_lost: threading.Event | None = None) -> int:
@@ -443,6 +452,15 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
             events.flush()
 
         try:
+            # Load only the admitted destination before observing the
+            # current scene. A slow disk must not age an actionable frame
+            # or stall a lease. The proof cannot select an input file.
+            guide = None
+            if sight:
+                if desktop.executable_sha256 != IA_FACING_BUILD:
+                    raise Stop("Local sight predictions require the supported RIFT build 1185")
+                layer = sight_map.load(scope.zone, tuple(proof["frame"]["position"]))
+                guide = SightGuide(layer, scope.zone)
             with GridReader(desktop, proof["layout"]["scale"]) as screen, ExitStack() as resources:
                 if asdict(screen.layout) != proof["layout"]:
                     raise Stop("client geometry changed after preview")
@@ -496,12 +514,13 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                         # Driver reads the cursor when constructed. Compare
                         # it with the original preview before authorizing
                         # the first tick, including that final handover.
-                        driver = Driver(guard, screen, controls, worker, log, facing=sensor)
+                        driver = Driver(guard, screen, controls, worker, log, facing=sensor, sight=guide)
                         check_startup()
                         # Require two new updates after worker readiness.
                         guard.gap(time.monotonic())
                         result["admitted"] = True
-                        log("start", scope=asdict(scope), deadline=guard.deadline, facing=facing)
+                        log("start", scope=asdict(scope), deadline=guard.deadline, facing=facing,
+                            sight=sight_map.PIN if sight else None)
                         while True:
                             driver.tick()
                             time.sleep(.023)
@@ -530,6 +549,8 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
             result.update(reason=f"{type(exc).__name__}: {exc}")
         finally:
             if driver:
+                if driver.pilot.sight:
+                    result["sight"] = driver.pilot.sight.summary()
                 if result["completed"] and driver.observations.combat_at_completion is not None:
                     result["combatAtCompletion"] = driver.observations.combat_at_completion
                 result.update(actions=driver.actions, invalid=driver.invalid,
@@ -579,6 +600,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Expect a fresh IA travel question. With --observe only save a departure preview.")
     parser.add_argument("--facing", action="store_true",
                         help="Use the read-only player orientation on the supported build 1185 client.")
+    parser.add_argument("--sight", action="store_true",
+                        help="Check local static cover on build 1185. Load the destination after travel.")
     args = parser.parse_args(argv)
     try:
         if args.fresh and args.observe:
@@ -595,10 +618,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.teleport:
                 return _travel(args.start_current, args.character, args.seconds,
                                current=args.character is None, launch_pointer=pointer, launcher_lost=lost,
-                               facing=args.facing)
+                               facing=args.facing, sight=args.sight)
             return execute(args.start_current, args.character, args.seconds,
                            current=args.character is None, launch_pointer=pointer, launcher_lost=lost,
-                           fresh=args.fresh, facing=args.facing)
+                           fresh=args.fresh, facing=args.facing, sight=args.sight)
         if args.observe:
             observe(args)
             return 0
@@ -606,9 +629,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("the trial must use its existing preview settings")
         if args.teleport:
             return _travel(args.trial, args.character, args.seconds, current=args.current_character,
-                           launch_pointer=None, launcher_lost=None, facing=args.facing)
+                           launch_pointer=None, launcher_lost=None, facing=args.facing, sight=args.sight)
         return execute(args.trial, args.character, args.seconds, current=args.current_character,
-                       fresh=args.fresh, facing=args.facing)
+                       fresh=args.fresh, facing=args.facing, sight=args.sight)
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         print(f"RIFT Taxi: {exc}", file=sys.stderr)
         return 2

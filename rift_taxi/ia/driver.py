@@ -14,6 +14,7 @@ from typing import Callable, Protocol
 
 from ..release_supervisor import ExternalReleaseSupervisor, active_release_reservation
 from ..ability_facing import IA_FACING_BUILD
+from .cover import SightGuide
 from .facing import Facing
 from .evidence import Observations
 from .guard import Guard, Stop
@@ -52,10 +53,11 @@ class Driver:
 
     def __init__(self, guard: Guard, screen: GridReader, controls: Controls,
                  worker: ExternalReleaseSupervisor, log: Callable, *,
-                 clock=time.monotonic, sleep=time.sleep, facing: Callable[[], Facing] | None = None):
+                 clock=time.monotonic, sleep=time.sleep, facing: Callable[[], Facing] | None = None,
+                 sight: SightGuide | None = None):
         self.guard, self.screen, self.controls, self.worker = guard, screen, controls, worker
         self.clock, self.sleep, self.log = clock, sleep, log
-        self.pilot = Pilot()
+        self.pilot = Pilot(sight=sight)
         self.facing = facing
         self.observations = Observations()
         self._pointer = screen.cursor()

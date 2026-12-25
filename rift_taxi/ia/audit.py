@@ -12,7 +12,9 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 
-from . import runs
+from ..ability_facing import IA_FACING_BUILD
+from . import runs, sight_map
+from .cover import SightGuide
 from .evidence import Observations
 from .facing import Facing
 from .guard import Guard, Scope, Stop, require_zero
@@ -258,7 +260,12 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
         teleport = _travel(path, proof, deadline)
     else:
         teleport = None
-    pilot, obs = Pilot(), Observations()
+    sight = None
+    if start.get("sight") is not None:
+        _require(start["sight"] == sight_map.PIN
+                 and proof["desktop"]["executable_sha256"] == IA_FACING_BUILD, "local sight layer")
+        sight = SightGuide(sight_map.load(scope.zone, preview.position), scope.zone)
+    pilot, obs = Pilot(sight=sight), Observations()
     with_facing = start.get("facing", False)
     _require(type(with_facing) is bool, "facing mode")
     first = current = choice = pending = finish = None
@@ -389,10 +396,95 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
         complete = fresh and stages[0] == preview.total
     if teleport is not None:
         stats["teleportSeconds"] = teleport
+    if sight:
+        stats["sight"] = sight.summary()
+        logged_sight = result.get("sight")
+        _require(logged_sight == stats["sight"] and all(_uint(v) for v in logged_sight.values()),
+                 "local sight decisions")
+    else:
+        _require("sight" not in result, "local sight mode")
     return dict(seconds=round(logged-t0, 3), releasedInputs=count, combatAtCompletion=finish.combat,
                 forwardPresses=presses, forwardSeconds=round(forward, 3), runningTurns=turns,
                 recoveries=pilot.nav.recoveries, observedTravel=travel, missed=pilot.missed,
                 allKillStepsMatched=complete, **stats)
+
+
+def review_sight(path: Path) -> dict:
+    """Estimate lines for released damage buttons, even in a stopped run.
+
+    Use only the original frame for each release. Count a subsequent
+    increase in the player's hit counter separately, on the same target
+    within two seconds. Report whether another cast intervened. Damage
+    may also have come from a previous ability or ongoing effect.
+    No effect, timing or geometry here verifies a hit or quest credit.
+    """
+    from .cover import prediction
+
+    try:
+        proof = runs.record(path/"admission.json")
+        preview = _frame(proof["frame"])
+        scope = Scope.from_frame(preview)
+        _require(scope == Scope(**proof["scope"]), "sight review admission")
+        scene = sight_map.load(scope.zone, preview.position)
+        counts = dict(attacks=0, blocked=0, open=0, uncertain=0, unknown=0,
+                      blockedWithCounterRise=0, risesAfterAnotherCast=0,
+                      blockedWithoutFollowup=0, obstacles={})
+        current = pending = None
+        waiting = []
+        last = observed = 0.
+        casts = 0
+        with closing(runs.records(path/"trial"/"events.jsonl")) as events:
+            for row in events:
+                at = _time(row["at"])
+                _require(at >= last, "sight review order")
+                last = at
+                if row["event"] == "frame":
+                    # During a move, observation precedes the disk write.
+                    # Preserve the actual sampling time and flag a gap
+                    # instead of treating silence as two seconds of evidence.
+                    sampled = _time(row.get("observed", at))
+                    _require(observed <= sampled <= at, "sight review samples")
+                    current, pending = _frame(row["frame"]), None
+                    keep = []
+                    for start, frame, number in waiting:
+                        if sampled-observed > Guard.max_age:
+                            counts["blockedWithoutFollowup"] += 1
+                        elif sampled > start+2.:
+                            continue
+                        elif Scope.from_frame(current) != scope or current.target != frame.target:
+                            counts["blockedWithoutFollowup"] += 1
+                        elif current.hits > frame.hits:
+                            counts["blockedWithCounterRise"] += 1
+                            counts["risesAfterAnotherCast"] += casts > number
+                        else:
+                            keep.append((start, frame, number))
+                    waiting, observed = keep, sampled
+                elif row["event"] == "proposal":
+                    pending = row
+                elif row["event"] == "released" and row["button"] in (1, 2, 3, 4, 6):
+                    _require(current and pending and Scope.from_frame(current) == scope
+                             and _uint(row["button"], 8) and _uint(row["sequence"], 16)
+                             and pending["sequence"] == current.sequence == row["sequence"]
+                             and pending["action"]["button"] == current.action == row["button"] == current.hover
+                             and row["key"] == "MOUSE_LEFT" and counts["attacks"] < 600,
+                             "sight review attack")
+                    pending = None
+                    casts += 1
+                    if row["button"] == 6:
+                        continue  # a later interrupt can contribute a hit
+                    view = prediction(scene, scope.zone, current)
+                    counts["attacks"] += 1
+                    counts[view.state] += 1
+                    if view.state == "blocked":
+                        kinds = counts["obstacles"]
+                        kinds[view.reason] = kinds.get(view.reason, 0)+1
+                        waiting.append((at, current, casts))
+        counts["blockedWithoutFollowup"] += sum(observed < at+2. for at, _, _ in waiting)
+        return counts
+    except _Mismatch:
+        raise
+    except (KeyError, TypeError, AttributeError, OSError, ArithmeticError, IndexError) as exc:
+        raise ValueError("Could not review saved attack lines. Check the original IA folder.") from exc
 
 
 def verify(path: Path) -> dict:

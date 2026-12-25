@@ -163,6 +163,34 @@ class TrialTests(unittest.TestCase):
     def test_travel_and_fight_share_one_deadline_but_use_separate_workers(self):
         self._travel_and_fight()
 
+    def test_load_sight_against_arrival_only_and_keep_missing_coverage_unknown(self):
+        from rift_taxi.ia import sight_map
+        from rift_taxi.ability_facing import IA_FACING_BUILD
+        self.pin = replace(self.pin, executable_sha256=IA_FACING_BUILD)
+        self.inspect.return_value = self.pin
+        self.anchor.write_text(json.dumps(asdict(self.pin)))
+        with patch.object(sight_map, "check_installation") as checked, patch.object(
+                sight_map, "load", side_effect=lambda zone, p: sight_map.SightMap(zone, {})) as read:
+            self._travel_and_fight("--sight")
+        checked.assert_called_once_with()
+        read.assert_called_once()
+        self.assertEqual(tuple(read.call_args.args[1]), (20., 0., 51.))
+        result = json.loads((self.path/"trial/result.json").read_text())
+        self.assertGreater(result["sight"]["unknown"], 0)
+
+    def test_bad_sight_data_stops_before_departure(self):
+        self.pin = replace(self.pin, executable_sha256=trial.IA_FACING_BUILD)
+        self.inspect.return_value = self.pin
+        self.anchor.write_text(json.dumps(asdict(self.pin)))
+        self.initial = replace(self.initial, done=0)
+        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport"), 0)
+        with patch("rift_taxi.ia.sight_map.catalog", side_effect=ValueError("invalid sight data")) as check:
+            self.assertNotEqual(self.invoke("--trial", self.path, "--current-character",
+                                            "--teleport", "--sight"), 0)
+        check.assert_called_once()
+        self.assertFalse(self.client.events)
+        self.worker.assert_not_called()
+
     def test_stationary_heading_is_reopened_and_measured_again_after_travel(self):
         from test_native_candidate import MemoryFixture, WINTER
         from rift_taxi.ia.link import fingerprint

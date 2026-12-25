@@ -68,6 +68,28 @@ class CommandTests(unittest.TestCase):
             self.assertIn("Line of sight", invoke("ia", "preview", "--facing")[1])
         self.session.start.assert_not_called()
 
+    def test_sight_preview_marks_predicted_cover_without_units_or_live_authority(self):
+        from test_ia_sight import flat, wall
+        from test_ia_sight_policy import ready
+        f = ready()
+        self.read_current.return_value = f
+        with patch("rift_taxi.ia.sight_map.load", return_value=flat(*wall(4.))):
+            code, out, err = invoke("ia", "preview", "--sight", "--json")
+            self.assertEqual(code, 0, err)
+            data = json.loads(out)
+            self.assertIsNone(data["lineOfSight"])
+            self.assertEqual(data["sight"]["state"], "blocked")
+            self.assertAlmostEqual(data["sight"]["distance"], 4.)
+            self.assertNotIn("destination", data)
+            self.assertIn("Predicted", invoke("ia", "preview", "--sight")[1])
+        self.session.start.assert_not_called()
+
+    def test_sight_mode_requires_an_explicit_flag(self):
+        code, out, err = invoke("ia", "start", "--sight", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertIs(self.session.start.call_args.kwargs["sight"], True)
+        self.assertNotIn("facing", self.session.start.call_args.kwargs)
+
     def test_one_launch_one_result_and_consistent_machine_output(self):
         code, out, err = invoke("ia", "start", "--minutes", "2", "--scale", "80",
                                 "--character", "Birch@World", "--json")

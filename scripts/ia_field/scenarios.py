@@ -14,7 +14,9 @@ from itertools import product
 import math
 
 from rift_taxi.ia.link import Kind, fingerprint
+from rift_taxi.ia.cover import SightGuide
 from rift_taxi.ia.navigation import Navigator
+from rift_taxi.ia.sight import Scene
 from .book import Book
 from .encounter import Encounter
 from .geometry import Field, XZ
@@ -215,7 +217,8 @@ def facing_passed(result: dict) -> bool:
 
 
 def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
-             mapped=True, details=False, require_facing=False, stationary=False) -> dict:
+             mapped=True, details=False, require_facing=False, stationary=False,
+             sight: Scene | None = None) -> dict:
     """Use one profile and the real Lua target/cast logic, with no preselected slots.
 
     The client and the optional planner issue independent geometry queries.
@@ -270,7 +273,15 @@ def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
             or (first == Kind.KILL and profile.reach and start.reach != profile.reach)):
         raise ValueError("unexpected opening IA state")
     guide = None
-    if mapped:
+    if sight is not None:
+        # The fake Lua zone belongs to this synthetic encounter. Load the
+        # actual survey by its own zone before constructing the fixture.
+        # The ordinary pilot gets the scene and its observed grid only.
+        if not mapped or not sight.matches(start.position):
+            raise ValueError("missing or unbound sight fixture")
+        guide = SightGuide(sight, start.zone)
+        plant.driver.pilot.sight = guide
+    elif mapped:
         guide = FieldGuide(field)
         plant.driver.pilot.nav = Navigator(guide=guide)
     # Attach the Python line-of-effect callback only during the trial.
@@ -284,6 +295,8 @@ def exercise(lua, begin, field: Field, case: Case, *, book: Book | None = None,
         config.clear = None
     if len(plant.shots) != result["casts"]:
         raise AssertionError("missing or extra client cast in IA model")
+    if sight is not None:
+        result["sight"] = guide.summary()
     if case.control == "switch":
         result.update(switchDuringHold=plant.changed is not None, downsAfterSwitch=sum(
             down and t >= plant.changed for t, _, down, _ in plant.keys

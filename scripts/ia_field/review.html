@@ -128,7 +128,7 @@ footer{padding:17px 2px}footer p{margin:4px 0}
 </details>
 </div>
 <footer class="note">
- <p>Only the offline planner has this terrain. The comparison uses the regular driver without a map.</p>
+ <p id="guidance">Only the offline planner has this terrain. The comparison uses the regular driver without a map.</p>
  <p>Game input stayed off. This review cannot confirm live quest credit, actual game collision or controller safety.</p>
 </footer>
 </main>
@@ -146,6 +146,7 @@ const alternatives=new Map([...data.facingRuns,...data.facingComparisons].map(v=
 el("cone").hidden=!alternatives.size;
 el("facing").checked=alternatives.size>0;
 if(data.stationaryFacing) el("headingSource").textContent="The forward cone runs also supply stationary readings with all controls released.";
+if(data.sightPin) el("guidance").textContent="Guided runs use Taxi’s local sight layer. The simulated client checks paths and shots separately. The comparison uses the same driver without a map.";
 const fmt=t=>Number(t).toFixed(1)+" s";
 function title(r){
  const style=r.profile==="Retained"?"Saved "+r.calling:r.profile+" "+r.calling;
@@ -191,7 +192,11 @@ el("source").textContent="Sanctum Watch uses "+src.terrainFaces.toLocaleString("
  " obstacle triangles. "+src.bodies["analytic-cylinder"]+" cylinders use conservative boxes. "+
  src.bodies.unrepresented+" body has no usable shape. Some placements remain unresolved.";
 const den=data.denSource;
-if(den)el("recorded").textContent="The Dens course uses recorded locations, a separate height grid, "+den.treeFaces.toLocaleString("en-US")+
+if(den?.posedIndexSha256){
+ const rows=data.outlineComparisons;
+ el("recorded").textContent="Dens uses recorded locations and the original obstacle faces. A separate client with filled outlines completed "+
+  tally(rows,"participated")+" trials with "+rows.reduce((n,v)=>n+v.rejectedEffects,0)+" rejected effects. All combat and credit are simulated.";
+}else if(den)el("recorded").textContent="The Dens course uses recorded locations, a separate height grid, "+den.treeFaces.toLocaleString("en-US")+
  " tree faces and "+den.outlines+" conservative outlines. The model blocked "+den.rejectedReadyLines+" of "+den.firstReadyLines+
  " earlier ready sight lines. Enemy timing, damage and quest events are simulated.";
 let r,frames,buttons;
@@ -210,7 +215,7 @@ function choose(){
  r.shots=r.shots||[];
  el("site").textContent=r.mode==="den"?"Den of Danger · recorded locations, simulated combat":"Sanctum Watch · simulated objectives and outcomes";
  el("name").textContent=r.course+" / "+r.reach+" unit reach";
- el("scope").textContent=(r.mapped?"With terrain guidance":"Without terrain guidance")+
+ el("scope").textContent=(r.sight?"Local sight · "+r.sight.plans+" routes":r.mapped?"With terrain guidance":"Without terrain guidance")+
   (r.requireFacing?" · Forward cone":variant?" · Any direction":"");
  el("verdict").textContent=r.control&&r.passed?"Stopped as expected":r.passed?"Completed in model":r.participated?"Completed after recovery":r.matchingModelEvent?"Participation incomplete":"Stopped early";
  el("verdict").className=r.passed?"good":"bad";

@@ -11,13 +11,17 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .guard import Guard, Stop
 from .link import Frame, Kind, Point, Source
 from .steering import (FLANK_LIMIT, Contact, Slide, approach_state, close_attacker, fixed_approach,
                        high_marker_turn, horizontal, opening, same_range_refusal, search_turn,
                        slope_deflection, wrap_angle)
+
+if TYPE_CHECKING:
+    from .cover import SightGuide
+
 
 _RADIUS = 210.
 _HEIGHT = 24.
@@ -146,14 +150,15 @@ class _Bypass:
 class _Turn:
     """Signed actual hold time since the last measured course.
 
-    Only stationary turns on an unchanged goal may continue in place.
-    A running turn or a change of intent still needs a new displacement
-    to measure the rate, even if the goal changes back immediately.
+    Only stationary turns on an unchanged goal can guide further travel.
+    A recently uncovered shot can retain an aim-only reference during
+    braking. A new displacement is still required to measure the rate.
     """
     before: float
     held: float
     released: float
     intent: tuple | None = None
+    aim_only: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -170,7 +175,7 @@ class _Pending:
 
 
 class ApproachGuide(Protocol):
-    """Optional offline field advice. Physical trials do not supply this.
+    """Optional field or local firing-position advice.
 
     Advice can change a bearing or flag cover. It must not replace the
     selected unit, task marker, range check, frame or measured movement.
@@ -198,7 +203,8 @@ class Navigator:
     """
 
     def __init__(self, *, guide: ApproachGuide | None = None):
-        self.guide = guide
+        self._field = guide
+        self.sight: SightGuide | None = None
         self._pending: _Pending | None = None
         self._settling_path: list[Frame] = []
         self._leg: tuple[Frame, Point, float, float | None] | None = None
@@ -225,6 +231,11 @@ class Navigator:
         self.travelled = 0.
         self.recoveries = 0
         self._prior_recoveries = 0
+
+    @property
+    def guide(self) -> ApproachGuide | None:
+        """Local cover advice is transient. The full field is offline only."""
+        return self.sight or self._field
 
     @property
     def can_recover(self) -> bool:
@@ -261,6 +272,14 @@ class Navigator:
                     or not 0 <= released-run.observed <= .35 or not 0 < duration):
                 raise Stop("unresolved or excessively delayed running movement")
             self.travelled += run.distance
+            if (self.sight is not None and self._changed and self._measured
+                    and 0. <= released-self._changed.released <= .30
+                    and not self.sight.covered(run.last)
+                    and approach_state(frame) == approach_state(run.last)):
+                # Sight can open between a running turn and the first
+                # straight chord. Retain that recent turn for a limited
+                # stationary aim on the exact same unit. No yaw is written.
+                self._changed.aim_only = approach_state(run.last)
             self._pending = _Pending(run.last.position, move, released,
                                      released-run.observed+.12, _Area.search(run.last),
                                      approach_state(frame), True, run.stalled(released), self.facing)
@@ -339,6 +358,8 @@ class Navigator:
         area = _Area.search(frame)
         if self._changed and self._changed.intent != approach_state(frame):
             self._changed.intent = None
+        if self._changed and self._changed.aim_only != approach_state(frame):
+            self._changed.aim_only = None
         # An ordinary stalled approach can start outside the circle.
         # The in-area condition belongs only to an active search flank.
         left_search = self._contact and _Area.combat_marker(frame) and not area
@@ -712,7 +733,7 @@ class Navigator:
         course, held = self._course, 0.
         if course is None:
             turn = self._changed
-            if turn is None or turn.intent != approach_state(frame):
+            if turn is None or approach_state(frame) not in (turn.intent, turn.aim_only):
                 return None
             held = turn.held
             course = turn.before+self._rate*held
@@ -725,7 +746,9 @@ class Navigator:
                     "face selected enemy")
 
     def covered(self, frame: Frame) -> bool:
-        """Only an ordinary, pre-combat attack can yield to a modeled sight line."""
+        """Keep the original offline field limited to ordinary first shots."""
+        if self.sight is not None:
+            return self.sight.covered(frame)
         return bool(self.guide is not None and frame.source == Source.OBJECTIVE
                     and frame.target and frame.destination and frame.action in (1, 2, 3, 4)
                     and not (frame.combat or frame.secure or frame.casting)
@@ -793,6 +816,11 @@ class Navigator:
             else:
                 dest, distance, stop_at = bypass.point, span, .9
         if self._detour:
+            if self.sight is not None and self.facing is None and self._stalled:
+                # In an unmeasured head-on contact, opposite short probes
+                # can both still point into the same face. Turn farther
+                # with the second attempt. Do not buy another recovery.
+                return Move("D", .39, "turn away from cover")
             if self._contact:
                 if now >= self._contact.expires or self.travelled >= self._contact.limit:
                     raise ApproachStop("approach obstructed after bounded lateral search")
@@ -814,6 +842,11 @@ class Navigator:
             return Move("D", .19, "clear obstruction") if self._stalled == 1 else Move(
                 "A", .37, "try opposite side")
         point = self._flank(pos, dest, now, stop_at)
+        if self.sight is not None:
+            # _flank still enforces and retires the live contact and
+            # its original limits. Its *proxy point* must not replace
+            # the recipient in a route checked against the real enemy.
+            point = None
         # After a recovery turn the bearing to the target still points
         # into the obstacle. Give the new direction one short clearance
         # measurement before normal aiming resumes. No held run, no
@@ -840,6 +873,10 @@ class Navigator:
         course = self.facing if self.facing is not None else self._course if now <= self._expires else None
         if self.guide is not None and not face:
             desired, remaining = self.guide.steer(frame, dest, stop_at)
+            if self.sight is not None:
+                remaining = min(remaining, self.sight.allowance(now, self.travelled))
+                if self._contact:
+                    remaining = min(remaining, self._contact.limit-self.travelled)
             if remaining <= 0.:
                 return None
             distance = remaining+stop_at
@@ -895,6 +932,10 @@ class Navigator:
         if self.facing is None and (self._course is None or now > self._expires):
             self._course = None
             probe = .055 if not open_run else .10 if self._bypass else .14
+            if self.sight is not None and not open_run:
+                # Under cover an unknown course can point into a wall.
+                # Request just enough chord for the .14-unit check.
+                probe = min(probe, max(.035, .20/self._speed))
             if ((face and frame.combat and distance <= stop_at)
                     or (aligning and turn and self._measured and distance-stop_at <= 1.5)):
                 # Use a fraction of a step to reacquire a lost combat
@@ -1208,6 +1249,8 @@ class ForwardRun:
                 return None
             gap = remaining+stop_at
         room = min(_PATH-nav.travelled-self.distance, _RADIUS-horizontal(pos, nav._origin))
+        if nav.sight is not None:
+            room = min(room, nav.sight.allowance(now, nav.travelled+self.distance))
         if nav._contact:
             room = min(room, nav._contact.limit-nav.travelled-self.distance)
         # Aim a little inside the usable range. The final hold may be

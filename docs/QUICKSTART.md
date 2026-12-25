@@ -15,6 +15,7 @@ python taxi.py ia practice --scenario defense
 python taxi.py ia practice --scenario council
 python taxi.py ia practice --scenario winterguard
 python taxi.py ia practice --scenario gustriders
+python taxi.py ia practice --scenario snow-furies --sight --facing
 python taxi.py ia practice --scenario movement
 python taxi.py status
 ```
@@ -80,6 +81,8 @@ Choose how to start a counted objective at zero. Use the **0.7.6** add-on with t
 The second command includes recognition, the click and loading in the same six minutes. Taxi checks for a stable arrival at zero before it can move. **If it stops, check the prompt, group and position in RIFT immediately.** Leaving the group and accepting a return trip are separate. See [travel and recovery](LIVE_ADVENTURES.md#travel-before-the-first-action).
 
 On the supported Windows build 1185, add `--facing` for a read-only check of your character's ability direction while stationary. Try `python taxi.py ia preview --facing` with the link on for an input-free reading. See [stationary facing](LIVE_ADVENTURES.md#stationary-facing) for limits. For an offline run with no game or desktop access, use `python taxi.py ia practice --scenario snow-furies --style ranged --facing`.
+
+The Snow Furies practice map comes with Taxi. With a [private local sight layer](LIVE_ADVENTURES.md#local-line-of-sight), use `python taxi.py ia last --sight` to inspect recorded attempts offline. In a read-only preview, `--sight --facing` shows modeled cover and the angle to the current target. Each live launch needs its own options.
 
 **Real input can put the game account at risk.** Only start a deliberately supervised test. Join one IA in RIFT, check the scene and leave **IA link** off. Stand still with W forward and A/D turn. Close chat and all dialogs except the initial question when using `--teleport`. For an ordinary run at a clear destination without the zero requirement, use the following command.
 

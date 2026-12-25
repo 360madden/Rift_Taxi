@@ -1,4 +1,4 @@
-"""One-decision-at-a-time adventure policy using only the visible add-on state.
+"""One-decision-at-a-time adventure policy using a confirmed add-on frame.
 
 Pilot consumes confirmed Frames. The caller reports only actions actually
 taken via sent(). A click is an attempt, never proof of a hit, objective
@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from .cover import SightGuide
 from .guard import Scope, Stop
 from .link import Frame, Kind, Point, Source
 from .navigation import Move, Navigator
@@ -146,7 +147,8 @@ class Pilot:
     advancement. Never equate an ally's kill or an issued click with damage.
     """
 
-    def __init__(self):
+    def __init__(self, *, sight: SightGuide | None = None):
+        self.sight = sight
         self.nav = Navigator()
         self.selections = self.casts = self.missed = 0
         self.interactions = 0
@@ -182,6 +184,9 @@ class Pilot:
     def sent(self, frame: Frame, action: Action, released: float, duration: float) -> None:
         """Advance only once after a successfully released and observed input."""
         self._waiting_for_unit = None
+        if self.sight and isinstance(action, Click) and action.button in (1, 2, 3, 4, 6, 8, 10):
+            self.sight.released()
+            self.nav.sight = None
         # Only an actual released objective action can start a progress
         # check. A selection, heal, assist or defensive hit cannot.
         if isinstance(action, Click) and action.button == frame.action and (
@@ -378,6 +383,20 @@ class Pilot:
         gap = horizontal(frame.position, frame.destination)
         return self.nav.approach(frame, now, stop_at=max(.60*frame.reach, gap-remaining))
 
+    def _covered(self, frame: Frame, now: float) -> bool:
+        """Recheck at aim, hover and release. No geometry creates a button."""
+        if self.sight is None:
+            return False
+        withheld = self.sight.check(frame, now, self.nav.travelled)
+        self.nav.sight = self.sight if self.sight.active else None
+        return withheld
+
+    def _around(self, frame: Frame, now: float, stop_at: float) -> Move | None:
+        """Hold during search. Only follow a prepared, still valid route."""
+        if self.nav.sight is not None:
+            return self.nav.approach(frame, now, stop_at=stop_at)
+        return None
+
     def _engage(self, frame: Frame, now: float) -> Action | None:
         if not frame.bound or not frame.destination or not frame.target_health:
             return None
@@ -385,6 +404,8 @@ class Pilot:
             return None
         if frame.range_refused:
             return self._close_range(frame, now)
+        if self._covered(frame, now):
+            return self._around(frame, now, max(1., frame.reach*.85))
         if self.nav.covered(frame):
             # A ready button does not establish line of sight. Only an
             # explicit offline field can supply this extra observation.
@@ -435,6 +456,10 @@ class Pilot:
         # Never carry direct orientation across a missing sample. The
         # ordinary optical path uses only independently measured travel.
         self.nav.facing = heading
+        if self.sight is not None:
+            self.sight.bind(frame)
+            if not self.sight.active:
+                self.nav.sight = None
         self._feedback(frame, now)
         if not frame.range_refused:
             self._range_sample = None
@@ -471,7 +496,9 @@ class Pilot:
         if frame.source == Source.INTERACTION:
             if (frame.objective, frame.target) in self._used:
                 return None
-            if frame.interaction_ready:
+            if self._covered(frame, now):
+                choice = self._around(frame, now, 2.4)
+            elif frame.interaction_ready:
                 choice = Click(frame.action, "use targeted quest ability" if frame.kind == Kind.USE
                                else "interact with verified target")
             else:
@@ -498,8 +525,11 @@ class Pilot:
                    or frame.done <= done or math.dist(point, frame.destination) <= 3.)
                    for goal, point, done in self._sites):
                 return None
-            choice = (Click(10, "use verified quest tool at point marker") if frame.placement_ready
-                      else self.nav.approach(frame, now, stop_at=2.2))
+            if self._covered(frame, now):
+                choice = self._around(frame, now, 2.2)
+            else:
+                choice = (Click(10, "use verified quest tool at point marker") if frame.placement_ready
+                          else self.nav.approach(frame, now, stop_at=2.2))
         elif frame.kind == Kind.TRAVEL:
             choice = self.nav.approach(frame, now, stop_at=1.8)
         elif frame.kind in _FIGHT or frame.interaction_goal:

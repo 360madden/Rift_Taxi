@@ -310,6 +310,56 @@ class CheckRunTests(unittest.TestCase):
                     self.flush()
                     self.reject()
 
+    def test_sight_replay_requires_same_layer_and_exact_decisions(self):
+        from rift_taxi.ia import sight_map
+        from rift_taxi.ia.snow_furies import SnowFuries
+        game = SnowFuries("ranged", facing=True, sight=True)
+        with patch.object(sight_map, "load", return_value=game.driver.pilot.sight.scene):
+            self.record_hunt(game)
+            code, out, err = self.check("--verify-hunt", "--json")
+            self.assertEqual(code, 0, (out, err))
+            self.assertGreater(json.loads(out)["verification"]["sight"]["openings"], 0)
+            with patch.dict(self.events[0], {"sight": "0"*64}):
+                self.flush()
+                self.reject()
+            with patch.dict(self.result["sight"], {"plans": 0}):
+                self.flush()
+                self.reject()
+            with patch.dict(self.result["sight"], {"unknown": False}):
+                self.flush()
+                self.reject()
+        from test_ia_sight import flat
+        self.flush()
+        with patch.object(sight_map, "load", return_value=flat()):
+            self.reject()
+
+    def test_review_can_contradict_observed_hits_but_never_edit_the_original(self):
+        from rift_taxi.ia.sight import View
+        from unittest.mock import Mock
+        scene = Mock()
+        scene.predict.return_value = View("blocked", "building", 4.)
+        # Stopped attempts should remain reviewable without turning an
+        # estimate into proof of completion or changing the final result.
+        self.result["completed"] = False
+        self.flush()
+        original = (self.trial/"result.json").read_bytes()
+        args = ("ia", "last", "--folder", str(self.root), "--sight", "--json")
+        with patch("rift_taxi.ia.sight_map.load", return_value=scene):
+            code, out, err = invoke(*args)
+            self.assertEqual(code, 0, err)
+            data = json.loads(out)
+            self.assertNotIn("verification", data)
+            self.assertEqual(data["sight"]["attacks"], 2)
+            self.assertEqual(data["sight"]["blocked"], 2)
+            self.assertEqual(data["sight"]["blockedWithCounterRise"], 2)
+            self.assertNotIn("actor", out)
+            self.assertNotIn("position", out)
+            self.assertEqual((self.trial/"result.json").read_bytes(), original)
+            attack = next(row for row in self.events if row["event"] == "released")
+            attack["sequence"] += 1
+            self.flush()
+            self.assertEqual(invoke(*args)[0], 2)
+
     def record_hunt(self, game):
         # Build a disposable fixture from actual simulated edge times.
         # No production trial writer, installation or desktop is involved.
@@ -334,12 +384,15 @@ class CheckRunTests(unittest.TestCase):
         driver.log = log
         scope = asdict(driver.guard.scope)
         desktop = dict(pid=42, foreground=True)
-        if driver.facing:
+        if driver.facing or pilot.sight:
             from rift_taxi.ability_facing import IA_FACING_BUILD
             desktop["executable_sha256"] = IA_FACING_BUILD
         self.save(self.root/"admission.json", dict(scope=scope, observed=0.,
                   desktop=desktop, frame=asdict(game.frame)))
         log("start", scope=scope, deadline=driver.guard.deadline, facing=bool(driver.facing))
+        if pilot.sight:
+            from rift_taxi.ia import sight_map
+            self.events[-1]["sight"] = sight_map.PIN
         with self.assertRaises(Stop) as stopped:
             while game.time <= driver.guard.deadline:
                 driver.tick()
@@ -354,6 +407,8 @@ class CheckRunTests(unittest.TestCase):
                            heals=pilot.heals, placements=pilot.placements, interactions=pilot.interactions,
                            recoveries=pilot.nav.recoveries, observedTravel=round(pilot.nav.travelled, 3),
                            observations=driver.observations.summary(completed=True))
+        if pilot.sight:
+            self.result["sight"] = pilot.sight.summary()
         self.flush()
 
     def test_continuous_forward_and_turns_need_overlapping_release_coverage(self):

@@ -104,7 +104,7 @@ class Session:
         return self._child is not None
 
     def start(self, addon: Path, seconds: int, scale: float, *, character: str | None = None,
-              fresh: bool = False, teleport: bool = False, facing: bool = False) -> None:
+              fresh: bool = False, teleport: bool = False, facing: bool = False, sight: bool = False) -> None:
         if self.busy:
             raise RuntimeError("A trial is already pending.")
         if (type(seconds) is not int or not 1 <= seconds <= 600
@@ -132,6 +132,8 @@ class Session:
             args.append("--teleport")
         if facing is True:
             args.append("--facing")
+        if sight is True:
+            args.append("--sight")
         # Never send a command over stdin. The launcher owns its sole
         # writer so the controller sees EOF if we crash. stdout/stderr
         # cannot block when the GUI or the terminal stops draining them.

@@ -23,8 +23,15 @@ The following switches can be combined.
 | `--compare-matrix` | Run the same matrix with and without the optional terrain guide. The simulated client checks collision in both. |
 | `--compare-facing` | Repeat each combat case with a 120° forward firing cone. The client rejects shots more than 60° off center, including defense. The checkbox loads the paired result in the review. |
 | `--stationary-facing` | Run the same cone comparison with synthetic orientation readings at rest. Check for zero direction rejections and completion with and without the map. Use a separate report to compare against `--compare-facing`. No live reader or game is opened. |
+| `--sight` | Use the installed private visibility layer for guided cases. The simulated client reads original obstacle vertices independently. Combine with `--stationary-facing` to include the directional comparison. |
 
 The detailed cases include five synthetic ability profiles. The Lua add-on chooses attacks from the available book for each new character. The optional saved profile supplies ability facts, including costs and cast times, with a simulated resource pool and regeneration. Every simulated enemy takes two successful hits. This test does not infer live damage, available roles or an effective rotation for every specialization. For combat, the matrix covers short, medium and long range plus the optional saved profile. Dousing uses the same three-unit interaction at every reach, so only one profile is needed in its matrix.
+
+## Private sight layer
+
+On the survey owner's machine, `python -B -m scripts.build_ia_sight --watch $watch --output artifacts/sight-build-01 --install` checks the retained Watch artifacts, Taxi place index and seven pinned survey sets with their source-v2 obstacle inventories. Use a new output directory. Installation requires an exact match and refuses to replace an existing pack. No extractor, game or sibling executable runs. Keep both directories private.
+
+Use `python -I -B -S tests/check_ia_field.py --watch $watch --lupa $lupa --sight --stationary-facing --report sight-01`. Add the journal and den folders when available. The controller gets the same public positions and visibility calculations as a packaged launch. The client resolves movement, casts and progress separately through Lua and a second geometric test. Dens also runs with the older filled outlines. Those trials must complete and release every control. Their rejected effects appear separately because a filled footprint can close a gap in the original mesh.
 
 ## What actually happens
 

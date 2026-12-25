@@ -1,0 +1,326 @@
+"""Predict a local IA spell line using a static, partial scene.
+
+Scene.predict takes the two observed feet in source XYZ and returns a
+model estimate with its first obstruction. No camera, facing angle, game
+response, ability readiness or previous miss participates in a ray.
+Scene.lane separately rejects bad approach segments. Neither observation
+grants input, proves ground support or certifies the server's collision.
+The caller supplies immutable two-unit terrain cells and spatial bins.
+There are no files, clocks, OS APIs or game calls in this module.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+import math
+from typing import Callable, Iterable
+
+from .geometry import Surface, XZ, XYZ, _cuts, _tiles, interpolate
+
+
+@dataclass(frozen=True, slots=True)
+class Cell:
+    """One complete two-unit square in XZ, node order 00, 20, 02, 22.
+
+    The exact diagonal is +1 for 00 to 22, -1 for 20 to 02. A zero
+    represents an older survey retaining the corners without the split.
+    """
+    a: float
+    b: float
+    c: float
+    d: float
+    split: int = 0
+
+    def heights(self, x: float, z: float) -> tuple[float, float]:
+        """Both possible heights at a point in local [0,2] coordinates.
+
+        Preserve diagonal order across a segment for grade tests. Mixing
+        its low end on one diagonal with its high end on the other can
+        invent a cliff over an arbitrarily short movement.
+        """
+        u, v = .5*x, .5*z
+        plane = self.a + u*(self.b-self.a) + v*(self.c-self.a)
+        bend = self.a-self.b-self.c+self.d
+        first = plane + min(u, v)*bend
+        second = plane + max(0., u+v-1.)*bend
+        return (second if self.split < 0 else first, first if self.split > 0 else second)
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    """Geometric evidence only. Distance is along the central ray."""
+    state: str
+    reason: str
+    distance: float | None = None
+    # A low sill can leave an opening for the center, both sides and
+    # upper body. A single visible point above cover is insufficient.
+    window: bool = False
+    # A head or one edge can be visible while the central strip from
+    # waist to chest is obscured. Prefer a better angle on approach,
+    # but do not count this as a definite block or delay self-defense.
+    screened: bool = False
+
+
+def _overlap(a: XYZ, delta: XYZ, bounds) -> bool:
+    """Closed slab intersection on the finite segment, including parallel axes."""
+    lo, hi = 0., 1.
+    for axis in range(3):
+        d = delta[axis]
+        u, v = bounds[axis]-a[axis], bounds[axis+3]-a[axis]
+        if not d:
+            if u > 0 or v < 0:
+                return False
+        else:
+            left, right = u/d, v/d
+            lo, hi = max(lo, min(left, right)), min(hi, max(left, right))
+            if lo > hi:
+                return False
+    return True
+
+
+def _intersection(a: XYZ, d: XYZ, face: Surface) -> float | None:
+    """Double-sided Möller–Trumbore segment fraction. -1 means ambiguous.
+
+    Both faces on a common edge can legitimately report the same hit.
+    Keep endpoints and edges, exclude the backward and infinite rays.
+    A proxy bound only marks uncertainty. Likewise a coplanar triangle
+    inside the segment envelope is insufficient for a definite veto.
+    """
+    if not _overlap(a, d, face.bounds):
+        return None
+    if face.box_bound:
+        return -1.
+    p, q, r = face.points
+    ux, uy, uz = q[0]-p[0], q[1]-p[1], q[2]-p[2]
+    vx, vy, vz = r[0]-p[0], r[1]-p[1], r[2]-p[2]
+    dx, dy, dz = d
+    hx, hy, hz = dy*vz-dz*vy, dz*vx-dx*vz, dx*vy-dy*vx
+    det = ux*hx+uy*hy+uz*hz
+    x, y, z = a[0]-p[0], a[1]-p[1], a[2]-p[2]
+    sx, sy, sz = y*uz-z*uy, z*ux-x*uz, x*uy-y*ux
+    depth = vx*sx+vy*sy+vz*sz
+    if abs(det) < 1e-10:
+        return -1. if abs(depth) < 1e-10 else None
+    u = (x*hx+y*hy+z*hz)/det
+    v = (dx*sx+dy*sy+dz*sz)/det
+    t = depth/det
+    if u >= -1e-9 and v >= -1e-9 and u+v <= 1.+1e-9 and -1e-9 <= t <= 1.+1e-9:
+        return min(1., max(0., t))
+    return None
+
+
+def _contact(lo: float, hi: float) -> float:
+    """First contact of a linear clearance with zero on a closed unit piece."""
+    if lo <= 0:
+        return 0.
+    if hi > 0:
+        return math.inf
+    return lo/(lo-hi)
+
+
+class Scene:
+    """A bounded view of already admitted geometry, without an action channel.
+
+    Cell and bin keys are even coordinates at the low corner, including
+    on the negative side of zero. Cached values belong to this scene
+    alone. No result survives a scene change.
+    """
+    def __init__(self, ground: Callable[[int, int], Cell | None],
+                 surfaces: Callable[[int, int], Iterable[Surface]]):
+        self.cell = lru_cache(8192)(ground)
+        self.faces = lru_cache(8192)(lambda x, z: tuple(surfaces(x, z)))
+
+    def floor(self, p: XZ) -> tuple[float, float] | None:
+        """Return the local terrain interval, excluding holes and clipped cells."""
+        x, z = 2*math.floor(p[0]/2), 2*math.floor(p[1]/2)
+        if c := self.cell(x, z):
+            values = c.heights(p[0]-x, p[1]-z)
+            return min(values), max(values)
+        return None
+
+    def matches(self, point: XYZ) -> bool:
+        """Allow survey rounding, foot offsets and small steps. Exclude decks.
+
+        An earlier physical recording has offsets up to .32 near a raised
+        platform. A broad floor interval is ambiguous on steep ground.
+        """
+        h = self.floor((point[0], point[2]))
+        return bool(h and h[1]-h[0] <= .6 and h[0]-.55 <= point[1] <= h[1]+.55)
+
+    def _pieces(self, a: XZ, b: XZ):
+        """Split at every cell edge and both diagonals. Sample the interior.
+
+        Heights and ray are linear on each piece. Evaluate BOTH sides of
+        a shared edge with their own cell heights, including a seam.
+        """
+        last, p = 0., a
+        for t in _cuts(a, b)[1:]:
+            if t-last < 1e-12 and t != 1.:
+                continue
+            q = b if t == 1. else interpolate(a, b, t)
+            x, z = 2*math.floor((p[0]+q[0])/4), 2*math.floor((p[1]+q[1])/4)
+            c = self.cell(x, z)
+            if not c:
+                yield None
+                return
+            yield (last, t, p, q, c.heights(p[0]-x, p[1]-z), c.heights(q[0]-x, q[1]-z),
+                   self.faces(x, z))
+            p, last = q, t
+
+    def _ray(self, a: XYZ, b: XYZ) -> View:
+        """Compare exact finite triangle hits with the earliest terrain crossing."""
+        d = b[0]-a[0], b[1]-a[1], b[2]-a[2]
+        nearest, reason, uncertain = math.inf, "", ""
+        seen = set()
+        for piece in self._pieces(a[::2], b[::2]):
+            if piece is None:
+                return View("unknown", "missing terrain")
+            start, end, _, _, h0, h1, faces = piece
+            low, high = a[1]+d[1]*start, a[1]+d[1]*end
+            # A veto must survive either split on every ambiguous cell.
+            f = _contact(low-h0[0], high-h1[0])
+            g = _contact(low-h0[1], high-h1[1])
+            if min(f, g) <= 1.:
+                if max(f, g) <= 1.:
+                    t = start+(end-start)*max(f, g)
+                    if t < nearest:
+                        nearest, reason = t, "terrain"
+                else:
+                    uncertain = "terrain split"
+            for face in faces:
+                if face in seen:
+                    continue
+                seen.add(face)
+                t = _intersection(a, d, face)
+                if t is None:
+                    continue
+                if t < 0:
+                    uncertain = "approximate obstacle"
+                elif t < nearest:
+                    nearest, reason = t, face.label
+        if reason:
+            return View("blocked", reason, math.dist(a, b)*nearest)
+        return View("uncertain", uncertain) if uncertain else View("open", "no modeled obstruction")
+
+    def predict(self, start: XYZ, end: XYZ, *, elevated: bool = False) -> View:
+        """Test observed XYZ before predicting cover between two units.
+
+        The nominal height of 1.2 is a model. Test lower and upper body
+        points independently of camera position. Offset sideways by two
+        grid increments to reject grazing contacts. One uncertain or
+        contradictory sample cannot suppress an ordinary shot. Elevated
+        allows a measured enemy in combat above a known cell, never an
+        actor, a hypothetical firing position or a below-ground endpoint.
+        """
+        if not all(math.isfinite(v) for v in (*start, *end)):
+            return View("unknown", "invalid coordinates")
+        dx, dz = end[0]-start[0], end[2]-start[2]
+        span = math.hypot(dx, dz)
+        if span < .25 or math.dist(start, end) > 96.:
+            return View("unknown", "outside local sight interval")
+        floor = self.floor(end[::2])
+        airborne = elevated and floor and end[1] > floor[1]+.55
+        if not self.matches(start) or not (airborne or self.matches(end)):
+            return View("unknown", "unmatched floor")
+        x, y, z = start
+        u, v, w = end
+        first = self._ray((x, y+1.2, z), (u, v+1.2, w))
+        if first.state in ("unknown", "uncertain"):
+            return first
+        for height, offset in ((1.65, 0.), (1.2, 2/64), (1.2, -2/64), (1., 0.)):
+            sx, sz = -offset*dz/span, offset*dx/span
+            check = self._ray((x+sx, y+height, z+sz), (u+sx, v+height, w+sz))
+            if check.state != first.state:
+                screened = (first.state == "blocked" and check.state == "open"
+                            and all(self._ray((x, y+h, z), (u, v+h, w)).state == "blocked"
+                                    for h in (1., 1.4)))
+                window = first.state == "open" and height == 1. and check.state == "blocked"
+                if window:
+                    # Keep one link increment of vertical reserve over a
+                    # low lip, including a positive observed foot offset.
+                    # A higher floor elsewhere must not create clearance.
+                    base = min(y, self.floor((x, z))[0])
+                    tip = v if airborne else min(v, floor[0])
+                    reserve = 1.2-1/64
+                    # Retain space for a small settling translation when
+                    # emerging from behind a post. Only shift the shooter.
+                    window = all(self._ray((x-dz*r/span, base+reserve, z+dx*r/span),
+                                           (u, tip+reserve, w)).state == "open"
+                                 for r in (0., -.18, .18))
+                return View("uncertain", "partial cover", first.distance, window, screened)
+        return View(first.state, first.reason, first.distance, first.state == "open")
+
+    def footing(self, point: XYZ) -> frozenset[Surface]:
+        """Recognize a small connected ramp already beneath the observed feet.
+
+        Static platforms can sit just above the height grid. Require an
+        actual downward triangle hit at the current actor, then only walk
+        across shared edges of low, shallow triangles. This is local to
+        one departure. No proxy, separate ledge, tree or high deck joins.
+        All faces still participate in every shot.
+        """
+        p = point[::2]
+        if not self.matches(point) or self.lane(p, p, .45):
+            return frozenset()
+        nearby = {face for key in _tiles(p, p, 4.) for face in self.faces(*key)}
+        if len(nearby) > 1500:
+            return frozenset()
+        links = {}
+        support = set()
+        x, y, z = point
+        for face in nearby:
+            if face.box_bound or face.label == "tree":
+                continue
+            a, b, c = face.points
+            u, v, w = b[0]-a[0], b[1]-a[1], b[2]-a[2]
+            i, j, k = c[0]-a[0], c[1]-a[1], c[2]-a[2]
+            area = abs(w*i-u*k)
+            if area < 1e-6 or math.hypot(v*k-w*j, u*j-v*i) > .70*area:
+                continue
+            if any(math.dist(p, q[::2]) > 7. or not self.matches(q) for q in face.points):
+                continue
+            # A few hundredths of a unit separate the observed feet
+            # from the top of the static body on a recorded ramp.
+            depth = _intersection((x, y+.03, z), (0., -.16, 0.), face)
+            if depth is not None and depth >= 0.:
+                support.add(face)
+            for edge in ((a, b), (b, c), (c, a)):
+                links.setdefault(frozenset(edge), set()).add(face)
+        queue = list(support)
+        while queue:
+            if len(support) > 48:
+                return frozenset()
+            a, b, c = queue.pop().points
+            for edge in ((a, b), (b, c), (c, a)):
+                adjacent = links[frozenset(edge)]-support
+                queue.extend(adjacent)
+                support.update(adjacent)
+        return frozenset(support)
+
+    def lane(self, a: XZ, b: XZ, radius: float, support=frozenset()) -> bool:
+        """Reject apparent walls, high grades and gaps along a short approach.
+
+        A flat firing line can pass above a barrier the body cannot cross.
+        Use swept horizontal caps and the full 2.2-unit actor height over
+        every linear piece. No inferred water, jumping or alternate floor.
+        """
+        for piece in self._pieces(a, b):
+            if piece is None:
+                return False
+            _, _, p, q, h0, h1, _ = piece
+            if (max(abs(h0[0]-h1[0]), abs(h0[1]-h1[1])) > .70*math.dist(p, q)+1e-8
+                    or max(abs(h0[0]-h0[1]), abs(h1[0]-h1[1])) > .40):
+                return False
+            low, high = min(*h0, *h1), max(*h0, *h1)+2.2
+            if support:
+                # Keep head clearance even at the top of a raised ramp.
+                high += .55
+            for tile in _tiles(p, q, radius):
+                if self.cell(*tile) is None:
+                    return False
+                for face in self.faces(*tile):
+                    if support and face in support:
+                        continue
+                    if face.touches(p, q, radius, low, high):
+                        return False
+        return True

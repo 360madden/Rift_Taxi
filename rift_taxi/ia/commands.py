@@ -102,6 +102,8 @@ def options(argv: list[str]) -> argparse.Namespace:
     if command == "ui":
         parser.add_argument("--check", action="store_true", help="verify setup without showing the window")
     if command == "practice":
+        parser.add_argument("--sight", action="store_true",
+                            help="predict cover on the simulated Snow Furies map")
         parser.add_argument("--facing", action="store_true",
                             help="simulate stationary facing with --scenario snow-furies")
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
@@ -109,6 +111,8 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--scenario", choices=tuple(PRACTICE_SCENARIOS),
                             default="standard", help="try supplies, gems, defense, an ambush or a winter hunt")
     if command in ("start", "preview"):
+        parser.add_argument("--sight", action="store_true",
+                            help="predict enemy cover with the private local sight maps")
         parser.add_argument("--facing", action="store_true",
                             help="read this character's stationary facing on RIFT build 1185 (read-only)")
         parser.add_argument("--scale", default="100", metavar="PERCENT",
@@ -129,6 +133,8 @@ def options(argv: list[str]) -> argparse.Namespace:
         source = parser.add_mutually_exclusive_group()
         source.add_argument("run_id", nargs="?", metavar="RUN_ID", help="full ID from ia history")
         if command == "last":
+            parser.add_argument("--sight", action="store_true",
+                                help="review attack lines offline using the private sight maps")
             source.add_argument("--folder", type=Path, help="read an older run folder without importing it")
             parser.add_argument("--verify", action="store_true",
                                 help="check a completed run against recorded frames and releases offline")
@@ -224,6 +230,11 @@ def _review(args, term: Terminal) -> dict:
     last = runs.read_run(path).report(path) if path else None
     if args.command == "last":
         data = {"run": last}
+        if args.sight:
+            from .audit import review_sight
+            if not path:
+                raise ValueError("No saved run to review.")
+            data["sight"] = review_sight(path)
         if args.verify:
             from .audit import verify
             if not path:
@@ -233,6 +244,20 @@ def _review(args, term: Terminal) -> dict:
             if args.verify:
                 term.heading("Original report")
             _show(last, term)
+            if args.sight:
+                sight = data["sight"]
+                term.heading("Predicted lines at attack time")
+                term.rows({"Damage attempts": str(sight["attacks"]),
+                           "Open": str(sight["open"]), "Blocked": str(sight["blocked"]),
+                           "Uncertain": str(sight["uncertain"]), "Unknown": str(sight["unknown"])})
+                if sight["blocked"]:
+                    kinds = ", ".join(f"{v} {k}" for k, v in sight["obstacles"].items())
+                    term.line(f"Modeled cover    {kinds}")
+                    term.line(f"Hit counter rose within 2s on {sight['blockedWithCounterRise']} of "
+                              f"{sight['blocked']} blocked attempts. Another cast intervened on "
+                              f"{sight['risesAfterAnotherCast']}. Incomplete samples on "
+                              f"{sight['blockedWithoutFollowup']}.")
+                term.line("Static estimates only. The game may use different collision or aim points.")
             if args.verify:
                 _show_verification(data["verification"], term)
                 if args.verify_hunt and data["verification"]["allKillStepsMatched"] is not True:
@@ -269,6 +294,8 @@ def practice_data(args: argparse.Namespace) -> dict:
     """Run the same in-memory controller for either local presentation."""
     if getattr(args, "facing", False) and args.scenario != "snow-furies":
         raise ValueError("simulated --facing requires --scenario snow-furies")
+    if getattr(args, "sight", False) and args.scenario != "snow-furies":
+        raise ValueError("simulated --sight requires --scenario snow-furies")
     if args.scenario == "movement":
         from .motion_lab import MotionLab
         return MotionLab().run()
@@ -280,7 +307,8 @@ def practice_data(args: argparse.Namespace) -> dict:
         return Gustriders(args.style).run()
     if args.scenario == "snow-furies":
         from .snow_furies import SnowFuries
-        return SnowFuries(args.style, facing=getattr(args, "facing", False)).run()
+        return SnowFuries(args.style, facing=getattr(args, "facing", False),
+                          sight=getattr(args, "sight", False)).run()
     from .practice import rehearse
     return rehearse(args.style, args.scenario)
 
@@ -318,6 +346,8 @@ def _practice(args, term):
         term.line()
         label = "Simulation complete" if result["modelCompleted"] else "Simulation stopped"
         term.line(label+"    /    "+result["reason"], code="1;32" if result["modelCompleted"] else "1;33")
+        if sight := result.get("sight"):
+            term.line(f"Predicted cover    {sight['plans']} plans, {sight['openings']} openings")
         term.rows({"Travel": f"{result['travel']:.1f} units, {result['turns']} turns",
                    "Combat": f"{result['casts']} casts, {result['playerHits']} hits, "
                              f"{result['objectiveHits']} on named targets",
@@ -384,6 +414,13 @@ def preview_data(args):
         frame = trial.read_current(args.scale)
     if args.character and trial.fingerprint(args.character) != frame.character:
         raise ValueError("The active character does not match --character. Check the name and shard.")
+    if getattr(args, "sight", False):
+        from . import sight_map
+        from .cover import prediction
+        scene = sight_map.load(frame.zone, frame.position)
+        view = prediction(scene, frame.zone, frame)
+        # Preserve the existing null field for server-confirmed vision.
+        orientation.update(lineOfSight=None, sight=asdict(view))
     objective = frame.kind.name.lower() if frame.quest else "idle"
     gap = area_distance(frame)
     note = frame.waiting_for or unsupported_objective(frame)
@@ -419,6 +456,11 @@ def _preview(args, term):
             if data["targetAngleDegrees"] is not None:
                 summary["Target angle"] = f"{data['targetAngleDegrees']:.1f} degrees off center"
                 summary["Line of sight"] = "Unknown"
+        if view := data.get("sight"):
+            detail = view["reason"]
+            if view["distance"] is not None:
+                detail += f" at {view['distance']:.1f} units"
+            summary["Line of sight"] = f"Predicted {view['state']}  /  {detail}"
         if data["blockedReason"]:
             summary["Check"] = data["blockedReason"]
         elif data["active"]:
@@ -453,6 +495,8 @@ def _start(args, term):
             term.line("Leave the fresh IA travel prompt open. Travel counts toward the time limit.")
         if args.facing:
             term.line("Stationary facing uses a read-only connection to your RIFT character.")
+        if args.sight:
+            term.line("Local maps predict cover. Unmapped areas use ordinary targeting.")
         term.line("Switch to RIFT within 5 seconds. Click IA link once after the countdown.")
         term.stream.flush()
     options = {}
@@ -462,6 +506,8 @@ def _start(args, term):
         options["teleport"] = True
     if args.facing:
         options["facing"] = True
+    if args.sight:
+        options["sight"] = True
     session.start(args.addon or installation.addon_directory(), args.seconds, args.scale,
                   character=args.character, **options)
     previous = None

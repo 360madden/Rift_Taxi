@@ -9,6 +9,8 @@ the simulation. The earlier control history is read only for verification.
 This is a different site and older terrain representation than Watch.
 The grid stores vertex heights but no original diagonals, so we use a
 fixed split. Tree triangles and convex non-tree bounds are partial.
+The optional posed_field uses the independent source-v2 inventory for
+all obstacle types. Keep the older outline client for disagreements.
 """
 from __future__ import annotations
 
@@ -94,6 +96,41 @@ def survey_field(grid: dict, objects: dict) -> Field:
                 yield Prism(obj["id"], tuple(map(tuple, obj["polygon"])), obj["ymin"], obj["ymax"])
 
     return Field(Terrain(heights, cells), bodies())
+
+
+def posed_field(reference: Field, links: Path) -> tuple[Field, str]:
+    """Build a separate client collider from original vertices, not Taxi bins.
+
+    Some broad display footprints close genuine gaps in the retained
+    surfaces. Exercise both models. Reuse the same fixed-split ground
+    to isolate the obstacle difference and preserve all client rules.
+    """
+    from scripts import pack_adventure_objects as pack
+
+    folder = links/"objects"/"source-v2"
+    index = json.loads(pack.read(folder/"index.json", pack.MIB, pack.LINK_INDEX_SHA256))
+    record = index["files"]["6400_4608"]
+    data = pack.inventory(folder/"6400_4608.json.gz", record)
+    if (data["schema"] != "taxi.adventure-source/1" or data["tileXZ"] != list(_TILE)
+            or data["frame"] != atlas.FRAME or data["build"] != atlas.BUILD
+            or data["databaseSha256"] != pack.DATABASE or data["manifestSha256"] != pack.MANIFEST
+            or any(data.get(k, True) is not v for k, v in pack.OFFLINE.items())):
+        raise ValueError("invalid den obstacle inventory")
+
+    def faces():
+        for entry in data["placements"]:
+            label = str(entry["ordinal"])
+            for body in entry.get("bodies", ()):
+                if body["kind"] in pack.MESHES:
+                    points = tuple(map(tuple, body["vertices"]))
+                    for a, b, c in body["faces"]:
+                        yield Surface(label, (points[a], points[b], points[c]))
+                elif body["kind"] in {"cylinder", "sphere-candidate", "list-bound", "proxy-bound"}:
+                    yield Surface.box(label, *map(tuple, body["bounds"]))
+                elif body["kind"] != "unsupported":
+                    raise ValueError("unknown den shape")
+
+    return Field(reference.terrain, faces()), pack.LINK_INDEX_SHA256
 
 
 def _compare(frames, field):

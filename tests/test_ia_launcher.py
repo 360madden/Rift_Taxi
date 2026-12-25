@@ -88,10 +88,11 @@ class LauncherTests(unittest.TestCase):
         self.session.poll()
 
     def test_teleport_requires_an_explicit_flag_and_still_watches_parent(self):
-        self.session.start(self.game, 360, 1., teleport=True, facing=True)
+        self.session.start(self.game, 360, 1., teleport=True, facing=True, sight=True)
         command = self.start.call_args.args[0]
         self.assertIn("--teleport", command)
         self.assertIn("--facing", command)
+        self.assertIn("--sight", command)
         self.assertIn("--watch-launcher", command)
         # The mock has no real process to exit on STOP. Complete the
         # lifecycle here so poll closes the child's temporary stderr.
