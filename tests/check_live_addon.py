@@ -38,8 +38,13 @@ def main() -> None:
     # packets including header, flags, byte order and checksum.
     scenario = harness.with_name("live_encounter.lua")
     lua = LuaRuntime(register_eval=False, register_builtins=False)
-    samples, frames, start = lua.execute(
-        harness.read_text(encoding="utf-8") + "\n" + scenario.read_text(encoding="utf-8"))
+    # Both fake clients share the same local public API doubles and real
+    # installed add-on. Keep the terrain entry point's three returns intact.
+    fixtures = "\n".join(harness.with_name(name).read_text(encoding="utf-8") for name in
+                         ("live_addon.lua", "live_tasks.lua", "live_supplies.lua"))
+    supplies, samples, frames, start = lua.execute(
+        fixtures + "\nlocal function encounters()\n" + scenario.read_text(encoding="utf-8")
+        + "\nend\nreturn beginSupplies, encounters()")
     expected = {"search": 7, "interact": 8, "attack": 1, "defend": 1,
                 "recovery": 9, "hurtDefense": 9, "tool": 10, "travel": "W", "escort": "W",
                 "interactEdge": "W", "toolEdge": "W", "beyond": "W", "within": None,
@@ -88,8 +93,9 @@ def main() -> None:
     # Reuse test doubles only after importing the installed product.
     # The current working directory contains the package, not the tests.
     sys.path.insert(0, str(harness.parent))
-    from paired_adventure import check_encounters
+    from paired_adventure import check_encounters, check_supplies
     check_encounters(start)
+    check_supplies(supplies)
     # Append developer helpers last. The import of rift_taxi above
     # permanently binds its regular package to the installed wheel.
     sys.path.append(str(harness.parent.parent))

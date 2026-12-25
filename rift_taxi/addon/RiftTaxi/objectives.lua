@@ -2,7 +2,8 @@
 -- guidance and direct damage accounting. No client calls, targeting, macro
 -- construction or quest credit here. Match only an explicit combat goal.
 local _, taxi = ...
-local kills = {kill=true, defeat=true, slay=true, eliminate=true, destroy=true}
+local kills = {kill=true, defeat=true, slay=true, eliminate=true, destroy=true,
+    vanquish=true, dispatch=true, smash=true, shatter=true, ["break"]=true}
 local stop = {["in"]=true, at=true, on=true, near=true, from=true, by=true,
     around=true, inside=true, outside=true, within=true, along=true, across=true,
     throughout=true, during=true, ["while"]=true, using=true, with=true, before=true,
@@ -15,14 +16,23 @@ local function words(text)
     if type(text) ~= "string" then return "" end
     return text:lower():gsub("[^%w']+", " "):match("^%s*(.-)%s*$")
 end
+taxi.words=words
+
+-- Keep progress counters out of target names and grant matching. Only a
+-- complete fraction is presentation text. A required count is significant.
+function taxi.label(obj)
+    local s=obj and obj.description
+    if type(s)~="string" then return "" end
+    return words(s:gsub("^%s*%d+%s*/%s*%d+%s*[:%-]?%s*","")
+        :gsub("%d+%s*/%s*%d+[%s%.%)]*$",""))
+end
 
 -- Remove counts and the location clause before matching. Do not promote
 -- the object of "free", "protect" or "collect" to an enemy. For compound
 -- requests we can safely recognize the first complete name only.
 local function subjectFor(obj, verbs)
     if not obj or type(obj.description) ~= "string" then return end
-    local label = obj.description:gsub("%d+%s*/%s*%d+%s*%.?%s*$", "")
-    local verb, tail = words(label):match("^(%a+) (.+)$")
+    local verb, tail = taxi.label(obj):match("^(%a+) (.+)$")
     if not verbs[verb] then return end
     if verb=="talk" then tail=tail:match("^to (.+)$") end
     if verb=="speak" then tail=tail:match("^with (.+)$") or tail:match("^to (.+)$") end
@@ -38,7 +48,22 @@ local function subjectFor(obj, verbs)
     if #subject >= 3 then return subject end
 end
 
+local broken={destroy=true,smash=true,shatter=true,["break"]=true}
+function taxi.destructible(obj)
+    local label=taxi.label(obj)
+    return broken[label:match("^%a+")] or label:match(" destroyed$")~=nil
+end
+
 function taxi.killSubject(obj)
+    local label=taxi.label(obj)
+    -- Some structures are attacked, others require the specified grant.
+    -- Never drop an explicit tool clause and improvise an ordinary attack.
+    if label:find(" using ",1,true) or label:find(" with ",1,true) then return end
+    local nouns,verb=label:match("^(.+) (%a+)$")
+    local passive={destroyed="destroy",slain="slay",killed="kill",defeated="defeat"}
+    if passive[verb] and not kills[label:match("^%a+")] then
+        return subjectFor({description=passive[verb].." "..nouns},kills)
+    end
     return subjectFor(obj,kills)
 end
 
@@ -68,9 +93,10 @@ function taxi.placeSubject(obj)
 end
 
 function taxi.travelObjective(obj)
-    local text=words(obj and obj.description)
+    local text=taxi.label(obj)
     return text:match("^travel to %a") or text:match("^go to %a")
-        or text:match("^move to %a") or text:match("^reach the %a")
+        or text:match("^move to %a") or text:match("^reach %a")
+        or text:match("^enter %a") or text:match("^head to %a") or text:match("^return to %a")
 end
 
 -- Only compare whole words. The extra family rule applies to a plural
@@ -78,9 +104,15 @@ end
 -- (Leatherback Calf). "Leatherback Hunter" is a different creature.
 local function plural(subject, name)
     return subject == name.."s"
+        or (name:match("man$") and subject==name:sub(1,-3).."en")
         or (name:match("[^aeiou]y$") and subject == name:sub(1,-2).."ies")
         or (name:match("lf$") and subject == name:sub(1,-2).."ves")
         or ((name:match("[sxz]$") or name:match("[cs]h$")) and subject == name.."es")
+end
+
+function taxi.exactSubject(subject,name)
+    local unit=words(name)
+    return subject and #unit>=3 and (subject==unit or plural(subject,unit)) or false
 end
 
 function taxi.matches(subject, name)
@@ -143,18 +175,6 @@ function taxi.escortTarget(s,t)
         and (t.health or 0)>0 and words(t.name)==taxi.escortSubject(s.objective)
 end
 
--- Exact names and their direct plurals only. A related family member
--- or adjective match is insufficient evidence for a friendly interaction.
-function taxi.interactTarget(s,t)
-    local p=s.player
-    if not s.quest or not s.objective or not t or not t.id or t.id==p.id or t.player
-        or t.owner or t.pvp or t.offline or t.blocked or t.combat or p.combat
-        or t.zone~=p.zone or t.availability~="full" or (t.health or 0)<=0
-        or (t.relation~=nil and t.relation~="friendly") then return false end
-    local subject,name=taxi.interactSubject(s.objective),words(t.name)
-    return subject and #name>=3 and (name==subject or plural(subject,name)) or false
-end
-
 -- Inspect.Unit.Detail specifies NO relation for a neutral unit. Require
 -- full availability and explicit objective evidence in that case. Group
 -- and self-defense exceptions can only apply to a hostile non-player.
@@ -167,9 +187,12 @@ function taxi.targetReason(s, t)
         then return end
     -- A named objective often fights back. Preserve that stronger evidence
     -- and label unrelated defensive or assist suggestions separately.
-    local subject=taxi.killSubject(s.objective)
+    local subject=not s.task and taxi.killSubject(s.objective)
     if t.tagged ~= "other" then
-        if s.quest and taxi.creatureFamily(subject) then
+        if s.task and s.task.mode=="drop" and t.relation=="hostile" and t.zone==p.zone
+            and taxi.exactSubject(s.task.subject,t.name) then
+            return "objective"
+        elseif s.quest and taxi.creatureFamily(subject) then
             if familyTarget(s,t,subject) then return "objective" end
         elseif taxi.matches(subject, t.name) then
             return "objective"

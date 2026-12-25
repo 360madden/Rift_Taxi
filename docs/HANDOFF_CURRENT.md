@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Supply objectives, 25 December 2026 UTC
+
+[43dfdb0 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51717627117). **The live allowance is spent.** No installation, UI reload or live input here. The last recorded game installation remains 0.6.5. Keep the 0.7.0 add-on and controller together.
+
+Try `python taxi.py ia practice --scenario supplies` or add `--style melee`. Both exercise movement, two deliveries, owned drops, a den, a device, repair, a targeted grant, a rescue and a boss. See the [IA prompt](IA_PROMPT.md) and [mechanics and limits](LIVE_ADVENTURES.md#fetching-looting-and-using-quest-tools). The actual shipped Lua and controller completed 15 simulated supply runs and stopped correctly in five negative controls. Live item, ability and object exposure is unverified.
+
+The LEGION field review in `artifacts/ia-field/IA-Tasks-09/review.html` reproduced the ordinary controller's Camp and Douse stops at 3/5 and 7/10 with the retained book. The offline terrain guide finished 29/29 reference and 22/22 directional trials. Keep private data out of Git. Review fresh hosted CI for each new revision.
+
 ## Instant Adventures, 25 December 2026 UTC
 
 [475e506 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51546283166). **The five-minute live allowance is spent.** This work was offline. No game input, reload or installation. The last recorded installation was 0.6.5. Use the matching 0.6.6 add-on and controller together for any future authorized test.

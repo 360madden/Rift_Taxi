@@ -56,7 +56,8 @@ def exercise(runtime: Path):
     addon = runtime.parent/"My Games"/"Interface"/"AddOns"/"RiftTaxi"
     addon.parent.mkdir(parents=True)
     first = json.loads(run("install-addon", "--addon", str(addon), "--json"))
-    assert first["state"] == "installed" and first["filesChanged"] == 9
+    assert first["state"] == "installed" and first["filesChanged"] == len(installation.source_files())
+    assert (addon/"tasks.lua").is_file()
     repeat = json.loads(run("install-addon", "--addon", str(addon), "--json"))
     assert repeat["state"] == "matched" and not repeat["filesChanged"]
     setup = json.loads(run("status", "--addon", str(addon), "--json"))
@@ -70,6 +71,9 @@ def exercise(runtime: Path):
         assert report["modelCompleted"] and not report["gameInputSent"]
         assert report["travel"] > 20 and report["turns"] and report["recoveries"]
         assert report["objectiveHits"] == 4 and report["heals"] and report["interactions"]
+    supply = json.loads(run("ia", "practice", "--scenario", "supplies", "--json"))
+    assert supply["modelCompleted"] and not supply["gameInputSent"]
+    assert supply["objectiveHits"] == 8 and supply["interactions"] == 10
     timeout = json.loads(run("ia", "practice", "--scenario", "missing-credit", "--json", expected=1))
     assert not timeout["modelCompleted"] and not timeout["gameInputSent"]
     movement = json.loads(run("ia", "practice", "--scenario", "movement", "--json"))

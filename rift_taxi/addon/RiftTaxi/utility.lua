@@ -28,12 +28,16 @@ local function healing(p,a)
     if n and tonumber(n)>0 then return tonumber(n) end
 end
 
+local function free(a)
+    return (a.costPower or 0)==0 and (a.costEnergy or 0)==0 and (a.costMana or 0)==0
+        and (a.costCharge or 0)==0 and (a.costSpirit or 0)==0
+end
+
 local function toolMatches(a,subject)
     -- A grant can be a spell or a passive buff. Match both the displayed
     -- name and the actual effect. This never opens inventory, spends a
     -- charge, chooses a ground cursor or guesses a player's key binding.
-    if (a.costPower or 0)~=0 or (a.costEnergy or 0)~=0 or (a.costMana or 0)~=0
-        or (a.costCharge or 0)~=0 or (a.costSpirit or 0)~=0 then return false end
+    if not free(a) then return false end
     local name=a.name:lower()
     if name~=subject and taxi.placeSubject({description=name})~=subject then return false end
     local desc=a.description:lower()
@@ -51,6 +55,42 @@ local function usable(s,a)
     return a and not (p.pvp or p.afk or s.casting or a.unusable or a.outOfRange
         or a.currentCooldownPaused) and (a.currentCooldownRemaining or 0)<=0
         and (p.health or 0)>0 and (p.healthMax or 0)>0 and taxi.affordable(s,a,{})
+end
+
+-- A targeted grant uses the same lower Quest button as placement,
+-- but only on the verified unit. A matching ordinary skill or an item
+-- in a bag is insufficient. Require a new unique ability, a full tool
+-- name, and one simple effect explicitly naming the requested subject.
+local effects={destroys=true,shatters=true,breaks=true,disables=true,repairs=true,
+    frees=true,rescues=true,cleanses=true,purifies=true,activates=true,ignites=true,
+    lights=true,extinguishes=true,opens=true,unlocks=true,seals=true,disarms=true,
+    restores=true,charges=true,heals=true,captures=true,marks=true,weakens=true}
+local alternatives={destroy={shatters=true,breaks=true},repair={restores=true},free={rescues=true},
+    rescue={frees=true},cleanse={purifies=true},ignite={lights=true},sabotage={destroys=true,disables=true}}
+function taxi.targetGrant(s,implement,subject,verb)
+    if not s.beforeQuest then return end
+    local match
+    for id,a in pairs(s.abilities) do
+        if not s.beforeQuest[id] and eligible(a,id) and free(a)
+            and taxi.exactSubject(implement,taxi.words(a.name):gsub("^use ",""))
+            and not a.description:find("[\r\n]") and not a.description:find("%.%s*%S") then
+            local effect,object=taxi.words(a.description):match("^(%a+) (.+)$")
+            local fits=verb=="use" or effect==verb.."s" or effect==verb.."es"
+                or (alternatives[verb] and alternatives[verb][effect])
+            if effects[effect] and fits and taxi.exactSubject(subject,object:gsub("^an? ",""):gsub("^the ","")) then
+                if match then return end
+                match=a
+            end
+        end
+    end
+    return match
+end
+
+function taxi.canUseGrant(s,a)
+    if not a or s.interaction~="use" or not s.target or a.target~=s.target.id
+        or not usable(s,a) or s.player.combat or s.player.health/s.player.healthMax<.55 then return false end
+    local d=taxi.distance(s.player,s.target)
+    return d and d>=math.max(0,a.rangeMin or 0) and d<=math.min(3,a.rangeMax or 3)
 end
 
 function taxi.utilities(s,lockedHeal)
@@ -97,6 +137,7 @@ end
 
 function taxi.notePlacement()
     local s=taxi.current
+    if s and s.interaction=="use" then return taxi.noteInteraction() end
     if not (taxi.linkEpoch and s and s.quest and s.toolReady and s.site and s.tool
         and s.objective and s.contribution and taxi.hover==10) then return end
     local used=placements(s)

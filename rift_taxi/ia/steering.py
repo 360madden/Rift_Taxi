@@ -37,7 +37,8 @@ def fixed_approach(frame: Frame) -> bool:
         return False
     if frame.placement_site:
         return not frame.action
-    return bool(frame.bound and frame.target and frame.target_health and frame.reach and
+    return bool(frame.bound and frame.target and (frame.target_health or frame.zero_health_interaction)
+                and frame.reach and
                 ((frame.source == Source.OBJECTIVE and frame.kind in (Kind.KILL, Kind.DEFEND)
                   and frame.action in (0, 1, 2, 3, 4))
                  or (frame.source == Source.INTERACTION and frame.named_interaction

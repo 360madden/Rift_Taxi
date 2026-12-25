@@ -7,11 +7,12 @@ local taxi = {}
 local samplesForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,model.lua,combat.lua,utility.lua,client.lua,actions.lua,link.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
 loadModule("objectives")
+loadModule("tasks")
 loadModule("model")
 
 local function player(id)

@@ -40,8 +40,10 @@ class LauncherTests(unittest.TestCase):
     def test_never_starts_without_an_explicit_command_and_matching_files(self):
         self.start.assert_not_called()
         self.assertTrue(launcher.addon_matches(self.game))
-        self.assertEqual(len(launcher.source_files()), 9)
-        file = self.game/"utility.lua"
+        self.assertEqual({path.name for path in launcher.source_files()},
+                         {"RiftAddon.toc", "objectives.lua", "tasks.lua", "model.lua", "combat.lua",
+                          "utility.lua", "client.lua", "actions.lua", "link.lua", "panel.lua"})
+        file = self.game/"tasks.lua"
         file.write_text("changed")
         with self.assertRaisesRegex(ValueError, "add-on"):
             self.session.start(self.game, 300, 1.)

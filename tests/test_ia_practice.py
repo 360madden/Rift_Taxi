@@ -50,6 +50,22 @@ class PracticeTests(TestCase):
             distances.append(data["travel"])
         self.assertLess(distances[0], distances[1])
 
+    def test_supplies_checks_inventory_kills_drops_and_two_destruction_methods(self):
+        for style in ("melee", "ranged"):
+            data = self.rehearsal("--scenario", "supplies", "--style", style)
+            self.assertTrue(data["modelCompleted"], data["reason"])
+            self.assertEqual((data["objectiveHits"], data["interactions"]), (8, 10))
+            self.assertEqual(data["selections"], 12)
+            events = [row["event"] for row in data["timeline"]]
+            self.assertLess(events.index("Collected crate 2/2"), events.index("Delivered both crates"))
+            self.assertLess(events.index("Looted pelt 2/2"), events.index("Delivered both pelts"))
+            for event in ("Destroyed the den", "Disabled the beacon", "Repaired the console",
+                          "Used the powder keg on the gate", "Defeated the commander"):
+                self.assertIn(event, events)
+        with patch.object(Pilot, "choose", return_value=None):
+            held = self.rehearsal("--scenario", "supplies", expected=1)
+            self.assertFalse(held["modelCompleted"] or held["selections"] or held["interactions"])
+
     def test_movement_exercises_the_real_driver_and_lease_through_three_bends(self):
         for _ in range(2):
             result = self.rehearsal("--scenario", "movement")

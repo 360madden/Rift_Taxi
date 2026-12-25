@@ -60,6 +60,11 @@ local function closeOnGrid(player,dest,reach)
 end
 
 local destinations={objective=3,attacker=4,assist=5}
+-- Keep the 78-byte grid. An older reader rejects an unknown kind. The
+-- interaction mode comes from the selected unit or the newly rechecked
+-- candidate, so one journal label can transition from combat to loot.
+local kinds={interact=3,drop=1,collect=9,container=9,deliver=10,loot=11,operate=12,
+    use=13,unverified_bag=14,need_tool=15,need_items=16,prop=18}
 function taxi.linkPacket(s,seq)
     local q,p,t=s.quest,s.player,s.target
     local o=q and s.objective
@@ -71,7 +76,10 @@ function taxi.linkPacket(s,seq)
     local source,dest,action=0,nil,0
     if s.interaction and t.coordX and t.coordY and t.coordZ then
         source,dest=6,{x=t.coordX,y=t.coordY,z=t.coordZ}
-        if s.canInteract and hp(t)>0 and closeOnGrid(p,dest) then action=8 end
+        if closeOnGrid(p,dest) then
+            if s.canInteract and (hp(t)>0 or s.interaction=="loot" or s.interaction=="prop") then action=8
+            elseif s.grantReady and hp(t)>0 then action=10 end
+        end
     elseif reason and t.coordX and t.coordY and t.coordZ then
         source,dest=destinations[reason],{x=t.coordX,y=t.coordY,z=t.coordZ}
         local slot,_,utility=taxi.decide(s)
@@ -137,11 +145,19 @@ function taxi.linkPacket(s,seq)
     coord(dest and dest.z or 0)
     push(hp(p),1)
     push(hp(t),1)
-    push(q and (s.tool and 8 or kind(o)) or 0,1)
+    local mode=s.interaction or (s.nearby and s.nearby.interaction) or (s.task and s.task.mode)
+    local goal=q and (s.tool and 8 or kinds[mode] or kind(o)) or 0
+    if s.task and reason then goal=reason=="objective" and 1 or 2 end
+    -- Rights can arrive after the death update. Explain the wait only
+    -- while that source is still selected and no alternative is visible.
+    if mode=="drop" and not s.nearby and not reason and t and t.health==0
+        and t.loot~=p.id and taxi.exactSubject(s.task.subject,t.name) then goal=17 end
+    push(goal,1)
     push(source,1)
     push(action,1)
     push(taxi.hover or 0,1)
-    local direct=o and not s.tool and taxi.interactSubject(o) and not reason
+    local direct=o and not reason and (goal==3 and taxi.interactSubject(o)
+        or (goal>=9 and goal<=13) or goal==18)
     push(direct and 3 or math.min(255,reach),1)
     count(o and o.countDone)
     count(o and o.count)

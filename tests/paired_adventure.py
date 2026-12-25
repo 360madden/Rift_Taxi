@@ -90,6 +90,38 @@ class Ridge(Paired):
             self.heading += self.rate*seconds*(1 if "D" in self.held else -1)
 
 
+def check_supplies(start):
+    """Require all twelve effects and a separate completion from the client.
+
+    The quest ID is constant through the two pickups and their delivery.
+    After the kill, selection either persists or must be recovered. Negative
+    controls independently withhold each required external observation.
+    """
+    profiles = (("Birch", "rogue", "Ranger Shot", 35, "energy"),
+                ("Gale", "warrior", "Axe Strike", 4, "power"),
+                ("Willow", "cleric", "Hammer", 6, "mana"),
+                ("Aster", "mage", "Arcane Bolt", 21, "mana"),
+                ("Ash", "primalist", "Totem Strike", 12, "energy"))
+    for profile in profiles:
+        for mode in ("normal", "clear-target", "props"):
+            p = Paired(start(*profile, mode))
+            outcome = p.run()
+            assert outcome.completed, (profile, mode, str(outcome), p.frame)
+            assert p.game.receipt() == ("pickup,pickup,deliver,drop,drop,deliver,attack,"
+                                        "operate,operate,grant,operate,attack")
+            pilot = p.driver.pilot
+            assert (pilot.casts, pilot.interactions, pilot.placements) == (8, 10, 0)
+            assert pilot.selections == (14 if mode == "clear-target" else 12)
+    for mode, effects, cause in (("no-bag", 0, "quest bag"), ("group-only", 5, "required items"),
+                                 ("no-rights", 3, "loot rights"), ("old-tool", 9, "quest ability"),
+                                 ("no-event", 12, "expired")):
+        p = Paired(start(*profiles[0], mode))
+        outcome = p.run()
+        assert not outcome.completed and cause in str(outcome), (mode, str(outcome), p.frame)
+        assert len(p.game.effects) == effects and not p.frame.finished
+    print("Supply runs passed for all five callings, three targeting paths and five negative controls")
+
+
 def check_encounters(start):
     # Each actor gets a different name, calling, spell name, resource,
     # reach and sometimes a heal. No saved character profile is reused.

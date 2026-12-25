@@ -200,6 +200,15 @@ local function draw(s)
         hint = "Waiting for quest confirmation"
     elseif s.toolReady then
         hint="Quest    /    "..s.tool.name
+    elseif s.grantReady then
+        hint="Quest    /    "..s.task.grant.name
+    elseif s.task and not taxi.targetReason(s,s.target) then
+        local messages={unverified_bag="Waiting for quest bag details",
+            need_tool="Missing matching targeted quest ability",need_items="Missing required quest items",
+            drop="Hunt",collect="Collect",container="Open",deliver="Deliver to",operate="Operate",use="Use tool on"}
+        local action=s.interaction=="loot" and "Loot" or s.task.supply and "Find" or messages[s.task.mode]
+        local noun=taxi.taskSubject(s.task)
+        hint=action..(noun and "    /    "..noun or "")
     elseif s.tool and not m and not taxi.targetReason(s,s.target) then
         hint="Waiting for quest progress or an eligible placement site"
     elseif s.nearby and s.nearby.escort then

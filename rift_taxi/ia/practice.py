@@ -10,30 +10,72 @@ Lua ability discovery, real terrain or credit from a game server.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from .evidence import Observations
 from .guard import Guard, Scope, Stop
-from .link import Frame, Kind, Source, fingerprint
+from .link import Frame, Kind, Point, Source, fingerprint
 from .navigation import Move
 from .policy import Click, Pilot, permits
 
 
 _REACH = {"ranged": 25, "melee": 4}
 _QUEST = 101
-# RIFT positions are X, Y (height), Z. Two enemies share a kill count.
-# A different objective then needs a close-range interaction.
-_SITES = ((34., 8., 14.), (53., 8., -4.), (55., 8., 9.))
+
+
+@dataclass(frozen=True)
+class _Site:
+    """Facts held by the synthetic world. Coordinates are X, Y (height), Z.
+
+    A KILL with an item leaves an owned corpse. Only a successful LOOT
+    transfers that item. Two items must be present at either delivery.
+    The pilot sees one observation, never this sequence of sites.
+    """
+    goal: int
+    kind: Kind
+    point: Point
+    name: str
+    effect: str
+    item: str = ""
+    done: int = 0
+    total: int = 1
+
+
+_STANDARD = (
+    _Site(1, Kind.KILL, (34., 8., 14.), "enemy 1", "Defeated 1/2 enemies", total=2),
+    _Site(1, Kind.KILL, (53., 8., -4.), "enemy 2", "Defeated 2/2 enemies", done=1, total=2),
+    _Site(2, Kind.INTERACT, (55., 8., 9.), "captive", "Finished the rescue at close range"),
+)
+# The two crates and hand-in share one goal and no intermediate journal
+# increment. The two pelts share a separate counter that advances on loot.
+_SUPPLIES = (
+    _Site(1, Kind.COLLECT, (16., 8., 4.), "crate", "Collected crate 1/2", "crate"),
+    _Site(1, Kind.COLLECT, (25., 8., 8.), "crate", "Collected crate 2/2", "crate"),
+    _Site(1, Kind.DELIVER, (34., 8., 5.), "quartermaster", "Delivered both crates", "crate"),
+    _Site(2, Kind.KILL, (48., 8., 1.), "wolf", "Looted pelt 1/2", "pelt", total=2),
+    _Site(2, Kind.KILL, (61., 8., -4.), "wolf", "Looted pelt 2/2", "pelt", 1, 2),
+    _Site(3, Kind.DELIVER, (72., 8., -3.), "tanner", "Delivered both pelts", "pelt"),
+    _Site(4, Kind.KILL, (86., 8., -1.), "wolf den", "Destroyed the den"),
+    _Site(5, Kind.OPERATE, (93., 8., 5.), "signal beacon", "Disabled the beacon"),
+    _Site(6, Kind.OPERATE, (103., 8., 8.), "console", "Repaired the console"),
+    _Site(7, Kind.USE, (116., 8., 3.), "iron gate", "Used the powder keg on the gate"),
+    _Site(8, Kind.INTERACT, (126., 8., -3.), "trapped scout", "Finished the rescue"),
+    _Site(9, Kind.KILL, (142., 8., -9.), "commander", "Defeated the commander"),
+)
 
 
 class _Scene:
     """Small independent environment. It knows no route or action sequence."""
 
-    def __init__(self, style: str, credit: bool):
+    def __init__(self, style: str, scenario: str):
         self.reach = _REACH[style]
-        self.credit = credit
-        self.tick = self.kills = self.hits = self.turns = 0
+        self.credit = scenario != "missing-credit"
+        self.sites = _SUPPLIES if scenario == "supplies" else _STANDARD
+        self.bag: dict[str, int] = {}
+        self.tick = self.index = self.hits = self.turns = 0
         self.x = self.z = self.heading = 0.
-        self.selected = self.rescued = False
+        self.selected = self.finished = False
+        self.confirm_at: int | None = None
         self.health = self.enemy_health = 100
         self.cooldown = 0
         self.obstruction = True
@@ -48,34 +90,38 @@ class _Scene:
         A simulated rescue fills its counter even in the missing-credit
         scenario. Only a separate event can advance the completion number.
         """
-        rescue = self.kills == 2
-        site = _SITES[self.kills]
+        site = self.sites[self.index]
+        kind = Kind.LOOT if not self.enemy_health else site.kind
+        direct = kind != Kind.KILL
         position = round(self.x*64)/64, 8., round(self.z*64)/64
-        distance = math.dist(site, position)
-        reach = 3 if rescue else self.reach
+        distance = math.dist(site.point, position)
+        reach = 3 if direct else self.reach
         nearby = distance < 33
         source = Source.NEARBY if nearby else Source.MARKER
-        action, controls = 0, 5
+        action, controls = 0, 133 if direct and not self.finished else 5
         if self.selected:
-            source = Source.INTERACTION if rescue else Source.OBJECTIVE
+            source = Source.INTERACTION if direct else Source.OBJECTIVE
             if distance <= reach and self.tick >= self.cooldown:
-                action = 8 if rescue else 1
-        elif nearby and not self.rescued:
+                action = 10 if kind == Kind.USE else 8 if direct else 1
+        elif nearby and not self.finished:
             controls |= 2
         if self.health < 55:
             action, controls = 9, controls | 8
-        complete = self.rescued and self.credit
+        # Publish the last hit and the full counter before the separate
+        # quest event. Guard must never lift hits from a terminal frame,
+        # whose counters could already belong to the next adventure.
+        complete = self.confirm_at is not None and self.tick >= self.confirm_at
         return Frame(
-            flags=129 if self.enemy_health < 100 else 0, sequence=self.tick, clock=10*self.tick,
+            flags=129 if 0 < self.enemy_health < 100 else 0, sequence=self.tick, clock=10*self.tick,
             character=fingerprint("Practice@Local"), actor=11, zone=22, epoch=33,
-            quest=0 if complete else _QUEST, objective=0 if complete else 2 if rescue else 1,
-            target=400+self.kills if self.selected else 0, completed=_QUEST if complete else 0,
-            position=position, destination=None if complete else site, health=self.health,
+            quest=0 if complete else _QUEST, objective=0 if complete else site.goal,
+            target=400+self.index if self.selected else 0, completed=_QUEST if complete else 0,
+            position=position, destination=None if complete else site.point, health=self.health,
             target_health=self.enemy_health if self.selected else 0,
-            kind=Kind.IDLE if complete else Kind.INTERACT if rescue else Kind.KILL,
+            kind=Kind.IDLE if complete else kind,
             source=Source.NONE if complete else source, action=action, hover=0, reach=reach,
-            done=int(self.rescued) if rescue else self.kills, total=1 if rescue else 2,
-            hits=self.hits, named_hits=self.hits, finished=int(complete), radius=10, controls=controls)
+            done=site.total if self.finished else site.done, total=site.total,
+            hits=self.hits, named_hits=self.hits, finished=int(complete), radius=10, controls=controls).validated()
 
     def move(self, step: Move):
         """Advance a flat synthetic scene at 6 units/s or 180 degrees/s."""
@@ -92,18 +138,36 @@ class _Scene:
             self.x += 6*step.seconds*math.cos(self.heading)
             self.z += 6*step.seconds*math.sin(self.heading)
 
+    def _advance(self, site: _Site):
+        """Apply the effect of the verified action before publishing a new goal."""
+        if site.kind == Kind.DELIVER:
+            if self.bag.pop(site.item, 0) != 2:
+                raise Stop("missing practice items")
+        elif site.item:
+            self.bag[site.item] = self.bag.get(site.item, 0) + 1
+        self.note(site.effect)
+        self.selected, self.enemy_health = False, 100
+        if self.index + 1 == len(self.sites):
+            self.finished = True
+            if self.credit:
+                self.confirm_at = self.tick + 5
+        else:
+            self.index += 1
+
     def activate(self, click: Click, frame: Frame):
         """Damage needs a valid target, range, cooldown and facing. No RNG."""
+        site = self.sites[self.index]
         if click.button == 7:
             self.selected = True
-            name = "captive" if self.kills == 2 else f"enemy {self.kills+1}"
-            self.note(f"Selected {name} at {math.dist(frame.position, frame.destination):.1f} units")
+            self.note(f"Selected {site.name} at {math.dist(frame.position, site.point):.1f} units")
         elif click.button == 9:
             self.health = 100
             self.note(f"Used a self-heal at {frame.health}% health")
-        elif click.button == 8:
-            self.rescued, self.selected = True, False
-            self.note("Finished the rescue at close range")
+        elif click.button in (8, 10):
+            if (not self.selected or (click.button == 10) != (site.kind == Kind.USE)
+                    or (site.kind == Kind.KILL and (self.enemy_health or not site.item))):
+                raise Stop("wrong practice interaction")
+            self._advance(site)
         elif click.button == 1:
             dx, _, dz = frame.destination
             bearing = math.atan2(dz-self.z, dx-self.x)
@@ -115,11 +179,12 @@ class _Scene:
             self.cooldown = self.tick+11
             if self.hits == 1:
                 self.health = 42
-            self.note(f"Hit enemy {self.kills+1} at {math.dist(frame.position, frame.destination):.1f} units")
+            self.note(f"Hit {site.name} at {math.dist(frame.position, site.point):.1f} units")
             if not self.enemy_health:
-                self.kills += 1
-                self.selected, self.enemy_health = False, 100
-                self.note(f"Defeated {self.kills}/2 enemies")
+                if site.item:
+                    self.note(f"Defeated {site.name}, awaiting loot")
+                else:
+                    self._advance(site)
         else:
             raise Stop("unexpected practice control")
 
@@ -132,9 +197,9 @@ def rehearse(style: str = "ranged", scenario: str = "standard") -> dict:
     before the next step. Simulated movement changes position atomically
     at release. The largest possible step is well inside the jump guard.
     """
-    if style not in _REACH or scenario not in ("standard", "missing-credit"):
+    if style not in _REACH or scenario not in ("standard", "supplies", "missing-credit"):
         raise ValueError("Unknown practice style or scenario.")
-    scene = _Scene(style, scenario == "standard")
+    scene = _Scene(style, scenario)
     pilot, readings = Pilot(), Observations()
     initial = scene.frame()
     guard = Guard(Scope.from_frame(initial), initial, start=0., seconds=90)
@@ -164,7 +229,7 @@ def rehearse(style: str = "ranged", scenario: str = "standard") -> dict:
                         pilot.sent(frame, proposal, now+.045, .045)
             scene.tick += 1
     except Stop as end:
-        reason = ("No quest credit before the time limit" if now >= guard.deadline and scene.rescued
+        reason = ("No quest credit before the time limit" if now >= guard.deadline and scene.finished
                   else str(end))
         return dict(classification="SYNTHETIC_MODEL_ONLY", gameInputSent=False,
                     style=style, scenario=scenario, modelCompleted=end.completed, reason=reason,

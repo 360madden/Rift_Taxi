@@ -50,7 +50,7 @@ def permits(frame: Frame, action: Action) -> bool:
     if isinstance(action, Click) and action.button == 9:
         return frame.recovery_ready
     if isinstance(action, Click) and action.button == 10:
-        return frame.placement_ready
+        return frame.placement_ready or (frame.kind == Kind.USE and frame.interaction_ready)
     if frame.casting or frame.health < 35:
         return False
     if frame.following:
@@ -70,20 +70,17 @@ def permits(frame: Frame, action: Action) -> bool:
             return (frame.source == Source.MARKER and frame.destination is not None
                     and not frame.combat and not frame.secure)
         return (frame.source != Source.NONE and frame.destination is not None
-                and (frame.kind in (*_FIGHT, Kind.INTERACT) or frame.source == Source.ATTACKER)
+                and (frame.kind in _FIGHT or frame.interaction_goal or frame.source == Source.ATTACKER)
                 and (frame.kind != Kind.KILL or (frame.bound and frame.reach > 0))
                 and (not frame.combat or frame.source >= Source.OBJECTIVE))
     if not isinstance(action, Click) or not frame.bound:
         return False
     if action.button == 7:
         return (frame.can_target and frame.reach > 0 and frame.source < Source.OBJECTIVE
-                and (frame.kind in _FIGHT or (frame.kind == Kind.INTERACT
+                and (frame.kind in _FIGHT or (frame.interaction_goal
                      and frame.source == Source.NEARBY and not frame.combat)))
     if action.button == 8:
-        return (frame.kind == Kind.INTERACT and frame.source == Source.INTERACTION
-                and frame.action == 8 and not frame.combat and not frame.secure
-                and bool(frame.target) and frame.target_health > 0
-                and frame.destination is not None and math.dist(frame.position, frame.destination) <= 3)
+        return frame.action == 8 and frame.interaction_ready
     return (frame.action == action.button and frame.target_health > 0
             and Source.OBJECTIVE <= frame.source <= Source.ASSIST and bool(frame.target)
             and (frame.kind in _FIGHT or frame.source == Source.ATTACKER))
@@ -160,7 +157,7 @@ class Pilot:
         elif action.button == 5:
             self._last_stop = released
             self._next = released + .35
-        elif action.button == 8:
+        elif action.button == 8 or (action.button == 10 and frame.kind == Kind.USE):
             self._used.add((frame.objective, frame.target))
             self.interactions += 1
             self._next = released + 1.
@@ -307,13 +304,13 @@ class Pilot:
         # has no usable target. Allow time for the rotating unit scan but
         # never keep a motionless search alive on other players' counters.
         complete = frame.total and frame.done is not None and frame.done >= frame.total
-        if (frame.kind != Kind.INTERACT or not frame.objective or complete
+        if (not (frame.interaction_goal or frame.waiting_for) or not frame.objective or complete
                 or frame.combat or frame.casting):
             self._waiting_for_unit = None
         elif self._waiting_for_unit is None:
             self._waiting_for_unit = now
         elif now - self._waiting_for_unit >= 30:
-            raise Stop("no usable interaction target for 30 seconds")
+            raise Stop(frame.waiting_for or "no usable interaction target for 30 seconds")
         if not self.nav.observe(frame, now) or now < self._next:
             return None
         if (not frame.quest or not frame.objective or frame.blocked or frame.casting
@@ -336,8 +333,11 @@ class Pilot:
         if frame.source == Source.INTERACTION:
             if (frame.objective, frame.target) in self._used:
                 return None
-            choice = (Click(8, "interact with named NPC") if frame.action == 8 else
-                      self.nav.approach(frame, now, stop_at=2.4))
+            if frame.interaction_ready:
+                choice = Click(frame.action, "use targeted quest ability" if frame.kind == Kind.USE
+                               else "interact with verified target")
+            else:
+                choice = self.nav.approach(frame, now, stop_at=2.4)
         elif frame.source >= Source.OBJECTIVE:
             choice = self._engage(frame, now)
         elif frame.following:
@@ -364,12 +364,12 @@ class Pilot:
                       else self.nav.approach(frame, now, stop_at=2.2))
         elif frame.kind == Kind.TRAVEL:
             choice = self.nav.approach(frame, now, stop_at=1.8)
-        elif frame.kind in _FIGHT or frame.kind == Kind.INTERACT:
+        elif frame.kind in _FIGHT or frame.interaction_goal:
             choice = self._select(frame, now)
             if not choice and not frame.combat:
                 # Stop close to an interaction marker. The client still
                 # has to publish progress. No blind world clicks here.
-                radius = 2. if frame.kind == Kind.INTERACT else min(8., max(2., frame.radius*.20))
+                radius = 2. if frame.interaction_goal else min(8., max(2., frame.radius*.20))
                 if frame.source == Source.NEARBY:
                     radius = max(2., frame.reach*.75)
                 choice = self.nav.approach(frame, now, stop_at=radius, search_area=True)

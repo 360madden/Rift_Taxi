@@ -42,6 +42,27 @@ class Kind(IntEnum):
     CONFIRM = 6
     TRAVEL = 7
     TOOL = 8
+    # 0.7 adds explicit interaction phases. A kill-for-drops instruction
+    # becomes LOOT only when the client observes an eligible corpse.
+    COLLECT = 9
+    DELIVER = 10
+    LOOT = 11
+    OPERATE = 12
+    USE = 13
+    UNVERIFIED_BAG = 14
+    NEED_TOOL = 15
+    NEED_ITEMS = 16
+    NEED_LOOT = 17
+    PROP = 18
+
+
+_TASKS = (Kind.COLLECT, Kind.DELIVER, Kind.LOOT, Kind.OPERATE, Kind.USE, Kind.PROP)
+_WAIT = {
+    Kind.UNVERIFIED_BAG: "Cannot verify the quest bag contents.",
+    Kind.NEED_TOOL: "No matching newly granted quest ability.",
+    Kind.NEED_ITEMS: "Missing the required items for delivery.",
+    Kind.NEED_LOOT: "Waiting for loot rights on a matching corpse.",
+}
 
 
 class Source(IntEnum):
@@ -162,9 +183,45 @@ class Frame:
         return bool(self.controls & 4)
 
     @property
+    def waiting_for(self) -> str | None:
+        """Transient missing observations can clear on a later client sample."""
+        return _WAIT.get(self.kind)
+
+    @property
+    def interaction_goal(self) -> bool:
+        """An identified interaction may still lack a selectable unit."""
+        return self.kind == Kind.INTERACT or self.kind in _TASKS
+
+    @property
     def named_interaction(self) -> bool:
         """The journal names an interactable subject, not proof one is present."""
-        return self.kind == Kind.INTERACT and self.reach == 3 and bool(self.controls & 128)
+        return self.interaction_goal and self.reach == 3 and bool(self.controls & 128)
+
+    @property
+    def zero_health_interaction(self) -> bool:
+        """LOOT requires zero health. PROP is a marked unit with no HP fields.
+
+        The wire has a single zero value for both. The add-on must check
+        distinct evidence before it publishes either kind.
+        """
+        return self.kind in (Kind.LOOT, Kind.PROP)
+
+    @property
+    def interaction_ready(self) -> bool:
+        """Only LOOT may act on a corpse. USE requires the bound Quest button.
+
+        The producer checks the actual loot owner or ability ID. Recheck
+        the serialized source, geometry and mutually exclusive states here.
+        Legacy rescue frames can lack the later named-interaction flag.
+        """
+        return (self.source == Source.INTERACTION and self.reach == 3 and self.bound
+                and (self.kind == Kind.INTERACT or self.named_interaction)
+                and bool(self.target and self.quest and self.objective)
+                and not (self.combat or self.secure or self.casting or self.blocked)
+                and (self.target_health == 0 if self.zero_health_interaction else self.target_health > 0)
+                and (self.action == 10 and self.health >= 55 if self.kind == Kind.USE
+                     else self.action == 8 and self.health >= 35)
+                and self.destination is not None and math.dist(self.position, self.destination) <= 3.)
 
     @property
     def following(self) -> bool:
@@ -233,21 +290,28 @@ class Frame:
                 or self.named_hits > self.hits
                 or (self.controls & 128 and (not self.named_interaction or not self.objective
                     or source not in (Source.NONE, Source.MARKER, Source.NEARBY, Source.INTERACTION)
-                    or self.action not in (0, 8, 9)))
+                    or self.action not in (0, 8, 9, 10)))
+                or (kind in _TASKS and (not self.named_interaction
+                    or (self.action in (8, 10) and not self.interaction_ready)
+                    or (source == Source.INTERACTION and
+                        self.zero_health_interaction != (self.target_health == 0))))
+                or (kind in _WAIT and (not self.objective or source not in (Source.NONE, Source.MARKER)
+                    or self.can_target or self.action not in (0, 9)))
                 or (self.controls & 64 and (self.action == 9 or not self.recovery_ready))
                 or (self.following and (kind != Kind.ESCORT or source != Source.NEARBY
                     or self.can_target or self.combat or self.action not in (0, 9)))
                 or bool(self.controls & 16) != (kind == Kind.TOOL)
                 or (self.controls & 24 and not self.objective)
                 or (self.action == 9 and not self.recovery_ready)
-                or (self.action == 10 and not self.placement_ready)
+                or (self.action == 10 and not (self.placement_ready or self.interaction_ready))
                 or (self.done is not None and self.total and self.done > self.total)
                 or bool(self.quest) != (kind != Kind.IDLE)
                 or (0 < self.action < 9 and (not self.bound or not self.quest or not self.objective
-                    or not self.target or source < Source.OBJECTIVE or not self.target_health))
+                    or not self.target or source < Source.OBJECTIVE
+                    or (not self.target_health and not self.zero_health_interaction)))
                 or (source >= Source.OBJECTIVE and (not self.target or not self.quest))
-                or (source == Source.INTERACTION and (kind != Kind.INTERACT
-                    or self.combat or self.reach != 3 or self.action not in (0, 8, 9)))
+                or (source == Source.INTERACTION and (not self.interaction_goal
+                    or self.combat or self.reach != 3 or self.action not in (0, 8, 9, 10)))
                 or (self.action == 8 and source != Source.INTERACTION)
                 or not self._valid_edge()
                 or (source and not self.objective)):

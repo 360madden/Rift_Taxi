@@ -91,7 +91,7 @@ function taxi.sample(at)
     local id = Inspect.Unit.Lookup("player.target")
     local raw = id and detail(Inspect.Unit.Detail, id)
     local t = raw and fields(raw, "id name health healthMax coordX coordY coordZ " ..
-        "player relation pvp combat zone tagged availability blocked offline")
+        "player relation pvp combat zone tagged availability blocked offline loot")
     local quests = journal()
     if not quests then return nil, "Refreshing quest journal" end
     local abilities, n = book()
@@ -158,12 +158,14 @@ local function candidate(s,t,id,spec)
     if type(t)~="table" or t.id~=id or t.zone~=s.player.zone then return end
     if type(spec)=="string" and (Inspect.Unit.Lookup(spec)~=id
         or Inspect.Unit.Lookup(spec..".owner")) then return end
-    if taxi.targetReason(s,t)~="objective" and not (taxi.linkEpoch and taxi.interactTarget(s,t)) then
+    local interaction=taxi.linkEpoch and taxi.interactTarget(s,t)
+    if taxi.targetReason(s,t)~="objective" and not interaction then
         return
     end
     local d=taxi.distance(s.player,t)
     if d and d<=120 then
-        return {id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,spec=spec}
+        return {id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,spec=spec,
+            interaction=interaction}
     end
 end
 
@@ -195,8 +197,11 @@ local function findCandidate(s, cache)
             -- to look for. Owner and ability target checks run independently
             -- on the real selection before showing any attack suggestion.
             local found=candidate(s,t,id,list[id])
-            if found and (not best or found.distance<best.distance
-                or (found.distance==best.distance and id<best.id)) then
+            -- Retrieve an owned drop before pulling another living
+            -- source. Recheck ownership again on the actual selection.
+            if found and (not best or (found.interaction=="loot" and best.interaction~="loot")
+                or (found.interaction==best.interaction and (found.distance<best.distance
+                    or (found.distance==best.distance and id<best.id)))) then
                 best=found
             end
         end
@@ -227,12 +232,14 @@ local function assistCandidate(s)
 end
 
 function taxi.findNearby(s)
-    local subject=taxi.killSubject(s.objective)
+    local subject=not s.task and taxi.killSubject(s.objective)
+    local mode=s.task and s.task.mode
     local guide
     if s.quest and taxi.linkEpoch then
         if taxi.interactTarget(s,s.target) then search=nil return end
         guide=taxi.escortSubject(s.objective)
-        subject=subject or taxi.interactSubject(s.objective) or guide
+        if s.task then subject=taxi.taskSubject(s.task)
+        else subject=subject or taxi.interactSubject(s.objective) or guide end
     end
     local p=s.player
     if not s.contribution or taxi.targetReason(s,s.target) or taxi.hold(s)
@@ -243,8 +250,8 @@ function taxi.findNearby(s)
     end
     if not subject or p.combat then search=nil return end
     if not search or search.run~=s.contribution or search.index~=s.index
-        or search.subject~=subject or search.escort~=guide then
-        search={run=s.contribution,index=s.index,subject=subject,cursor=0,escort=guide}
+        or search.subject~=subject or search.escort~=guide or search.mode~=mode then
+        search={run=s.contribution,index=s.index,subject=subject,cursor=0,escort=guide,mode=mode}
     end
     if not search.at or s.at-search.at>=1 then
         search.at=s.at

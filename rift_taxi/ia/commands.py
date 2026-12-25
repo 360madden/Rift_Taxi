@@ -56,7 +56,7 @@ def options(argv: list[str]) -> argparse.Namespace:
         "install-addon": ("Copy the bundled RiftTaxi files to your local AddOns folder. "
                           "Use --update to back up existing Taxi files before replacement. "
                           "Finish any live run before updating. Reload the UI afterward."),
-        "practice": ("Simulate movement through three bends or a fight, healing and a rescue. "
+        "practice": ("Rehearse supplies, combat, healing, rescue or movement. "
                      "Uses the local adventure policy. No game, desktop or network access."),
         "last": "Review the newest attempt or one exact ID from ia history. No game access.",
         "history": "Show recent attempts in UTC, newest first. No game access.",
@@ -81,8 +81,8 @@ def options(argv: list[str]) -> argparse.Namespace:
     if command == "practice":
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
                             help="combat scenarios only, compare 25 and 4 units of reach (default ranged)")
-        parser.add_argument("--scenario", choices=("standard", "missing-credit", "movement"), default="standard",
-                            help="test quest credit or continuous movement with an escort")
+        parser.add_argument("--scenario", choices=("standard", "supplies", "missing-credit", "movement"),
+                            default="standard", help="try supplies for collection, drops, delivery and quest tools")
     if command in ("start", "preview"):
         parser.add_argument("--scale", default="100", metavar="PERCENT",
                             help="RIFT UI scale, 50 to 200 (default 100)")
@@ -251,6 +251,7 @@ def _practice(args, term):
         term.line(label+"    /    "+result["reason"], code="1;32" if result["modelCompleted"] else "1;33")
         term.rows({"Travel": f"{result['travel']:.1f} units, {result['turns']} turns",
                    "Combat": f"{result['casts']} casts, {result['objectiveHits']} hits",
+                   "Interactions": str(result["interactions"]),
                    "Recovery": f"{result['recoveries']} detour, {result['heals']} heal"})
     return (0 if result["modelCompleted"] else 1), result
 
@@ -301,8 +302,8 @@ def preview_data(args):
         raise ValueError("The active character does not match --character. Check the name and shard.")
     objective = frame.kind.name.lower() if frame.quest else "idle"
     gap = area_distance(frame)
-    note = unsupported_objective(frame)
-    if (frame.kind == Kind.INTERACT and frame.source in (Source.NONE, Source.MARKER)
+    note = frame.waiting_for or unsupported_objective(frame)
+    if (frame.interaction_goal and frame.source in (Source.NONE, Source.MARKER)
             and not frame.combat):
         note = ("Waiting for a verified target. A marker alone cannot be used." if frame.named_interaction
                 else "No named interaction. The marker provides guidance only.")

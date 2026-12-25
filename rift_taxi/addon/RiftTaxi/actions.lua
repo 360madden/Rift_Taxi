@@ -32,7 +32,9 @@ local function make(index)
     f:EventAttach(Event.UI.Input.Mouse.Cursor.Out,function()
         if taxi.hover==index then taxi.hover=nil end
     end,name.." leave")
-    if index==10 then
+    if index==8 then
+        f:EventAttach(Event.UI.Input.Mouse.Left.Click,taxi.noteInteraction,name.." attempted")
+    elseif index==10 then
         -- Observe the attempt independently of the secure cast macro.
         -- The callback cannot cast, edit a binding or grant credit.
         f:EventAttach(Event.UI.Input.Mouse.Left.Click,taxi.notePlacement,name.." attempted")
@@ -90,13 +92,15 @@ function taxi.syncUtilities(s,shown)
     if s and shown then heal,tool=taxi.utilities(s,lockedHeal) end
     local p=s and s.player
     local recovery=bindUtility(9,p,heal,"Recover    ",safe)
-    local placement=bindUtility(10,p,tool,"Quest    ",safe)
+    local grant=shown and s and s.interaction=="use" and s.task.grant or nil
+    local placement=bindUtility(10,p,tool or grant,"Quest    ",safe)
     if s then
         s.heal=recovery and heal or nil
         s.tool=placement and tool or nil
         s.site=s.tool and taxi.placementMarker(s) or nil
         s.recoverReady=taxi.canRecover(s,s.heal)
         s.toolReady=safe and taxi.canPlace(s,s.tool)
+        s.grantReady=safe and placement and taxi.canUseGrant(s,grant)
     end
 end
 
@@ -136,13 +140,21 @@ function taxi.syncTarget(s,shown)
     if shown and taxi.linkEpoch and s and s.quest and not s.quest.complete
         and not taxi.targetReason(s,s.target) and not taxi.hold(s) then
         local subject=taxi.interactSubject(s.objective)
-        interaction=subject and taxi.interactTarget(s,s.target)
+        if s.task then subject=taxi.taskSubject(s.task) end
+        interaction=taxi.interactTarget(s,s.target)
         if interaction then
-            usable=safe and (taxi.distance(s.player,s.target) or math.huge)<=3
-        elseif not subject or s.nearby then
+            usable=interaction~="use" and safe and (taxi.distance(s.player,s.target) or math.huge)<=3
+        elseif (not subject and not s.task) or s.nearby then
             -- A friendly NPC requires an observed exact-name candidate.
             -- Never search by partial name for a non-combat interaction.
-            command=taxi.targetCommand(s.nearby,subject or taxi.killSubject(s.objective))
+            local target=subject or taxi.killSubject(s.objective)
+            -- A destroyed structure or a defeated enemy can stay selected
+            -- for several updates before the next stage arrives. Never
+            -- reselect it by partial name. A verified next unit and an
+            -- owned corpse above are still independently eligible.
+            local stale=s.target and (s.target.health==0 or s.target.relation=="friendly")
+                and taxi.matches(target,s.target.name)
+            if s.nearby or not stale then command=taxi.targetCommand(s.nearby,target) end
         end
     end
     if safe then interactButton.frame:SetVisible(not not (usable and interactButton.bound)) end

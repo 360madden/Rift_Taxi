@@ -8,11 +8,14 @@ Use Python 3.11 or newer. Open PowerShell in the folder containing `taxi.py`. No
 python taxi.py
 python taxi.py ia practice
 python taxi.py ia practice --style melee
+python taxi.py ia practice --scenario supplies
 python taxi.py ia practice --scenario movement
 python taxi.py status
 ```
 
 The first command shows the short guide. Practice shows the local controller working through a blocked path, two enemies, a self-heal and a rescue. Compare the hit distances and total travel between ranged and melee. To see how it handles missing quest credit, run `python taxi.py ia practice --scenario missing-credit`. This deliberately ends with exit code 1. Simulations send no game input and create no adventure history.
+
+**Try a supply run** with `python taxi.py ia practice --scenario supplies`. Fetch two crates, deliver them, fight wolves for pelts, collect both drops and make the second delivery. Then clear a den, disable a beacon, repair a console, use a powder keg, rescue a scout and defeat the commander. Add `--style melee` or `--json`. This exercises local decisions on simulated observations. The [installed add-on checks](LIVE_ADVENTURES.md#fetching-looting-and-using-quest-tools) separately test inventory and ability discovery.
 
 **Check movement** with `python taxi.py ia practice --scenario movement`. Taxi follows a simulated guide through three bends using position updates ten times per second. Look for one forward press, turns while running and confirmed release at the end. The percentage is the share of the first-to-last forward interval with W down. Add `--json` for exact counts and simulated hold times.
 
@@ -38,7 +41,7 @@ If the add-on is missing or out of date, **Preview** and **Run one IA** show a s
 
 ## Set up a read-only preview
 
-1. Run `python taxi.py status` to compare the bundled and installed add-on versions and all nine files. For a first install, run `python taxi.py install-addon`. To replace an older copy, finish any running adventure, then run `python taxi.py install-addon --update`. The updater prints the location of the backup it makes before replacing changed Taxi files. A matching installation is left alone.
+1. Run `python taxi.py status` to compare the bundled and installed add-on versions and all ten files. For a first install, run `python taxi.py install-addon`. To replace an older copy, finish any running adventure, then run `python taxi.py install-addon --update`. The updater prints the location of the backup it makes before replacing changed Taxi files. A matching installation is left alone.
 2. Enable **RIFT Taxi** in RIFT's add-on list and reload the game UI. Check the version on the panel against `python taxi.py --version`. For a different RIFT directory, append `--addon 'D:\RIFT\Interface\AddOns\RiftTaxi'` to `status`, `install-addon`, `ui` or `ia start`. The installer expects an existing **AddOns** folder. The window has an **Add-on folder** button for locating the installed files.
 3. In RIFT, turn **IA link** on. Run `python taxi.py ia preview` and switch to RIFT within five seconds. Keep the grid visible and clear. Use `--delay 10` for a longer switch or `--scale 80` for an 80% game UI scale. This is the in-game percentage, independent of Windows scaling.
 4. Check the health, objective and shared progress. A valid sample can show the source of a target or marker, observed reach and an available ability slot, interrupt, heal, interaction or tool. The in-game panel has the actual names. The preview identifies blockers such as AFK, open services or multiple adventures. Turn **IA link** off again before a separate start.

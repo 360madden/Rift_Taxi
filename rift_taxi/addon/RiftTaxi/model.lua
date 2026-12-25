@@ -177,6 +177,9 @@ function taxi.observe(s, saved)
         end
         if not active.complete or s.personal then
             s.objective, s.index = taxi.openObjective(s,active)
+            -- Resolve after selecting the actual IA objective, before
+            -- search, attribution or any button state can use its nouns.
+            if taxi.linkEpoch then s.task=taxi.planTask(s) end
         end
         local old = previous and previous.objective
         -- A kill can clear the selection just before Event.Combat.Damage.
