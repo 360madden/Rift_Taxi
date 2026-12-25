@@ -223,9 +223,9 @@ def save(root: Path, tiles, zones, sources) -> str:
 
 def _destination(root: Path) -> Path:
     """Require a new, independent destination outside the build folder."""
-    target = fmt.location()
-    if (target.exists() or target.is_symlink() or target.resolve() != target.absolute()
-            or root.resolve().is_relative_to(target) or target.is_relative_to(root.resolve())):
+    target = fmt.local_path(fmt.location())
+    source = root.resolve()
+    if target.exists() or source.is_relative_to(target) or target.is_relative_to(source):
         raise ValueError("existing, redirected or overlapping sight installation")
     return target
 

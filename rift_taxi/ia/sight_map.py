@@ -11,7 +11,9 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import stat
 import struct
 
 from .geometry import Surface, XYZ
@@ -40,12 +42,41 @@ def location() -> Path:
     return Path.home()/".rift-taxi"/"sight-v1"
 
 
+def local_path(path: Path) -> Path:
+    """Return a canonical location without following a directory redirect.
+
+    Resolving expands Windows 8.3 names, including those in a runner's
+    TEMP. Accept that spelling only on the same path of ordinary entries.
+    A not-yet-created installation can have missing trailing components.
+    The installer must compare the returned long names for overlap.
+    """
+    absolute = path.absolute()
+    resolved = absolute.resolve()
+    if absolute.is_symlink():
+        raise ValueError("redirected IA sight data")
+    if absolute == resolved:
+        return resolved
+    if (os.name != "nt" or len(absolute.parts) != len(resolved.parts)
+            or absolute.anchor.lower() != resolved.anchor.lower()):
+        raise ValueError("redirected IA sight data")
+    for entry, real in zip((absolute, *absolute.parents), (resolved, *resolved.parents)):
+        alias = entry.name.lower() != real.name.lower()
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            if alias:
+                raise ValueError("redirected IA sight data") from None
+            continue
+        if (info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or (alias and ("~" not in entry.name or not entry.samefile(real)))):
+            raise ValueError("redirected IA sight data")
+    return resolved
+
+
 def _pinned(path: Path, digest: str, limit: int) -> bytes:
     """Never fall back to a partial or changed pack on an explicit request."""
     try:
-        if path.is_symlink() or path.resolve() != path.absolute():
-            raise ValueError("redirected IA sight data")
-        with path.open("rb") as stream:
+        with local_path(path).open("rb") as stream:
             raw = stream.read(limit+1)
     except OSError as error:
         raise ValueError("Local IA sight data unavailable. Check the private sight installation.") from error

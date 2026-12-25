@@ -2,6 +2,8 @@
 
 ## Local line of sight, 25 December 2026 UTC
 
+The first Windows rehearsal exposed a false redirect alarm on a short TEMP path. The loader and installer now recognize ordinary Windows 8.3 aliases, compare canonical locations for overlap and still reject actual directory redirects. Local fixtures exercise both a short name and a directory junction. The sight catalog pin is unchanged.
+
 The optional [sight layer](LIVE_ADVENTURES.md#local-line-of-sight) is installed privately on LEGION. Its SHA-256 starts with `f9501e3c34c9`. Use `--sight --facing` for a combined preview. The add-on is unchanged for this step. No new live run or UI reload. The previous 3/8 result below still stands.
 
 The local review found 9 predicted blocks among 85 ordinary attacks in three older trials. One had a hit-counter increase within two seconds, after another cast. The build 1182 surfaces do not establish server collision. The paired offline field check in `artifacts/ia-field/IA-Field-S01/review.html` completed all 36 reference and 29 stationary-facing cases cleanly. The six alternate Dens clients with filled outlines all finished but rejected twelve effects. The synthetic Snow Furies sweep with sight and simulated stationary facing completed 240/240 with 80 hits on 80 attempts each.

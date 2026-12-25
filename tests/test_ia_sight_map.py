@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, mock
+from unittest import TestCase, mock, skipUnless
 
 from rift_taxi.ia import sight_map as library
 from rift_taxi.ia.sight import Cell
@@ -60,6 +61,46 @@ class SightMapTests(TestCase):
         index.write_bytes(index.read_bytes()+b" ")
         with self.assertRaisesRegex(ValueError, "sight"):
             library.load(11, (248., 8., 1.), root=self.root)
+
+    @skipUnless(os.name == "nt", "Windows short names")
+    def test_short_temp_alias_is_still_the_same_local_folder(self):
+        # Hosted Windows uses an 8.3 spelling of the runner profile in
+        # TEMP. Reproduce it on ordinary machines with long profile paths.
+        import ctypes
+        with TemporaryDirectory(prefix="Taxi sight aliases ") as folder:
+            buf = ctypes.create_unicode_buffer(32768)
+            size = ctypes.windll.kernel32.GetShortPathNameW(folder, buf, len(buf))
+            if not 0 < size < len(buf) or Path(buf.value) == Path(folder).resolve():
+                self.skipTest("short names disabled on this volume")
+            alias = Path(buf.value)
+            target = alias/"data"/"sight"
+            with mock.patch.object(library, "location", return_value=target):
+                install(self.root)
+                library.check_installation()
+                self.assertEqual(library.catalog(target), library.catalog(self.root))
+            # A different spelling must not defeat the overlap guard.
+            with mock.patch.object(library, "location", return_value=alias/"other"):
+                with self.assertRaisesRegex(ValueError, "overlapping"):
+                    install(Path(folder).resolve())
+
+    def test_redirected_parent_cannot_supply_or_receive_tiles(self):
+        with TemporaryDirectory() as folder:
+            redirect = Path(folder)/"link"
+            try:
+                redirect.symlink_to(self.root, target_is_directory=True)
+            except OSError:
+                if os.name != "nt":
+                    self.skipTest("symlinks unavailable")
+                # A junction requires no symlink privilege on Windows.
+                # Both paths belong to these isolated temporary fixtures.
+                import _winapi
+                _winapi.CreateJunction(str(self.root.resolve()), str(redirect))
+            with self.assertRaisesRegex(ValueError, "redirected"):
+                library.catalog(redirect)
+            with mock.patch.object(library, "location", return_value=redirect/"pack"):
+                with self.assertRaisesRegex(ValueError, "redirected"):
+                    install(Path(folder)/"unrelated")
+            self.assertFalse((self.root/"pack").exists())
 
     def test_install_admits_only_catalogued_files_and_never_overwrites(self):
         with TemporaryDirectory() as other:
