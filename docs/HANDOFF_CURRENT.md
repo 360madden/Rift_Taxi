@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Drilling for Gems, Gnar Gems and Planar Defense, 25 December 2026 UTC
+
+[5f22fcb passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51731081857). Add-on 0.7.3 pairs with the local controller. Try `python taxi.py ia practice --scenario drill`, `probe`, `defense` or `supplies`, also available on the Windows Practice tab. See the [working prompt](IA_PROMPT.md) and [recorded instructions and modeled mechanics](LIVE_ADVENTURES.md#rehearsing-journal-objectives).
+
+The installed package rehearsed eight drill and pickup cycles, a probe and ten drops, and four waves starting both nearby and outside the rift. Missing gems, a high marker, an incompatible tool and an idle ally stopped. The actual journal only establishes wording, progress and marker observations. The first recorded drill site was 39.69 units above the player. It remains outside the trial limits. Obtain evidence of accessible sites, actual granted abilities and selectable items before claiming live support.
+
+The private `artifacts/ia-field/IA-Field-14/review.html#supplies` has 15/15 standard and 12/12 directional completions without a map, plus three expected stops. The previous wider start-angle sweep still applies. All work here was offline. No installation or new trial. The last recorded in-game add-on is 0.6.5 and the previous live allowance is spent.
+
 ## Concurrent kill objectives, 25 December 2026 UTC
 
 [1a36227 passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51729366889). The 0.7.2 package handles independent named enemies in the same unit scan, rejects stale or claimed units and uses a short cross-slope aim after a measured stall. No change to the live allowance, installation or trial bounds. The last recorded game version of the add-on is 0.6.5.

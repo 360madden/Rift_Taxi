@@ -19,6 +19,7 @@ end
 local function kind(o)
     if not o or not o.description then return 6 end
     if taxi.killSubject(o) then return 1 end
+    if taxi.riftDefense(o) then return 2 end
     if taxi.interactSubject(o) then return 3 end
     if taxi.travelObjective(o) then return 7 end
     local verb=o.description:lower():match("^%s*(%a+)")
@@ -71,8 +72,7 @@ function taxi.linkPacket(s,seq)
     local c=q and s.contribution
     local last=s.finished>0 and s.log[#s.log]
     local reason=o and taxi.targetReason(s,t)
-    local mark=o and taxi.nearest(s)
-    if s.tool then mark=s.site end
+    local mark=o and taxi.activeMarker(s)
     local source,dest,action=0,nil,0
     if s.interaction and t.coordX and t.coordY and t.coordZ then
         source,dest=6,{x=t.coordX,y=t.coordY,z=t.coordZ}

@@ -126,6 +126,43 @@ def check_supplies(start):
     print("Supply runs passed for all five callings, eight journal/target paths and six negative controls")
 
 
+def check_fieldwork(start):
+    """Use recorded journal wording with simulated grants and units.
+
+    Each expected effect must occur in order. Defense hits must never
+    count as named kills. No journal or damage total can replace the event.
+    """
+    for mode, events, counts, named in (
+            ("drill", ["place", "pickup"]*8, (8, 8, 0), 0),
+            ("probe", ["probe"]+["loot"]*10, (0, 11, 20), 20),
+            ("defense", ["fight"]*4, (0, 0, 8), 0),
+            ("defense-edge", ["fight"]*4, (0, 0, 8), 0)):
+        p = Paired(start(mode))
+        outcome = p.run()
+        assert outcome.completed, (mode, str(outcome), p.frame)
+        pilot = p.driver.pilot
+        assert (pilot.placements, pilot.interactions, pilot.casts) == counts
+        assert p.game.receipt() == (",".join(events), counts[2], named)
+        observed = p.driver.observations.summary()
+        assert (observed["playerHits"], observed["objectiveHits"]) == (counts[2], named)
+        assert observed["distinctObjectiveTargets"] == (10 if mode == "probe" else 0)
+        if mode == "defense-edge":
+            assert 180.47 <= p.x < 210, p.x
+    for mode, cause in (("missing-gem", "interaction target"), ("high-site", "expired"),
+                        ("wrong-probe", "quest ability"), ("idle-ally", "expired")):
+        p = Paired(start(mode))
+        outcome = p.run()
+        assert not outcome.completed and cause in str(outcome), (mode, str(outcome), p.frame)
+        pilot = p.driver.pilot
+        assert not (pilot.casts or pilot.interactions or pilot.selections or p.frame.finished)
+        assert pilot.placements == len(p.game.effects) == int(mode == "missing-gem")
+        if mode == "missing-gem":
+            assert 5 <= p.x < 8
+        else:
+            assert p.x == 0
+    print("Drill and pickup, probe and loot, planar defense and four expected stops passed")
+
+
 def check_encounters(start):
     # Each actor gets a different name, calling, spell name, resource,
     # reach and sometimes a heal. No saved character profile is reused.

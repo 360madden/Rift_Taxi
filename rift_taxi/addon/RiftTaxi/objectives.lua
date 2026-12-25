@@ -155,8 +155,18 @@ local function familyTarget(s,t,subject)
     return false
 end
 
+-- An elemental rift is a combat event. Its name is not an instruction
+-- to interact with a similarly named unit or attack every unit nearby.
+local planes={air=true,earth=true,fire=true,water=true,life=true,death=true}
+function taxi.riftDefense(o)
+    local text=taxi.label(o):gsub("^close an? ","close "):gsub("^close the ","close ")
+    if text:find(" using ",1,true) or text:find(" with ",1,true) then return false end
+    local plane=text:match("^close (%a+) rifts?$") or text:match("^close (%a+) rifts? in .+")
+    return planes[plane] or false
+end
+
 function taxi.defenseObjective(o)
-    return o and defense[words(o.description):match("^%a+")] or false
+    return o and (defense[words(o.description):match("^%a+")] or taxi.riftDefense(o)) or false
 end
 
 local escort={escort=true,follow=true}

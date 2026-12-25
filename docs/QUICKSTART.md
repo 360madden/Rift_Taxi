@@ -9,6 +9,9 @@ python taxi.py
 python taxi.py ia practice
 python taxi.py ia practice --style melee
 python taxi.py ia practice --scenario supplies
+python taxi.py ia practice --scenario drill
+python taxi.py ia practice --scenario probe
+python taxi.py ia practice --scenario defense
 python taxi.py ia practice --scenario movement
 python taxi.py status
 ```
@@ -16,6 +19,8 @@ python taxi.py status
 The first command shows the short guide. Practice shows the local controller working through a blocked path, two enemies, a self-heal and a rescue. Compare the hit distances and total travel between ranged and melee. To see how it handles missing quest credit, run `python taxi.py ia practice --scenario missing-credit`. This deliberately ends with exit code 1. Simulations send no game input and create no adventure history.
 
 **Try a supply run** with `python taxi.py ia practice --scenario supplies`. Fetch two crates, deliver them, fight wolves for pelts, collect both drops and make the second delivery. Then clear a den, disable a beacon, repair a console, use a powder keg, rescue a scout and defeat the commander. Add `--style melee` or `--json`. This exercises local decisions on simulated observations. The [installed add-on checks](LIVE_ADVENTURES.md#fetching-looting-and-using-quest-tools) separately test inventory and ability discovery.
+
+**Try three journal objectives** with the same command. Use `drill` for eight placements and eight gem pickups, `probe` for a targeted tool followed by ten creature drops or `defense` for four simulated waves. Check **Items held** after collection and **Combat** for hits on named targets versus all hits. Each run needs a separate simulated completion event.
 
 **Check movement** with `python taxi.py ia practice --scenario movement`. Taxi follows a simulated guide through three bends using position updates ten times per second. Look for one forward press, turns while running and confirmed release at the end. The percentage is the share of the first-to-last forward interval with W down. Add `--json` for exact counts and simulated hold times.
 
@@ -36,7 +41,7 @@ If the add-on is missing or out of date, **Preview** and **Run one IA** show a s
 | Ctrl+1 | Preview the current character and objective after switching to RIFT. |
 | Ctrl+2 | Configure one supervised adventure. Starting requires a separate action. |
 | Ctrl+3 | Review private local results. Press F5 to refresh. |
-| Ctrl+4 | Simulate either combat style, with or without quest credit. |
+| Ctrl+4 | Choose a practice scenario. Compare melee and ranged in any combat scenario. |
 | Esc | Cancel a pending preview or request a stop when Taxi has focus. |
 
 ## Set up a read-only preview

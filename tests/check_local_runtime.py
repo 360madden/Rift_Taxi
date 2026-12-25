@@ -74,6 +74,10 @@ def exercise(runtime: Path):
     supply = json.loads(run("ia", "practice", "--scenario", "supplies", "--json"))
     assert supply["modelCompleted"] and not supply["gameInputSent"]
     assert supply["objectiveHits"] == 8 and supply["interactions"] == 10
+    assert supply["itemsHeld"] == {}
+    for name, held in (("drill", {"gem": 8}), ("probe", {"bellygem": 10}), ("defense", {})):
+        field = json.loads(run("ia", "practice", "--scenario", name, "--json"))
+        assert field["modelCompleted"] and not field["gameInputSent"] and field["itemsHeld"] == held
     timeout = json.loads(run("ia", "practice", "--scenario", "missing-credit", "--json", expected=1))
     assert not timeout["modelCompleted"] and not timeout["gameInputSent"]
     movement = json.loads(run("ia", "practice", "--scenario", "movement", "--json"))

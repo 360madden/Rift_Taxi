@@ -317,5 +317,50 @@ do
         assert(not taxi.otherBounties(snap))
         Inspect.Unit,taxi.linkEpoch=prior,epoch
     end
+    do
+        local label="Place a drill on volatile ground and pick up any gems found 0/8"
+        local s=task(label,8)
+        s.site,s.beforeQuest={x=7,y=8,z=3,radius=1},{}
+        s.player=player("driller")
+        s.player.role=1
+        s.objective.countDone,s.objective.indicator=0,{s.site,{x=22,y=8,z=3,radius=1}}
+        local gem=visible("jewel","Gem",7)
+        gem.coordY,gem.coordZ=8,3
+        assert(not taxi.interactTarget(s,gem) and taxi.activeMarker(s))
+        taxi.awaitPickup(s)
+        s.task=taxi.planTask(s)
+        assert(s.task.pickupAt==s.site and taxi.interactTarget(s,gem)=="collect")
+        assert(not taxi.activeMarker(s))
+        for _,key in ipairs({"coordX","coordY","coordZ"}) do
+            local old=gem[key]
+            gem[key]=old+3.01
+            assert(not taxi.interactTarget(s,gem),key)
+            gem[key]=nil
+            assert(not taxi.interactTarget(s,gem),key)
+            gem[key]=old
+        end
+        -- Old attempts do not transfer to a new role or objective. A
+        -- shared increment also cancels the prior pickup, without credit.
+        for _,change in ipairs({{s.player,"role",2},{s,"beforeQuest",false},
+            {s,"index",2},{s.objective,"countDone",1},{s.objective,"count",10},
+            {s.objective,"description","Place a drill and collect uncut gems"}}) do
+            local object,key,value=unpack(change)
+            local old=object[key]
+            taxi.awaitPickup(s)
+            object[key]=value
+            s.task=taxi.planTask(s)
+            assert(not s.contribution.pendingPickup and not taxi.interactTarget(s,gem),key)
+            object[key]=old
+            assert(not taxi.planTask(s),key)
+        end
+        for _,description in ipairs({"Close an Earth Rift in Freemarch","Close a Water Rift",
+                "Close the Air Rift","Close Fire Rifts","Close a Life Rift","Close a Death Rift"}) do
+            local defense=task(description)
+            assert(taxi.defenseObjective(defense.objective) and not defense.task,description)
+        end
+        expect("Close the Archive Door","operate","archive door")
+        assert(not taxi.riftDefense({description="Close the Earth Rift using a Seal"}))
+        assert(not taxi.riftDefense({description="Close a Shadow Rift"}))
+    end
     print("Quest bag, fetch, drop ownership and interaction checks passed")
 end

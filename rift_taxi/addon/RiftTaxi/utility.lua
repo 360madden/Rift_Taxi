@@ -64,7 +64,7 @@ end
 local effects={destroys=true,shatters=true,breaks=true,disables=true,repairs=true,
     frees=true,rescues=true,cleanses=true,purifies=true,activates=true,ignites=true,
     lights=true,extinguishes=true,opens=true,unlocks=true,seals=true,disarms=true,
-    restores=true,charges=true,heals=true,captures=true,marks=true,weakens=true}
+    restores=true,charges=true,heals=true,captures=true,marks=true,weakens=true,uproots=true}
 local alternatives={destroy={shatters=true,breaks=true},repair={restores=true},free={rescues=true},
     rescue={frees=true},cleanse={purifies=true},ignite={lights=true},sabotage={destroys=true,disables=true}}
 function taxi.targetGrant(s,implement,subject,verb)
@@ -100,7 +100,7 @@ end
 
 function taxi.utilities(s,lockedHeal)
     if not s.quest or s.quest.complete or not s.objective or not taxi.linkEpoch then return end
-    local subject=taxi.placeSubject(s.objective)
+    local subject=not s.task and taxi.placeSubject(s.objective)
     local heal,rank,available,tool,ambiguous
     for id,a in pairs(s.abilities) do
         if eligible(a,id) then
@@ -147,6 +147,7 @@ function taxi.notePlacement()
         and s.objective and s.contribution and taxi.hover==10) then return end
     local used=placements(s)
     used[#used+1]={point=s.site,done=s.objective.countDone}
+    taxi.awaitPickup(s)
     s.toolReady=false
 end
 
@@ -167,6 +168,14 @@ function taxi.placementMarker(s)
         end
         return m.distance^2+m.elevation^2
     end)
+end
+
+-- Display and navigation must agree. While a pickup is pending, a
+-- future placement marker cannot stand in for a usable, observed item.
+function taxi.activeMarker(s)
+    if s.tool then return s.site end
+    if s.task and s.task.pickupAt then return end
+    return taxi.nearest(s)
 end
 
 function taxi.canPlace(s,a)

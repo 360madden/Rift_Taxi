@@ -66,6 +66,29 @@ class PracticeTests(TestCase):
             held = self.rehearsal("--scenario", "supplies", expected=1)
             self.assertFalse(held["modelCompleted"] or held["selections"] or held["interactions"])
 
+    def test_drill_probe_and_defense_use_distinct_evidence(self):
+        for style in ("ranged", "melee"):
+            for name, counts in (("drill", (8, 8, 0, 0)), ("probe", (0, 11, 20, 20)),
+                                 ("defense", (0, 0, 8, 0))):
+                with self.subTest(style=style, scenario=name):
+                    data = self.rehearsal("--style", style, "--scenario", name)
+                    self.assertTrue(data["modelCompleted"], data["reason"])
+                    self.assertIn("completion event", data["reason"])
+                    self.assertEqual((data["placements"], data["interactions"],
+                                      data["playerHits"], data["objectiveHits"]), counts)
+                    events = [row["event"] for row in data["timeline"]]
+                    self.assertEqual(data["itemsHeld"], {"drill": {"gem": 8}, "probe": {"bellygem": 10},
+                                                        "defense": {}}[name])
+                    if name == "drill":
+                        for n in range(1, 9):
+                            self.assertLess(events.index(f"Placed drill {n}/8"),
+                                            events.index(f"Collected gem {n}/8"))
+                    if name == "probe":
+                        self.assertLess(events.index("Uprooted the first monarch"),
+                                        events.index("Looted bellygem 1/10"))
+                    if name == "defense":
+                        self.assertIn("Defended wave 4/4", events)
+
     def test_movement_exercises_the_real_driver_and_lease_through_three_bends(self):
         for _ in range(2):
             result = self.rehearsal("--scenario", "movement")

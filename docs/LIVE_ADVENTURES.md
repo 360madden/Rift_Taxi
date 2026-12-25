@@ -49,7 +49,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.7.2 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers reject the new objective kinds. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.7.3 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers reject the new objective kinds. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one ordinary adventure through the game, accept the initial travel and check the destination. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
@@ -126,6 +126,18 @@ The installed-package check covers eight variants for each of five callings. The
 These decisions use the English journal. A released click records an attempt. The add-on suppresses repeated interaction with that unit for the same objective. A new stage or a second matching unit can still be handled. A missing quest bag, insufficient items, unavailable loot rights or missing targeted grant produces a specific wait reason. The controller stops after 30 seconds without a usable interaction, subject to the overall trial bounds.
 
 The inventory read uses [RIFT's quest bag](https://support.gamigo.com/en/support/solutions/articles/201000105467-can-t-locate-items-in-inventory). The test doubles follow the published PTS references for the [quest slot](https://www.seebs.net/rift/pts/utility_item_slot_quest.html), [item list](https://www.seebs.net/rift/pts/inspect_item_list.html), [item detail](https://www.seebs.net/rift/pts/inspect_item_detail.html) and [unit loot owner](https://www.seebs.net/rift/pts/inspect_unit_detail.html). Live exposure of each object and effect still needs verification. Taxi cannot operate scenery absent from the unit list and selection, spend inventory items, choose a ground cursor, confirm a trade or select an arbitrary dialogue response.
+
+### Rehearsing journal objectives
+
+Run `python taxi.py ia practice --scenario drill`, substituting `probe` or `defense` for the other exercises. Add `--style melee` to compare reach. The offline package checks feed the recorded English instructions to the add-on, then pass the resulting color grid to the local controller. Spells, eligible units, timing and credit are simulated.
+
+| Adventure | What the offline check requires |
+| --- | --- |
+| Drilling for Gems | Place one drill at an eligible site. Wait for an exact gem within three units of that point in 3D. Collect it and wait for the counter to change before placing another drill. Repeat to 8/8. |
+| Gnar Gems | Verify that the newly granted Gnar Probe uproots the selected Gorging Monarch. Hunt the named sources and loot ten individually assigned drops. Ignore unowned corpses. |
+| Planar Defense | Recognize “Close an Earth Rift in Freemarch” as a combat event. Test a nearby ally and an approach from outside the area using its recorded radius and distance. Assist against verified threats, count defensive hits separately and wait for the completion event. |
+
+The saved drill marker was about 40 units above the player, outside the current approach limit. The test with that height stops. The saved journal did not establish that the game exposes a suitable grant, a selectable gem or a specific number of defensive waves. The successful rehearsals use reachable sites and modeled responses. Missing pickups, an incompatible probe effect and an idle ally cannot produce a completed run.
 
 ### Checking continuous movement
 

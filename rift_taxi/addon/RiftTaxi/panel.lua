@@ -151,8 +151,7 @@ local function draw(s)
         ..#s.quests.." quests   /   "..(p.locationName or p.zone)
     lines[1]:SetText(fit(identity,selectable and 40 or 55))
     lines[2]:SetText(fit(profile,60))
-    local m = taxi.nearest(s)
-    if s.tool then m=s.site end
+    local m = taxi.activeMarker(s)
     local title = s.ambiguous and "Multiple Instant Adventures"
         or (q and (s.personal and "Quest   /   " or "IA   /   ")..q.name or "No active Instant Adventure")
     local mark=m and string.format("   /   Marker  %.0f, %.0f   (%.0f away)",m.x,m.z,m.distance) or ""

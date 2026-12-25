@@ -63,6 +63,23 @@ _SUPPLIES = (
     _Site(9, Kind.KILL, (142., 8., -9.), "commander", "Defeated the commander"),
 )
 
+# These short exercises use journal objectives observed in earlier IAs.
+# Spawn positions, button readiness and the supply of items are simulated.
+# A placement leaves the counter unchanged until the gem is picked up.
+_DRILL = tuple(site for n in range(1, 9) for site in (
+    _Site(1, Kind.TOOL, (8.*n, 8., 0.), "drill", f"Placed drill {n}/8", done=n-1, total=8),
+    _Site(1, Kind.PROP, (8.*n+.5, 8., 0.), "gem", f"Collected gem {n}/8", "gem", n-1, 8),
+))
+_PROBE = (
+    _Site(1, Kind.USE, (12., 8., 0.), "monarch", "Uprooted the first monarch"),
+    *(_Site(2, Kind.KILL, (6.*n+7., 8., 0.), "monarch", f"Looted bellygem {n}/10",
+            "bellygem", n-1, 10) for n in range(1, 11)),
+)
+_DEFENSE = tuple(_Site(1, Kind.DEFEND, (11.*n, 8., 2.*n), "warden" if n==4 else "guard",
+                       f"Defended wave {n}/4", done=n-1, total=4) for n in range(1, 5))
+_SCENES = {"standard": _STANDARD, "supplies": _SUPPLIES, "drill": _DRILL, "probe": _PROBE,
+           "defense": _DEFENSE, "missing-credit": _STANDARD}
+
 
 class _Scene:
     """Small independent environment. It knows no route or action sequence."""
@@ -70,9 +87,9 @@ class _Scene:
     def __init__(self, style: str, scenario: str):
         self.reach = _REACH[style]
         self.credit = scenario != "missing-credit"
-        self.sites = _SUPPLIES if scenario == "supplies" else _STANDARD
+        self.sites = _SCENES[scenario]
         self.bag: dict[str, int] = {}
-        self.tick = self.index = self.hits = self.turns = 0
+        self.tick = self.index = self.hits = self.named_hits = self.turns = 0
         self.x = self.z = self.heading = 0.
         self.selected = self.finished = False
         self.confirm_at: int | None = None
@@ -92,15 +109,21 @@ class _Scene:
         """
         site = self.sites[self.index]
         kind = Kind.LOOT if not self.enemy_health else site.kind
-        direct = kind != Kind.KILL
+        direct = kind not in (Kind.KILL, Kind.DEFEND, Kind.TOOL)
         position = round(self.x*64)/64, 8., round(self.z*64)/64
         distance = math.dist(site.point, position)
-        reach = 3 if direct else self.reach
+        reach = 3 if direct or kind == Kind.TOOL else self.reach
         nearby = distance < 33
         source = Source.NEARBY if nearby else Source.MARKER
-        action, controls = 0, 133 if direct and not self.finished else 5
-        if self.selected:
-            source = Source.INTERACTION if direct else Source.OBJECTIVE
+        # A finished counter can precede the separate quest event. Retain
+        # the task type in that interval, with no further target action.
+        action, controls = 0, 133 if direct else 5
+        if kind == Kind.TOOL:
+            source, controls = Source.MARKER, 21
+            if distance <= 3:
+                action = 10
+        elif self.selected:
+            source = Source.INTERACTION if direct else Source.ASSIST if kind == Kind.DEFEND else Source.OBJECTIVE
             if distance <= reach and self.tick >= self.cooldown:
                 action = 10 if kind == Kind.USE else 8 if direct else 1
         elif nearby and not self.finished:
@@ -111,17 +134,20 @@ class _Scene:
         # quest event. Guard must never lift hits from a terminal frame,
         # whose counters could already belong to the next adventure.
         complete = self.confirm_at is not None and self.tick >= self.confirm_at
+        if complete:
+            controls = 5
         return Frame(
             flags=129 if 0 < self.enemy_health < 100 else 0, sequence=self.tick, clock=10*self.tick,
             character=fingerprint("Practice@Local"), actor=11, zone=22, epoch=33,
             quest=0 if complete else _QUEST, objective=0 if complete else site.goal,
             target=400+self.index if self.selected else 0, completed=_QUEST if complete else 0,
             position=position, destination=None if complete else site.point, health=self.health,
-            target_health=self.enemy_health if self.selected else 0,
+            target_health=self.enemy_health if self.selected and kind != Kind.PROP else 0,
             kind=Kind.IDLE if complete else kind,
             source=Source.NONE if complete else source, action=action, hover=0, reach=reach,
             done=site.total if self.finished else site.done, total=site.total,
-            hits=self.hits, named_hits=self.hits, finished=int(complete), radius=10, controls=controls).validated()
+            hits=self.hits, named_hits=self.named_hits, finished=int(complete),
+            radius=1 if kind in (Kind.TOOL, Kind.PROP) else 10, controls=controls).validated()
 
     def move(self, step: Move):
         """Advance a flat synthetic scene at 6 units/s or 180 degrees/s."""
@@ -163,6 +189,10 @@ class _Scene:
         elif click.button == 9:
             self.health = 100
             self.note(f"Used a self-heal at {frame.health}% health")
+        elif click.button == 10 and site.kind == Kind.TOOL:
+            if not frame.placement_ready:
+                raise Stop("practice placement requires a close, unselected site")
+            self._advance(site)
         elif click.button in (8, 10):
             if (not self.selected or (click.button == 10) != (site.kind == Kind.USE)
                     or (site.kind == Kind.KILL and (self.enemy_health or not site.item))):
@@ -176,6 +206,8 @@ class _Scene:
                 return
             self.enemy_health -= 50
             self.hits += 1
+            if site.kind == Kind.KILL:
+                self.named_hits += 1
             self.cooldown = self.tick+11
             if self.hits == 1:
                 self.health = 42
@@ -197,7 +229,7 @@ def rehearse(style: str = "ranged", scenario: str = "standard") -> dict:
     before the next step. Simulated movement changes position atomically
     at release. The largest possible step is well inside the jump guard.
     """
-    if style not in _REACH or scenario not in ("standard", "supplies", "missing-credit"):
+    if style not in _REACH or scenario not in _SCENES:
         raise ValueError("Unknown practice style or scenario.")
     scene = _Scene(style, scenario)
     pilot, readings = Pilot(), Observations()
@@ -231,9 +263,11 @@ def rehearse(style: str = "ranged", scenario: str = "standard") -> dict:
     except Stop as end:
         reason = ("No quest credit before the time limit" if now >= guard.deadline and scene.finished
                   else str(end))
+        observed = readings.summary()
         return dict(classification="SYNTHETIC_MODEL_ONLY", gameInputSent=False,
                     style=style, scenario=scenario, modelCompleted=end.completed, reason=reason,
                     seconds=now, travel=round(pilot.nav.travelled, 2), turns=scene.turns,
                     recoveries=pilot.nav.recoveries, selections=pilot.selections,
                     casts=pilot.casts, heals=pilot.heals, interactions=pilot.interactions,
-                    objectiveHits=readings.summary()["objectiveHits"], timeline=scene.timeline)
+                    placements=pilot.placements, itemsHeld=dict(scene.bag), playerHits=observed["playerHits"],
+                    objectiveHits=observed["objectiveHits"], timeline=scene.timeline)

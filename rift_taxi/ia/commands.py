@@ -26,6 +26,19 @@ from .navigation import area_distance
 from .policy import Click, permits, unsupported_objective
 
 
+# One list drives console validation, the simulation title and the
+# optional window. The window copies the same inert tokens it executes.
+PRACTICE_SCENARIOS = {
+    "standard": ("Standard", "Get around a blocked path, fight two enemies, heal and rescue a captive."),
+    "supplies": ("Supply run", "Collect and deliver supplies, destroy a den, use a tool and defeat the commander."),
+    "drill": ("Drilling for Gems", "Place a drill and collect a gem at each of eight sites."),
+    "probe": ("Gnar Gems", "Use the Gnar Probe, defeat ten monarchs and loot their drops."),
+    "defense": ("Planar Defense", "Assist an ally through four waves and wait for rift closure."),
+    "movement": ("Movement", "Follow a guide around three bends while holding forward."),
+    "missing-credit": ("No quest credit", "Withhold quest credit after the rescue to check the timeout."),
+}
+
+
 class Options(argparse.ArgumentParser):
     """Let human and machine modes handle validation failures consistently."""
 
@@ -81,8 +94,8 @@ def options(argv: list[str]) -> argparse.Namespace:
     if command == "practice":
         parser.add_argument("--style", choices=("ranged", "melee"), default="ranged",
                             help="combat scenarios only, compare 25 and 4 units of reach (default ranged)")
-        parser.add_argument("--scenario", choices=("standard", "supplies", "missing-credit", "movement"),
-                            default="standard", help="try supplies for collection, drops, delivery and quest tools")
+        parser.add_argument("--scenario", choices=tuple(PRACTICE_SCENARIOS),
+                            default="standard", help="try a supply run, gem collection, a probe hunt or rift defense")
     if command in ("start", "preview"):
         parser.add_argument("--scale", default="100", metavar="PERCENT",
                             help="RIFT UI scale, 50 to 200 (default 100)")
@@ -222,11 +235,24 @@ def _review(args, term: Terminal) -> dict:
             "runDirectory": str(installation.run_directory()), "latest": last, "windows": windows()}
 
 
-def _practice(args, term):
-    """Keep simulated outcomes completely separate from launcher history."""
+def practice_data(args: argparse.Namespace) -> dict:
+    """Run the same in-memory controller for either local presentation."""
     if args.scenario == "movement":
         from .motion_lab import MotionLab
-        result = MotionLab().run()
+        return MotionLab().run()
+    from .practice import rehearse
+    return rehearse(args.style, args.scenario)
+
+
+def items_held(result: dict) -> str:
+    """Display only the simulated inventory left after deliveries."""
+    return ", ".join(f"{item} x {n}" for item, n in result["itemsHeld"].items()) or "None"
+
+
+def _practice(args, term):
+    """Keep simulated outcomes completely separate from launcher history."""
+    result = practice_data(args)
+    if args.scenario == "movement":
         if not args.json:
             term.line("RIFT TAXI    /    Simulated movement    /    No game input", code="1;33")
             term.line(result["reason"])
@@ -238,10 +264,10 @@ def _practice(args, term):
                        "Final gap": f"{result['finalGap']:.2f} units from the guide",
                        "Inputs released": "Yes" if result["released"] else "No"})
         return (0 if result["modelCompleted"] else 1), result
-    from .practice import rehearse
-    result = rehearse(args.style, args.scenario)
     if not args.json:
-        term.line("RIFT TAXI    /    Simulation    /    "+args.style.title(), code="1;33")
+        title = PRACTICE_SCENARIOS[args.scenario][0]
+        style = "" if args.scenario == "drill" else args.style.title()+"    /    "
+        term.line("RIFT TAXI    /    Simulation    /    "+style+title, code="1;33")
         term.line("Local decisions. No game input. Times are simulated.")
         term.line()
         for entry in result["timeline"]:
@@ -250,9 +276,13 @@ def _practice(args, term):
         label = "Simulation complete" if result["modelCompleted"] else "Simulation stopped"
         term.line(label+"    /    "+result["reason"], code="1;32" if result["modelCompleted"] else "1;33")
         term.rows({"Travel": f"{result['travel']:.1f} units, {result['turns']} turns",
-                   "Combat": f"{result['casts']} casts, {result['objectiveHits']} hits",
+                   "Combat": f"{result['casts']} casts, {result['playerHits']} hits, "
+                             f"{result['objectiveHits']} on named targets",
+                   "Placements": str(result["placements"]),
                    "Interactions": str(result["interactions"]),
-                   "Recovery": f"{result['recoveries']} detour, {result['heals']} heal"})
+                   "Items held": items_held(result),
+                   "Detours": str(result["recoveries"]),
+                   "Self-heals": str(result["heals"])})
     return (0 if result["modelCompleted"] else 1), result
 
 

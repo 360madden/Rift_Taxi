@@ -87,19 +87,33 @@ class WindowTests(TestCase):
         app.preview = None
         app._setup, app.show = Mock(), Mock()
         app.reach, app.scenario = Mock(), Mock()
-        for outcome in ("Standard", "No quest credit"):
+        for outcome, scenario, totals in (
+                ("Standard", "standard", ("4 hits",)),
+                ("Supply run", "supplies", ("8 hits", "10 interactions")),
+                ("Drilling for Gems", "drill", ("8 placements", "gem x 8")),
+                ("Gnar Gems", "probe", ("20 hits", "bellygem x 10")),
+                ("Planar Defense", "defense", ("8 hits", "0 on named targets")),
+                ("Movement", "movement", ("running turns", "released")),
+                ("No quest credit", "missing-credit", ("4 hits",))):
             app.reach.get.return_value = "Melee"
             app.scenario.get.return_value = outcome
             job = app.practice_settings()
-            self.assertIn("ia practice --style melee", job.command)
+            self.assertIn("ia practice", job.command)
+            self.assertEqual("--style melee" in job.command, scenario not in ("drill", "movement"))
             self.assertNotIn("--character", job.command)
-            self.assertEqual(job.args.scenario, "standard" if outcome == "Standard" else "missing-credit")
+            self.assertEqual(job.args.scenario, scenario)
+            if scenario != "standard":
+                self.assertIn("--scenario "+scenario, job.command)
             app.perform()
             self.assertIn("Simulation", app.show.call_args.args[0])
-            self.assertIn("4 hits", app.show.call_args.args[1])
-            self.assertEqual("stopped" in app.show.call_args.args[0], outcome != "Standard")
+            for total in totals:
+                self.assertIn(total, app.show.call_args.args[1])
+            self.assertEqual("stopped" in app.show.call_args.args[0], scenario == "missing-credit")
             self.assertEqual(app.session.method_calls, [])
             app._setup.assert_not_called()
+        app.scenario.get.return_value = "obsolete"
+        with self.assertRaises(ValueError):
+            app.practice_settings()
 
     def test_practice_badge_does_not_require_game_files(self):
         ui = self.window

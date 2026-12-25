@@ -1,7 +1,7 @@
 -- Resolve English IA instructions from one current sample. planTask reads
 -- only the quest bag when a hand-in requires it. No item IDs, bag contents
--- or orders survive a sample. The only state retained is a per-quest set of
--- attempted unit IDs, kept in memory so a slow server cannot cause spam.
+-- or orders survive a sample. Keep attempted unit IDs and a pending
+-- placement pickup in memory only for this quest.
 local _, taxi = ...
 local pickups={collect=true,gather=true,find=true,fetch=true,retrieve=true,
     obtain=true,harvest=true,steal=true,recover=true,take=true,loot=true}
@@ -208,9 +208,32 @@ local function toolTask(s,implement,unit,verb,source)
     return {mode="need_tool"}
 end
 
+-- Called only from a validated placement click. A compound instruction
+-- can still need a separate, named pickup at the point just attempted.
+-- Neither that attempt nor a later group tick proves a personal pickup.
+function taxi.awaitPickup(s)
+    local o=s.objective
+    local label=taxi.label(o)
+    local items=label:match(" and pick up (.+)$") or label:match(" and collect (.+)$")
+    local name=items and noun(items:gsub("^any ",""):gsub(" found$",""))
+    if name and type(o.countDone)=="number" and type(o.count)=="number" and o.countDone<o.count then
+        s.contribution.pendingPickup={index=s.index,label=label,done=o.countDone,count=o.count,
+            name=name,point=s.site,role=s.player.role}
+    end
+end
+
 function taxi.planTask(s)
     if not s.quest or s.quest.domain~="instant" or not s.objective then return end
     local o=s.objective
+    local pending=s.contribution and s.contribution.pendingPickup
+    if pending then
+        if s.beforeQuest and pending.role==s.player.role and pending.index==s.index
+            and pending.label==taxi.label(o) and pending.done==o.countDone and pending.count==o.count then
+            return {mode="collect",subject=pending.name,pickupAt=pending.point}
+        end
+        s.contribution.pendingPickup=nil
+    end
+    if taxi.riftDefense(o) then return end
     local verb,tail=instruction(o)
     if not tail then return end
     -- The existing water-barrel instruction names an implement in the
@@ -326,6 +349,10 @@ function taxi.interactTarget(s,t)
         end
     end
     if not taxi.exactSubject(subject,t.name) then return end
+    local site=job and job.pickupAt
+    if site and not (type(t.coordX)=="number" and type(t.coordY)=="number"
+        and type(t.coordZ)=="number"
+        and (t.coordX-site.x)^2+(t.coordY-site.y)^2+(t.coordZ-site.z)^2<=9) then return end
     local used=attempts(s)
     if used and used[t.id] then return end
     if (mode=="drop" or (job and job.corpse)) and t.health==0 and t.loot==p.id

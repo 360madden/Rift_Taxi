@@ -263,13 +263,15 @@ class Window:
         # or any input option from the other two command forms.
         for i, (label, variable, options) in enumerate((
             ("Combat style", self.reach, ("Ranged", "Melee")),
-            ("Scenario", self.scenario, ("Standard", "No quest credit")),
+            ("Scenario", self.scenario, tuple(title for title, _ in commands.PRACTICE_SCENARIOS.values())),
         )):
             self.practice.columnconfigure(i, weight=1, uniform="practice")
             self.label(self.practice, label, 13, self.muted, True).grid(
                 row=0, column=i, sticky="w", pady=(0, 6))
-            self.combo(self.practice, variable, options).grid(row=1, column=i, sticky="ew",
-                                                               padx=(0, 12 if i == 0 else 0))
+            box = self.combo(self.practice, variable, options)
+            box.grid(row=1, column=i, sticky="ew", padx=(0, 12 if i == 0 else 0))
+            if variable is self.reach:
+                self.reach_box = box
 
     def combo(self, parent, value, choices, width=12):
         return self.ttk.Combobox(parent, textvariable=value, values=choices, width=width,
@@ -417,8 +419,13 @@ class Window:
 
     def practice_settings(self) -> Request:
         """Use the console's option validation even for a local rehearsal."""
-        scenario = "standard" if self.scenario.get() == "Standard" else "missing-credit"
-        tokens = ["ia", "practice", "--style", self.reach.get().lower()]
+        choice = self.scenario.get()
+        scenario = next((key for key, (name, _) in commands.PRACTICE_SCENARIOS.items() if name == choice), None)
+        if not scenario:
+            raise ValueError("Choose a practice scenario.")
+        tokens = ["ia", "practice"]
+        if scenario not in ("movement", "drill"):
+            tokens.extend(["--style", self.reach.get().lower()])
         if scenario != "standard":
             tokens.extend(["--scenario", scenario])
         return Request(commands.options(tokens), _command(tokens))
@@ -474,10 +481,9 @@ class Window:
         self._set_command(job.command)
         if self.mode == "practice":
             self._available(True)
-            outcome = ("Wait for the quest completion event." if job.args.scenario == "standard"
-                       else "Withhold quest credit to see how Taxi stops on timeout.")
-            self.show("Two enemies and a rescue", "Get around a blocked path, fight and heal.\n"+outcome+
-                      "\nRun the command in PowerShell for the full timeline.")
+            name, hint = commands.PRACTICE_SCENARIOS[job.args.scenario]
+            self.reach_box.configure(state="disabled" if job.args.scenario in ("movement", "drill") else "readonly")
+            self.show(name, hint+"\nUse PowerShell for the full report.")
             return
         self._available(True)
         if self.mode == "preview":
@@ -576,15 +582,22 @@ class Window:
             self.open_run()
             return
         if self.mode == "practice":
-            from .practice import rehearse
             args = self.practice_settings().args
-            data = rehearse(args.style, args.scenario)
+            data = commands.practice_data(args)
             ok = data["modelCompleted"]
             head = "Simulation complete" if ok else "Simulation stopped"
-            self.show(head+f"   /   {data['seconds']:.1f} s", (
-                f"{data['travel']:.1f} units   /   {data['turns']} turns   /   {data['objectiveHits']} hits\n"
-                f"Heals   {data['heals']}     Interactions   {data['interactions']}\n"
-                +data["reason"].capitalize()+"."), self.green if ok else self.amber)
+            if args.scenario == "movement":
+                summary = (f"{data['travel']:.1f} units   /   {data['runningTurns']} running turns\n"
+                           f"Forward   {data['forwardDuty']:.1%}   /   Inputs released   "
+                           +("Yes" if data["released"] else "No"))
+            else:
+                activity = (f"{data['placements']} placements" if args.scenario == "drill" else
+                            f"{data['playerHits']} hits   /   {data['objectiveHits']} on named targets")
+                extra = (commands.items_held(data) if data["itemsHeld"] else f"Self-heals   {data['heals']}")
+                interactions = "1 interaction" if data["interactions"] == 1 else f"{data['interactions']} interactions"
+                summary = f"{data['travel']:.1f} units   /   {activity}\n{interactions}   /   {extra}"
+            self.show(head+f"   /   {data['seconds']:.1f} s", summary+"\n"+data["reason"].capitalize()+".",
+                      self.green if ok else self.amber)
             return
         self._setup()
         self.changed()
