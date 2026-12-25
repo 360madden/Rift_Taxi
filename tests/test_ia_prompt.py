@@ -17,6 +17,29 @@ def words(title="Teleport to your Instant Adventure?", left="Teleport", right="I
     return row
 
 
+def highlight():
+    """Synthetic two-state dialog. No client images or Windows OCR needed.
+
+    RIFT enlarges the positive lettering into its bright bevel on hover.
+    Make the two artificial glyph patterns deliberately incompatible so
+    that the static comparison can never explain a passing travel test.
+    """
+    regular = words()
+    active = [Word("Teleport", 144, 135, 60, 16), *regular[1:]]
+    before = bytearray(520*240)
+    for word in regular:
+        for row in range(word.y, word.y+word.h):
+            start = row*520+word.x
+            before[start:start+word.w:2] = bytes([205])*((word.w+1)//2)
+    hover = before.copy()
+    for row in range(134, 153):
+        start = row*520+144
+        hover[start:start+60] = bytes([240 if row in (134, 152) else 165])*60
+        if 135 <= row < 151:
+            hover[start+1:start+60:2] = bytes([251])*30
+    return bytes(before), bytes(hover), active
+
+
 class PromptTests(unittest.TestCase):
     def setUp(self):
         self.layout = Layout(-1910, 23, 1910, 1060)
@@ -128,3 +151,38 @@ class PromptTests(unittest.TestCase):
                 changed[start:start+word.w] = bytes(word.w)
             self.assertFalse(offer.still_visible(original, changed))
         self.assertFalse(offer.still_visible(original, original[:-1]))
+
+    def test_hover_filters_the_lit_bevel_only_at_the_original_positive_label(self):
+        before, hover, _ = highlight()
+        offer = recognize(self.layout, words())
+        self.assertFalse(offer.still_visible(before, hover))
+        scale, image = _pixels(self.layout, hover, hover=offer.words[-2])
+        _, baseline = _pixels(self.layout, hover)
+        def pixel(x, y):
+            return image[8+(y*520*scale+x)*scale]
+        self.assertEqual(pixel(148, 134), 255)  # Upper bevel.
+        self.assertEqual(pixel(148, 152), 255)  # Lower bevel.
+        self.assertEqual(pixel(148, 140), 255)  # Teal background.
+        self.assertEqual(pixel(149, 140), 0)    # Bright text.
+        self.assertEqual(pixel(145, 135), 0)    # Enlarged to the left.
+        self.assertEqual(pixel(201, 150), 0)    # Descender.
+        self.assertEqual(image[:8+120*scale*520*scale], baseline[:8+120*scale*520*scale])
+        for row in range(120*scale, 174*scale):
+            start = 8+row*520*scale+260*scale
+            self.assertEqual(image[start:start+260*scale], baseline[start:start+260*scale])
+
+    def test_hover_can_only_confirm_the_original_hotspot(self):
+        before, hover, active = highlight()
+        original = recognize(self.layout, words())
+        resolved = original.confirm_hover(recognize(self.layout, active))
+        self.assertEqual(resolved.point, original.point)
+        self.assertTrue(resolved.still_visible(hover, hover))
+        self.assertFalse(resolved.still_visible(hover, before))
+        # Even a valid *different* IA, a shifted control or a new layout
+        # must not create a fresh click point under the original offer.
+        for other in (words("Your Adventure in Morban awaits!"), words(left="Return"),
+                      [replace(active[0], x=135), *active[1:]],
+                      [replace(active[0], w=54), *active[1:]],
+                      [active[0], replace(active[1], x=328), *active[2:]]):
+            self.assertIsNone(original.confirm_hover(recognize(self.layout, other)))
+        self.assertIsNone(original.confirm_hover(recognize(replace(self.layout, x=1), active)))

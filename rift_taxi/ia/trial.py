@@ -400,6 +400,7 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool, f
                     result.update(clicked=True, clickedAt=time.monotonic())
                 finally:
                     result["attempted"] = trip.attempted
+                    result["hoverVerified"] = trip.hover_verified
                     status = worker.stop()
                     result["released"] = (status.get("stopped") is True
                                           and status.get("possibleHeld") == []

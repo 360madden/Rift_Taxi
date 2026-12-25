@@ -16,7 +16,7 @@ from ..release_supervisor import ExternalReleaseSupervisor, active_release_reser
 from .driver import Controls, release_control
 from .guard import Guard, Scope, Stop, require_zero
 from .link import Frame, InvalidFrame
-from .prompt import Offer, read_words, recognize
+from .prompt import Offer, Word, read_words, recognize
 from .screen import GridReader
 
 
@@ -45,6 +45,7 @@ class Crossing:
         self.pointer, self.deadline = pointer, deadline
         self.clock, self.sleep = clock, sleep
         self.used = self.attempted = self.clicked = False
+        self.hover_verified = False
         self.prior: Frame | None = None
         now = clock()
         if deadline-now < 1:
@@ -69,16 +70,21 @@ class Crossing:
             raise Stop("cannot teleport while busy or in combat")
         self.guard.accept(frame, self.clock())
 
+    def _read_offer(self, picture: bytes, *, hover: Word | None = None) -> Offer | None:
+        """Keep checking the zero, cursor and deadline through either OCR pass."""
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            job = pool.submit(read_words, self.screen.layout, picture, hover=hover)
+            while not job.done():
+                self.sleep(.02)
+                self.check_origin()
+            self.check_origin()
+            return recognize(self.screen.layout, job.result())
+
     def identify(self) -> tuple[Offer, bytes]:
         """Use a worker thread for text only. The desktop stays on its owner thread."""
         self.check_origin()
         picture = self.screen.question()
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            job = pool.submit(read_words, self.screen.layout, picture)
-            while not job.done():
-                self.sleep(.02)
-                self.check_origin()
-            offer = recognize(self.screen.layout, job.result())
+        offer = self._read_offer(picture)
         if not offer:
             raise Stop("no recognized IA travel question, check the RIFT prompt now")
         return offer, picture
@@ -89,18 +95,20 @@ class Crossing:
             raise Stop("invalid or consumed IA offer")
         self.used = True
 
-        def confirm():
+        def read_panel() -> bytes:
+            """Sample on the desktop thread with the release worker alive."""
             self.check_origin()
-            current = self.screen.question(offer.point)
-            if not offer.still_visible(picture, current):
-                raise Stop("IA question changed or closed")
-            self._check()
             if worker.dry_run is not False or not worker.alive:
                 raise Stop("IA travel release worker unavailable")
+            current = self.screen.question(offer.point)
+            self._check()
             self.guard.check(self.clock())
+            return current
 
-        confirm()
-        if self.pointer != offer.point:
+        if not offer.still_visible(picture, read_panel()):
+            raise Stop("IA question changed before pointing")
+        moved = self.pointer != offer.point
+        if moved:
             if not self.controls.position(*offer.point):
                 raise Stop("cannot point to IA travel")
             self.pointer = offer.point
@@ -110,12 +118,27 @@ class Crossing:
         while self.guard.last_change <= at or self.clock()-at < .055:
             self.sleep(.015)
             self.check_origin()
-        confirm()
+        current = read_panel()
+        if not offer.still_visible(picture, current):
+            # Read the enlarged white label once, with no button held
+            # or reserved. The second reading cannot redirect the click.
+            if not moved or not offer.can_read_hover(picture, current):
+                raise Stop("IA question changed or closed on hover")
+            highlighted = offer.confirm_hover(self._read_offer(current, hover=offer.words[-2]))
+            if highlighted is None:
+                raise Stop("could not verify the highlighted IA Teleport button")
+            offer, picture = highlighted, current
+            if not offer.still_visible(picture, read_panel()):
+                raise Stop("IA question changed during hover verification")
+            self.hover_verified = True
         key = "MOUSE_LEFT"
         ack = worker.reserve(key)
         try:
-            confirm()
+            if not offer.still_visible(picture, read_panel()):
+                raise Stop("IA question changed before the teleport click")
+            self._check()
             now = self.clock()
+            self.guard.check(now)
             if (not active_release_reservation(ack, key, now)
                     or ack["possibleHeld"] != [key]
                     or min(self.deadline, ack["deadlineMonotonicSeconds"])-now < .20

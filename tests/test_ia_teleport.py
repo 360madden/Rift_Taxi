@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
 
 from rift_taxi.ia.guard import Stop
 from rift_taxi.ia.link import InvalidFrame
@@ -9,7 +10,7 @@ from rift_taxi.ia.prompt import recognize
 from rift_taxi.ia.teleport import Crossing
 from test_ia_driver import Plant
 from test_ia_guard import sample
-from test_ia_prompt import words
+from test_ia_prompt import highlight, words
 
 
 class TeleportTests(unittest.TestCase):
@@ -27,6 +28,89 @@ class TeleportTests(unittest.TestCase):
 
     def send(self):
         self.trip.press(self.p, self.offer, self.picture)
+
+    def light_button(self):
+        """Change the actual picture only after the pointer reaches Teleport."""
+        self.picture, self.lit, active = highlight()
+        self.p.question = lambda point=None: self.lit if self.p.point == self.offer.point else self.picture
+        return active
+
+    def test_enlarged_button_is_recognized_again_before_any_reservation(self):
+        active = self.light_button()
+        def reread(layout, picture, *, hover):
+            self.assertEqual((layout, picture, hover), (self.p.layout, self.lit, self.offer.words[-2]))
+            self.assertEqual(self.p.events, [("point", self.offer.point)])
+            return active
+        with patch("rift_taxi.ia.teleport.read_words", side_effect=reread) as reader:
+            self.send()
+        reader.assert_called_once()
+        self.assertTrue(self.trip.hover_verified)
+        self.assertEqual([e[0] for e in self.p.events], ["point", "reserve", "down", "up", "clear"])
+        self.assertFalse(self.p.held or self.p.ledger)
+
+    def test_hover_never_repairs_an_unrelated_or_preexisting_change(self):
+        for changed in ("before", "title", "ignore", "blank", "short"):
+            with self.subTest(changed=changed):
+                self.setUp()
+                active = self.light_button()
+                if changed == "before":
+                    self.p.question = lambda point=None: self.lit
+                elif changed in ("title", "ignore"):
+                    word = self.offer.words[0 if changed == "title" else -1]
+                    ink = bytearray(self.lit)
+                    for row in range(word.y, word.y+word.h):
+                        start = row*520+word.x
+                        ink[start:start+word.w] = bytes(word.w)
+                    self.lit = bytes(ink)
+                else:
+                    self.lit = bytes(len(self.lit)) if changed == "blank" else self.lit[:-1]
+                with patch("rift_taxi.ia.teleport.read_words", return_value=active) as reader:
+                    with self.assertRaises(Stop):
+                        self.send()
+                    reader.assert_not_called()
+                self.assertFalse(self.trip.attempted or self.p.held or self.p.ledger)
+
+    def test_hover_recheck_cannot_spend_an_old_zero_or_change_the_question(self):
+        for failure in ("label", "swap", "title", "progress", "stop", "cursor", "worker", "late",
+                        "changed-during-ocr", "changed-after-reserve"):
+            with self.subTest(failure=failure):
+                self.setUp()
+                active = self.light_button()
+                reserve = self.p.reserve
+                def replace_after_reserve(key):
+                    ack = reserve(key)
+                    self.lit = self.picture
+                    return ack
+                def reread(*args, **kwargs):
+                    if failure == "label":
+                        return words(left="Telepart")
+                    if failure == "swap":
+                        return words(left="Ignore", right="Teleport")
+                    if failure == "title":
+                        return words("Your Adventure in Morban awaits!")
+                    if failure == "progress":
+                        self.p.hook = lambda: None
+                        self.p.frame = sample(self.p.frame, done=1)
+                    if failure == "stop":
+                        self.p.cancelled = True
+                    if failure == "cursor":
+                        self.p.point = (33, 55)
+                    if failure == "worker":
+                        self.p.alive = False
+                    if failure == "late":
+                        self.p.t = 362.
+                    if failure == "changed-during-ocr":
+                        self.lit = self.picture
+                    if failure == "changed-after-reserve":
+                        self.p.reserve = replace_after_reserve
+                    return active
+                with patch("rift_taxi.ia.teleport.read_words", side_effect=reread) as reader:
+                    with self.assertRaises(Stop):
+                        self.send()
+                    reader.assert_called_once()
+                self.assertEqual(("reserve", "MOUSE_LEFT") in self.p.events,
+                                 failure == "changed-after-reserve")
+                self.assertFalse(self.trip.attempted or self.p.held or self.p.ledger)
 
     def test_one_click_then_reacquire_on_an_advancing_stable_pair(self):
         self.send()

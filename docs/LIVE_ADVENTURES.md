@@ -102,6 +102,8 @@ For an already accepted trip, use `python taxi.py ia start --fresh --minutes 6` 
 
 With a fresh IA and its initial question still open, use `python taxi.py ia start --teleport --minutes 6`. Keep the panel centered and **IA link** off until the usual launch gesture. This enables one real outbound click. Windows needs its English OCR language component. Taxi reads the central question area locally, confirms a supported IA question with **Teleport** and **Ignore**, checks the live character, counter, focus and pixels again, and presses only the recognized positive label. Ambiguous or changed text stops the launch. The clock includes recognition and loading.
 
+RIFT can enlarge **Teleport** when the pointer arrives. Leave the pointer still. Taxi checks the original question and **Ignore**, then reads the illuminated button and the whole question again before reserving the mouse. It keeps the original point only if it lies inside both readings. The clock and zero-credit checks continue throughout. In `travel/result.json`, `hoverVerified` records use of this extra check. See `clicked` and `arrived` separately for the outcome.
+
 The current reader recognizes the whole announcement “Your Adventure in Iron Pine Peak awaits!” and similarly formatted English place names. It reads the white title and gold buttons separately. The button labels by themselves also occur on “Return to Sanctum?” and cannot authorize travel. Taxi never presses **Ignore** or answers a return prompt. A failed recognition leaves the decision to the operator.
 
 After releasing the mouse, Taxi waits up to 30 seconds within the original limit for relocation and two advancing stable samples. Movement requires the original character, actor, link, quest and counted objective at zero, a new foreground check and a separate release worker. The motion controller still stops on a zone change. Joining, later offers, leaving the group and return travel remain separate. If travel fails, check RIFT promptly. Open **Instant Adventure** with the period key and look for **Teleport**. Recheck the group and objective before proceeding.
@@ -348,6 +350,12 @@ In a separate offline comparison on the Watch and Den courses, all 41 directiona
 **Travel stopped before any input.** The 0.7.7 add-on was installed and reloaded. The build 1185 client showed 0/9 Storm Legion Invaders and 0/2 Winterguard Commanders. The six-minute launch required a fresh counter, stationary facing and local sight. The stationary sample and map check succeeded. Taxi could not recognize the outbound offer. The group advanced while the character remained in Sanctum. The operator left the group, confirmed the original position and full health, and disabled the link. No movement, combat or quest completion was recorded for this attempt.
 
 In offline replay, Windows split the positive label into two incorrect words. The gold lettering was three pixels higher than on the earlier offer. Filtering the dim button edge before OCR restored the exact reading on both offers. The return prompt still failed the outbound check. The paired test now exercises both counters with a separate attacker, a wall and a simulated firing cone. It uses invented spawns and effects. Automatic travel and a full live clear still need confirmation.
+
+### Winterguard Assassins hover, 25 December UTC
+
+**Recognized the prompt and stopped before clicking.** The initial Winterguard Legions and Take the Power Back offers already showed progress. Neither was used. Winterguard Assassins at Dayblind Hollows opened at 0/8. The six-minute test used the same 0.7.7 add-on with sight and stationary facing. The pointer reached Teleport, then the check rejected the changed text mask. The release worker shut down without a reservation. Shared progress after shutdown is excluded. The operator left the party, verified no displacement and full health, and turned the link off.
+
+The regular label measured 49 by 12 pixels. On hover the white lettering occupied 52 by 13 pixels and the border pulsed. Both captured highlights passed a second exact Windows OCR reading in offline tests. The return question remained ineligible. Those tests used simulated clicks and arrivals.
 
 ## Developer verification
 

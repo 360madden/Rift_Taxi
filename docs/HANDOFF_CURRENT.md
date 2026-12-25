@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Winterguard Assassins, 25 December 2026 UTC
+
+The 0.7.7 trial on `fd2af72` started at 0/8 with sight and facing enabled. Taxi recognized the outbound question and pointed to Teleport. The highlighted label changed shape, so the last check stopped travel before a mouse press. The worker stopped with nothing held. The party reached 1/8 after shutdown. The character left the party at the exact departure point with full health and the link off. This run establishes neither teleport nor combat. [Field notes](LIVE_ADVENTURES.md#winterguard-assassins-hover-25-december-utc)
+
+The companion now verifies a bright, enlarged label with one more exact OCR reading before reserving the button. A different question, moved control, stale actor or advanced counter stops the launch. The original click point stays fixed. No add-on update is needed for this fix.
+
+Private diagnostics are in `artifacts/live-ia-20261225-2321/`. The original `field/travel/result.json` is unchanged. In `replay.log` the two captured hover states passed in both orders with Windows OCR and simulated input. `shifts.log` covers 21 positions at six brightness levels. The paired simulations in `advanced33.log` and `repeat33.log` use a synthetic hunt with 9+2 targets and the retained rogue book. They check both steering signs, startup timing and rejection of missing shutdown evidence.
+
 ## Winterguard Legions departure, 25 December 2026 UTC
 
 **0.7.7 is installed and was reloaded.** The six-minute attempt on `caba057` stopped before any automated input. Both shared counters opened at zero. The foreground check, dry release worker, stationary facing and sight installation passed. The outbound question failed recognition, then the group advanced. The character left the group at full health at the exact departure point with the link off. See the [live record](LIVE_ADVENTURES.md#winterguard-legions-25-december-utc). There is no verified autonomous live completion. The prior hunt reached 3/8.

@@ -161,7 +161,7 @@ class TrialTests(unittest.TestCase):
         self.worker.assert_not_called()
 
     def test_travel_and_fight_share_one_deadline_but_use_separate_workers(self):
-        self._travel_and_fight()
+        self._travel_and_fight(highlighted=True)
 
     def test_load_sight_against_arrival_only_and_keep_missing_coverage_unknown(self):
         from rift_taxi.ia import sight_map
@@ -220,10 +220,13 @@ class TrialTests(unittest.TestCase):
         self.assertTrue(all(pos == [20., 0., 51.] for pos in fixes))
         self.assertFalse(any(e[0] == "down" and e[1] != "MOUSE_LEFT" for e in self.client.events))
 
-    def _travel_and_fight(self, *options):
-        from test_ia_prompt import words
+    def _travel_and_fight(self, *options, highlighted=False):
+        from test_ia_prompt import words, highlight
         self.initial = replace(self.initial, done=0)
-        self.client.question = lambda point=None: bytes([15, 235])*(520*120)
+        original, lit, active = highlight()
+        def question(point=None):
+            return lit if highlighted and self.client.events else original
+        self.client.question = question
         # First UP travels. Only the second UP can produce a hit and credit.
         self.client.point = (10, 10)
         def read():
@@ -242,13 +245,15 @@ class TrialTests(unittest.TestCase):
             return sample(arrived, n+1, done=1, completed=222, finished=1, quest=999)
         self.client.read = read
         self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport", *options), 0)
-        with patch("rift_taxi.ia.teleport.read_words", return_value=words()):
+        with patch("rift_taxi.ia.teleport.read_words", side_effect=[words(), active]) as ocr:
             code = self.invoke("--trial", self.path, "--current-character", "--seconds", 8, "--teleport", *options)
         self.assertEqual(code, 0)
+        self.assertEqual(ocr.call_count, 2 if highlighted else 1)
         self.assertEqual(self.worker.call_count, 2)
         self.assertFalse(self.client.held or self.client.ledger)
         meta = json.loads((self.path/"travel"/"result.json").read_text())
         self.assertTrue(meta["arrived"] and meta["clicked"] and meta["released"])
+        self.assertIs(meta["hoverVerified"], highlighted)
         start = json.loads((self.path/"trial"/"events.jsonl").read_text().splitlines()[0])
         self.assertEqual(start["scope"]["zone"], 356)
         self.assertEqual(start["startup"]["frame"]["zone"], 356)

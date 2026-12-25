@@ -39,6 +39,7 @@ class Offer:
     layout: Layout
     words: tuple[Word, ...]
     point: tuple[int, int]
+    highlighted: bool = False
 
     def still_visible(self, before: bytes, now: bytes) -> bool:
         """Require stable individual glyph masks, including the cancel button.
@@ -47,6 +48,17 @@ class Offer:
         whole image. Compare the light pixels separately for each word.
         Small background changes from the 3-D scene are expected.
         """
+        return self._matches(before, now, allow_highlight=False)
+
+    def can_read_hover(self, before: bytes, now: bytes) -> bool:
+        """Allow a second OCR scan only for a lit positive button.
+
+        This never authorizes input. RIFT replaces the small gold font with
+        a larger white one on hover. All other words must remain in place.
+        """
+        return not self.highlighted and self._matches(before, now, allow_highlight=True)
+
+    def _matches(self, before: bytes, now: bytes, *, allow_highlight: bool) -> bool:
         _, _, width, height = self.layout.question
         if len(before) != width*height or len(now) != len(before):
             return False
@@ -57,13 +69,52 @@ class Offer:
             # A completely flat word box cannot be a button or question.
             if max(old)-min(old) < 55:
                 return False
-            # The button's teal bevel brightens on hover. Compare its
-            # brighter gold lettering, not that changing background.
-            cutoff = round(max(old)*.76) if word in self.words[-2:] else (max(old)+min(old))//2
+            positive = word == self.words[-2]
+            if positive and allow_highlight:
+                # A real highlight brightened a substantial part of the
+                # word from a peak of 207 to 252. One bright pixel or a
+                # blank rectangle must not trigger another recognition.
+                bright = max(old)+12
+                if max(new)-min(new) < 55 or sum(n > bright for n in new) < len(old)//12:
+                    return False
+                continue
+            # Suppress the pulsing bevel under white hover lettering.
+            # The title and gold Ignore label keep their original limits.
+            if positive and self.highlighted:
+                cutoff = round(max(old)*.87)
+            elif word in self.words[-2:]:
+                cutoff = round(max(old)*.76)
+            else:
+                cutoff = (max(old)+min(old))//2
             ink = sum(n > cutoff for n in old)
             if ink < 3 or sum((a > cutoff) != (b > cutoff) for a, b in zip(old, new)) > ink*.19:
                 return False
         return True
+
+    def confirm_hover(self, candidate: Offer | None) -> Offer | None:
+        """Bind a second exact reading to the first point, never retarget it.
+
+        Require the same question and controls, with only the positive
+        label growing around its original center. OCR boxes have integer
+        edges, so allow two UI units for rounding and font alignment.
+        """
+        if (candidate is None or candidate.layout != self.layout or self.highlighted
+                or len(self.words) != len(candidate.words)):
+            return None
+        tolerance = max(1, round(2*self.layout.scale))
+        for old, new in zip(self.words, candidate.words):
+            if (old.word != new.word or abs(old.center[0]-new.center[0]) > tolerance
+                    or abs(old.center[1]-new.center[1]) > tolerance):
+                return None
+        old, new = self.words[-2], candidate.words[-2]
+        x, y, _, _ = self.layout.question
+        if (not old.w <= new.w <= math.ceil(old.w*1.2)
+                or not old.h <= new.h <= math.ceil(old.h*1.25)
+                or (old.w, old.h) == (new.w, new.h)
+                or not x+new.x <= self.point[0] < x+new.x+new.w
+                or not y+new.y <= self.point[1] < y+new.y+new.h):
+            return None
+        return Offer(self.layout, (*self.words[:-2], new, self.words[-1]), self.point, highlighted=True)
 
 
 # Whole messages only. No fuzzy substring search, free-form destination,
@@ -119,7 +170,8 @@ def recognize(layout: Layout, words: list[Word]) -> Offer | None:
     if len(rows) > 3 or any(abs(min(v.x for v in row)+max(v.x+v.w for v in row)-w)
                             > 45*scale for row in rows):
         return None
-    message = " ".join(v.word for row in rows for v in sorted(row, key=lambda v: v.x))
+    ordered = tuple(v for row in rows for v in sorted(row, key=lambda v: v.x))
+    message = " ".join(v.word for v in ordered)
     if not (_OUTBOUND.fullmatch(message.casefold().replace(" ?", "?"))
             or _ANNOUNCEMENT.fullmatch(message.replace(" !", "!"))):
         return None
@@ -127,7 +179,7 @@ def recognize(layout: Layout, words: list[Word]) -> Offer | None:
     # the label needed by the final check. Use the lower-right interior
     # of the confirmed text, never an assumed width of a native control.
     point = (x+yes.x+yes.w-max(1, round(2*scale)), y+yes.y+yes.h-max(1, round(3*scale)))
-    return Offer(layout, (*title, yes, no), point)
+    return Offer(layout, (*ordered, yes, no), point)
 
 
 # Windows PowerShell 5.1 supplies the .NET WinRT projection without pip
@@ -176,7 +228,7 @@ $words = @(Read-Words $bytes $w $h)
 """
 
 
-def _pixels(layout: Layout, pixels: bytes) -> tuple[int, bytes]:
+def _pixels(layout: Layout, pixels: bytes, *, hover: Word | None = None) -> tuple[int, bytes]:
     """Enlarge the small UI font and present dark ink on light background."""
     _, _, w, h = layout.question
     if len(pixels) != w*h:
@@ -194,6 +246,27 @@ def _pixels(layout: Layout, pixels: bytes) -> tuple[int, bytes]:
     # same glyphs moved a few rows. Keep the exact two-word button check.
     gray = (b"\xff"*top + pixels[top:middle].translate(contrast(0, 140))
             + pixels[middle:bottom].translate(contrast(142, 193)) + b"\xff"*(w*h-bottom))
+    if hover is not None:
+        # Only after an exact unlit reading. The illuminated frame is as
+        # bright as the label, so exclude the bevel using the measured
+        # text box, including space for the larger font and its descender.
+        # The entire title and right half are processed exactly as before.
+        margin = hover.w//2
+        left = max(0, hover.x-margin)
+        right = min(w//2, hover.x+hover.w+margin)
+        # The cap line stays put. Including just one row above it can
+        # merge the "T" into the animated edge at peak brightness.
+        top_row = hover.y
+        end_row = hover.y+hover.h+max(1, round(layout.scale))
+        lit = contrast(202, 254)
+        panel = bytearray(gray)
+        for row in range(middle//w, bottom//w):
+            start = row*w
+            panel[start:start+w//2] = b"\xff"*(w//2)
+            if top_row <= row < end_row:
+                span = slice(start+left, start+right)
+                panel[span] = pixels[span].translate(lit)
+        gray = bytes(panel)
     # Expanding slices in C keeps the UI sampling thread responsive.
     data = bytearray(w*h*factor)
     for column in range(factor):
@@ -203,12 +276,12 @@ def _pixels(layout: Layout, pixels: bytes) -> tuple[int, bytes]:
     return factor, int.to_bytes(w*factor, 4, "little")+int.to_bytes(h*factor, 4, "little")+raw
 
 
-def read_words(layout: Layout, pixels: bytes) -> list[Word]:
+def read_words(layout: Layout, pixels: bytes, *, hover: Word | None = None) -> list[Word]:
     """One bounded, offline OCR call on Windows. Never logs untrusted text."""
     if sys.platform != "win32":
         raise OSError("RIFT prompt recognition requires Windows English OCR")
     exe = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
-    factor, data = _pixels(layout, pixels)
+    factor, data = _pixels(layout, pixels, hover=hover)
     try:
         result = subprocess.run([str(exe), "-NoLogo", "-NoProfile", "-NonInteractive",
                                  "-Command", _OCR], input=data, capture_output=True,

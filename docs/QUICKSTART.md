@@ -77,6 +77,7 @@ Choose how to start a counted objective at zero. Use the **0.7.7** add-on with t
 | --- | --- |
 | At the objective after accepting travel | `python taxi.py ia start --fresh --minutes 6` |
 | At the initial English IA prompt, **Teleport** and **Ignore** visible | `python taxi.py ia start --teleport --minutes 6` |
+| Require a zero start with outbound travel, installed sight maps and stationary facing | `python taxi.py ia start --fresh --teleport --sight --facing --minutes 6` |
 
 The second command includes recognition, the click and loading in the same six minutes. Taxi checks for a stable arrival at zero before it can move. **If it stops, check the prompt, group and position in RIFT immediately.** Leaving the group and accepting a return trip are separate. See [travel and recovery](LIVE_ADVENTURES.md#travel-before-the-first-action).
 
