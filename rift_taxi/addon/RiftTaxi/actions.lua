@@ -120,8 +120,7 @@ function taxi.targetCommand(nearby,subject)
     if taxi.creatureFamily(subject) then return end
     -- A partial name is a discovery fallback when the client does not
     -- list a matching unit. It must never authorize casting by itself.
-    if #name>4 and not name:match("ss$") then name=name:gsub("s$","") end
-    return "target "..name
+    return "target "..taxi.searchName(name)
 end
 
 local targetButton, targetMacro, interactButton

@@ -52,7 +52,9 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         "Looted wolf pelt 1","Looted wolf pelt 2","Delivered both pelts",
         "Destroyed the den","Disabled the beacon","Repaired the console",
         "Used the keg on the gate","Released the scout","Defeated the commander"}
-    local acquire=mode=="fetch-tool" or mode=="no-grant"
+    local huntDelivery=mode=="hunt-deliver" or mode=="hunt-auto" or mode=="hunt-no-bag"
+    local huntTool=mode=="hunt-tool" or mode=="hunt-tool-auto" or mode=="hunt-no-grant"
+    local acquire=mode=="fetch-tool" or mode=="no-grant" or huntTool
     if mode=="props" or field then
         route[1][1]="Bring 2 Sealed Crates to Quartermaster Tia"
         route[10][1]="Destroy the Iron Gate using a Powder Keg"
@@ -67,6 +69,15 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
     elseif mode=="bounty" then
         route[7][1],route[7][2]="Kill the Scoutmaster","Scoutmaster"
         table.insert(route,8,{"Defeat the Outpost Captain","Outpost Captain",72,"attack"})
+    elseif huntDelivery then
+        -- A single tracker row counts the delivery. The only evidence
+        -- that the hunt is over is the player's own two stacks.
+        route[4][1]="Kill Black Wolves to collect 2 Wolf Pelts and bring them to Tanner Jan"
+        route[6][1]=false
+    elseif huntTool then
+        route[10][1]=false
+        table.insert(route,10,{"Defeat the Powder Guard and loot a Powder Keg then use it to destroy the Iron Gate",
+            "Powder Guard",87,"drop"})
     elseif acquire then
         route[10][1]=false
         table.insert(route,10,{"Retrieve a Powder Keg from Supply Chests and use it to destroy the Iron Gate",
@@ -88,7 +99,8 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
             return
         end
         if row[1] then
-            goal={description=row[1],countDone=0,count=row[4]=="drop" and 2 or 1}
+            local separateLoot=row[4]=="drop" and not huntDelivery and not (huntTool and step==10)
+            goal={description=row[1],countDone=0,count=separateLoot and 2 or 1}
             quest.objective={[step]=goal}
             if mode=="split" and step==4 then
                 -- Delivery is listed first. An open near match and an
@@ -137,6 +149,9 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         world.player.player=true
         world.dead=unit("dead","Black Wolf",row[3]-6,"hostile")
         world.dead.health,world.dead.loot=0,"stranger"
+        if huntDelivery and step==6 then
+            world.extra=unit("extra","Black Wolf",52,"hostile")
+        end
         if field then
             for _,t in ipairs({world.look,world.player,world.dead}) do
                 t.coordX,t.coordY,t.coordZ=me.coordX,me.coordY,me.coordZ
@@ -145,10 +160,11 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         if row[4]=="grant" then
             readyAt=now+2.6
             if acquire then
-                -- A second chest stays visible before the grant. The
-                -- original objective, count and text remain unchanged.
-                world.spare=unit("spare","Supply Chest",88,"friendly")
-                if mode~="no-grant" then grantAt=now+1.8 end
+                -- A second guard or chest stays visible before the grant.
+                -- The original objective, count and text remain unchanged.
+                world.spare=huntTool and unit("spare","Powder Guard",88,"hostile")
+                    or unit("spare","Supply Chest",88,"friendly")
+                if mode~="no-grant" and mode~="hunt-no-grant" then grantAt=now+1.8 end
             else
                 book.keg=keg
             end
@@ -190,7 +206,7 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
     Utility={Item={Slot={Quest=function() return "quest" end}}}
     Inspect.Item={List=function(spec)
         assert(spec=="quest")
-        if mode=="no-bag" then return nil end
+        if mode=="no-bag" or (mode=="hunt-no-bag" and step==4) then return nil end
         local slots={}
         for id in pairs(bag) do slots["slot"..id]=id end
         return slots
@@ -212,9 +228,10 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
             local verb=route[step][4]
             if verb=="pickup" then store(route[step][2])
             elseif verb=="acquire" then store("Powder Keg")
+            elseif verb=="drop" and huntTool and step==10 then store("Powder Keg")
             elseif verb=="drop" then
                 if mode~="group-only" then store("Wolf Pelt") end
-                goal.countDone=goal.countDone+1
+                if not huntDelivery then goal.countDone=goal.countDone+1 end
             elseif verb=="deliver" then bag={} end
             advance()
         end
@@ -280,7 +297,9 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
                 if recovery then me.health=30 end
                 return
             end
-            if verb=="drop" and mode~="auto-credit" then
+            local auto=mode=="auto-credit" or mode=="hunt-auto"
+                or (step==10 and (mode=="hunt-tool-auto" or mode=="hunt-no-grant"))
+            if verb=="drop" and not auto then
                 unitNow.loot=mode=="no-rights" and "stranger" or me.id
                 if mode=="clear-target" then selected=nil end
                 return
@@ -311,7 +330,7 @@ local function beginSupplies(name,calling,spell,reach,pool,mode,recovery)
         assert(complete and not active and #effects==#route)
         local entry=assert(taxi.current.log[#taxi.current.log])
         assert(entry.source=="Event.Quest.Complete" and entry.id==quest.id)
-        local hits=mode=="bounty" and 10 or 8
+        local hits=(mode=="bounty" or huntTool) and 10 or 8
         assert(entry.objectiveHits==hits and entry.learnedDamage==hits*50)
         if hovered then hovered.leave() end
         if field then return entry.hits end

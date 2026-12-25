@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Hunting for supplies and quest tools, 25 December 2026 UTC
+
+[88cb3bb passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51733437989). Add-on 0.7.4 handles a hunt followed by delivery or tool use in a single tracker row. Read personal stacks even if the delivery counter stays at zero. A carried tool prevents duplicate acquisition while the grant is pending. See the [working prompt](IA_PROMPT.md) and [offline checks](LIVE_ADVENTURES.md#fetching-looting-and-using-quest-tools).
+
+The installed package passed 60 synthetic supply runs across five callings plus eight expected stops. The four new chains also passed using the saved rogue book at two starting energy levels. The field replay is private under `artifacts/ia-field/IA-Field-15/review.html#supplies`. No live test or game update. The last recorded game add-on is 0.6.5 and the prior live allowance is spent.
+
 ## Drilling for Gems, Gnar Gems and Planar Defense, 25 December 2026 UTC
 
 [5f22fcb passed hosted CI](https://github.com/360madden/Rift_Taxi/actions/runs/51731081857). Add-on 0.7.3 pairs with the local controller. Try `python taxi.py ia practice --scenario drill`, `probe`, `defense` or `supplies`, also available on the Windows Practice tab. See the [working prompt](IA_PROMPT.md) and [recorded instructions and modeled mechanics](LIVE_ADVENTURES.md#rehearsing-journal-objectives).

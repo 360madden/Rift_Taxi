@@ -40,6 +40,25 @@ do
     expect("Collect Shipment Manifests by defeating Highwaymen","drop","highwaymen")
     expect("Defeat Black Wolves and loot Wolf Pelts","drop","black wolves")
     expect("Collect 3 Satchels and deliver them to Tara","collect","satchels")
+    -- Discovery is weaker than a fresh unit match. Both still need
+    -- the correct noun, including the final word of a multiword name.
+    for plural,singular in pairs({["black wolves"]="black wolf",["forest fairies"]="forest fairy",
+            ["cave bosses"]="cave boss",["iron boxes"]="iron box",["river elves"]="river elf",
+            ["oak leaves"]="oak leaf",["throwing knives"]="throwing knife",["scouts"]="scout"}) do
+        assert(taxi.targetCommand(nil,plural)=="target "..singular,plural)
+        assert(taxi.exactSubject(plural,singular) and not taxi.exactSubject(plural,singular.." hunter"))
+    end
+    assert(taxi.targetCommand(nil,"the glass")=="target the glass")
+    assert(not taxi.exactSubject("oak leaves","Oak Leave"))
+    assert(not taxi.exactSubject("black wolves","Black Wolve"))
+    assert(taxi.targetCommand({name="Black Wolf"},"black wolves")=="targetexact Black Wolf")
+    assert(not taxi.targetCommand({name="Wolf Hunter"},"black wolves"))
+    local leaves=expect("Bring 2 Oak Leaves to Tara","need_items")
+    assert(leaves.task.supply=="oak leaves")
+    slots.four="leaf"
+    bag.leaf={id="leaf",type="Q2",name="Oak Leaf",stack=2}
+    expect("Bring 2 Oak Leaves to Tara","deliver","tara")
+    slots.four,bag.leaf=false,nil
     expect("Harvest Moon Lilies (1/4)","collect","moon lilies")
     expect("2/3 Moon Lilies harvested","collect","moon lilies")
     expect("Wolf Pelts looted from Black Wolves (1/2)","drop","black wolves")
@@ -49,6 +68,45 @@ do
     expect("Broken Consoles repaired 0/4","operate","broken consoles")
     expect("Slay Black Wolves to collect Scout Orders","drop","black wolves")
     expect("Retrieve Scout Orders from Black Wolves and deliver them to Tara","drop","black wolves")
+    do
+        -- The tracker counts a single hand-in. A personal stack change
+        -- must redirect both combat and looting, even on the same row.
+        local delivery="Kill Black Wolves to collect 4 Sealed Crates and bring them to Tara 0/1"
+        local wolf=visible("wolf","Black Wolf",3)
+        wolf.relation="hostile"
+        local s=expect(delivery,"drop","black wolves",1)
+        assert(taxi.targetReason(s,wolf)=="objective")
+        wolf.health,wolf.loot=0,who.id
+        assert(taxi.interactTarget(s,wolf)=="loot")
+        bag.b.stack=3
+        s.task=taxi.planTask(s)
+        assert(s.task.mode=="deliver" and s.task.subject=="tara" and not taxi.interactTarget(s,wolf))
+        wolf.health,wolf.loot=100,nil
+        assert(not taxi.targetReason(s,wolf))
+        bag.b.stack=2
+        expect("Slay Black Wolves then pick up 4 Sealed Crates and return them to Tara","drop","black wolves")
+        expect("Kill Black Wolves and loot 3 Sealed Crates then give them to Tara","deliver","tara")
+        expect("Kill Black Wolves to collect 4 Sealed Crates from Supply Chests and bring them to Tara","need_items")
+        local get="Defeat Powder Guards and loot a Powder Keg then use it to destroy the Iron Gate"
+        local use=expect(get,"need_tool")
+        use.beforeQuest={}
+        use.task=taxi.planTask(use)
+        assert(use.task.mode=="drop" and use.task.subject=="powder guards")
+        use.abilities.keg={id="keg",name="Powder Keg",description="Destroys an Iron Gate."}
+        assert(taxi.planTask(use).mode=="use")
+        use.abilities.keg.description="Repairs the Iron Gate."
+        assert(taxi.planTask(use).mode=="need_tool")
+        use.abilities={}
+        slots.four="keg"
+        bag.keg={id="keg",name="Powder Keg",type="K"}
+        assert(taxi.planTask(use).mode=="need_tool","avoid a second hunt while carrying the tool")
+        local split=task("Use a Powder Keg on the Iron Gate")
+        split.beforeQuest={}
+        split.quest.objective={[1]=split.objective,[2]={description="Retrieve a Powder Keg from Supply Chests"}}
+        taxi.resolveTask(split)
+        assert(split.index==1 and split.task.mode=="need_tool","do not fetch a second quest tool")
+        slots.four,bag.keg=false,nil
+    end
     expect("Deliver 4 Sealed Crates to Tara","need_items",nil)
     expect("Bring 4 Sealed Crates from Iron Chests to Tara","container","iron chests")
     expect("Bring 4 Sealed Crates from Town Guards to Tara","collect","town guards")

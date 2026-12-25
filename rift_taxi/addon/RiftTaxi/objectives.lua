@@ -7,7 +7,7 @@ local kills = {kill=true, defeat=true, slay=true, eliminate=true, destroy=true,
 local stop = {["in"]=true, at=true, on=true, near=true, from=true, by=true,
     around=true, inside=true, outside=true, within=true, along=true, across=true,
     throughout=true, during=true, ["while"]=true, using=true, with=true, before=true,
-    ["for"]=true, ["and"]=true, ["or"]=true, to=true}
+    ["for"]=true, ["and"]=true, ["or"]=true, ["then"]=true, to=true}
 local articles = {the=true, a=true, an=true}
 local young = {calf=true, cub=true, pup=true, hatchling=true, whelp=true}
 local defense = {defend=true, protect=true, escort=true, survive=true, follow=true}
@@ -99,15 +99,44 @@ function taxi.travelObjective(obj)
         or text:match("^enter %a") or text:match("^head to %a") or text:match("^return to %a")
 end
 
+-- Irregular final words that occur in both item and creature names.
+-- Keep every modifier. A leaf is not interchangeable with an oak leaf.
+local irregular={wolves="wolf",elves="elf",calves="calf",leaves="leaf",loaves="loaf",
+    knives="knife",thieves="thief",hooves="hoof",dwarves="dwarf",mice="mouse",teeth="tooth"}
+local function irregularUnit(subject)
+    local prefix,last=subject:match("^(.* )(%a+)$")
+    local noun=irregular[last or subject]
+    if noun then return (prefix or "")..noun end
+end
+
 -- Only compare whole words. The extra family rule applies to a plural
 -- request, with one prefix (Roaming Leatherback) or an age suffix
 -- (Leatherback Calf). "Leatherback Hunter" is a different creature.
 local function plural(subject, name)
+    local known=irregularUnit(subject)
+    if known then return known==name end
     return subject == name.."s"
         or (name:match("man$") and subject==name:sub(1,-3).."en")
         or (name:match("[^aeiou]y$") and subject == name:sub(1,-2).."ies")
         or (name:match("lf$") and subject == name:sub(1,-2).."ves")
         or ((name:match("[sxz]$") or name:match("[cs]h$")) and subject == name.."es")
+end
+
+-- Discovery only. A visible candidate always uses its actual spelling.
+-- Test any suffix change against the same whole-word matcher used for
+-- the real selection. A partial search never establishes eligibility.
+function taxi.searchName(subject)
+    local noun=irregularUnit(subject)
+    if noun then return noun end
+    if #subject<=4 or not subject:match("s$") or subject:match("ss$") then return subject end
+    if subject:match("[^aeiou]ies$") then
+        noun=subject:sub(1,-4).."y"
+    elseif subject:match("[xz]es$") or subject:match("[cs]hes$") or subject:match("sses$") then
+        noun=subject:sub(1,-3)
+    else
+        noun=subject:sub(1,-2)
+    end
+    return #noun>=3 and plural(subject,noun) and noun or subject
 end
 
 function taxi.exactSubject(subject,name)

@@ -1,5 +1,5 @@
 -- Resolve English IA instructions from one current sample. planTask reads
--- only the quest bag when a hand-in requires it. No item IDs, bag contents
+-- only the quest bag for hand-ins and tool pickups. No item IDs, bag contents
 -- or orders survive a sample. Keep attempted unit IDs and a pending
 -- placement pickup in memory only for this quest.
 local _, taxi = ...
@@ -24,6 +24,10 @@ local passive={collected="collect",gathered="gather",retrieved="retrieve",obtain
     unlocked="unlock",activated="activate",released="release",rescued="rescue",freed="free"}
 local function instruction(o)
     local text=taxi.label(o):gsub("^pick up ","collect "):gsub("^interact with ","interact ")
+    -- Normalize step boundaries before separating a hunt, its pickup
+    -- and the final destination. Preserve quantities and named sources.
+    text=text:gsub(" and then "," and "):gsub(" then "," and ")
+        :gsub(" and pick up "," and collect "):gsub(" to pick up "," to collect ")
     local verb,tail=text:match("^(%a+) (.+)$")
     if pickups[verb] or deliveries[verb] or operations[verb] or verb=="use"
         or taxi.interactSubject(o) or taxi.killSubject(o) then return verb,tail end
@@ -110,14 +114,13 @@ end
 -- A delivery verb alone never authorizes collecting an arbitrary object.
 -- A compound instruction can switch its destination with no tracker change.
 -- The tracker count for that instruction often measures deliveries, not items.
-local function fetch(o,verb,tail,sourceOnly)
+local function fetch(o,verb,tail,sourceOnly,enemy)
     local item,recipient
     if deliveries[verb] then
         if sourceOnly then return end
         item,recipient=tail:match("^(.+) to (.+)$")
         if not item then return end
     else
-        tail=tail:gsub(" and then "," and "):gsub(" then "," and ")
         local first,action,rest=tail:match("^(.+) and (%a+) (.+)$")
         if deliveries[action] then
             if sourceOnly then return end
@@ -132,7 +135,12 @@ local function fetch(o,verb,tail,sourceOnly)
     end
     local goods,source=item:match("^(.+) from (.+)$")
     local hunted
-    if not source then
+    if enemy then
+        -- The leading kill supplied the source. Do not turn a second
+        -- source into permission to fight or interact with either one.
+        if source or item:find(" by ",1,true) then return end
+        goods,source,hunted=item,enemy,true
+    elseif not source then
         local what,how,whom=item:match("^(.+) by (%a+) (.+)$")
         if how=="defeating" or how=="killing" or how=="slaying" then
             goods,source,hunted=what,whom,true
@@ -161,7 +169,7 @@ local function fetch(o,verb,tail,sourceOnly)
     if source then
         local unit=noun(source)
         if not unit then return end
-        local container=containers[unit:match("%a+$")]
+        local container=not hunted and containers[unit:match("%a+$")]
         if deliveries[verb] and not container and not hunted then
             -- "Bring ... from ..." may name a supplier. A delivery
             -- does not by itself license attacking the named source.
@@ -175,11 +183,20 @@ end
 
 local function acquisition(o,verb,tail,sourceOnly)
     if pickups[verb] or deliveries[verb] then return fetch(o,verb,tail,sourceOnly) end
-    if taxi.killSubject(o) then
-        local source,action,goods=tail:match("^(.+) to (%a+) (.+)$")
-        if not action then source,action,goods=tail:match("^(.+) and (%a+) (.+)$") end
-        local unit,item=noun(source),noun(goods)
-        if pickups[action] and unit and item then return {mode="drop",subject=unit,item=item} end
+    local enemy=taxi.killSubject(o)
+    if enemy then
+        -- Reuse the inventory and recipient checks for a single journal
+        -- row such as "Kill wolves to loot 2 pelts and return them to
+        -- Tara". Match the first pickup before the later "to Tara".
+        local source,action,goods=tail:match("^(.-) to (%a+) (.+)$")
+        if not pickups[action] then source,action,goods=tail:match("^(.-) and (%a+) (.+)$") end
+        if pickups[action] then
+            local plan=noun(source)==enemy and fetch(o,action,goods,sourceOnly,enemy)
+            if plan then return plan end
+            -- An ambiguous acquisition must not fall back to a plain
+            -- kill or an unobserved partial-name search.
+            if not sourceOnly then return {mode="need_items"} end
+        end
     end
 end
 
@@ -192,6 +209,15 @@ local function attempts(s)
     return c.attempts[key]
 end
 
+-- An automatic drop may land before a targeting ability is granted.
+-- A verified copy can veto another pickup, never authorize a cast. A
+-- spell-only pickup can still work without any inventory observation.
+local function carryingTool(name)
+    local item={name=name,have=0}
+    local ok,known=pcall(countSupplies,{item})
+    return ok and known and item.have>0
+end
+
 local function toolTask(s,implement,unit,verb,source)
     local subject=noun(unit)
     if subject and implement then
@@ -202,7 +228,7 @@ local function toolTask(s,implement,unit,verb,source)
             -- One pickup can precede the grant by several samples. A
             -- second matching chest is not a reason to collect twice.
             local used=attempts(s)
-            if used and not next(used) then return source end
+            if used and not next(used) and not carryingTool(implement) then return source end
         end
     end
     return {mode="need_tool"}
@@ -240,10 +266,10 @@ function taxi.planTask(s)
     -- world. It is neither a cast nor an attack against the bonfire.
     if taxi.interactSubject(o) and verb=="douse" then return end
     local tool,unit,action
-    if pickups[verb] then
-        local first,use=tail:gsub(" and then "," and "):gsub(" then "," and "):match("^(.+) and use it (.+)$")
+    if pickups[verb] or taxi.killSubject(o) then
+        local first,use=tail:match("^(.+) and use it (.+)$")
         if use then
-            local source=fetch(o,verb,first,true)
+            local source=acquisition(o,verb,first,true)
             unit=use:match("^on (.+)$")
             if not unit then action,unit=use:match("^to (%a+) (.+)$") end
             return toolTask(s,source and source.item,unit,action or "use",source)
@@ -287,7 +313,7 @@ function taxi.resolveTask(s)
     if source then
         if s.task.implement then
             local used=attempts({contribution=s.contribution,index=index,objective=source})
-            if not used or next(used) then return end
+            if not used or next(used) or carryingTool(needed) then return end
         end
         s.objective,s.index,s.task=source,index,plan
     end
