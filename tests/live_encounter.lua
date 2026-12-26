@@ -14,11 +14,13 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
     local council=mode=="council"
     local yetis=mode=="yetis"
     local frostpaw=mode=="frostpaw"
+    local blackroot=mode=="blackroot"
     local legions=mode=="legions"
     local storm=mode=="storm"
     local village=mode=="gustriders" or legions or storm
-    local winter=mode=="winterguard" or yetis or village or frostpaw
-    local winterName=frostpaw and "Frostpaw Stalker" or yetis and "Winter Yeti" or "Winterguard Assassin"
+    local hunt=mode=="winterguard" or yetis or village or frostpaw or blackroot
+    local huntName=blackroot and "Blackroot Treant" or frostpaw and "Frostpaw Stalker"
+        or yetis and "Winter Yeti" or "Winterguard Assassin"
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
     local dens=field and field.den
     local me=player("actor-"..name)
@@ -48,7 +50,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         end
         world[id]=t
     end
-    if not (council or winter) and not (field and (field.hunt or field.douse or field.den)) then
+    if not (council or hunt) and not (field and (field.hunt or field.douse or field.den)) then
         spawn("first","Sentry",20,"hostile")
         if not field then spawn("second","Sentry",35,"hostile") end
         spawn("captive","Captive",46,"friendly")
@@ -79,6 +81,15 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             or "Kill Empowered Gustrider",
             countDone=0,count=legions and 2 or 1,indicator=kill.indicator}
         quest.objective={[1]=kill,[2]=boss}
+    elseif blackroot then
+        -- Only the journal and 0/8 were seen at departure. Reuse the
+        -- synthetic slanted wall. No Gloamwood landing was measured.
+        quest.name="Blood on the Roots"
+        kill.description="Kill Blackroot Treants in Grove of the Ancients"
+        kill.count=8
+        kill.indicator={{x=75,y=8,z=0,radius=75}}
+        quest.objective={[1]=kill}
+        spawn("similar","Blackroot Treant Keeper",4,"hostile")
     elseif frostpaw then
         -- Rounded, translated marker geometry. The entry slope, cover,
         -- nine spawns and all combat outcomes are model assumptions.
@@ -86,7 +97,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         kill.count=9
         kill.indicator={{x=216,y=40,z=0,radius=140}}
         quest.objective={[1]=kill}
-    elseif winter then
+    elseif hunt then
         -- The ravine's high area marker and objective are based on a
         -- stationary preview. Visibility and every spawn are invented.
         kill.description=yetis and "Kill Winter Yetis at Kestrel's Cry Ravine"
@@ -133,7 +144,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
     local cost="cost"..resource:sub(1,1):upper()..resource:sub(2)
     -- A private offline run may supply inert learned abilities without
     -- changing the modeled encounter geometry or any production code.
-    local retained=((council or winter) and retainedBook) or (field and field.book)
+    local retained=((council or hunt) and retainedBook) or (field and field.book)
     local abilities=retained or {}
     if not retained then
         local attack={id="specific-"..name,name=spell,rangeMax=reach,description="Deals 50 damage."}
@@ -227,15 +238,17 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
                     end
                 end
             end
-        elseif winter and kill.countDone<kill.count then
-            -- A macro cannot see through cover. Reveal the first unit
-            -- on entry into the ravine or after clearing the corner.
-            inView=inView or (frostpaw and x>=70) or (not frostpaw and x>=31 and (yetis or z>=2))
+        elseif hunt and kill.countDone<kill.count then
+            -- Treants are selectable through cover, but the plane below
+            -- blocks damage. Other hunts reveal the first unit later.
+            inView=inView or blackroot or (frostpaw and x>=70) or (not frostpaw and x>=31 and (yetis or z>=2))
             local id="winter"..kill.countDone
             if inView and not world[id] then
                 local at=frostpaw and (84+kill.countDone) or (45+5*kill.countDone)
-                spawn(id,winterName,at,"hostile")
-                if frostpaw then
+                spawn(id,huntName,at,"hostile")
+                if blackroot then
+                    world[id].coordZ=1
+                elseif frostpaw then
                     world[id].coordY,world[id].coordZ=1.4,3
                 else
                     world[id].coordY,world[id].coordZ=8+.045*at,6+3*(kill.countDone%2)
@@ -307,7 +320,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             end
             if reveal and not world[id] then spawn(id,"Water Barrel",55+4*douse.countDone,"friendly") end
         end
-        if retained or legions or storm then me[resource]=math.min(100,me[resource]+1.1) end
+        if retained or legions or storm or blackroot then me[resource]=math.min(100,me[resource]+1.1) end
         for _,a in pairs(byCommand) do
             if type(a)=="table" then
                 a.target=selected
@@ -322,7 +335,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             end
         end
         if finishAt and now>=finishAt then
-            if not (douse or ridge or dens or council or winter) and deploy.countDone==0 then
+            if not (douse or ridge or dens or council or hunt) and deploy.countDone==0 then
                 deploy.countDone,finishAt=1,nil
             elseif field and field.noCredit then
                 -- Even a full counter does not justify a receipt.
@@ -376,7 +389,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             local label=assert(world[id]).name
             assert(not locked and (command=="target "..label:lower() or command=="targetexact "..label),command)
             selected=id
-        elseif winter and (command=="target "..winterName:lower() or command=="targetexact "..winterName) then
+        elseif hunt and (command=="target "..huntName:lower() or command=="targetexact "..huntName) then
             assert(not locked and kill.countDone<kill.count)
             local id="winter"..kill.countDone
             if world[id] then selected=id end
@@ -409,14 +422,14 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             -- A ready command is only an attempt. Cover must prevent
             -- damage independently of the navigator's choice of path.
             if field and not field.clear(me.coordX,me.coordZ,unit.coordX,unit.coordZ,true) then return end
-            if storm or legions or frostpaw then
+            if storm or legions or frostpaw or blackroot then
                 -- This client independently withholds damage outside a
                 -- modeled 120-degree cone. Use the actual simulated yaw
                 -- at release, regardless of the last published grid.
                 local dx,dz=unit.coordX-me.coordX,unit.coordZ-me.coordZ
                 if dx*math.cos(heading)+dz*math.sin(heading)<.5*math.sqrt(dx*dx+dz*dz) then return end
             end
-            if village and not storm and unit.coordX>36.7 then
+            if (blackroot or (village and not storm)) and unit.coordX>36.7 then
                 -- Intersect the line of fire with the independent
                 -- client's cover plane through (35.5,0), ending at Z=2.
                 local a=me.coordX-35.5-.55*me.coordZ
@@ -460,6 +473,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
                     defenses=defenses+1
                     return
                 end
+                if blackroot then assert(unit.name=="Blackroot Treant") end
                 kill.countDone=kill.countDone+1
                 if dens then
                     assert(unit.name=="Wolf Den" and kill.countDone==defenses+1)
@@ -469,7 +483,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
                     effects[#effects+1]="Defeated "..unit.name
                     if field and not ridge and kill.countDone==1 then spawn("second","Sentry",35,"hostile") end
                 end
-                if (ridge or dens or council or winter) and not village and kill.countDone==kill.count then
+                if (ridge or dens or council or hunt) and not village and kill.countDone==kill.count then
                     finishAt=now+.55
                 end
             end
@@ -523,7 +537,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             local hits=2*(kill.count+boss.count)
             assert(defenses==1 and kill.countDone==kill.count and boss.countDone==boss.count)
             assert(entry.hits==hits+2 and entry.objectiveHits==hits and entry.learnedDamage==(hits+2)*50)
-        elseif winter then
+        elseif hunt then
             local hits=2*kill.count
             assert(inView and kill.countDone==kill.count and entry.hits==hits)
             assert(entry.objectiveHits==hits and entry.learnedDamage==50*hits)

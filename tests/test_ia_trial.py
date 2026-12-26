@@ -75,6 +75,43 @@ class TrialTests(unittest.TestCase):
         self.worker.assert_not_called()
         self.assertFalse(self.client.events)
 
+    def test_spawn_reopens_scripts_but_uses_qualified_module_names_directly(self):
+        main = trial.sys.modules["__main__"]
+        file = self.root/"temporary.py"
+        file.write_text("pass")
+        with (patch.object(main, "__file__", str(file), create=True),
+              patch.object(main, "__spec__", None)):
+            trial._check_release_entrypoint()
+            file.unlink()
+            with self.assertRaisesRegex(Stop, "release worker"):
+                trial._check_release_entrypoint()
+            with patch.object(main, "__spec__", trial.__spec__):
+                trial._check_release_entrypoint()
+
+    def test_stdin_driver_can_observe_but_cannot_consume_an_offer(self):
+        # A piped Python program observes the grid correctly, but the
+        # child would try to load "<stdin>" as a file on Windows.
+        self.initial = replace(self.initial, done=0)
+        main = trial.sys.modules["__main__"]
+        with (patch.object(main, "__spec__", None),
+              patch.object(main, "__file__", "<stdin>", create=True)):
+            self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport"), 0)
+            ticket = self.path/"departure.json"
+            before = ticket.read_bytes()
+            self.inspect.reset_mock()
+            with patch.object(trial, "observe") as observe:
+                for mode in ("--trial", "--start-current"):
+                    with self.subTest(mode=mode), redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(trial.main([mode, str(self.path), "--teleport", "--fresh",
+                                                     "--character", "Demo@World"]), 2)
+                        self.assertIn("python -m rift_taxi.ia", err.getvalue())
+                observe.assert_not_called()
+            self.inspect.assert_not_called()
+            self.sender.assert_not_called()
+            self.worker.assert_not_called()
+            self.assertEqual(ticket.read_bytes(), before)
+            self.assertEqual(list(self.path.iterdir()), [ticket])
+
     def test_fresh_exact_character_quest_and_single_use(self):
         self.observe()
         code = self.invoke("--trial", self.path, "--character", "Demo@World", "--seconds", 4)

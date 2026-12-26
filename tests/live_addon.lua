@@ -179,6 +179,18 @@ for _, name in ipairs({"Roaming Leatherback","Leatherback Calf","Leatherback"}) 
 end
 assert(pick(encounter("Defeat the 5 Mountain Drakes near camp 1/5","Mountain Drake"))=="A1")
 assert(pick(encounter("Kill 5 wolves in the forest", "Wolf"))=="A1")
+-- Blood on the Roots names a unit and a region with two nouns.
+-- Preserve the whole unit name for the blind search and the cast.
+do
+    local line="Kill Blackroot Treants in Grove of the Ancients"
+    local subject=taxi.killSubject({description=line,count=8,countDone=0})
+    assert(subject=="blackroot treants" and taxi.searchName(subject)=="blackroot treant")
+    assert(pick(encounter(line,"Blackroot Treant","hostile"))=="A1")
+    for _,other in ipairs({"Treant","Blackroot","Blackroot Treant Keeper",
+            "Blackroot Sapling","Grove of the Ancients","Ancient Treant"}) do
+        assert(not pick(encounter(line,other,"hostile")),other)
+    end
+end
 -- The Kingsward journal uses "Track and kill". Tracking alone does
 -- not authorize an attack and a required tool still takes precedence.
 local huntLabel="0/5: Track and kill Mutant Berserkers"

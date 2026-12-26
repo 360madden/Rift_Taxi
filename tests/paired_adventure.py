@@ -152,8 +152,8 @@ class Village(Assassins):
         return self.x, 8., self.z, self.heading
 
 
-class Legions(Village):
-    """Two counters, a separate attacker and a surveyed corner.
+class SurveyedCorner(Village):
+    """An obstacle with selectable targets on its far side.
 
     Model the wall as two triangles for Taxi. The mock client independently
     checks each cast against its own plane. No spawn list reaches the pilot.
@@ -449,7 +449,7 @@ def check_encounters(start):
     # nor a repeat hit on the first commander can finish that line.
     for profile in profiles[:5]:
         for rate in (math.pi, -2.4):
-            p = Legions(start(*profile[:-1], False, "legions"), rate)
+            p = SurveyedCorner(start(*profile[:-1], False, "legions"), rate)
             assert (p.frame.done, p.frame.total) == (0, 9)
             result = p.run()
             assert result.completed, (profile, rate, str(result), p.frame)
@@ -462,6 +462,24 @@ def check_encounters(start):
             assert p.readings and sight.blocks and sight.openings
             assert not p.touched and not p.driver.pilot.nav.recoveries
     print("Paired Winterguard Legions passed nine invaders and two commanders with sight and facing")
+    # Blood on the Roots had one 0/8 counter at departure. From the
+    # synthetic landing Taxi must skip the nearby lookalike, find a
+    # firing lane, and register hits on eight different treants.
+    for profile in profiles[:5]:
+        for rate in (math.pi, -2.4):
+            p = SurveyedCorner(start(*profile[:-1], False, "blackroot"), rate)
+            assert (p.frame.done, p.frame.total) == (0, 8)
+            p.driver.guard = Guard(Scope.from_frame(p.frame), p.frame, start=p.t, seconds=80,
+                                   fresh=p.frame)
+            result = p.run()
+            assert result.completed, (profile, rate, str(result), p.frame)
+            facts = p.driver.observations.summary(completed=True)
+            assert p.game.receipt() == facts["objectiveHits"] == 16
+            assert facts["distinctObjectiveTargets"] == facts["killStepsWithHits"] == 8
+            sight = p.driver.pilot.sight
+            assert p.readings and sight.blocks and sight.openings
+            assert not p.touched and not p.driver.pilot.nav.recoveries
+    print("Paired Blood on the Roots passed eight treants behind cover for five callings and both turn signs")
     # The 6+1 variant starts without a visible enemy. Force at least one
     # failed name search and a real turn before movement or combat.
     for profile in profiles[:5]:

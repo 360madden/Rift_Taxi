@@ -94,6 +94,8 @@ Switch to the intended RIFT window within five seconds. The companion checks tha
 
 On a slow Windows start, the companion can wait up to 12 seconds for the independent release worker's first reply. That time counts against the trial. No key is reserved while waiting. Taxi checks the scene, pointer and controls between polls and requires two new updates after the worker is ready. A character change or a quest that finishes during startup cancels admission. The result then shows `admitted: false` with zero actions. The 350 ms freshness limit and 700 ms active release deadline still apply.
 
+Launch from a terminal with `python -m rift_taxi.ia` or use a saved script with a `__main__` guard. Windows reopens the script to start the independent release process. A command piped into `python -` can read the grid, but cannot start the worker. Run any dry check from the same entry point as the trial.
+
 Taxi detects the character from the current game session and reads the active role's book. It does not need a per-character configuration. If the player switches characters, use a new launch after arrival. The driver never transfers control across logins. A linked adventure keeps the learned row available before combat even during a non-kill objective. For those objectives, an unrelated hostile qualifies only while actually attacking the player.
 
 ### Travel before the first action
@@ -424,6 +426,16 @@ The local controller recognized the two-line cross-shard offer, checked the enla
 The journal called for delivering Wassail to thaw Frozen Guards. The old add-on reported missing delivery items. The displayed learned count changed from 51 to 50 across travel. The available evidence cannot identify the temporary ability or prove how to use it in RIFT.
 
 The 0.7.10 package passed 12 simulated transfers through the CLI and replay verifier. They used the recorded starting orientation and terrain, invented recipients, simulated ability data and modeled quest updates. Two additional transfers with a shared increment recorded the arrival and refused movement. A separate 48-case check varied speed, update timing, turn direction and layout. All completed eight simulated interactions. Forty-four needed eight forward holds and four used one extra hold near a ramp edge. Live completion remains unverified.
+
+## Blood on the Roots, 26 December UTC
+
+**No teleport click.** The installed 0.7.10 add-on showed a fresh 0/8 for “Kill Blackroot Treants in Grove of the Ancients” after reload. The six-minute run requested sight, facing and outbound travel. The departure recorded stationary facing. No destination sight check, movement, combat or completion occurred.
+
+The operator ran the dry check from a file but started the trial from piped Python. Windows tried to reopen `<stdin>` when spawning the release worker. That child exited before reporting ready. The controller refused input. The group reached 1/8 and then 2/8 while the player was still in Sanctum. The operator left the group, checked the unchanged starting position and full health, and disabled the link.
+
+A file-based launch passed the dry check. The CLI now checks whether Python can reopen a script before taking the travel preview. Monitored startup detects a dead worker without waiting out the full timeout. A disconnected startup pipe also stops the launch. These checks never grant input or retry an offer.
+
+The installed add-on and companion cleared eight simulated targets behind a wall for five callings and both turn directions. A nearer lookalike received no hits. The simulated client independently checked line of fire and facing. The quest text and starting count came from RIFT. The landing, terrain, unit names and combat results were modeled.
 
 ## Developer verification
 

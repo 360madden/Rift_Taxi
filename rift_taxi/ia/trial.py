@@ -599,6 +599,28 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                  and result["released"] and result["foreground"]) else 1
 
 
+def _check_release_entrypoint() -> None:
+    """Refuse an unspawnable script before waiting for the link or taking a ticket.
+
+    With spawn, Python reopens the parent's script in the child. A piped
+    program can read the link and still fail at this step. Module launches
+    use the module name instead. A command string has no file to reopen.
+    """
+    main = sys.modules["__main__"]
+    if getattr(getattr(main, "__spec__", None), "name", None) or getattr(sys, "frozen", False):
+        return
+    filename = getattr(main, "__file__", None)
+    if filename is None:
+        return
+    try:
+        available = Path(filename).is_file()
+    except (OSError, ValueError):
+        available = False
+    if not available:
+        raise Stop("The release worker cannot reopen this script. "
+                   "Use python -m rift_taxi.ia from a terminal or a saved Python launcher.")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Exactly one preview or one run. No queueing, chaining or automatic restart."""
     parser = argparse.ArgumentParser(
@@ -638,6 +660,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--watch-launcher applies only to --start-current")
         if args.current_character and not args.trial:
             raise ValueError("--current-character applies only to --trial")
+        if args.trial or args.start_current:
+            _check_release_entrypoint()
         if args.start_current:
             if not 1 <= args.seconds <= 600:
                 raise ValueError("trial duration must be 1..600 seconds")

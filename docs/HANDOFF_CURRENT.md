@@ -1,5 +1,14 @@
 # Current RIFT Taxi handoff
 
+## Blood on the Roots and the Windows launcher, 26 December 2026 UTC
+
+**0.7.10 is installed and reloaded. The latest live run stopped before the travel click.** Continue on `research/journey-automation-reporting` in [PR #9](https://github.com/360madden/Rift_Taxi/pull/9). A fresh autonomous clear still needs live proof.
+
+- **Live** at 11:05:04 UTC on [`6bcdcba`](https://github.com/360madden/Rift_Taxi/commit/6bcdcba0f59ddc702452eb02aee7bbbe64266bbe), [hosted checks](https://github.com/360madden/Rift_Taxi/actions/runs/51907943481). All ten installed files matched. The character was at full health, the link was updating, and the original file-based dry run passed. The trial requested 360 seconds with teleport, sight, stationary facing and a counted zero. The [0/8 offer](LIVE_ADVENTURES.md#blood-on-the-roots-26-december-utc) was valid. Piped Python could not start the independent child. No clicks or field actions occurred. The operator left after shared progress, confirmed the original Sanctum position and full health, and switched off the link.
+- **Launch** with the packaged CLI or a saved file guarded by `if __name__ == "__main__"`. Run the dry check from that same entry point. The new Python guard rejects an unavailable entry script before accepting a run. The supervisor also detects early child exit and handles a dropped startup pipe. The add-on stays at 0.7.10.
+- **Offline** all 2,120 Python tests and 720 simulated controller cases passed. The installed pair passed the Blackroot scenario on five callings with two turn directions. A private simulated CLI check matched all eight steps in each of ten runs. Five more stopped correctly on shared progress in transit. Windows replay passed 36 prompt checks and 130 hover checks. Keep physical claims separate from simulations.
+- **Receipts** stay private under `artifacts/live-ia-20261226-1058/`. Preserve `installation.json`, `origin/`, `attempt.json`, `field/`, `stopped/` and `settled/`. The failed launch is closed. Never reuse the departure ticket. For a separately authorized attempt, verify the current owner, foreground, map, grid, keys and worker again. Keep all operator input outside the run. Use `python -B taxi.py ia last --folder PATH --sight --verify-hunt --json` for a full counted hunt and check the release and in-run completion.
+
 ## Something for the Chill and 0.7.10, 26 December 2026 UTC
 
 **Start here. Live outbound teleport passed. A full fresh IA remains unverified.** Work on the local CLI and add-on on `research/journey-automation-reporting` in [PR #9](https://github.com/360madden/Rift_Taxi/pull/9). Keep AI and operator input outside the measured run.

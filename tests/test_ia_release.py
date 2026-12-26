@@ -58,6 +58,41 @@ class TrialLeaseTests(unittest.TestCase):
                 self.assertLessEqual(parent.poll.call_args.args[0], 12.)
                 parent.send.assert_not_called()
 
+    def test_child_exit_during_monitored_startup_fails_on_first_poll(self):
+        # A child that dies during import has no ledger. A delayed
+        # Windows pipe notification must not burn the whole offer.
+        with patch.object(release_supervisor.mp, "get_context") as spawn:
+            parent, child = Mock(), Mock()
+            spawn.return_value.Pipe.return_value = parent, child
+            process = spawn.return_value.Process.return_value
+            process.exitcode = None
+            def die_during_poll(seconds):
+                self.assertIsNone(process.exitcode, "polled after the worker died")
+                process.exitcode = 1
+                return False
+            parent.poll.side_effect = die_during_poll
+            check = Mock()
+            with self.assertRaisesRegex(SupervisorUnavailable, "exited.*1"):
+                Worker.start_ia_trial(self.pin, audit_path=str(self.path), check_startup=check)
+            parent.poll.assert_called_once()
+            check.assert_called()
+            parent.recv.assert_not_called()
+            parent.send.assert_not_called()
+            parent.close.assert_called_once()
+            child.close.assert_called()
+            process.terminate.assert_not_called()
+
+    def test_bootstrap_eof_is_a_controlled_refusal(self):
+        with patch.object(release_supervisor.mp, "get_context") as spawn:
+            parent, child = Mock(), Mock()
+            spawn.return_value.Pipe.return_value = parent, child
+            parent.poll.return_value = True
+            parent.recv.side_effect = EOFError()
+            with self.assertRaisesRegex(SupervisorUnavailable, "before .*ready"):
+                Worker.start_ia_trial(self.pin, audit_path=str(self.path))
+            parent.send.assert_not_called()
+            parent.close.assert_called_once()
+
     def test_slow_startup_must_be_continuously_observed_and_cancellable(self):
         wait = release_supervisor.wait_for_startup
         times = []

@@ -63,6 +63,32 @@ def wait_for_startup(pipe: Connection, timeout: float, *, dry_run: bool,
         ready = pipe.poll(min(.05, 12. - elapsed))
 
 
+def _require_ready(pipe: Connection, process: mp.Process, timeout: float, *, dry_run: bool,
+                   check: Callable[[], None] | None = None) -> None:
+    """Confirm startup once, before the first reservation is possible."""
+    def monitor() -> None:
+        # Keep the operator and identity checks first. On Windows a failed
+        # import can leave poll() silent for the entire travel offer.
+        if check is not None:
+            check()
+        code = process.exitcode
+        if code is not None:
+            raise SupervisorUnavailable(f"release worker exited before ready (code {code})")
+
+    try:
+        # Passing a monitor changes the startup budget. Preserve the
+        # shorter limit for unsupervised probes and the original dry wait.
+        if not wait_for_startup(pipe, timeout, dry_run=dry_run,
+                                check=monitor if check is not None else None):
+            raise SupervisorUnavailable("release process did not acknowledge")
+        reply = pipe.recv()
+    except EOFError as exc:
+        raise SupervisorUnavailable("release worker disconnected before reporting ready") from exc
+    if (not isinstance(reply, dict) or reply.get("ok") is not True
+            or reply.get("ready") is not True or reply.get("dryRun") is not dry_run):
+        raise SupervisorUnavailable(f"release worker refused: {reply}")
+
+
 def active_release_reservation(status: object, key: str, now: float) -> bool:
     """Test a received child reservation at a parent monotonic timestamp.
 
@@ -474,12 +500,7 @@ class ExternalReleaseSupervisor:
         try:
             process.start()
             child.close()
-            if not wait_for_startup(parent, ack_timeout_s, dry_run=dry_run):
-                raise SupervisorUnavailable("supervisor did not acknowledge startup")
-            reply = parent.recv()
-            if not isinstance(reply, dict) or reply.get("ok") is not True \
-                    or reply.get("ready") is not True or reply.get("dryRun") is not dry_run:
-                raise SupervisorUnavailable(f"supervisor initialization refused: {reply}")
+            _require_ready(parent, process, ack_timeout_s, dry_run=dry_run)
             if not dry_run:
                 # The ready worker holds no reservations. Closing the pipe on
                 # expiry lets it exit through the existing EOF cleanup path.
@@ -582,12 +603,7 @@ class ExternalReleaseSupervisor:
         try:
             process.start()
             child.close()
-            if not wait_for_startup(parent, ack_timeout_s, dry_run=dry_run, check=check_startup):
-                raise SupervisorUnavailable("release process did not acknowledge")
-            reply = parent.recv()
-            if not isinstance(reply, dict) or reply.get("ok") is not True \
-                    or reply.get("ready") is not True or reply.get("dryRun") is not dry_run:
-                raise SupervisorUnavailable(f"release worker refused: {reply}")
+            _require_ready(parent, process, ack_timeout_s, dry_run=dry_run, check=check_startup)
             return cls(process, parent, pin, dry_run, ack_timeout_s=ack_timeout_s)
         except Exception:
             parent.close()
