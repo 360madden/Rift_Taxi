@@ -20,6 +20,7 @@ from . import installation
 
 RUN_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{12}")
 LIMIT = 16384
+_OFFER_HINT = "Check the RIFT prompt and group now. Inactivity can remove you from the IA."
 
 
 @dataclass(frozen=True)
@@ -274,7 +275,9 @@ def _travel_stop(path: Path, trial: Path, error: str) -> Message | None:
         action = "Teleport clicked" if clicked else "Teleport attempted"
         return Message("IA arrival unconfirmed",
                        action+". Button released. Check the RIFT prompt and group now. "+reason)
-    return Message("No teleport click", reason or "Check the RIFT prompt and group now.")
+    # A technical stop does not close RIFT's question or leave the
+    # party. Keep the time-sensitive decision visible alongside the cause.
+    return Message("No teleport click", _OFFER_HINT+("\n"+reason if reason else ""))
 
 
 def read_run(path: Path, *, code: int | None = None, error: str = "") -> Message:
@@ -303,7 +306,13 @@ def read_run(path: Path, *, code: int | None = None, error: str = "") -> Message
                 return Message("No final report", "No trial record. Check RIFT before starting again.")
             if (path/"STOP").exists():
                 error = "Launch cancelled before game input."
-            return Message("Trial did not start", clean(error) or "Check the IA link and game window.")
+            reason = clean(error) or "Check the IA link and game window."
+            # In managed mode a failed zero check can precede even the
+            # departure preview. Intent warrants a warning, never credit.
+            launch = path/"launch.json"
+            if launch.exists() and record(launch).get("teleport") is True:
+                reason = _OFFER_HINT+"\n"+reason
+            return Message("Trial did not start", reason)
         if not _plain(trial, folder=True):
             return uncertain()
         result = record(trial/"result.json")

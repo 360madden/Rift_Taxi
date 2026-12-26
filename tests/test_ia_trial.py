@@ -125,6 +125,46 @@ class TrialTests(unittest.TestCase):
         self.sender.assert_not_called()
         self.worker.assert_not_called()
 
+    def test_managed_teleport_marks_intent_before_refusing_a_partial_adventure(self):
+        # The first half of the pair already has credit. A stopped
+        # preview can still leave an unanswered question in the game.
+        with (patch.object(trial, "_switch_delay"), patch.object(trial, "_await_link"),
+              patch.object(trial, "_select_desktop", return_value=self.pin)):
+            self.assertEqual(self.invoke("--start-current", self.path, "--teleport"), 2)
+        launch = json.loads((self.path/"launch.json").read_text())
+        self.assertIs(launch.get("teleport"), True)
+        self.assertFalse((self.path/"travel").exists())
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+
+    def test_departure_never_discards_initial_shared_progress(self):
+        # A --teleport preview can only be used with a fresh launch.
+        # A later repaint at 0/6 must not replace either type of progress.
+        zero = replace(self.initial, done=0)
+        for first in (self.initial, replace(zero, other_objectives_clear=False)):
+            with self.subTest(first=first.done):
+                stream = iter((first, sample(zero, 1), sample(zero, 2)))
+                self.client.read = lambda: next(stream)
+                directory = self.root/f"transfer-{first.done}"
+                self.assertEqual(self.invoke("--pin", self.anchor, "--observe", directory, "--teleport"), 2)
+                self.assertFalse(directory.exists())
+                self.sender.assert_not_called()
+                self.worker.assert_not_called()
+
+    def test_fresh_preview_pins_first_zero_to_the_same_player_and_adventure(self):
+        # A pair on the new actor could otherwise look like a stable
+        # start of the same quest after an intervening owner change.
+        opening = replace(self.initial, done=0)
+        for field in ("character", "epoch", "actor", "zone", "finished"):
+            with self.subTest(field=field):
+                changed = replace(opening, **{field: getattr(opening, field)+1})
+                stream = iter((opening, sample(changed, 1), sample(changed, 2)))
+                self.client.read = lambda: next(stream)
+                with self.assertRaises(Stop):
+                    trial._preview(self.client, fresh=True)
+                self.sender.assert_not_called()
+                self.worker.assert_not_called()
+
     def test_fresh_mode_rechecks_group_progress_before_reserving_input(self):
         self.initial = replace(self.initial, done=0)
         self.observe()

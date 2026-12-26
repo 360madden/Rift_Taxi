@@ -98,6 +98,10 @@ Taxi detects the character from the current game session and reads the active ro
 
 ### Travel before the first action
 
+**Resolve the offer promptly.** If a fresh launch stops, check the group and travel question in RIFT immediately. Waiting outside the adventure for a counter reset can lead to removal and a temporary queue block. Once controls are released, either join the group yourself or leave from a safe location. Check for a separate return offer if you already traveled.
+
+Both the one-command launch and a separate `--observe --teleport` require zero from the first readable sample. A later zero cannot override an earlier shared kill, a different player, a changed link or a new group completion during that preview. For read-only details about an adventure already underway use `python taxi.py ia preview`.
+
 For an already accepted trip, use `python taxi.py ia start --fresh --minutes 6` to require a visible zero on the same counted objective through the first gameplay input. A completed journal row, progress on another row or a missing reading for another counted goal also prevents a fresh start. For example, a group at 0/9 and 1/2 is already underway. Later progress during the run is expected. A stage that has already disappeared from the journal cannot be checked.
 
 The 0.7.8 grid reports this check without exposing other quest text. In `ia preview --json`, `otherObjectivesClear` is false if another row rules out a fresh start. Older grids report null and support ordinary previews and runs. Fresh starts, outbound teleport and full-hunt verification require evidence for the other rows.

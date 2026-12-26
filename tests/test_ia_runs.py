@@ -161,6 +161,32 @@ class RunFolderTests(unittest.TestCase):
             (path/"STOP").touch()
             self.assertEqual(launcher.stage(path).name, "stopping")
 
+    def test_early_teleport_refusal_warns_even_before_a_departure_is_written(self):
+        # No question was examined. Only explicit travel intent justifies
+        # the warning. Never present the warning as a confirmed action.
+        for i, intent in enumerate((False, True, 1, None), 1):
+            path = self.folder(i)
+            (path/"launch.json").write_text(json.dumps(dict(teleport=intent)))
+            (path/"exit.json").write_text('{"code":2,"reason":"shared progress"}')
+            run = self.read_json("ia", "last", path.name)["run"]
+            self.assertIn("shared progress", run["detail"])
+            self.assertEqual("group now" in run["detail"], intent is True)
+            self.assertEqual(run["title"], "Trial did not start")
+
+    def test_unaccepted_offer_always_flags_the_pending_group_decision(self):
+        # A technical failure message used to hide the travel warning.
+        # The game can remove an inactive player while the offer sits open.
+        path = self.folder()
+        (path/"travel").mkdir()
+        data = dict(attempted=False, clicked=False, arrived=False, released=False,
+                    reason="IA question changed or closed on hover")
+        (path/"travel"/"result.json").write_text(json.dumps(data))
+        run = self.read_json("ia", "last")["run"]
+        self.assertIn("hover", run["detail"])
+        self.assertIn("group", run["detail"].lower())
+        self.assertIn("now", run["detail"].lower())
+        self.assertFalse(run["success"] or run["releaseUnknown"])
+
     def test_teleport_stops_report_the_click_even_if_no_trial_started(self):
         path = self.folder()
         (path/"travel").mkdir()

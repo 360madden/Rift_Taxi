@@ -159,6 +159,10 @@ def _preview(screen: GridReader, pointer: tuple[int, int] | None = None, *,
             if fresh:
                 opening = opening or frame
                 require_zero(frame, opening)
+                # A stable pair after a link reload or party transition
+                # cannot attest to the zero seen on the original actor.
+                if Scope.from_frame(frame) != Scope.from_frame(opening):
+                    raise Stop("player, link, zone or adventure changed during the fresh preview")
             # A read-only observation can follow a moving player. An
             # active launch must start at rest, including the interval
             # between the operator's click and the identity recheck.
@@ -306,8 +310,10 @@ def observe(args: argparse.Namespace, *, launcher_lost: threading.Event | None =
         path.mkdir(parents=True, exist_ok=False)
         # Observe the child's clock, not when the launcher called Popen.
         # Windows process startup can exceed the entire switch countdown.
+        # Record intent before the gesture. An early refusal can leave
+        # an unanswered offer even without a departure or travel receipt.
         _json(path/"launch.json", {"started": time.monotonic(), "utc": time.time(),
-                                  "seconds": args.seconds})
+                                  "seconds": args.seconds, "teleport": args.teleport})
         _switch_delay(path, launcher_lost)
     desktop = _select_desktop(args)
     with GridReader(desktop, args.ui_scale) as screen:
@@ -315,7 +321,10 @@ def observe(args: argparse.Namespace, *, launcher_lost: threading.Event | None =
             _await_link(screen, path, announce=True, launcher_lost=launcher_lost)
             pointer = screen.cursor()
             _json(path/"clicked.json", {"at": time.monotonic()})
-        frame = _preview(screen, pointer, fresh=bool(args.start_current and (args.fresh or args.teleport)))
+        # A separate departure preview is only valid for a zero-start
+        # teleport. Apply the same check from its very first good sample.
+        # Ordinary read-only observations can still show partial progress.
+        frame = _preview(screen, pointer, fresh=args.teleport or args.fresh)
         screen.verify()
         if args.character and fingerprint(args.character) != frame.character:
             raise Stop("unexpected character")
