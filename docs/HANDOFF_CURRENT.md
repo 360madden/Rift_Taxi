@@ -1,5 +1,26 @@
 # Current RIFT Taxi handoff
 
+## Storm Legion and 0.7.9, 26 December 2026 UTC
+
+**Start here. Live teleport passed. A fresh personal clear is still unverified.** The current focus is local Instant Adventures. Use the CLI and shipped add-on. The controller must recognize the active character, choose learned abilities and handle movement, combat and recovery without an AI service. Keep desktop assistance outside any measured run.
+
+- **Verified companion** [`0de6b77`](https://github.com/360madden/Rift_Taxi/commit/0de6b77b2313cdbddb8df27feea5553ec0bed5a0) on `research/journey-automation-reporting`, [PR #9](https://github.com/360madden/Rift_Taxi/pull/9). [All three hosted checks passed](https://github.com/360madden/Rift_Taxi/actions/runs/51878432432). The Windows install on LEGION has add-on **0.7.9**, already reloaded. All ten files match the wheel. The latest fixes are in Python.
+- **Last live result** [Storm Legion](LIVE_ADVENTURES.md#storm-legion-26-december-utc) ran at 01:07 UTC on `19306b9` with sight and facing. After automatic arrival at 4.77 seconds and one failed selection, Taxi turned and stopped on inconsistent facing at 6.33 seconds. It remained at 0/6 with the commander outstanding. No forward movement, casts or hits. The earlier [Frostpaw](LIVE_ADVENTURES.md#frostpaw-threat-26-december-utc) event was group credit only.
+- **Stopped safely** Both workers released all inputs. The operator then left the party, returned to the exact Sanctum origin at full health and disabled the link. The two approved attempts are spent. No further queue, reload, travel or live input is authorized by this handoff. Check current ownership and physical state again before any separately authorized run.
+
+### What changed
+
+A new publication arrived 40 ms after the release log. The failed matrices were unavailable. A later stationary reading showed a 33.34° turn and zero displacement. Decision revision 3 waits for stable positions before sampling facing, retains rejected self readings privately and verifies actual turn edges. A mismatched settled reading still stops the run. Earlier receipts keep their own timing rules.
+
+With `--sight --facing`, Taxi can survey a bend around a solid obstruction, follow a descending floor toward the original high-area stop and recheck a wall before restarting forward. A short downhill sweep can recognize support underfoot. These changes have **offline** verification only.
+
+### Evidence and next action
+
+- 2,103 Python tests and 720 installed-controller simulations passed. Paired Lua/Python covered five callings and both turn directions. On the recorded terrain, a retained 41-ability rogue book and invented spawns passed strict replay for Storm Legion (6+1) and Frostpaw (9). All 24 timing variations passed across 168 turns. The empty-terrain comparison had 288 moving cases and 48 stationary refusals, with zero modeled contacts or false completions. The ramp cases use a separate surface-height model.
+- On LEGION keep `artifacts/live-ia-20261226-0044/` private. Preserve `field/`, `origin/`, `postturn/`, `settled/` and `attempt.json`. See `prefix39-39.log`, `storm39b-39.log`, `mesh39.log`, `stressTurn39-39.log` and `campaign-39.log`. The portable ZIP and hosted receipt are under `artifacts/ia-field-20261225/` as `RIFT-Taxi-Local-0de6b77.zip` and `ci-51878432432.json`.
+- Resume offline with `python -B taxi.py ia practice --scenario snow-furies --sight --facing`. Check changing enemy visibility and interrupted approaches before expanding coverage. **Light the Way** still needs evidence of how a player leads travelers. Following a guide is a different task.
+- For a future separately approved field check, require every visible journal objective at zero at departure, verified outbound teleport, actual movement after a missed selection, personal hits on each step, the matching quest event and clean release. Use `python -B taxi.py ia last --folder PATH --sight --verify-hunt --json` on a saved hunt. Keep group credit and manual cleanup separate. The older [Den of Danger](LIVE_ADVENTURES.md#den-of-danger-24-december-utc) run has three matched targets but predates whole-journal freshness evidence.
+
 ## Frostpaw Threat and 0.7.9, 26 December 2026 UTC
 
 **Live outbound teleport passed. Personal hunt failed.** Installed and reloaded 0.7.8 on LEGION. The one authorized six-minute trial began at 00:20 UTC on `aaeaf62` with a fresh 0/9, sight and stationary facing. Taxi handled the hover, click and arrival locally. It made 21 unsuccessful selections, moved zero units after teleport and recorded zero casts or hits. The matching event at about 110 seconds was group credit. The earlier Kingsward credit from setup was already present at departure. Both workers closed cleanly. The operator left the group after shutdown, returned to the exact Sanctum origin at full health and disabled the link. No further live run is implied. [Field notes](LIVE_ADVENTURES.md#frostpaw-threat-26-december-utc)
