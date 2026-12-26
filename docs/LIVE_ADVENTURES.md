@@ -437,6 +437,14 @@ A file-based launch passed the dry check. The CLI now checks whether Python can 
 
 The installed add-on and companion cleared eight simulated targets behind a wall for five callings and both turn directions. A nearer lookalike received no hits. The simulated client independently checked line of fire and facing. The quest text and starting count came from RIFT. The landing, terrain, unit names and combat results were modeled.
 
+### Turning on sloped ground
+
+A clear line down the middle of a route can miss a steep patch on the inside of a bend. With sight and measured facing, decision revision 5 checks two additional lines from the current position to points 0.32 units either side of the proposed endpoint. The original 0.45-unit sweep stays in place. The narrower checks fit inside it. Both route search and shortcut selection use the same rule for ordinary approaches to combat objectives. Braking, defense, task interactions and older recordings keep their previous checks.
+
+The installed companion and add-on replayed a simulated Blackroot hunt on nine sampled Gloamwood approaches in both turn directions. All 18 runs passed strict CLI verification before and after the change. The simulated player pressed forward 78 times instead of 90. Intervals where the terrain model could not confirm clearance fell from 48 to zero. Neither version recorded a modeled collision.
+
+Another 54 controller runs varied starting heading. All cleared eight targets. Forward presses fell from 271 to 245 and uncertain intervals fell from 127 to zero. Total distance rose about 3%. These trials used local terrain data with invented landings, stationary targets and modeled damage. They do not establish the real Grove landing, server collision or live quest credit.
+
 ## Developer verification
 
 For a new run, the start event includes the last startup sample and its observation time. The first logged frame can repeat that sample. Both the controller and verifier require two advancing updates after startup before using a facing measurement or proposing an action. The verifier still reads older logs using their original starting state.

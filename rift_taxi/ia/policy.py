@@ -37,7 +37,8 @@ _FIGHT = (Kind.KILL, Kind.DEFEND, Kind.ESCORT)
 # the actual search and allows mapped entry to a high, distant hunt.
 # 3 defers pose reads through a turn and surveys the remaining search.
 # 4 checks the swept exit from a sloped pad to a selected quest unit.
-COMBAT_TIMING = 4
+# 5 checks grade on both sides of a measured hunt approach.
+COMBAT_TIMING = 5
 _RESPONSE_SECONDS = .84
 
 
@@ -439,8 +440,10 @@ class Pilot:
         """Recheck at aim, hover and release. No geometry creates a button."""
         if self.sight is None:
             return False
+        measured = self.nav.facing is not None
         withheld = self.sight.check(frame, now, self.nav.travelled,
-                                    task_exit=self._combat_timing >= 4 and self.nav.facing is not None)
+                                    task_exit=self._combat_timing >= 4 and measured,
+                                    turn_room=self._combat_timing >= 5 and measured)
         self.nav.sight = self.sight if self.sight.active else None
         return withheld
 

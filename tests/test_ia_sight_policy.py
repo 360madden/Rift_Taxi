@@ -8,14 +8,14 @@ from dataclasses import replace
 import math
 import unittest
 
-from rift_taxi.ia.cover import SightGuide, prediction
+from rift_taxi.ia.cover import SightGuide, _turn_lane, prediction
 from rift_taxi.ia.geometry import Surface
 from rift_taxi.ia.guard import Stop
 from rift_taxi.ia.link import Frame, Kind, Source
 from rift_taxi.ia.navigation import Move
 from rift_taxi.ia.policy import Click, Pilot
 from test_ia_link import example
-from test_ia_sight import flat, wall
+from test_ia_sight import Cell, flat, wall
 
 
 def ready(**changes):
@@ -38,6 +38,52 @@ def decide(p, f, heading=0.):
 
 
 class SightPolicyTests(unittest.TestCase):
+    @staticmethod
+    def hillside(rise, cross, edge):
+        # A grade across the approach can be gentle along the exact
+        # chord and too steep just one step to the side. The grade
+        # levels off in X at the wall, leaving an opening on each side.
+        def ground(x, z):
+            h = 8.+rise*min(4., x)+cross*z
+            dx = 2.*rise if x < 4. else 0.
+            return Cell(h, h+dx, h+2.*cross, h+dx+2.*cross)
+        low, high = (-edge, 3.) if cross < 0 else (-3., edge)
+        scene = flat(*wall(4., low=6., high=22., z0=low, z1=high), floor=ground)
+        return scene, ready(destination=(12., 8.+4.*rise, 0.))
+
+    def test_measured_hunt_plans_for_drift_on_both_sides_of_a_grade(self):
+        for side in (-1, 1):
+            scene, f = self.hillside(.65, .31*side, 2.2)
+            self.assertTrue(scene.lane((0., 0.), (1.5, 1.5*side), .45))
+            self.assertFalse(scene.lane((0., 0.), (1.72, 1.28*side), .13))
+            # A revision 4 receipt must still choose the old diagonal.
+            # A grid-only launch also lacks a measured turn direction.
+            for revision, bearing, expected in ((4, 0., side), (5, None, side), (5, 0., -side)):
+                p = Pilot(sight=SightGuide(scene, f.zone), combat_timing=revision)
+                self.assertIsInstance(decide(p, f, heading=bearing), Move)
+                angle, length = p.sight.steer(f, f.destination, 3.)
+                self.assertGreater(angle*expected, 0., (revision, bearing, side))
+                self.assertGreater(length, 0.)
+                self.assertEqual((p.casts, p.sight.plans), (0, 1))
+
+    def test_turn_checks_preserve_the_original_body_sweep_in_a_narrow_gap(self):
+        for left, right, clear in ((.46, .46, True), (.44, .46, False), (.46, .44, False)):
+            scene = flat(*wall(-left, z1=5.), *wall(right, z1=5.))
+            for start, end in (((0., 0.), (0., 3.)), ((0., 3.), (0., 0.))):
+                self.assertEqual(_turn_lane(scene.lane, start, end, .45), clear)
+
+    def test_shortcut_cannot_undo_the_planned_turn_margin(self):
+        scene, f = self.hillside(.50, -.53, 1.)
+        self.assertTrue(scene.lane((0., 0.), (3., -1.5), .45))
+        self.assertFalse(scene.lane((0., 0.), (2.86, -1.79), .13))
+        p = pilot(scene)
+        self.assertIsInstance(decide(p, f), Move)
+        # The route goes east, then south. Looking straight through
+        # that bend would put the right edge onto the steep grade.
+        angle, distance = p.sight.steer(f, f.destination, 3.)
+        self.assertAlmostEqual(angle, 0.)
+        self.assertGreater(distance, 3.)
+
     def test_search_does_not_return_to_a_firing_spot_inside_the_arrival_radius(self):
         # Through a narrow opening the nearest lattice point has a clear
         # shot. The actual stopping position a fraction away does not.

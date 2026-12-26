@@ -22,6 +22,7 @@ from .steering import FLANK_LIMIT, fixed_approach, horizontal
 
 _APPROACH = 60.  # maximum measured travel, inclusive of bends
 _ARRIVAL = .35  # horizontal radius shared by search and steering
+_TURN_OFFSET = .32  # lateral drift checked inside the planned corridor
 
 
 def _task(f: Frame) -> bool:
@@ -106,6 +107,28 @@ def _obstructed(scene: Scene, f: Frame) -> bool:
         return False
     end = interpolate(start, goal, 1.-.8*reach/gap)
     return not scene.lane(start, end, .45) or not _stance(scene, end, f.destination, reach)
+
+
+def _turn_lane(lane, start: XZ, end: XZ, radius: float) -> bool:
+    """Check the nominal sweep and the ground either side of a planned bend.
+
+    The body sweep already covers nearby objects. Terrain grade, however,
+    is directional and sampled only along the chord. A small running turn
+    can cross a steep cell that a centerline along a cell edge never sees.
+    Probe both edges from the same feet, entirely inside the original
+    corridor. Both search and shortcut selection use this test.
+    """
+    if not lane(start, end, radius):
+        return False
+    # room() separately checks the actual heading and two braking rays.
+    # Leave those body-width sweeps and sub-arrival distances unchanged.
+    length = math.dist(start, end)
+    if radius <= _TURN_OFFSET or length < _ARRIVAL:
+        return True
+    dx = (end[1]-start[1])*_TURN_OFFSET/length
+    dz = (start[0]-end[0])*_TURN_OFFSET/length
+    return all(lane(start, (end[0]+side*dx, end[1]+side*dz), radius-_TURN_OFFSET)
+               for side in (-1, 1))
 
 
 class _Search:
@@ -234,7 +257,8 @@ class SightGuide:
             self._sample, self._result = f, prediction(self.scene, self.zone, f)
         return self._result
 
-    def check(self, f: Frame, now: float, travelled: float, *, task_exit: bool = False) -> bool:
+    def check(self, f: Frame, now: float, travelled: float, *, task_exit: bool = False,
+              turn_room: bool = False) -> bool:
         """True withholds this shot. Only a prepared route may request motion."""
         waiting = _waiting(f)
         task = _task(f)
@@ -316,6 +340,8 @@ class SightGuide:
             support = self.scene.footing(f.position)
             self._lane = partial(self.scene.lane, support=support) if support else self.scene.lane
             self._width = .45 if self._lane(pos, pos, .45) else .25
+            if turn_room and ordinary and not (defensive or task) and self._width > _TURN_OFFSET:
+                self._lane = partial(_turn_lane, self._lane)
             self._goal = goal
             self.plans += 1
             # At a portal, a high corner behind the player can exclude
