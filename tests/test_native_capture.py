@@ -5,6 +5,7 @@ from dataclasses import replace
 import contextlib
 import io
 import json
+import struct
 from pathlib import Path
 import tempfile
 import unittest
@@ -94,6 +95,16 @@ class ReadOnlyCaptureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = CaptureFixture()
 
+    def test_build_1179_primary_facing_candidate_survives_one_shot_capture(self):
+        # +X forward projects to -90 degrees while the separately mocked actor
+        # matrix reports 30 degrees. One receipt must preserve both signals.
+        words = struct.unpack("<9I", struct.pack("<9f", 0,0,1, 0,1,0, -1,0,0))
+        self.fixture.matrix = replace(self.fixture.matrix, position_primary_raw_bits=words)
+        matrix = self.fixture.capture(include_matrix_candidate=True)["matrixEvidence"]
+        self.assertEqual(matrix["abilityFacingCandidate"]["planarBearingDegreesCandidate"], -90.)
+        self.assertEqual(matrix["abilityFacingCandidate"]["positionPrimaryRawBits"], list(words))
+        self.assertEqual(matrix["actorPlanarAngleDegreesCandidate"], 30.)
+
     def test_capture_report_never_promotes_candidate_to_live_pose(self) -> None:
         data = self.fixture.capture()
         self.assertEqual(data["schema"], "taxi.native-candidate/1")
@@ -134,6 +145,21 @@ class ReadOnlyCaptureTests(unittest.TestCase):
         self.fixture.result = replace(self.fixture.result, observed_monotonic_s=102)
         with self.assertRaisesRegex(CandidateCaptureRefused, "outside OS capture bracket"):
             self.fixture.capture()
+
+    def test_native_read_start_is_preserved_and_bounded_by_the_admitted_window(self):
+        # Legacy dependency-injected candidates have only a completion time.
+        self.assertNotIn("nativeReadStartMonotonicSeconds", self.fixture.capture()["candidate"])
+        self.fixture = CaptureFixture()
+        self.fixture.result = replace(self.fixture.result, native_read_started_monotonic_s=100.125)
+        candidate = self.fixture.capture()["candidate"]
+        self.assertEqual(candidate["nativeReadStartMonotonicSeconds"], 100.125)
+        self.assertEqual(candidate["observationMonotonicSeconds"], 100.25)
+        for start in (99.9, 100.26, float("nan"), True, "100.125"):
+            with self.subTest(start=start):
+                fixture = CaptureFixture()
+                fixture.result = replace(fixture.result, native_read_started_monotonic_s=start)
+                with self.assertRaisesRegex(CandidateCaptureRefused, "read start"):
+                    fixture.capture()
 
     def test_expired_capture_bracket_aborts(self) -> None:
         self.fixture.windows[1] = replace(
@@ -268,12 +294,13 @@ class ReadOnlyCaptureTests(unittest.TestCase):
                 "--start-ticks", str(self.fixture.windows[0].start_utc_ticks),
                 "--exe-path", EXE, "--sha256", SHA, "--hwnd", "9999",
                 "--host", "LEGION", "--out", str(output),
-                "--include-refresh-guard-candidate",
+                "--include-refresh-guard-candidate", "--include-owned-havok-candidate",
             ]
             simulated = self.fixture.capture(include_refresh_guard_candidate=True)
             with patch("rift_taxi.cli.capture_native_candidate", return_value=simulated) as capture:
                 self.assertEqual(main(argv), 0)
                 self.assertTrue(capture.call_args.kwargs["include_refresh_guard_candidate"])
+                self.assertTrue(capture.call_args.kwargs["include_owned_havok_candidate"])
             self.assertEqual(json.loads(output.read_text())["refreshGuardEvidence"]["refreshFlagRaw"], 0)
 
     def test_actor_translation_opt_in_stays_unqualified(self) -> None:

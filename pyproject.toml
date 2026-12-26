@@ -11,6 +11,12 @@ dependencies = []
 
 [project.scripts]
 rift-taxi = "rift_taxi.cli:main"
+rift-taxi-local = "rift_taxi.local_taxi:main"
+rift-taxi-world = "rift_taxi.world_route_graph:main"
+rift-taxi-planner = "rift_taxi.route_editor:main"
+
+[tool.setuptools.package-data]
+rift_taxi = ["planner/*.html", "planner/*.css", "planner/*.js", "addon/RiftTaxi/*.lua", "addon/RiftTaxi/*.toc"]
 
 [tool.setuptools.packages.find]
 where = ["."]

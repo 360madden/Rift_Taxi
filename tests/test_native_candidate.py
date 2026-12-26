@@ -5,6 +5,7 @@ from dataclasses import replace
 import math
 import struct
 import unittest
+from rift_taxi.ability_facing import describe_ability_facing
 
 from rift_taxi.native_candidate import (
     NativeCandidateUnavailable, bucket_index, decode_current_build_candidate,
@@ -13,9 +14,12 @@ from rift_taxi.native_memory import MainModule, ProcessPin
 
 OLD = "1935a05c9db6d468e34e0055014a4a99c1b5afceb1695884e24600f5c20a4be8"
 NEW = "df954b798331e18359be62a31cc74b49fc3f50b87385ebb080a5448256322c01"
+WINTER = "7f9d9708048799b4ece3b1eb8ac0cd2f8542b68df53ac1c1c2371b513e833b01"
 LAYOUTS = {
     OLD: (0x33624A8, 0x33623E0, 0x2F588A0, 0x26B4FB0, 0x2F58490),
     NEW: (0x3373C68, 0x3373BA0, 0x2F698A0, 0x26C35C0, 0x2F69490),
+    # A decoy actor slot makes accidental use of that component detectable.
+    WINTER: (0x3369968, 0x33698A0, 0x2F5F8A0, 0x26B86B0, 0x2F58490),
 }
 
 
@@ -107,6 +111,169 @@ class MemoryFixture:
 
 
 class DecoderTests(unittest.TestCase):
+    def test_1185_position_basis_available_without_enabling_unverified_components(self):
+        f = MemoryFixture(WINTER)
+        f.overwrite(f.component+0x60, f.matrix)
+        f.mutate_actor_matrix_after_read = True
+        candidate = decode_current_build_candidate(f, include_position_basis=True)
+        self.assertIsNone(candidate.matrix_copy_candidate)
+        self.assertTrue(f.mutate_actor_matrix_after_read)
+        self.assertFalse(candidate.actor_heading_qualified)
+        first, second = candidate.position_basis
+        self.assertEqual(first, second)
+        info = describe_ability_facing(WINTER, first)
+        self.assertAlmostEqual(info["planarBearingDegreesCandidate"], 30., places=4)
+        self.assertFalse(info["navigationAuthorized"] or info["bodyHeadingVerified"])
+        self.assertNotEqual(info["staticEvidenceSha256"], describe_ability_facing(NEW, first)["staticEvidenceSha256"])
+        for option in ("include_matrix_candidate", "include_zone_key_candidate",
+                       "include_actor_translation_candidate", "include_owned_havok_candidate",
+                       "include_refresh_guard_candidate"):
+            with self.subTest(option=option), self.assertRaises(NativeCandidateUnavailable):
+                decode_current_build_candidate(f, **{option: True})
+        f.mutate_on_yaw = True
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
+            decode_current_build_candidate(f, include_position_basis=True)
+
+    def _build1182(self):
+        """Move the fixture roots independently. No legacy globals remain mapped."""
+        f = MemoryFixture(OLD)
+        f.pin = replace(f.pin, executable_sha256="de789d4cbff7cad24f2dc8e065454e25401acaa5774a6dd3e68eb69f50378a79")
+        for old, current in ((0x33624A8, 0x335FB28), (0x33623E0, 0x335FA60)):
+            f.regions[f.base + current] = f.regions.pop(f.base + old)
+        f.overwrite(f.component, struct.pack("<Q", f.base + 0x26B68B0))
+        return f
+
+    def _zone1182(self, raw):
+        """Build the separate self-owner chain without using any runtime constants."""
+        f = self._build1182()
+        health, owner = 0x20100000, 0x20110000
+        f.put(f.base + 0x2F57850, struct.pack("<i", 6))
+        f.overwrite(f.entity + 0x18 + 6, bytes([7]))
+        f.put(f.components + 7 * 8, struct.pack("<Q", health))
+        for addr, value in ((health + 0x10, f.entity), (health + 0x40, owner),
+                            (owner, f.base + 0x2922FB8),
+                            (f.base + 0x2922FB8 + 0x40, f.base + 0x19C9170)):
+            f.put(addr, struct.pack("<Q", value))
+        f.put(owner + 0x150, struct.pack("<I", raw))
+        return f, health, owner
+
+    def test_1182_zone_is_raw_and_never_implies_world_identity(self):
+        # Exercise low and high keys so support cannot special-case one map.
+        for key in (0, 12, 0xFFFFFFFF):
+            f, _, _ = self._zone1182(key)
+            self.assertIsNone(decode_current_build_candidate(f).zone_key_candidate)
+            z = decode_current_build_candidate(f, include_zone_key_candidate=True).zone_key_candidate
+            self.assertEqual(z.raw_zone_key, key)
+            self.assertFalse(z.authoritative_zone_qualified)
+            self.assertEqual(z.world_instance_status, "unavailable")
+
+    def test_1182_zone_requires_current_type_getter_and_backlink(self):
+        for part in ("owner", "getter", "entity"):
+            with self.subTest(part=part):
+                f, health, owner = self._zone1182(12)
+                addr, value = {"owner": (owner, f.base + 0x2933218),
+                               "getter": (f.base + 0x2922FB8 + 0x40, f.base + 0x19D2020),
+                               "entity": (health + 0x10, f.entity + 8)}[part]
+                f.overwrite(addr, struct.pack("<Q", value))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "fingerprint|backlink"):
+                    decode_current_build_candidate(f, include_zone_key_candidate=True)
+
+    def test_1182_zone_change_during_capture_is_refused(self):
+        f, _, owner = self._zone1182(12)
+        original = f.read_exact
+
+        def read(address, size):
+            raw = original(address, size)
+            if address == owner + 0x150:
+                f.overwrite(address, struct.pack("<I", 13))
+            return raw
+
+        f.read_exact = read
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
+            decode_current_build_candidate(f, include_zone_key_candidate=True)
+
+    def test_1182_wrong_process_owner_is_refused(self):
+        f = self._build1182()
+        f.overwrite(f.system + 0x3F8, struct.pack("<Q", f.entity + 8))
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "backlink"):
+            decode_current_build_candidate(f)
+
+    def test_1182_self_position_and_guards(self):
+        f = self._build1182()
+        sample = decode_current_build_candidate(f, include_refresh_guard_candidate=True)
+        self.assertEqual((sample.owner_key, sample.xyz_candidate), (f.key, (12.5, 3., -9.25)))
+        self.assertIsNotNone(sample.refresh_guard_candidate)
+        self.assertFalse(sample.actor_heading_qualified)
+        self.assertFalse(sample.passive_position_freshness_qualified)
+
+    def test_1182_rejects_old_types_even_with_plausible_xyz(self):
+        for old in (OLD, NEW):
+            with self.subTest(old=old):
+                f = self._build1182()
+                f.overwrite(f.component, struct.pack("<Q", f.base + LAYOUTS[old][3]))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "dispatch"):
+                    decode_current_build_candidate(f)
+
+    def test_1182_rechecks_observed_pose(self):
+        f = self._build1182()
+        f.mutate_on_yaw = True
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
+            decode_current_build_candidate(f)
+
+    def test_1182_unverified_actor_modes_fail_before_reads(self):
+        for option in ("include_matrix_candidate", "include_actor_translation_candidate"):
+            with self.subTest(option=option):
+                f = self._build1182()
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "actor"):
+                    decode_current_build_candidate(f, **{option: True})
+                self.assertEqual(f.calls, 0)
+
+    def test_ability_facing_uses_primary_third_column_in_source_xz(self):
+        # Distract with the historical fixture's +30-degree actor/secondary
+        # matrix; the tilted primary column alone indicates a -90-degree bearing.
+        fixture = MemoryFixture()
+        fixture.overwrite(fixture.component + 0x60, struct.pack("<9f", 0,.8,.6, 0,-.6,.8, 1,0,0))
+        matrix = decode_current_build_candidate(fixture, include_matrix_candidate=True).matrix_copy_candidate
+        evidence = describe_ability_facing(NEW, matrix.position_primary_raw_bits)
+        self.assertAlmostEqual(matrix.actor_planar_angle_degrees_candidate, 30, places=4)
+        self.assertAlmostEqual(evidence["forwardXYZCandidate"][1], 0.8, places=6)
+        self.assertEqual(evidence["planarBearingDegreesCandidate"], -90.)
+        self.assertIs(evidence["bodyHeadingVerified"], False)
+        self.assertIs(evidence["navigationAuthorized"], False)
+        self.assertIsNone(decode_current_build_candidate(fixture).matrix_copy_candidate)
+
+    def test_ability_facing_layout_is_build_specific(self):
+        # The historical layout still supplies its independently supported
+        # actor/secondary evidence. Its ability forward offsets are unknown.
+        matrix = decode_current_build_candidate(MemoryFixture(OLD), include_matrix_candidate=True).matrix_copy_candidate
+        self.assertIsNone(matrix.position_primary_raw_bits)
+        for unknown in (OLD, "f" * 64):
+            with self.subTest(build=unknown), self.assertRaises(ValueError):
+                describe_ability_facing(unknown, (0,) * 9)
+
+    def test_ability_facing_invalid_or_near_vertical_keeps_original_words(self):
+        for vector, status in (((0., 0., 4.), "nonunit-forward-vector"),
+                               ((0., 0., 0.), "nonunit-forward-vector"),
+                               ((1e-8, 1., 0.), "near-vertical-forward-vector"),
+                               ((float("inf"), 0., 0.), "nonfinite-forward-vector")):
+            with self.subTest(status=status):
+                x, y, z = vector
+                bits = struct.unpack("<9I", struct.pack("<9f", 1,0,x, 0,0,y, 0,-1,z))
+                evidence = describe_ability_facing(NEW, bits)
+                self.assertEqual(evidence["status"], status)
+                self.assertEqual(evidence["positionPrimaryRawBits"], list(bits))
+                self.assertIsNone(evidence["planarBearingDegreesCandidate"])
+                if not all(map(math.isfinite, vector)):
+                    self.assertIsNone(evidence["forwardXYZCandidate"])
+
+    def test_ability_facing_refuses_scale_reflection_and_nonfinite_other_axis(self):
+        for first in (-1., 3., float("nan")):
+            with self.subTest(first=first):
+                bits = struct.unpack("<9I", struct.pack("<9f", first,0,0, 0,1,0, 0,0,1))
+                evidence = describe_ability_facing(NEW, bits)
+                self.assertEqual(evidence["status"], "invalid-primary-matrix")
+                self.assertIsNone(evidence["planarBearingDegreesCandidate"])
+
     def test_updated_and_historical_builds_remain_candidates(self) -> None:
         for build in (OLD, NEW):
             with self.subTest(build=build[:8]):
@@ -391,6 +558,29 @@ class DecoderTests(unittest.TestCase):
         fixture = MemoryFixture()
         with self.assertRaisesRegex(NativeCandidateUnavailable, "timestamp"):
             decode_current_build_candidate(fixture, clock=lambda: float("nan"))
+
+    def test_host_window_includes_first_owner_read_and_last_validation_read(self) -> None:
+        # Advance the fake host clock with each actual fixture read. Even if the
+        # value remains stable, completion is later than its first acquisition.
+        fixture = MemoryFixture()
+        calls_at_clock = []
+
+        def clock():
+            calls_at_clock.append(fixture.calls)
+            return 90.0 + fixture.calls * 0.01
+
+        sample = decode_current_build_candidate(fixture, clock=clock)
+        self.assertEqual(calls_at_clock, [0, fixture.calls])
+        self.assertEqual(sample.native_read_started_monotonic_s, 90.0)
+        self.assertEqual(sample.observed_monotonic_s, 90.0 + fixture.calls * 0.01)
+        self.assertFalse(sample.passive_position_freshness_qualified)
+
+    def test_reversed_or_invalid_host_window_refuses_publication(self) -> None:
+        for first, last in ((2., 1.), (True, 2.), (1., float("inf")), (1., 10**400)):
+            with self.subTest(first=first, last=last):
+                times = iter((first, last))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "timestamp"):
+                    decode_current_build_candidate(MemoryFixture(), clock=lambda: next(times))
 
 
 if __name__ == "__main__":

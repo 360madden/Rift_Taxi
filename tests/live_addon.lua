@@ -1,0 +1,1725 @@
+-- Run from the repo root with Lua 5.1, or Lupa's lua51 on the installed wheel.
+-- This offline harness passes synthetic tables to the same functions that
+-- handle RIFT observations. Nothing in this file opens the game or a socket.
+local taxi = {}
+-- Optional values returned to the installed-wheel Python harness at
+-- the end of this chunk. Standalone Lua still runs every assertion.
+local samplesForPython = {}
+assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
+assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,actions.lua,link.lua,panel.lua")
+local function loadModule(name)
+    assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
+end
+loadModule("objectives")
+loadModule("tasks")
+loadModule("model")
+
+local function player(id)
+    return {id=id, name="Example", zone="z1", shard="World", calling="rogue",
+        health=95, healthMax=100, energy=50, coordX=2, coordY=0, coordZ=2}
+end
+local function quest(id, done, required)
+    return {id=id, name="Defend the road", domain="instant", objective={
+        [3]={description="Kill the scouts", count=required, countDone=done}}}
+end
+local function sample(at, who, journal)
+    return {at=at, player=who, quests=journal, abilities={}, learned=0}
+end
+local p = player("u1")
+local function observe(at, list, who)
+    return taxi.observe(sample(at, who or p, list))
+end
+local q = quest("q1", 0, 3)
+local regular = quest("q2", 0, 2)
+regular.domain = nil
+assert(observe(1, {regular, q}).quest.id == "q1")
+assert(taxi.current.objective.countDone == 0)
+assert(not taxi.finish("q2", p, 1.01))
+assert(not taxi.finish("q1", player("u2"), 1.02))
+assert(observe(2, {quest("q1", 2, 3)}).progress == 2)
+assert(observe(3, {quest("q1", 3, 3)}).finished == 0)
+assert(taxi.finish("q1", p, 3.05))
+assert(not taxi.finish("q1", p, 3.06))
+assert(observe(3.1, {regular}).finished == 1)
+assert(observe(3.2, {regular}).quest == nil)
+assert(observe(3.3, {quest("q1", 1, 3)}, player("u2")).finished == 0)
+assert(not taxi.finish("q1", p, 3.4))
+assert(not taxi.finish("q1", player("u2"), 55))
+assert(observe(56, {quest("q1", 1, 2)}).progress == 0)
+assert(observe(56.1, {}).quest == nil)
+assert(not taxi.finish("q1", p, 56.2))
+local failed = quest("q1", 1, 1)
+failed.failed = true
+assert(not observe(56.3, {failed}).quest)
+assert(not taxi.finish("q1", p, 56.4))
+local sparse = {id="q3", name="Escape", domain="instant", objective={
+    [5]={description="Free the prisoner"}, [1]={description="Unlock",complete=true}}}
+assert(observe(57, {sparse}).objective.description == "Free the prisoner")
+assert(observe(57.2, {sparse, q}).ambiguous)
+assert(not taxi.finish("q3", p, 57.3))
+assert(observe(58, {q}).quest.id == "q1")
+taxi.invalidate()
+assert(not taxi.finish("q1", p, 58.1))
+print("Live quest identity and transitions passed")
+
+-- Synthetic ability names prove the policy isn't keyed to a character,
+-- hotbar or calling. RIFT returns legacy id as well as a canonical idNew.
+loadModule("combat")
+loadModule("utility")
+local function attack(id, text)
+    return {id=id, name="Example "..id, rangeMax=30, costEnergy=20,
+        target="mob", description=text}
+end
+local bolt = attack("A1", "Deals 123 to 125 Water damage. Awards 1 Combo Point.")
+local finisher = attack("A2", "Deals additional damage per Combo Point.\n1 Point: 40 damage\n5 Points: 500 damage")
+local splash = attack("A3", "Deals 520 damage to up to 4 enemies.")
+local unsafe = attack("A4", "Deals 999 damage.")
+unsafe.name = "Example\nsay no"
+local function fight()
+    local s = sample(61, p, {q})
+    s.target = {id="mob", relation="hostile", name="Scout", coordX=10, coordY=0, coordZ=2,
+        health=500, healthMax=500, availability="full", zone=p.zone}
+    s.abilities = {A1=bolt,A2=finisher,A3=splash,A4=unsafe}
+    taxi.observe(s)
+    s.slots = taxi.profile(s.abilities)
+    return s
+end
+local s = fight()
+assert(#s.slots == 2)
+-- A finisher with no combo points must not hide the builder failure.
+-- Neither a missing recipient nor a rejected ability can become a cast.
+do
+    local old,combo=bolt.target,p.combo
+    p.combo=0
+    for key,value in pairs({target="wrong",currentCooldownPaused=true,unusable=true}) do
+        local previous=bolt[key]
+        bolt[key]=value
+        local index,reason=taxi.decide(s)
+        local what=({target="target",currentCooldownPaused="paused",unusable="unusable"})[key]
+        assert(not index and reason:lower():find(what,1,true),key.." masked by "..reason)
+        bolt[key]=previous
+    end
+    bolt.target=nil
+    local index,reason=taxi.decide(s)
+    assert(not index and reason:lower():find("target",1,true))
+    bolt.target,p.combo=old,combo
+end
+local function pick(state)
+    local i = taxi.decide(state)
+    return i and state.slots[i].id
+end
+assert(pick(s) == "A1")
+p.combo = 5
+assert(pick(s) == "A2")
+finisher.currentCooldownRemaining = 0.5
+assert(pick(s) == "A1")
+p.energy = 1
+assert(not pick(s))
+p.energy = 50
+for key, value in pairs({outOfRange=true,unusable=true,target="other",currentCooldownPaused=true,
+        currentCooldownRemaining=1,rangeMax=3,costMana=1}) do
+    local old = bolt[key]
+    bolt[key] = value
+    assert(not pick(s), key)
+    bolt[key] = old
+end
+for key, value in pairs({player=true,pvp=true,health=0,zone="other",relation="friendly",
+        availability="partial",name="Unrelated beast",owner=true}) do
+    local old = s.target[key]
+    s.target[key] = value
+    assert(not pick(s), key)
+    s.target[key] = old
+end
+s.casting = true
+assert(not pick(s))
+s = fight()
+s.abilities.A1 = nil
+assert(not pick(s))
+s = fight()
+s.quest = nil
+assert(not pick(s))
+s = fight()
+s.target.name = "Foe"
+s.groupTarget = true
+assert(not pick(s), "require a fighting enemy for group assistance")
+s.target.combat = true
+assert(pick(s) == "A1")
+s.groupTarget = false
+assert(not pick(s))
+s.player.health = 15
+s.groupTarget = true
+assert(not pick(s))
+s.player.health = 95
+assert(not taxi.hit({caster="other",target="mob",damage=7,abilityNew="A1"}, p, 61.13))
+assert(taxi.hit({caster=p.id,target="mob",damage=7,abilityNew="A1"}, p, 61.14))
+assert(taxi.finish("q1", p, 61.2))
+local last = s.log[#s.log]
+assert(last.hits == 1 and last.damage == 7 and last.lastAbility == bolt.name)
+taxi.invalidate()
+assert(observe(63, {}, p).finished == 1, "brief invalidation must not erase receipts")
+print("Ability gating and character-specific damage passed")
+
+-- The live Footfalls quest named a family in the plural and two distinct
+-- yellow NPCs gave credit. RIFT omits relation for neutrals. Do not relax
+-- the exclusions for pets or treat location words as eligible families.
+local function encounter(label, name, relation)
+    local frame = fight()
+    frame.objective = {description=label}
+    frame.target.name, frame.target.relation = name, relation
+    return frame
+end
+local kill = "Kill Leatherbacks in Ruinous Passage 9/10"
+p.combo, finisher.currentCooldownRemaining = 0, nil
+for _, name in ipairs({"Roaming Leatherback","Leatherback Calf","Leatherback"}) do
+    local frame = encounter(kill, name)
+    assert(pick(frame)=="A1", name.." should qualify before combat")
+    frame.target.relation="hostile"
+    assert(pick(frame)=="A1")
+end
+assert(pick(encounter("Defeat the 5 Mountain Drakes near camp 1/5","Mountain Drake"))=="A1")
+assert(pick(encounter("Kill 5 wolves in the forest", "Wolf"))=="A1")
+-- Blood on the Roots names a unit and a region with two nouns.
+-- Preserve the whole unit name for the blind search and the cast.
+do
+    local line="Kill Blackroot Treants in Grove of the Ancients"
+    local subject=taxi.killSubject({description=line,count=8,countDone=0})
+    assert(subject=="blackroot treants" and taxi.searchName(subject)=="blackroot treant")
+    assert(pick(encounter(line,"Blackroot Treant","hostile"))=="A1")
+    for _,other in ipairs({"Treant","Blackroot","Blackroot Treant Keeper",
+            "Blackroot Sapling","Grove of the Ancients","Ancient Treant"}) do
+        assert(not pick(encounter(line,other,"hostile")),other)
+    end
+end
+-- The Kingsward journal uses "Track and kill". Tracking alone does
+-- not authorize an attack and a required tool still takes precedence.
+local huntLabel="0/5: Track and kill Mutant Berserkers"
+local huntSubject=taxi.killSubject({description=huntLabel})
+assert(huntSubject=="mutant berserkers" and taxi.searchName(huntSubject)=="mutant berserker")
+assert(pick(encounter(huntLabel, "Mutant Berserker"))=="A1")
+assert(not pick(encounter(huntLabel, "Mutant Berserker Trainer")))
+for _,label in ipairs({"Track Mutant Berserkers","Track and free Mutant Berserkers",
+        "Track and kill Mutant Berserkers using a trap", "Track and kill Mutant Berserkers with bombs",
+        "Collect tracks and kill Mutant Berserkers"}) do
+    assert(not pick(encounter(label,"Mutant Berserker")),label)
+end
+for _, name in ipairs({"Leatherback Hunter","Leather","Ruinous Passage","Rotfed Ripjaw",
+    "Leatherbacked","Calf","Baby Leatherback Hunter","Leatherback's Master"}) do
+    assert(not pick(encounter(kill, name)), name)
+end
+for _, label in ipairs({"Rescue the Leatherbacks", "Kill scouts near Leatherbacks",
+    "Collect Leatherback hides", "Talk to Leatherback", "Kill a Leatherback Hunter",
+    "Defend the Leatherback from wolves"}) do
+    assert(not pick(encounter(label, "Leatherback")), label)
+end
+for k, v in pairs({owner="someone",player=true,pvp=true,availability="partial",
+        relation="friendly",tagged="other",health=0,zone="elsewhere"}) do
+    local frame = encounter(kill,"Leatherback Calf")
+    frame.target[k] = v
+    frame.groupTarget, frame.attacker = true, true
+    assert(not pick(frame), k.." must exclude neutral targeting")
+end
+local frame = encounter(kill,"Roaming Leatherback")
+frame.player.afk = true
+assert(not pick(frame))
+frame.player.afk = nil
+bolt.focusMin, frame.player.focus = 20, 19
+assert(not pick(frame))
+frame.player.focus = 20
+assert(pick(frame)=="A1")
+bolt.focusMin, frame.player.focus = nil, nil
+bolt.currentCooldownRemaining=2.1
+assert(select(2,taxi.decide(frame)):find("2.1",1,true))
+bolt.currentCooldownRemaining=nil
+frame.target.coordX=50
+assert(select(2,taxi.decide(frame)):find("range",1,true))
+print("Neutral families, location exclusions and readiness feedback passed")
+
+-- Real damage to the selected objective can arrive before the relation
+-- flips or after the final blow has cleared the target. The optional
+-- spell ID is evidence for the ability only, never a proxy for the caster.
+taxi.invalidate()
+frame = encounter(kill, "Leatherback Calf")
+local function damage(when, id, name, amt)
+    return taxi.hit({caster=p.id,target="mob",damage=amt or 10,abilityNew=id,abilityName=name}, p, when)
+end
+assert(damage(61.01,nil,"Extra effect"))
+assert(damage(61.02,"other","Channel effect"))
+assert(damage(61.03,"A1",bolt.name))
+assert(damage(61.04,"A1","Mismatched"))
+assert(not damage(61.05,"A1",bolt.name,0))
+assert(not damage(61.06,"A1",bolt.name,math.huge))
+assert(not taxi.hit({caster=p.id,target="other",damage=17},p,61.07))
+assert(not taxi.hit({caster="ally",target="mob",damage=17},p,61.08))
+assert(frame.contribution.hits==4 and frame.contribution.learnedHits==1)
+assert(frame.contribution.lastAbility==nil)
+assert(frame.contribution.damage==40 and frame.contribution.learnedDamage==10)
+assert(not damage(63,nil,nil))
+local invalid = encounter(kill,"Rotfed Ripjaw","hostile")
+assert(not damage(61.1,"A1",bolt.name))
+assert(not taxi.finish("q1",player("outsider"),61.2))
+taxi.invalidate()
+local open = sample(65,p,{q})
+open.target={id="mob",relation="hostile",availability="full",name="Scout",health=1}
+bolt.legacyId = "old-bolt"
+open.abilities={A1=bolt}
+taxi.observe(open)
+local dropped = sample(65.2,p,{q})
+dropped.abilities=open.abilities
+taxi.observe(dropped)
+assert(taxi.hit({caster=p.id,target="mob",ability="old-bolt",damage=11},p,65.22))
+assert(dropped.contribution.lastAbility==bolt.name and dropped.contribution.learnedHits==1)
+assert(not damage(65.75,"A1",bolt.name), "do not extend a dropped target forever")
+assert(taxi.finish(q.id,p,65.8))
+assert(dropped.log[#dropped.log].learnedDamage==11)
+assert(not damage(65.81,"A1",bolt.name))
+bolt.legacyId=nil
+taxi.invalidate()
+print("Separate damage and spell attribution passed")
+
+-- Exercise the production entry point with a minimal mock of RIFT's
+-- event loop. Editing secure bindings under lock fails this harness.
+local now, locked = 90, false
+local frames, handlers = {}, {}
+local methods = {}
+for _, k in ipairs({"SetPoint","SetWidth","SetHeight","SetMouseMasking","SetSecureMode",
+    "SetBackgroundColor","SetFontColor","SetFontSize","SetLayer"}) do
+    methods[k] = function() end
+end
+function methods:SetText(text) self.text = text end
+-- Keep actual channel values so the paired driver test can consume
+-- the UI grid without calling the publisher's packet encoder directly.
+function methods:SetBackgroundColor(r,g,b)
+    self.rgb=math.floor(255*r+.5)*65536+math.floor(255*g+.5)*256+math.floor(255*b+.5)
+end
+function methods:SetPoint(anchor,parent,relative,x,y)
+    if anchor=="TOPLEFT" and relative=="TOPLEFT" then
+        self.left,self.top=(parent.left or 0)+x,(parent.top or 0)+y
+    end
+end
+function methods:SetWidth(width) self.width=width end
+function methods:SetHeight(height) self.height=height end
+function methods:SetWordwrap(enabled) self.wrap=enabled end
+function methods:EventAttach(event,func)
+    assert(event=="click" or event=="enter" or event=="leave")
+    self[event]=func
+end
+function methods:SetVisible(visible) self.visible = visible end
+function methods:GetVisible() return self.visible end
+function methods:EventMacroSet(event, text)
+    assert(not locked and event == "click")
+    self.macro = text
+end
+local function make(_, name)
+    local f = setmetatable({visible=true}, {__index=methods})
+    if name then frames[name] = f end
+    return f
+end
+UIParent = make()
+-- On build 1185 Question:GetLoaded stays true with no visible prompt.
+-- Do not confuse a loaded object with an interaction.
+local question = {GetLoaded=function() return true end}
+local interactions={}
+UI = {CreateFrame=make, CreateContext=make, Native={Question=question}}
+Event = {UI={Input={Mouse={Left={Click="click"},Cursor={In="enter",Out="leave"}}}},
+    Addon={SavedVariables={Load={End="saved"}}},
+    System={Update={End="tick"}}, Quest={Complete="complete"}, Combat={Damage="damage"}}
+local slashEvent={}
+Command = {Event={Attach=function(event, f) handlers[event]=f end},
+    Slash={Register=function(name) assert(name=="rifttaxi") return slashEvent end}}
+-- Simulate RIFT's current event callback shape. Capture local console
+-- output only. No chat, targeting or spell function is provided here.
+local function slash(args)
+    local original, out=print,{}
+    print=function(text) out[#out+1]=text end
+    local ok,err=pcall(handlers[slashEvent],slashEvent,args)
+    print=original
+    assert(ok,err)
+    return table.concat(out,"\n")
+end
+local who = player("u3")
+who.availability, who.level = "full", 12
+local mob = {id="mob", name="Scout", health=80, coordX=8, coordY=0, coordZ=2, availability="full",
+    relation="hostile", zone="z1"}
+local ids = {player=who.id, ["player.target"]=mob.id}
+local learned = {A1=true}
+local details = {A1=bolt}
+local journal = {q1=true}
+Inspect = {
+    Shard=function() return {name=who.shard} end,
+    System={Secure=function() return locked end},
+    Time={Frame=function() return now end},
+    Unit={Lookup=function(key) return ids[key] end,
+        Detail=function(id) if id == who.id then return who elseif id == "mob" then return mob end end,
+        Castbar=function() return nil end},
+    Quest={List=function() return journal end, Detail=function() return q end},
+    Ability={New={List=function() return learned end,
+        Detail=function(id) if type(id)=="table" then return details end return details[id] end}},
+}
+loadModule("client")
+loadModule("actions")
+Inspect.Interaction=function() return interactions end
+loadModule("link")
+loadModule("panel")
+handlers.saved(nil, "RiftTaxi")
+local function tick()
+    now = now + .25
+    handlers.tick()
+end
+tick()
+assert(taxi.current and taxi.current.bound,frames.RiftTaxiLine2.text)
+assert(frames.RiftTaxiAction1.macro == "cast Example A1")
+assert(frames.RiftTaxiLine5.text:find("0 DPS (5s)",1,true))
+assert(frames.RiftTaxiAction5.macro == "stopcasting\nstopattack")
+assert(frames.RiftTaxiLine6.text:find("Use 1",1,true))
+assert(RiftTaxiJournal.player.id == who.id and RiftTaxiJournal.learned == 1)
+locked = true
+handlers.damage(nil, {caster=who.id,target=mob.id,damage=25,abilityNew="A1"})
+tick()
+assert(taxi.current.contribution.damage == 25)
+handlers.complete(nil,{q1=true})
+journal = {}
+tick()
+assert(RiftTaxiJournal.completions[1].hits == 1)
+journal = {q1=true}
+learned = {A2=true}
+details = {A2=finisher}
+tick()
+assert(not taxi.current.bound and frames.RiftTaxiAction1.macro=="cast Example A1")
+locked = false
+tick()
+assert(taxi.current.bound and frames.RiftTaxiAction1.macro=="cast Example A2")
+who.id = "u4"
+tick()
+assert(not taxi.current and not frames.RiftTaxiAction1.visible)
+ids.player = who.id
+tick()
+assert(taxi.current.finished == 0)
+assert(RiftTaxiJournal.player.id == "u4")
+print("Live interface, rebind, lock and receipt checks passed")
+
+-- The indication circle is not clearance to walk. Track guidance separately
+-- from actual quest events and reject a completion from a disappeared quest.
+q.objective[3].indicator={{x=5,z=6,radius=2},{x=40,y=15,z=1}}
+q.objective[3].description = "Kill the scouts 0/3"
+tick()
+local mark = taxi.nearest(taxi.current)
+assert(mark.distance == 5 and mark.elevation == nil and mark.radius == 2)
+assert(RiftTaxiJournal.changes[#RiftTaxiJournal.changes].done == 0)
+q.objective[3].countDone=1
+q.objective[3].description = "Kill the scouts 1/3"
+tick()
+assert(taxi.current.progress == 1, "embedded progress labels change with the count")
+local n = #RiftTaxiJournal.changes
+assert(RiftTaxiJournal.changes[n].done == 1)
+assert(RiftTaxiJournal.changes[n-1].done == 0, "no frame aliasing")
+tick()
+assert(#RiftTaxiJournal.changes == n)
+handlers.complete(nil,{q1=true})
+journal = {}
+tick()
+assert(RiftTaxiJournal.completions[1].source=="Event.Quest.Complete")
+assert(RiftTaxiJournal.changes[#RiftTaxiJournal.changes].kind=="confirmed")
+print("Live indicator and changing objective descriptions passed")
+
+-- A reload must preserve historical confirmations for this same character
+-- without rearming a target, counting a new finish or trusting a saved book.
+local saved = RiftTaxiJournal
+local function reload(previous)
+    taxi, frames, handlers = {}, {}, {}
+    RiftTaxiJournal = previous
+    for _, file in ipairs(RunOnStartup) do loadModule(file:match("^(%a+)%.lua$")) end
+    handlers.saved(nil, "RiftTaxi")
+    tick()
+    assert(taxi.current,frames.RiftTaxiLine2.text)
+    return RiftTaxiJournal
+end
+local restored = reload(saved)
+assert(#restored.completions==1 and restored.completions[1].name==q.name)
+assert(taxi.current.finished==0 and not taxi.current.quest)
+assert(frames.RiftTaxiLine5.text:find("Previous",1,true))
+assert(#reload(restored).completions==1, "a second reload duplicated the result")
+saved.version=1
+saved.completions[2]={id="untrusted", name="No confirmation", source="journal-complete"}
+assert(#reload(saved).completions==1)
+who.id="u5"
+ids.player=who.id
+assert(#reload(saved).completions==0)
+assert(not frames.RiftTaxiLine5.text:find("Previous",1,true))
+who.id="u4"
+ids.player=who.id
+assert(#reload({version=99,player=who,completions=saved.completions}).completions==0)
+assert(#reload({version=2,player=false,completions={false}}).completions==0)
+print("Character-local historical receipts passed")
+
+-- Finish immediately after a neutral turns hostile. No extra sample is
+-- required to accept the final hit, and the last counter stays at its
+-- observed value if the server replaces the quest before a 3/3 sample.
+journal, learned, details = {q1=true}, {A1=true}, {A1=bolt}
+mob.relation = nil
+q.objective[3].countDone, q.objective[3].description = 2,"Kill the scouts 2/3"
+ids["player.target.owner"] = "owner"
+tick()
+assert(not pick(taxi.current))
+ids["player.target.owner"]=nil
+tick()
+assert(pick(taxi.current)=="A1")
+handlers.damage(nil,{caster=who.id,target=mob.id,ability="secondary",damage=15})
+handlers.complete(nil,{q1=true})
+assert(RiftTaxiJournal.completions[1].damage==15)
+assert(RiftTaxiJournal.completions[1].learnedHits==0)
+assert(RiftTaxiJournal.changes[#RiftTaxiJournal.changes].done==2)
+journal={}
+tick()
+assert(taxi.current.finished==1 and not taxi.current.quest)
+print("Production event order and optional effect IDs passed")
+
+-- A personal journal can have several live named targets at once. Track the
+-- selected unfinished enemy, then the next open step after it disappears.
+-- A complete bit may still expose a turn-in indicator until the NPC handoff.
+local mission={id="local1",name="Patrol",watch=true,objective={
+    [1]={description="Kill Bile",indicator={{x=30,z=30}}},
+    [3]={description="Kill Scald",indicator={{x=20,z=20}}},
+    [5]={description="Kill Welt",complete=true}}}
+local lookup={local1=mission,q1=q}
+Inspect.Quest.Detail=function(id) return lookup[id] end
+journal={local1=true}
+mob.name="Unrelated"
+tick()
+assert(not taxi.current.personal and not taxi.current.bound)
+mob.name="Scald"
+tick()
+assert(taxi.current.personal and taxi.current.personal.id=="local1")
+assert(taxi.current.index==3 and pick(taxi.current)=="A1")
+assert(taxi.nearest(taxi.current).x==20)
+assert(taxi.current.bound and frames.RiftTaxiLine3.text:find("Patrol",1,true))
+mission.objective[3].complete=true
+ids["player.target"]=nil
+tick()
+assert(taxi.current.index==1 and not pick(taxi.current))
+mission.track=true
+mission.objective[1].complete=true
+mission.objective[6]={description="Bring the report to camp",indicator={{x=29,z=22}}}
+mission.complete=true
+tick()
+assert(taxi.current.personal.complete and taxi.current.index==6)
+assert(taxi.nearest(taxi.current).x==29 and not taxi.current.bound)
+assert(#RiftTaxiJournal.turnIns==0)
+local iaCount=taxi.current.finished
+handlers.complete(nil,{local1=true})
+handlers.complete(nil,{local1=true})
+tick()
+assert(#RiftTaxiJournal.turnIns==1 and taxi.current.finished==iaCount)
+assert(not taxi.current.personal and not taxi.current.bound)
+journal={}
+tick()
+mission.complete,mission.objective[1].complete=nil,nil
+mission.objective[6]=nil
+mob.name="Bile"
+ids["player.target"]=mob.id
+journal={local1=true,q1=true}
+tick()
+assert(taxi.current.quest and taxi.current.quest.id==q.id and not taxi.current.personal)
+journal={local1=true}
+tick()
+assert(taxi.current.personal and not taxi.current.quest)
+journal.q1=true
+tick()
+assert(taxi.current.quest.id==q.id and not taxi.current.personal)
+assert(not pick(taxi.current) and not taxi.finish("local1", who, now))
+assert(#RiftTaxiJournal.turnIns==1)
+print("Personal objectives, delayed turn-ins and IA priority passed")
+
+-- Simulate a crowded public area. The optional unit listing can be missing
+-- or partial, and a nearby player, owned pet and enemy with no objective
+-- match must never become a cast recommendation. Addressed by unit ID only.
+local function visible(id,name,x)
+    return {id=id,name=name,availability="full",health=100,coordX=x,coordY=0,coordZ=2,zone="z1"}
+end
+local seen={near=visible("near","Roaming Scout",10),far=visible("far","Scout",20),
+    pet=visible("pet","Scout",5), stranger=visible("stranger","Scout",3),
+    other=visible("other","Charger",2),partial=visible("partial","Scout",4)}
+seen.stranger.player=true
+seen.partial.availability="partial"
+local reads=0
+local unitDetail=Inspect.Unit.Detail
+Inspect.Unit.Detail=function(id)
+    if type(id)=="table" then
+        reads=reads+1
+        local out={}
+        for key in pairs(id) do out[key]=seen[key] end
+        return out
+    end
+    return seen[id] or unitDetail(id)
+end
+Inspect.Unit.List=function() return {near=false,far=false,pet="group01.pet",stranger=false,other=false,partial=false} end
+ids["group01.pet.owner"]="member"
+ids["player.target"]=nil
+journal={q1=true}
+now=now+.75 -- first scan after the optional list became available
+tick()
+assert(frames.RiftTaxiLine6.text:find("Roaming Scout",1,true))
+assert(not pick(taxi.current) and not taxi.current.target)
+local scans=reads
+tick()
+assert(scans==reads, "guard against scanning the whole client on every frame")
+seen.near.health=0
+now=now+1
+tick()
+assert(frames.RiftTaxiLine6.text:find("Scout",1,true) and not frames.RiftTaxiLine6.text:find("Roaming",1,true))
+Inspect.Unit.List=function() error("unit list unavailable") end
+now=now+1
+tick()
+assert(taxi.current and not taxi.current.nearby)
+assert(frames.RiftTaxiLine6.text:find("Select",1,true))
+-- A new, non-combat stage must replace the old suggestion at once. Credit
+-- is authoritative only in a later journal update, independent of distance.
+local pickup={description="Collect crates 0/2",countDone=0,count=2,indicator={{x=3,z=2,radius=5}}}
+q.objective[3].complete=true
+q.objective[8]=pickup
+tick()
+assert(taxi.current.index==8 and not taxi.current.bound and not pick(taxi.current))
+assert(frames.RiftTaxiLine6.text:find("Collect",1,true))
+assert(not frames.RiftTaxiAction1.visible)
+pickup.countDone,pickup.description=1,"Collect crates 1/2"
+tick()
+assert(taxi.current.progress==1 and taxi.current.finished==iaCount)
+pickup.countDone=2
+q.objective[10]={description="Escort the survivors to safety"}
+tick()
+assert(taxi.current.index==10 and frames.RiftTaxiLine6.text:find("Escort",1,true))
+q.objective[10].complete=true
+tick()
+assert(not taxi.current.objective and taxi.current.finished==iaCount)
+assert(frames.RiftTaxiLine6.text:find("confirmation",1,true))
+print("Nearby quest candidates and multi-stage non-combat guidance passed")
+
+-- Switch through all documented callings using *synthetic* spells. No
+-- specific character, translated spell name, static hotkey or class
+-- determines readiness. One point below the observed cost must fail.
+q.objective={[1]={description="Kill the scouts 0/3",countDone=0,count=3}}
+mob.name, mob.relation = "Scout", "hostile"
+ids["player.target"]=mob.id
+for i, cfg in ipairs({{"rogue","energy","costEnergy"},{"mage","mana","costMana"},
+    {"warrior","power","costPower"},{"cleric","mana","costMana"},{"primalist","spirit","costSpirit"}}) do
+    who=player("unit"..i)
+    who.name,who.calling,who.availability="Role "..i,cfg[1],"full"
+    ids.player=who.id
+    local id="A"..(10+i)
+    local spell=attack(id,"Deals 1,250 to 1,270 damage to the enemy.")
+    spell.costEnergy=nil
+    spell[cfg[3]]=20
+    learned,details={[id]=true},{[id]=spell}
+    who[cfg[2]]=19
+    tick()
+    assert(taxi.current and taxi.current.player.id==who.id and taxi.current.finished==0)
+    assert(not pick(taxi.current))
+    who[cfg[2]]=20
+    tick()
+    assert(pick(taxi.current)==id, cfg[1].." should use its own learned ability")
+    assert(frames.RiftTaxiAction1.macro=="cast "..spell.name)
+    spell.target="old-target"
+    tick()
+    assert(not pick(taxi.current))
+end
+print("Five simulated calling and resource switches passed")
+
+-- Coverage of the four physical slots matters more than four copies of
+-- an expensive or long-ranged attack. Keep an effective melee option,
+-- a ranged fallback, an affordable builder and a real point finisher.
+local burst=attack("Melee","Deals 5,000 damage to the enemy.")
+burst.rangeMax,burst.costEnergy=3,50
+local ranged=attack("Bolt","Deals 300 damage.")
+local cheap=attack("Spark","Deals 210 damage.")
+cheap.costEnergy=5
+local spend=attack("Spend","Consumes Attack Points.\n1 Point: 200 damage\n2 Points: 400 damage\n3 Points: 800 damage")
+local set={Melee=burst,Bolt=ranged,Spark=cheap,Spend=spend}
+for n=1,6 do
+    local a=attack("Test"..n, "Deals "..(290-n).." damage.")
+    set[a.id]=a
+end
+learned,details={},set
+for key in pairs(details) do learned[key]=true end
+who.calling,who.energy,who.combo="warrior",50,0
+mob.coordX=4
+tick()
+assert(#taxi.current.slots==4 and pick(taxi.current)=="Melee")
+who.energy=5
+tick()
+assert(pick(taxi.current)=="Spark")
+who.energy,who.combo=50,2
+mob.coordX=20
+tick()
+assert(pick(taxi.current)=="Bolt")
+who.combo=3
+tick()
+assert(pick(taxi.current)=="Spend")
+spend.unusable=true
+tick()
+assert(pick(taxi.current)=="Bolt")
+-- More powerful and cheaper unsafe actions cannot displace that fallback.
+for _,effect in ipairs({"Deals 250 damage to you.", "Deals 230 damage to all foes in a cone.",
+    "Deals 450 damage per Attack Point.", "Deals 900 damage to the target and up to 3 others.",
+    "Deals 200 damage in a radius of 12 meters.", "Deals 90 damage. Costs 20% of your health."}) do
+    assert(#taxi.profile({A=attack("A",effect)})==0,effect)
+end
+local upper=attack("A","Deals 123 damage.")
+local lower=attack("B","Deals 234 damage.")
+lower.name=upper.name:lower()
+assert(#taxi.profile({A=upper,B=lower})==0,"ambiguous macro name")
+print("Mixed-range books, point spending, cheaper fallback and exclusions passed")
+
+-- Transient scaling can change rank enough to push an old attack outside
+-- the top four. A locked bar may still suggest that exact, eligible binding.
+-- If the ability disappears entirely, hold and leave Stop untouched.
+local macro=frames.RiftTaxiAction1.macro
+local original=taxi.current.slots[1].id
+locked=true
+set.Test1.description="Deals 470 damage."
+tick()
+assert(taxi.current.bound and frames.RiftTaxiAction1.macro==macro)
+assert(pick(taxi.current)==original)
+learned[original]=nil
+tick()
+assert(not taxi.current.bound and not pick(taxi.current))
+assert(frames.RiftTaxiAction5.visible and frames.RiftTaxiAction5.macro=="stopcasting\nstopattack")
+locked=false
+tick()
+assert(pick(taxi.current)=="Test1")
+who.afk=true
+tick()
+assert(not pick(taxi.current) and frames.RiftTaxiLine6.text:find("AFK",1,true))
+who.afk,who.health=nil,0
+tick()
+assert(not pick(taxi.current) and frames.RiftTaxiLine6.text:find("Recover",1,true))
+print("Locked scaling, lost spell and interruption checks passed")
+
+-- The selector belongs to the add-on. It must work on a fully idle
+-- character without changing RIFT quest tracking or requiring a target.
+local delivery={id="handoff",name="Return supplies",complete=true,watch=true,
+    objective={{description="Bring supplies to camp",indicator={{x=10,z=20}}}}}
+lookup.handoff=delivery
+who.health,ids["player.target"]=99,nil
+mission.track=nil
+journal={local1=true,handoff=true}
+tick()
+local nextQuest,auto=frames.RiftTaxiNextQuest,frames.RiftTaxiAuto
+assert(nextQuest and nextQuest.visible and auto and frames.RiftTaxiLive.click)
+assert(not taxi.current.personal)
+do
+    local card=frames.RiftTaxiLive
+    local text=slash("  HeLP ")
+    assert(text:find("/rifttaxi",1,true) and text:find("next",1,true))
+    assert(slash("status"):find(who.name.."@"..who.shard,1,true))
+    assert(slash("status"):find("link off",1,true))
+    for _,arg in ipairs({"start","link","next please","cast","auto now"}) do
+        assert(slash(arg):find("help",1,true))
+        assert(not taxi.current.choice and not taxi.linkEpoch and card.visible)
+    end
+    slash("hide")
+    assert(not card.visible)
+    slash("next")
+    assert(not taxi.current.choice)
+    slash("show")
+    assert(card.visible)
+    slash("")
+    assert(not card.visible)
+    slash(nil)
+    assert(card.visible)
+    locked=true
+    slash("hide")
+    slash("next")
+    assert(card.visible and not taxi.current.choice)
+    locked=false
+    who.combat=true
+    slash("next")
+    assert(not taxi.current.choice)
+    who.combat=nil
+    local role=who.role
+    who.role="switched-before-sample"
+    slash("next")
+    nextQuest.click()
+    assert(not taxi.current.choice and not slash("status"):find(who.name.."@",1,true))
+    who.role=role
+    now=now+.6
+    slash("next")
+    assert(not taxi.current.choice and not slash("status"):find(who.name.."@",1,true))
+    tick()
+    slash(" NEXT ")
+    tick()
+    assert(taxi.current.personal.id=="local1" and not mission.track and mission.watch)
+    assert(slash("status"):find("Patrol",1,true))
+    slash("auto")
+    tick()
+    assert(not taxi.current.personal and not taxi.current.choice and not taxi.linkEpoch)
+end
+print("Local slash commands, exact verbs, freshness and owner checks passed")
+nextQuest.click()
+tick()
+assert(taxi.current.personal.id=="local1" and taxi.current.bound)
+assert(not mission.track and mission.watch and not taxi.current.target)
+nextQuest.click()
+tick()
+assert(taxi.current.personal.id=="handoff" and not taxi.current.bound)
+assert(frames.RiftTaxiLine6.text:find("turn in",1,true))
+auto.click()
+tick()
+assert(not taxi.current.personal and not taxi.current.bound)
+nextQuest.click()
+tick()
+locked=true
+nextQuest.click()
+tick()
+assert(taxi.current.personal.id=="local1")
+locked=false
+journal.q1=true
+tick()
+assert(taxi.current.quest and not nextQuest.visible and not auto.visible)
+journal.q1=nil
+tick()
+assert(not taxi.current.personal and nextQuest.visible)
+nextQuest.click()
+tick()
+assert(taxi.current.personal.id=="local1")
+who.id,ids.player="next-owner","next-owner"
+tick()
+assert(not taxi.current.personal and not taxi.current.bound)
+print("Display-only watched quest selector, auto mode and ownership reset passed")
+
+-- On the live client the selector covered the level in the header. Keep
+-- identity on its own line and the entire calling/level on the line below.
+who.level=33
+tick()
+assert(frames.RiftTaxiLine1.text:find(Version,1,true))
+assert(frames.RiftTaxiLine2.text:find(who.calling.." 33",1,true))
+do
+    -- Long names, wide non-ASCII text, embedded newlines and suffix
+    -- counts must not displace the controls or the marker readout.
+    local oldName,oldTitle,oldGoals=who.name,mission.name,mission.objective
+    who.name=string.rep("É",45)
+    mission.name=string.rep("W",80)
+    mission.objective={{description="Collect\n"..string.rep("é",82).." 3/9",count=9,countDone=3,
+                        indicator={{x=30,z=30}}}}
+    mission.track=true
+    tick()
+    local marker=frames.RiftTaxiDistance
+    assert(marker.visible and marker.text:find("away",1,true))
+    assert(frames.RiftTaxiLine3.left+frames.RiftTaxiLine3.width<=marker.left)
+    assert(marker.left+marker.width<=frames.RiftTaxiLive.left+frames.RiftTaxiLive.width)
+    assert(frames.RiftTaxiLine1.text:find("...",1,true))
+    assert(frames.RiftTaxiLine1.left+frames.RiftTaxiLine1.width<=nextQuest.left)
+    assert(frames.RiftTaxiLine4.text:find("3/9",1,true))
+    for n=1,6 do
+        local line=frames["RiftTaxiLine"..n]
+        assert(line.wrap==false and not line.text:find("\n",1,true))
+        assert(line.top+line.height<=frames.RiftTaxiLive.top+frames.RiftTaxiLive.height)
+        if n<6 then assert(line.top+line.height<=frames["RiftTaxiLine"..(n+1)].top) end
+        assert(not line.text:find("\195%.%.%."),"UTF-8 code point was split")
+    end
+    local status=slash("status")
+    assert(status:find(mission.name,1,true) and status:find(string.rep("é",82),1,true))
+    assert(status:find("30, 30",1,true))
+    -- A missing count is unknown. A numeral elsewhere in the text is
+    -- not a matching suffix (e.g. 1/20 must never eat part of 11/20).
+    local goal=mission.objective[1]
+    goal.description,goal.countDone="Collect crystals",nil
+    tick()
+    assert(not frames.RiftTaxiLine4.text:find("0/9",1,true))
+    assert(frames.RiftTaxiLine4.text:find("Collect crystals",1,true))
+    goal.description,goal.count,goal.countDone="Journal reads 11/20",20,1
+    tick()
+    assert(frames.RiftTaxiLine4.text:find("^1/20") and frames.RiftTaxiLine4.text:find("11/20",1,true))
+    goal.description="Recover supplies 1 / 20"
+    tick()
+    assert(frames.RiftTaxiLine4.text:find("^1/20") and not frames.RiftTaxiLine4.text:find("1 / 20",1,true))
+    goal.description,goal.countDone="Reach the next waypoint",0
+    tick()
+    assert(frames.RiftTaxiLine4.text:find("^0/20"))
+    who.name,mission.name,mission.objective,mission.track=oldName,oldTitle,oldGoals,nil
+    tick()
+    assert(not frames.RiftTaxiDistance.visible)
+end
+print("Bounded panel labels, readable progress and full status detail passed")
+assert(taxi.interaction({description="Learn about the service from a guide in town"}):find("NPC",1,true))
+assert(taxi.interaction({description="Learn a new recipe"})=="Follow the quest tracker")
+
+-- A delayed journal can retain two quests after their completion events.
+-- A second handoff must not revive the first, even with another event.
+mission.track=true
+tick()
+assert(taxi.current.personal.id=="local1")
+handlers.complete(nil,{local1=true})
+delivery.track=true
+tick()
+assert(taxi.current.personal.id=="handoff")
+handlers.complete(nil,{handoff=true})
+tick()
+handlers.complete(nil,{local1=true})
+assert(not taxi.current.personal and #taxi.current.turnIns==2)
+assert(not nextQuest.visible and not taxi.current.bound)
+journal.local1=nil
+tick()
+journal.local1=true
+tick()
+assert(taxi.current.personal.id=="local1" and #taxi.current.turnIns==2)
+print("Visible level, dialogue guidance and delayed personal receipts passed")
+
+-- A temporary missing frame must revoke attack and completion eligibility
+-- immediately. The player's local selector preference can survive that gap
+-- only if a fresh book, the same character and the same watched ID return.
+mission.track,delivery.track=nil,nil
+journal={}
+tick()
+journal={local1=true,handoff=true}
+tick()
+nextQuest.click()
+tick()
+assert(taxi.current.choice=="local1" and taxi.current.bound)
+local questDetail=Inspect.Quest.Detail
+Inspect.Quest.Detail=function() return nil end
+tick()
+assert(not taxi.current and not frames.RiftTaxiAction1.visible)
+assert(not taxi.finish("local1",who,now))
+Inspect.Quest.Detail=questDetail
+tick()
+assert(taxi.current.choice=="local1" and taxi.current.bound)
+mission.watch=nil
+tick()
+assert(not taxi.current.choice and not taxi.current.personal)
+mission.watch=true
+tick()
+assert(not taxi.current.personal)
+nextQuest.click()
+tick()
+assert(taxi.current.choice=="local1")
+Inspect.Quest.Detail=function() return nil end
+tick()
+Inspect.Quest.Detail=questDetail
+who.id,ids.player="other-player","other-player"
+tick()
+assert(not taxi.current.personal)
+print("Temporary source loss disarms actions and preserves only a valid preference")
+
+-- A cast on another enemy is never objective credit. The first case
+-- mirrors a roaming attacker appearing among a group of named enemies.
+-- Explicit matches have priority even when they fight back.
+local function directHit(amount)
+    handlers.damage(nil,{caster=who.id,target=mob.id,damage=amount,abilityNew="A1"})
+end
+journal={q1=true}
+ids["player.target"],ids["player.target.target"]=mob.id,who.id
+who.combat,mob.combat,mob.name,mob.relation=true,true,"Stray","hostile"
+learned,details={A1=true},{A1=bolt}
+who.combo,who.energy=0,60
+tick()
+assert(taxi.targetReason(taxi.current,taxi.current.target)=="attacker")
+assert(frames.RiftTaxiLine6.text:find("Defend",1,true))
+-- Hold the client-side refusal long enough to retain the reason even
+-- after the same target becomes eligible again. An isolated cooldown
+-- late in a long fight must not displace that diagnostic.
+for _=1,9 do tick() end
+bolt.currentCooldownRemaining=.25
+tick()
+assert(not taxi.current.changes[#taxi.current.changes].attackBlock,"brief cooldown")
+bolt.currentCooldownRemaining=nil
+tick()
+bolt.unusable=true
+for _=1,10 do tick() end
+local blockedRow=taxi.current.changes[#taxi.current.changes]
+assert(blockedRow.attackBlock and blockedRow.attackBlock:lower():find("unusable",1,true))
+assert(frames.RiftTaxiLine6.text:lower():find("unusable",1,true))
+bolt.unusable=nil
+tick()
+assert(blockedRow.attackBlock and pick(taxi.current)=="A1")
+directHit(11)
+mob.name="Scout"
+tick()
+assert(taxi.targetReason(taxi.current,taxi.current.target)=="objective")
+directHit(9)
+tick()
+local part=taxi.current.contribution
+assert(part.hits==2 and part.damage==20 and part.objectiveHits==1 and part.objectiveDamage==9)
+local trail=taxi.current.changes
+assert(trail[#trail].reason=="objective" and trail[#trail].objectiveDamage==9)
+assert(trail[#trail-2].reason=="attacker")
+ids["player.target"]=nil
+tick()
+directHit(2)
+assert(part.objectiveHits==2 and part.objectiveDamage==11)
+handlers.complete(nil,{q1=true})
+assert(taxi.current.log[1].objectiveHits==2 and taxi.current.log[1].hits==3)
+journal={}
+tick()
+assert(who.combat and frames.RiftTaxiLine6.text:find("Still in combat",1,true))
+assert(reload(RiftTaxiJournal).completions[1].objectiveDamage==11)
+-- An ally's incidental fight does not convert dialogue into a fight.
+local assist=encounter("Talk to the guide", "Stray","hostile")
+assist.groupTarget,assist.target.combat=true,true
+assert(not pick(assist))
+assist.objective.description="Defend the camp"
+assert(pick(assist)=="A1")
+assist.target.tagged="other"
+assert(not pick(assist))
+print("Objective matches, unrelated attackers and incidental ally combat separated")
+
+-- One separate, fixed interrupt button. It needs its own learned spell,
+-- current readiness and an interruptible, engaged target. No switching
+-- macros under a lock even on another character with an identical book.
+do
+    local disrupt=attack("Disrupt","Interrupts target foe. On a successful interrupt, the target is silenced.")
+    disrupt.cooldown,disrupt.costEnergy=10,9
+    local cast
+    Inspect.Unit.Castbar=function(id) if id==mob.id then return cast end end
+    learned,details={A1=true,Disrupt=true},{A1=bolt,Disrupt=disrupt}
+    journal,ids["player.target"]={q1=true},mob.id
+    who.combat,mob.combat,mob.tagged=true,true,true
+    tick()
+    local button=frames.RiftTaxiAction6
+    assert(taxi.current.bound and #taxi.current.slots==1 and pick(taxi.current)=="A1")
+    assert(button and button.visible and button.macro=="cast "..disrupt.name)
+    assert(frames.RiftTaxiAction6Text.text:find(disrupt.name,1,true))
+    assert(frames.RiftTaxiAction5.macro=="stopcasting\nstopattack")
+    locked=true
+    cast={abilityName="Windup",remaining=1.25,duration=2}
+    local function prompt()
+        tick()
+        return frames.RiftTaxiLine6.text:find("Interrupt",1,true)
+    end
+    assert(prompt() and not pick(taxi.current) and frames.RiftTaxiLine6.text:find(disrupt.name,1,true))
+    for k,v in pairs({remaining=.05,expired=.1,duration=.5,uninterruptible=true}) do
+        local old=cast[k]
+        cast[k]=v
+        assert(not prompt() and pick(taxi.current)=="A1",k)
+        cast[k]=old
+    end
+    for k,v in pairs({target="other",outOfRange=true,unusable=true,costEnergy=90,
+        currentCooldownRemaining=3,currentCooldownPaused=true}) do
+        local old=disrupt[k]
+        disrupt[k]=v
+        assert(not prompt() and pick(taxi.current)=="A1",k)
+        disrupt[k]=old
+    end
+    who.combat=nil
+    assert(not prompt())
+    who.combat=true
+    mob.relation=nil
+    assert(not prompt())
+    mob.relation="hostile"
+    assert(prompt())
+    learned.Disrupt=nil
+    assert(not prompt() and pick(taxi.current)=="A1")
+    assert(button.macro=="cast "..disrupt.name)
+    learned.Disrupt=true
+    who.id,ids.player="switched","switched"
+    assert(not prompt() and not taxi.current.bound and not pick(taxi.current))
+    locked=false
+    assert(prompt())
+    -- Ambiguous, ground-target, channeled and multi-target abilities must
+    -- not be silently bound as interrupts, even if the name looks valid.
+    details.Clone=attack("Clone","Interrupts the target.")
+    details.Clone.name,learned.Clone=disrupt.name:lower(),true
+    assert(not prompt() and not button.visible and not button.macro)
+    details.Clone.passive=true
+    assert(not prompt() and not button.visible, "excluded names must not collide with an active spell")
+    learned.Clone=nil
+    for k,v in pairs({positioned=true,passive=true,channeled=true,castingTime=1,costPlanarCharge=1,
+        description="Interrupts target foe. Hits all nearby enemies."}) do
+        local old=disrupt[k]
+        disrupt[k]=v
+        assert(not prompt() and not button.visible,k)
+        disrupt[k]=old
+    end
+    assert(prompt())
+    journal={}
+    tick()
+    assert(not button.visible and not taxi.current.bound)
+end
+print("Independent interrupt, readiness, exclusions and locked identity checks passed")
+
+-- Long translated or compound names must not paint onto another control.
+-- Keep the complete original in the macro and the decision hint.
+do
+    local text="A Very Long Single Target Spell Name"
+    local spell=attack("Long","Deals 253 Fire damage.")
+    spell.name=text
+    learned,details={Long=true},{Long=spell}
+    journal={q1=true}
+    tick()
+    local f,label=frames.RiftTaxiAction1,frames.RiftTaxiAction1Text
+    assert(f.visible and f.macro=="cast "..text)
+    assert(label.wrap and label.width<f.width and label.height<=f.height)
+    assert(frames.RiftTaxiLine6.text:find(text,1,true))
+    assert(not frames.RiftTaxiAction6.visible)
+end
+print("Bounded spell captions and full recommendation names passed")
+
+-- The optional status grid is local and inactive on reload. It carries
+-- compact observations, never an arbitrary macro or input string.
+do
+    who.combat,ids["player.target"]=nil,nil
+    ids["player.target.target"]=nil
+    mob.healthMax=100
+    mob.name,mob.tagged,mob.combat="Scout",nil,nil
+    Inspect.Unit.List=function() return {near=false} end
+    seen.near.health=90
+    journal={}
+    tick()
+    local link=frames.RiftTaxiLink
+    assert(link and not taxi.linkEpoch)
+    link.click()
+    tick()
+    assert(taxi.linkEpoch and frames.RiftTaxiGrid.visible)
+    local epoch=taxi.linkEpoch
+    assert(slash("hide"):find("IA link",1,true))
+    assert(slash("status"):find("link on",1,true))
+    assert(frames.RiftTaxiLive.visible and frames.RiftTaxiGrid.visible and taxi.linkEpoch==epoch)
+    assert(#taxi.linkPacket(taxi.current,12)==78)
+    assert(math.floor(taxi.linkPacket(taxi.current,12)[4]/32)%2==0)
+    interactions.mail=true
+    assert(math.floor(taxi.linkPacket(taxi.current,12)[4]/32)%2==1)
+    interactions.mail=false
+    assert(not frames.RiftTaxiAction7.visible)
+    journal={q1=true}
+    tick()
+    local selectButton=frames.RiftTaxiAction7
+    assert(selectButton.visible and selectButton.macro=="targetexact Roaming Scout")
+    selectButton.enter()
+    tick()
+    local packet=taxi.linkPacket(taxi.current,14)
+    samplesForPython.search=packet
+    assert(packet[61]==7 and packet[59]==2 and packet[58]==1 and packet[60]==0)
+    selectButton.leave()
+    -- Defense has no enemy noun. A nearby, fully visible party member
+    -- actively fighting a hostile NPC is usable for selection only.
+    local goal=taxi.current.objective.description
+    local original=q.objective[taxi.current.index]
+    -- The label and incidental attacker were observed in Silverwood.
+    -- The exact leader names below are examples, not a boss roster.
+    do
+        local priorList,priorMarkers,oldName=Inspect.Unit.List,original.indicator,mob.name
+        local oldX,oldY,oldZ=mob.coordX,mob.coordY,mob.coordZ
+        local x,y,z=who.coordX,who.coordY,who.coordZ
+        original.description="Kill leaders of the Goblin War Council in Sterling Hills 1/2"
+        original.indicator={{x=x+6,y=y,z=z,radius=20}}
+        local foe=visible("leader","Goblin Flameweaver",x+6)
+        foe.coordY,foe.coordZ,foe.relation=y,z,"hostile"
+        seen.leader=foe
+        Inspect.Unit.List=function() return {leader=false} end
+        tick()
+        assert(not taxi.current.canTarget and not selectButton.visible,"role is not an NPC name")
+        local packet=taxi.linkPacket(taxi.current,73)
+        assert(packet[58]==1 and packet[59]==1 and packet[60]==0,"keep travelling toward the marker")
+        for _,name in ipairs({"Leader of the Goblin War Council","Goblin War Council Leader"}) do
+            foe.name=name
+            now=now+1
+            tick()
+            assert(selectButton.visible and selectButton.macro=="targetexact "..name)
+            mob.name,mob.coordX,mob.coordY,mob.coordZ=name,x+6,y,z
+            ids["player.target"]="mob"
+            tick()
+            assert(taxi.targetReason(taxi.current,taxi.current.target)=="objective")
+            for _,bad in ipairs({"Goblin", "Goblin Flameweaver", "Council Leader",
+                    "Goblin War Council Leader Guard","Leader of the Other Council"}) do
+                mob.name=bad
+                tick()
+                assert(not pick(taxi.current),bad)
+            end
+            mob.name,mob.coordX=name,x+50
+            tick()
+            assert(not pick(taxi.current),"outside the active marker")
+            ids["player.target"]=nil
+        end
+        -- A named boss known only from the party is an assist. Do not
+        -- attribute a kill or keep targeting it when that proof goes away.
+        foe.name,foe.combat="Captain Unknown",true
+        seen.partner=visible("partner","Member",x+4)
+        seen.partner.player,seen.partner.combat=true,true
+        seen.partner.coordY,seen.partner.coordZ=y,z
+        ids.group02,ids["group02.target"]="partner","leader"
+        now=now+1
+        tick()
+        assert(taxi.current.canTarget and selectButton.macro=="targetexact Captain Unknown")
+        ids["player.target"]="leader"
+        tick()
+        assert(taxi.targetReason(taxi.current,taxi.current.target)=="assist")
+        foe.coordX=x+50
+        tick()
+        assert(not taxi.targetReason(taxi.current,taxi.current.target),"unrelated fight outside the circle")
+        foe.coordX=x+6
+        seen.partner.combat=false
+        tick()
+        assert(not taxi.targetReason(taxi.current,taxi.current.target),"lost party evidence")
+        ids["player.target"],ids.group02,ids["group02.target"]=nil,nil,nil
+        seen.leader,seen.partner=nil,nil
+        original.description,original.indicator=goal,priorMarkers
+        mob.name,mob.coordX,mob.coordY,mob.coordZ=oldName,oldX,oldY,oldZ
+        Inspect.Unit.List=priorList
+        tick()
+    end
+    -- A plural creature category is not the literal name to target.
+    -- The label comes from the field. The NPC names are synthetic.
+    do
+        local oldMarkers, oldList, oldName = original.indicator, Inspect.Unit.List, mob.name
+        local oldX,oldY,oldZ=mob.coordX,mob.coordY,mob.coordZ
+        local x, y, z = who.coordX, who.coordY, who.coordZ
+        local mark={x=x+11, z=z, y=y, radius=20}
+        original.description="Kill Flame Borne Creatures in the Scoria Pit 0/5"
+        original.indicator={[4]=mark}
+        Inspect.Unit.List=function() return {} end
+        tick()
+        assert(not selectButton.visible and not taxi.current.canTarget, "no literal category macro")
+        local creature=visible("fire","Flame-Borne Ravager",x+8)
+        creature.relation,creature.coordY,creature.coordZ="hostile",y,z
+        seen.fire=creature
+        Inspect.Unit.List=function() return {fire=false} end
+        now=now+1
+        tick()
+        assert(selectButton.visible and selectButton.macro=="targetexact Flame-Borne Ravager")
+        assert(taxi.linkPacket(taxi.current,70)[59]==2)
+        creature.coordX=x+90
+        tick()
+        assert(not selectButton.visible and not taxi.current.nearby,"cancel stale category selection")
+        creature.coordX=x+8
+        now=now+1
+        tick()
+        assert(selectButton.visible)
+        creature.health=0
+        tick()
+        assert(not selectButton.visible and not taxi.current.nearby,"dead candidate")
+        creature.health=100
+        mob.name,mob.coordX,mob.coordY,mob.coordZ=creature.name,x+8,y,z
+        ids["player.target"]="mob"
+        tick()
+        local function objective()
+            local packet=taxi.linkPacket(taxi.current,71)
+            return packet[59]==3 and taxi.targetReason(taxi.current,taxi.current.target)=="objective"
+        end
+        assert(objective(),"hostile family member under a valid indicator")
+        -- A same-name selection does not inherit the scan's eligibility.
+        for key,bad in pairs({coordX=x+40,coordZ=z+40,zone="elsewhere",tagged="other",
+                name="Flame Borneal Warden",health=0,player=true,pvp=true,
+                availability="partial",relation="friendly",blocked=true}) do
+            local old=mob[key]
+            mob[key]=bad
+            tick()
+            assert(not objective() and not pick(taxi.current),key)
+            mob[key]=old
+        end
+        for _,name in ipairs({"Flame", "Borne Ravager", "Ancient Flame Borne",
+                "Flame Borne Ravager Keeper", "Scoria Pit", "Flame Borne's Pet"}) do
+            mob.name=name
+            tick()
+            assert(not objective(),name)
+        end
+        mob.name,mob.relation=creature.name,nil
+        tick()
+        assert(not objective(),"neutral creature")
+        mob.relation="hostile"
+        ids["player.target.owner"]="someone"
+        tick()
+        assert(not objective(),"pet")
+        ids["player.target.owner"]=nil
+        tick()
+        assert(objective(),"eligibility returns only after a fresh check")
+        for _,radius in ipairs({0,255,-10,"20"}) do
+            mark.radius=radius
+            assert(not taxi.targetReason(taxi.current,taxi.current.target))
+        end
+        mark.radius=20
+        original.indicator={mark,{x=x+40,z=z,radius=3}}
+        mark.radius=6
+        mob.coordX=x+40
+        tick()
+        assert(not objective(),"separate circles")
+        mob.coordX=x+8
+        mark.radius=20
+        original.indicator=nil
+        tick()
+        assert(not objective(),"no area")
+        original.indicator={mark}
+        for _,label in ipairs({"Kill creatures", "Kill Borne Creatures in camp",
+                "Defend Flame Borne Creatures", "Free Flame Borne Creatures",
+                "Kill Scouts near Flame Borne Creatures"}) do
+            original.description=label
+            tick()
+            assert(not objective(),label)
+        end
+        original.description,original.indicator=goal,oldMarkers
+        mob.coordX,mob.coordY,mob.coordZ=oldX,oldY,oldZ
+        mob.name,ids["player.target"],seen.fire=oldName,nil,nil
+        Inspect.Unit.List=oldList
+        tick()
+    end
+    original.description="Defend the camp"
+    seen.ally=visible("ally","Member",4)
+    seen.ally.player,seen.ally.combat=true,true
+    seen.other.combat,seen.other.relation,seen.other.healthMax=true,"hostile",100
+    ids.group01,ids["group01.target"]="ally","other"
+    tick()
+    assert(selectButton.visible and selectButton.macro=="targetexact Charger")
+    assert(taxi.current.bound and taxi.current.canTarget and not pick(taxi.current))
+    ids["player.target"]="other"
+    tick()
+    assert(taxi.targetReason(taxi.current,taxi.current.target)=="assist")
+    assert(not taxi.current.canTarget)
+    ids["player.target"]=nil
+    seen.other.player=true
+    tick()
+    assert(not taxi.current.canTarget)
+    seen.other.player=nil
+    seen.ally.combat=nil
+    tick()
+    assert(not taxi.current.canTarget)
+    ids.group01,ids["group01.target"]=nil,nil
+    -- Escort motion uses the visible NPC itself. Never target, attack
+    -- or interact with the guide, even when its name is a valid macro.
+    do
+        original.description="Escort Captain Grey to the outpost"
+        local guide=visible("guide","Captain Grey",who.coordX+15)
+        guide.coordY,guide.coordZ,guide.relation=who.coordY,who.coordZ,"friendly"
+        seen.guide=guide
+        Inspect.Unit.List=function() return {guide="group02.target"} end
+        ids["group02.target"]="guide"
+        local function escort()
+            tick()
+            assert(taxi.current,frames.RiftTaxiLine2.text)
+            local packet=taxi.linkPacket(taxi.current,49)
+            assert(not taxi.current.interaction and not pick(taxi.current))
+            return packet
+        end
+        local travel=escort()
+        assert(travel[58]==4 and travel[59]==2 and travel[73]>=32,"missing escort")
+        assert(not selectButton.visible and not taxi.current.canTarget)
+        samplesForPython.escort=travel
+        guide.coordX=guide.coordX+1
+        assert(escort()[73]>=32 and taxi.current.nearby.x==guide.coordX,"stale guide")
+        for field,value in pairs({relation="hostile",name="Captain Greyhound",player=true,
+            health=0,availability="partial",blocked=true,pvp=true,zone="elsewhere",offline=true}) do
+            local old=guide[field]
+            guide[field]=value
+            assert(escort()[73]<32,field)
+            guide[field]=old
+            now=now+1.1
+            assert(escort()[73]>=32,"reacquire "..field)
+        end
+        ids["group02.target.owner"]="owner"
+        assert(escort()[73]<32)
+        ids["group02.target.owner"]=nil
+        -- A nearby fighter may need help. When the fight ends the
+        -- current escort position should immediately take precedence.
+        ids.group01,ids["group01.target"],seen.ally.combat="ally","other",true
+        now=now+1.1
+        assert(escort()[73]<32 and selectButton.visible)
+        assert(selectButton.macro=="targetexact Charger")
+        ids.group01,ids["group01.target"],seen.ally.combat=nil,nil,nil
+        assert(escort()[73]>=32 and not selectButton.visible)
+        seen.guide,ids["group02.target"]=nil,nil
+        assert(escort()[73]<32)
+    end
+    print("Live escort motion, exclusions, assist and reacquisition passed")
+    -- Only explicit non-combat goals and a verified, living, unowned
+    -- non-hostile NPC may expose the separate interaction control.
+    original.description="Free the Captive Scouts in the camp 0/3"
+    local captive=visible("captive","Captive Scout",who.coordX+2)
+    captive.coordY,captive.coordZ=who.coordY,who.coordZ
+    captive.relation,captive.healthMax="friendly",100
+    seen.captive=captive
+    Inspect.Unit.List=function() return {captive=false} end
+    tick()
+    assert(selectButton.visible and selectButton.macro=="targetexact Captive Scout")
+    local interact=frames.RiftTaxiAction8
+    assert(not interact.visible and not pick(taxi.current))
+    ids["player.target"]="captive"
+    tick()
+    assert(interact.visible and interact.macro=="interact" and not selectButton.visible)
+    interact.enter()
+    tick()
+    local use=taxi.linkPacket(taxi.current,55)
+    samplesForPython.interact=use
+    assert(use[58]==3 and use[59]==6 and use[60]==8 and use[61]==8)
+    assert(not pick(taxi.current))
+    -- The unrounded distance can be under three when the serialized
+    -- point is just outside. Keep the target, but ask for one more step.
+    captive.coordX,captive.coordZ=who.coordX+2.997,who.coordZ+.0625
+    tick()
+    samplesForPython.interactEdge=taxi.linkPacket(taxi.current,55)
+    assert(taxi.current.canInteract and samplesForPython.interactEdge[60]==0,
+        "rounded interaction beyond reach")
+    captive.coordZ=who.coordZ
+    captive.coordX=who.coordX+20
+    tick()
+    assert(not interact.visible and taxi.linkPacket(taxi.current,56)[59]==6)
+    captive.coordX=who.coordX+2
+    for _,flag in ipairs({"player","combat","pvp","offline","blocked"}) do
+        captive[flag]=true
+        tick()
+        assert(not interact.visible and taxi.linkPacket(taxi.current,57)[60]==0, flag)
+        captive[flag]=nil
+    end
+    captive.relation="hostile"
+    tick()
+    assert(not interact.visible)
+    captive.relation="friendly"
+    ids["player.target.owner"]="ally"
+    tick()
+    assert(not interact.visible)
+    ids["player.target.owner"]=nil
+    original.description="Use a bomb on the captive scout"
+    tick()
+    assert(not interact.visible)
+    interact.leave()
+    -- O Yule Tree is an interaction. Exercise the synthetic UI, grid
+    -- and Python pilot with a named non-hostile unit inside three yards.
+    -- The unit type is a fixture, not evidence of a live interactable.
+    do
+        local count,done=original.count,original.countDone
+        original.description="Decorate the Unadorned Yule Trees"
+        original.count,original.countDone=11,0
+        ids["player.target"]=nil
+        captive.name="Unadorned Yule Tree"
+        for _=1,4 do tick() end
+        assert(selectButton.visible and selectButton.macro=="targetexact Unadorned Yule Tree")
+        assert(not interact.visible and not pick(taxi.current))
+        ids["player.target"]="captive"
+        tick()
+        assert(interact.visible and interact.macro=="interact" and not pick(taxi.current))
+        interact.enter()
+        tick()
+        samplesForPython.decorate=taxi.linkPacket(taxi.current,58)
+        -- Only the selected row fits in the visible grid. A sparse
+        -- second row with credit must still veto a new zero start.
+        local current=taxi.current
+        local journal=current.quest.objective
+        local second={description="Kill Blackcloud Cyborgs",count=2,countDone=0}
+        current.quest.objective={[current.index]=current.objective,bonus=second}
+        assert(taxi.linkPacket(current,58)[58]==12)
+        second.countDone=1
+        samplesForPython.decorateStarted=taxi.linkPacket(current,58)
+        assert(samplesForPython.decorateStarted[58]==128+12,"missed other progress")
+        second.countDone=nil
+        assert(taxi.linkPacket(current,58)[58]==128+12,"missing count treated as zero")
+        second.countDone,second.complete=0,true
+        assert(taxi.linkPacket(current,58)[58]==128+12,"completed side objective")
+        current.quest.objective=journal
+        interact.leave()
+        captive.name="Decorated Yule Tree"
+        tick()
+        assert(not interact.visible and not pick(taxi.current))
+        captive.name="Captive Scout"
+        original.count,original.countDone=count,done
+    end
+    -- The object of "douse" is the fire, but the named control is
+    -- the water barrel. A map area alone must never be clickable.
+    do
+        original.description="Douse bonfires of mutant hunters using nearby water barrels 0/10"
+        ids["player.target"]=nil
+        tick()
+        assert(taxi.interactSubject(original)=="water barrels","dousing implement not recognized")
+        local area=taxi.linkPacket(taxi.current,58)
+        assert(area[58]==3 and area[62]==3 and area[73]>=128 and not interact.visible and not selectButton.visible)
+        assert(taxi.interaction(original):find("water barrels",1,true))
+        captive.name="Water Barrel"
+        for _=1,4 do tick() end
+        assert(selectButton.visible and selectButton.macro=="targetexact Water Barrel")
+        ids["player.target"]="captive"
+        tick()
+        assert(interact.visible and not pick(taxi.current) and taxi.linkPacket(taxi.current,59)[60]==8)
+        for _,name in ipairs({"Mutant Hunter","Bonfire","Water Barrel Guard","Ancient Water Barrel"}) do
+            captive.name=name
+            tick()
+            assert(not interact.visible and not pick(taxi.current),name)
+        end
+        captive.name="Water Barrel"
+        for _,label in ipairs({"Douse the flames", "Use water barrels on the fires",
+                "Douse bonfires using nearby water barrels or spells", "Kill water barrels",
+                "Douse the camp using nearby explosives"}) do
+            assert(not taxi.interactSubject({description=label}),label)
+        end
+        captive.name="Captive Scout"
+        original.description="Use a bomb on the captive scout"
+        tick()
+    end
+    -- A non-kill adventure can draw aggro. A row hidden before secure
+    -- combat starts cannot be made visible until combat ends. The real
+    -- link must preserve the ready row but never attack a bystander.
+    original.description="Place a drill on volatile ground and pick up any gems found 0/8"
+    ids["player.target"]=nil
+    tick()
+    assert(taxi.current.bound and frames.RiftTaxiAction1.visible, "prebind defensive row")
+    local fixed=frames.RiftTaxiAction1.macro
+    assert(not taxi.current.canTarget and not pick(taxi.current))
+    ids["player.target"]=mob.id
+    locked,who.combat,mob.combat=true,true,true
+    tick()
+    assert(not pick(taxi.current) and taxi.linkPacket(taxi.current,71)[60]==0)
+    ids["player.target.target"]=who.id
+    tick()
+    local response=taxi.linkPacket(taxi.current,72)
+    samplesForPython.defend=response
+    assert(response[59]==4 and response[60]==1 and frames.RiftTaxiAction1.macro==fixed)
+    assert(taxi.current.bound and frames.RiftTaxiAction1.visible)
+    ids["player.target.target"]=nil
+    tick()
+    assert(not pick(taxi.current) and taxi.linkPacket(taxi.current,73)[60]==0)
+    locked,who.combat,mob.combat=false,nil,nil
+    ids["player.target"]=nil
+    tick()
+    print("Non-kill IA prebinds defensive controls without authorizing bystander combat")
+    Inspect.Unit.List=function() return {near=false} end
+    original.description=goal
+    ids["player.target"]=mob.id
+    tick()
+    frames.RiftTaxiAction1.enter()
+    tick()
+    packet=taxi.linkPacket(taxi.current,17)
+    samplesForPython.attack=packet
+    assert(packet[61]==1 and packet[59]==3 and packet[60]==1)
+    assert(not selectButton.visible)
+    do
+        -- The rounded grid can disagree with the precise client in
+        -- either direction. A cooldown is never a reason to move when
+        -- actually inside. Neither correction represents a cast.
+        local s=taxi.current
+        local t,p=s.target,s.player
+        local x,y,z=t.coordX,t.coordY,t.coordZ
+        local a=s.abilities[s.slots[1].id]
+        local old=a.currentCooldownRemaining
+        local reach=s.slots[1].reach
+        t.coordX,t.coordY,t.coordZ=p.coordX+reach+.003,p.coordY,p.coordZ
+        samplesForPython.beyond=taxi.linkPacket(s,17)
+        assert(samplesForPython.beyond[60]==64)
+        t.coordX,t.coordZ=p.coordX+reach-.003,p.coordZ+.0625
+        a.currentCooldownRemaining=2
+        samplesForPython.within=taxi.linkPacket(s,17)
+        assert(samplesForPython.within[60]==128)
+        a.currentCooldownRemaining=old
+        assert(taxi.linkPacket(s,17)[60]==1)
+        -- A target may be geometrically within range yet rejected by
+        -- the learned ranged builder. Only an explicit refusal for the
+        -- correct target, with no other blocker, warrants closing in.
+        t.coordX,t.coordZ=p.coordX+reach-4,p.coordZ
+        a.outOfRange=true
+        samplesForPython.refused=taxi.linkPacket(s,18)
+        assert(samplesForPython.refused[60]==192,"lost range rejection inside learned reach")
+        for key,value in pairs({target="other",currentCooldownPaused=true,currentCooldownRemaining=1,
+                costEnergy=900,rangeMin=10,unusable=true}) do
+            local save=a[key]
+            a[key]=value
+            assert(taxi.linkPacket(s,18)[60]==0,"range rejection masked "..key)
+            a[key]=save
+        end
+        for key,value in pairs({combat=true,afk=true,pvp=true,health=40}) do
+            local save=p[key]
+            p[key]=value
+            assert(taxi.linkPacket(s,18)[60]==0,"range while "..key)
+            p[key]=save
+        end
+        t.coordX=p.coordX+reach/2
+        assert(taxi.linkPacket(s,18)[60]==0,"too close to advance")
+        t.coordX=p.coordX+reach-4
+        a.outOfRange=nil
+        assert(taxi.linkPacket(s,18)[60]==1)
+        -- A matching name can outlive its unit coordinates. A marker
+        -- with no height remains a marker and has no spell range.
+        local markers=s.objective.indicator
+        s.objective.indicator={{x=p.coordX+reach,z=p.coordZ}}
+        t.coordY=nil
+        local fallback=taxi.linkPacket(s,17)
+        assert(fallback[59]==1 and fallback[60]==0)
+        s.objective.indicator=markers
+        t.coordX,t.coordY,t.coordZ=x,y,z
+    end
+    frames.RiftTaxiAction1.leave()
+    handlers.complete(nil,{q1=true})
+    journal={}
+    tick()
+    packet=taxi.linkPacket(taxi.current,18)
+    samplesForPython.complete=packet
+    assert(packet[71]==1 and packet[58]==0)
+    assert(not taxi.targetCommand({name="Scout\nsay no"},"scouts"))
+    assert(not taxi.targetCommand({name="Stray"},"scouts"))
+    link.click()
+    tick()
+    assert(not taxi.linkEpoch and not frames.RiftTaxiGrid.visible)
+    assert(not selectButton.visible)
+end
+print("Opt-in display, observed hover and safe target selection passed")
+
+-- An explicit, cost-checked self-heal gets a dedicated binding. Its
+-- availability cannot substitute for the identity of a hostile target.
+do
+    local heal={id="Aid",name="Quick Recovery",target=who.id,
+        description="Heals the caster for 200 to 235 health.",costEnergy=20}
+    who.combat,who.afk,who.pvp,who.healthMax,who.health,who.energy=nil,nil,nil,100,100,50
+    ids["player.target"]=nil
+    learned,details={A1=true,Aid=true},{A1=bolt,Aid=heal}
+    journal={q1=true}
+    frames.RiftTaxiLink.click()
+    local function status()
+        tick()
+        assert(taxi.current,frames.RiftTaxiLine2.text)
+        return taxi.linkPacket(taxi.current,91)
+    end
+    local before=status()
+    local button=frames.RiftTaxiAction9
+    assert(button.visible and button.macro=="cast Quick Recovery" and before[60]==0)
+    -- Rank in units of this character's health. A stronger heal that
+    -- targets somebody else or is unaffordable must not hide this one.
+    local other={id="Other",name="Vitality",target="ally",costEnergy=20,
+        description="Heals you for 2,500 health."}
+    learned.Other,details.Other=true,other
+    status()
+    assert(button.macro=="cast Quick Recovery","unrelated target hid self heal")
+    other.target,other.costEnergy=who.id,60
+    status()
+    assert(button.macro=="cast Quick Recovery","expensive heal hid usable heal")
+    other.costEnergy=10
+    other.description="Heals you for 25% of maximum health."
+    who.healthMax,who.health=2000,2000
+    status()
+    assert(button.macro=="cast Vitality","percentage should be 500 health")
+    other.currentCooldownRemaining=3
+    status()
+    assert(button.macro=="cast Quick Recovery","cooldown hid ready alternative")
+    other.currentCooldownRemaining=nil
+    who.healthMax,who.health=100,100
+    locked,who.combat,who.health=true,true,32
+    other.description="Heals you for 900 health."
+    assert(status()[60]==9 and button.macro=="cast Quick Recovery","lost locked heal")
+    learned.Other,details.Other=nil,nil
+    button.enter()
+    local hurt=status()
+    samplesForPython.recovery=hurt
+    assert(hurt[60]==9 and hurt[61]==9 and hurt[57]==0 and hurt[73]%16>=8)
+    ids["player.target"],ids["player.target.target"],mob.combat=mob.id,who.id,true
+    who.health=48
+    local both=status()
+    assert(both[60]==1 and both[73]>=64,"ready defense hidden by healing")
+    samplesForPython.hurtDefense=both
+    who.health=32
+    assert(status()[60]==9 and status()[73]<64,"attack available at critical health")
+    ids["player.target"],ids["player.target.target"],mob.combat=nil,nil,nil
+    for k,v in pairs({target="someone",name="Other",currentCooldownRemaining=3,unusable=true,
+        castingTime=1,costEnergy=88,costPlanarCharge=1,currentCooldownPaused=true,positioned=true,
+        description="Heals allies for 200 health.",channeled=true,passive=true}) do
+        local old=heal[k]
+        heal[k]=v
+        assert(status()[60]~=9,k)
+        heal[k]=old
+    end
+    who.health=55
+    assert(status()[60]==0)
+    who.health=44
+    assert(status()[60]==9)
+    local role=who.role
+    who.role="other role"
+    local changed=status()
+    assert(changed[60]~=9 and changed[73]%2==0,"stale role bindings")
+    who.role=role
+    learned.Twin,details.Twin=true,{id="Twin",name="QUICK RECOVERY",passive=true}
+    assert(status()[60]~=9,"ambiguous localized name")
+    learned.Twin,details.Twin=nil,nil
+    assert(status()[60]==9)
+    who.health=0
+    assert(status()[60]==0)
+    who.health,locked,who.combat=100,false,nil
+    button.leave()
+    journal={}
+    tick()
+    assert(not button.visible)
+    print("Self recovery checks actual self target, health, role, cost and lock")
+end
+
+-- Only a newly granted, unambiguous, non-positioned quest spell whose
+-- effect and name match a concrete tool may be offered at a point marker.
+do
+    local drill={id="Drill",name="Place Drill",description="Places a drill on volatile ground."}
+    local goal=q.objective[1]
+    local oldText,oldIndicators,oldY=goal.description,goal.indicator,who.coordY
+    who.coordY=8
+    local mark={x=who.coordX+2,y=who.coordY,z=who.coordZ}
+    goal.indicator={mark}
+    goal.description="Place a drill on volatile ground and pick up any gems found 0/8"
+    journal={q1=true}
+    learned.Drill,details.Drill=true,drill
+    local function packet()
+        tick()
+        assert(taxi.current,frames.RiftTaxiLine2.text)
+        return taxi.linkPacket(taxi.current,92)
+    end
+    local first=packet()
+    samplesForPython.tool=first
+    assert(first[58]==8 and first[59]==1 and first[60]==10 and first[73]>=16)
+    -- A three-unit distance along a single grid axis is still valid.
+    -- Off-axis rounding must not advertise an undecodable placement.
+    mark.x,mark.z=who.coordX+2.997,who.coordZ+.0625
+    local edge=packet()
+    samplesForPython.toolEdge=edge
+    assert(taxi.current.toolReady and edge[59]==1 and edge[60]==0,"rounded tool beyond reach")
+    mark.x,mark.z=who.coordX+3,who.coordZ
+    assert(packet()[60]==10)
+    mark.x=who.coordX+2
+    local button=frames.RiftTaxiAction10
+    assert(button.visible and button.macro=="cast Place Drill")
+    for k,v in pairs({target="mob",name="Soul Recall",description="Places a trap.",
+        currentCooldownRemaining=2,unusable=true,passive=true,positioned=true,costEnergy=1,
+        costPlanarCharge=1,stealthRequired=true,channeled=true}) do
+        local old=drill[k]
+        drill[k]=v
+        assert(packet()[60]~=10,k)
+        drill[k]=old
+    end
+    for k,v in pairs({radius=30,y=who.coordY+7,x=who.coordX+12}) do
+        local old=mark[k]
+        mark[k]=v
+        assert(packet()[60]~=10,k)
+        mark[k]=old
+    end
+    mark.y=nil
+    assert(packet()[60]~=10)
+    mark.y=0
+    assert(packet()[60]~=10)
+    mark.y=who.coordY
+    locked=true
+    assert(packet()[60]~=10)
+    locked=false
+    assert(packet()[60]==10)
+    -- The client may leave every point in the list after a use. A
+    -- nearer area, missing floor or high ledge is never a placement.
+    local other={x=mark.x+8,y=mark.y,z=mark.z}
+    local beforeX=who.coordX
+    goal.indicator={{x=who.coordX,y=who.coordY,z=who.coordZ,radius=20},
+        {x=who.coordX,z=who.coordZ}, {x=who.coordX,y=who.coordY+40,z=who.coordZ},mark,other}
+    button.enter()
+    assert(packet()[60]==10 and taxi.current.site.x==mark.x,"usable point hidden")
+    button.click()
+    assert(packet()[59]==0 and not taxi.current.toolReady,"attempt must await progress")
+    mark.x=mark.x+.25
+    goal.countDone=1
+    local nextPoint=packet()
+    assert(nextPoint[59]==1 and nextPoint[60]==0 and taxi.current.site.x==other.x)
+    who.coordX=other.x
+    assert(packet()[60]==10 and taxi.current.site.x==other.x)
+    button.click()
+    goal.countDone=2
+    assert(packet()[59]==0 and not taxi.current.site,"repeated an attempted site")
+    button.leave()
+    mark.x,who.coordX,goal.countDone=mark.x-.25,beforeX,0
+    goal.indicator={mark}
+    -- An ability already present before the quest is not a new grant.
+    journal={}
+    tick()
+    journal={q1=true}
+    assert(packet()[60]~=10 and not button.visible)
+    goal.description="Travel to the eastern ridge"
+    assert(packet()[58]==7 and not button.visible)
+    samplesForPython.travel=packet()
+    goal.description="Go back to speak with a merchant"
+    assert(packet()[58]==5)
+    goal.description,goal.indicator,who.coordY=oldText,oldIndicators,oldY
+    learned.Drill,details.Drill=nil,nil
+    journal={}
+    frames.RiftTaxiLink.click()
+    tick()
+    print("Quest tool checks grant, identity, marker, constraints and travel classification")
+end

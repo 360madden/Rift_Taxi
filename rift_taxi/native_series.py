@@ -7,6 +7,8 @@ A full executable-SHA/window admission brackets the entire series.
 
 No key/mouse input, injected movement, native writes, Lua calls, auto-selection,
 or promotion to a qualified actor pose. Original samples remain candidate-only.
+Decoder timing describes acquisition in the observer's monotonic clock domain.
+Producer freshness requires independent evidence.
 """
 from __future__ import annotations
 
@@ -17,7 +19,8 @@ import time
 from typing import Callable, Protocol
 
 from .native_candidate import PositionFacingCandidate, decode_current_build_candidate
-from .native_capture import CandidateCaptureRefused
+from .ability_facing import describe_ability_facing
+from .native_capture import CandidateCaptureRefused, owned_havok_evidence
 from .native_memory import ProcessPin, MainModule, ReadOnlyNativeSession
 from .key_observation import (
     KeyObservationUnavailable, KeySnapshotSource, Win32KeySnapshot,
@@ -130,6 +133,9 @@ def _row(raw: PositionFacingCandidate, index: int, *,
             "positionPlanarAngleDegreesCandidate": m.position_planar_angle_degrees_candidate,
             "actorHeadingVerified": False,
         }
+        if m.position_primary_raw_bits is not None:
+            record["matrixEvidence"]["abilityFacingCandidate"] = describe_ability_facing(
+                raw.build_sha256, m.position_primary_raw_bits)
     if guard:
         g = raw.refresh_guard_candidate
         if g is None or g.known_writer_executed or g.passive_xyz_freshness_qualified:
@@ -243,6 +249,7 @@ def observe_native_series(
     include_refresh_guard_candidate: bool = True,
     include_actor_translation_candidate: bool = False,
     include_zone_key_candidate: bool = False,
+    include_owned_havok_candidate: bool = False,
     observe_manual_keys: bool = False,
     inspect: Callable = inspect_desktop,
     api_factory: Callable[[], FastProbe] = Win32DesktopProbe,
@@ -267,7 +274,8 @@ def observe_native_series(
     if any(type(b) is not bool for b in (include_matrix_candidate,
                                         include_refresh_guard_candidate,
                                         include_actor_translation_candidate,
-                                        include_zone_key_candidate, observe_manual_keys)):
+                                        include_zone_key_candidate, include_owned_havok_candidate,
+                                        observe_manual_keys)):
         raise ValueError("optional native field switches must be boolean")
     if (type(pid) is not int or pid <= 0
             or type(start_utc_ticks) is not int or start_utc_ticks <= 0
@@ -303,6 +311,7 @@ def observe_native_series(
     rows: list[dict] = []
     previous_owner: str | None = None
     previous_zone_key: int | None = None
+    previous_havok_binding: dict | None = None
     previous_sample_time: float | None = None
     opts = {}
     if include_matrix_candidate:
@@ -313,6 +322,8 @@ def observe_native_series(
         opts["include_actor_translation_candidate"] = True
     if include_zone_key_candidate:
         opts["include_zone_key_candidate"] = True
+    if include_owned_havok_candidate:
+        opts["include_owned_havok_candidate"] = True
 
     with open_session(pin) as session:
         if (not isinstance(session.pin, ProcessPin)
@@ -365,12 +376,36 @@ def observe_native_series(
             record = _row(raw, i + 1, matrix=include_matrix_candidate,
                           guard=include_refresh_guard_candidate,
                           translation=include_actor_translation_candidate,
-                           zone=include_zone_key_candidate)
+                          zone=include_zone_key_candidate)
+            try:
+                havok = owned_havok_evidence(raw, include_owned_havok_candidate)
+            except CandidateCaptureRefused as error:
+                raise SeriesUnavailable(str(error)) from error
+            if havok is not None:
+                # Stable public owner or process alone cannot distinguish a
+                # reconstructed proxy chain. Keep the entire validated binding.
+                if previous_havok_binding is not None and havok["binding"] != previous_havok_binding:
+                    raise SeriesUnavailable("owned Havok binding changed during native series")
+                previous_havok_binding = havok["binding"]
+                record["ownedHavokEvidence"] = havok
             timestamp = _valid_clock(record["observedMonotonicSeconds"])
             if (not start <= timestamp <= end
                     or (previous_sample_time is not None and timestamp <= previous_sample_time)
                     or end - entered > max_total_s):
                 raise SeriesUnavailable("native source timestamp invalid or series time budget exceeded")
+            decoder_started = raw.native_read_started_monotonic_s
+            has_read_start = decoder_started is not None
+            if rows and has_read_start != ("nativeReadStartMonotonicSeconds" in rows[0]):
+                raise SeriesUnavailable("native read start timestamp availability changed during series")
+            # Production records when the first read began, independently of
+            # the enclosing HWND checks and the decoder's completion timestamp.
+            # Legacy injected readers can only order key polls by completion.
+            read_start = timestamp
+            if decoder_started is not None:
+                read_start = _valid_clock(decoder_started)
+                if not start <= read_start <= timestamp:
+                    raise SeriesUnavailable("native read start timestamp outside observation bracket")
+                record["nativeReadStartMonotonicSeconds"] = read_start
             if previous_owner is not None and record["ownerKeyDecimal"] != previous_owner:
                 raise SeriesUnavailable("player owner changed during native series")
             previous_owner = record["ownerKeyDecimal"]
@@ -384,8 +419,8 @@ def observe_native_series(
             record["captureStartMonotonicSeconds"] = start
             record["captureEndMonotonicSeconds"] = end
             if keyboard is not None:
-                if not (start <= before_keys["atMonotonicSeconds"]
-                        <= timestamp <= after_keys["atMonotonicSeconds"] <= end):
+                if not (start <= before_keys["atMonotonicSeconds"] <= read_start
+                        and timestamp <= after_keys["atMonotonicSeconds"] <= end):
                     raise SeriesUnavailable("Windows key snapshot outside native observation bracket")
                 record["manualWindowsKeyStates"] = {
                     "beforeNativeRead": before_keys,
@@ -460,6 +495,7 @@ def observe_native_series(
             "refreshGuard": include_refresh_guard_candidate,
             "actorTranslation": include_actor_translation_candidate,
             "zoneKey": include_zone_key_candidate,
+            **({"ownedHavok": True} if include_owned_havok_candidate else {}),
             "manualWindowsKeys": observe_manual_keys,
         },
         "qualifications": {

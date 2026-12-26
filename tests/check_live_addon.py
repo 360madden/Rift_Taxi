@@ -1,0 +1,122 @@
+"""Check the packaged Lua add-on and Python controller as a pair, offline.
+
+Run python -I -B tests/check_live_addon.py LUPA_DIRECTORY [INSTALLED_WHEEL_DIR].
+CI uses the current interpreter's site-packages. The optional staging path
+serves isolated local wheel installs. The synthetic Lua client, paired
+field model and test helpers come from the checkout. No user data,
+game UI, native inputs or network calls.
+"""
+import os
+from pathlib import Path
+import runpy
+import sys
+import sysconfig
+
+
+def main() -> None:
+    if not __debug__ or not sys.flags.isolated or len(sys.argv) not in (2, 3):
+        raise RuntimeError("use -I with assertions enabled, Lupa path and optional staging path")
+    installed = Path(sys.argv[2] if len(sys.argv) == 3 else sysconfig.get_path("purelib")).resolve()
+    harness = Path(__file__).resolve().with_name("live_addon.lua")
+    if installed == harness.parent.parent:
+        raise RuntimeError("use an installed wheel, not the checkout")
+    # Apply the command-line isolation check and bind Taxi to the
+    # installed package before adding any checkout-only test helpers.
+    isolate = runpy.run_path(str(harness.with_name("check_local_runtime.py")))
+    attempted = isolate["forbid_external_calls"]()
+    sys.path[:0] = [str(installed), str(Path(sys.argv[1]).resolve())]
+    from lupa.lua51 import LuaRuntime
+    import rift_taxi
+    from rift_taxi.ia.link import Frame, Kind, LENGTH, Source
+    from rift_taxi.ia.navigation import Move
+    from rift_taxi.ia.policy import Click, Pilot, permits
+    from rift_taxi.ia.screen import Layout
+
+    assert Path(rift_taxi.__file__).resolve().parent.parent == installed
+    os.chdir(installed)
+    # Execute the same entry points the game loads. Preserve the original
+    # packets including header, flags, byte order and checksum.
+    scenario = harness.with_name("live_encounter.lua")
+    lua = LuaRuntime(register_eval=False, register_builtins=False)
+    # The fake clients share the same local public API doubles and real
+    # installed add-on. Keep the terrain entry point's three returns intact.
+    fixtures = "\n".join(harness.with_name(name).read_text(encoding="utf-8") for name in
+                         ("live_addon.lua", "live_rotation.lua", "live_tasks.lua", "live_supplies.lua",
+                          "live_fieldwork.lua"))
+    supplies, fieldwork, samples, frames, start = lua.execute(
+        fixtures + "\nlocal function encounters()\n" + scenario.read_text(encoding="utf-8")
+        + "\nend\nreturn beginSupplies, beginFieldwork, encounters()")
+    expected = {"search": 7, "interact": 8, "decorate": 8, "decorateStarted": 8,
+                "attack": 1, "defend": 1,
+                "recovery": 9, "hurtDefense": 9, "tool": 10, "travel": "W", "escort": "W",
+                "interactEdge": "W", "toolEdge": "W", "beyond": "W", "within": None,
+                "refused": "W", "complete": None}
+    assert set(samples.keys()) == set(expected)
+    for name, command in expected.items():
+        packet = samples[name]
+        assert len(packet) == LENGTH
+        frame = Frame.decode(bytes(packet[i] for i in range(1, LENGTH+1)))
+        pilot = Pilot()
+        action = pilot.choose(frame, 1.)
+        if name == "refused":
+            # Corroborate on another publication before advancing.
+            from dataclasses import replace
+            assert action is None and frame.range_refused and not frame.action and not frame.outside_reach
+            frame = replace(frame, sequence=frame.sequence+1, clock=frame.clock+10)
+            action = pilot.choose(frame, 1.1)
+        if name == "within":
+            assert action is None and not frame.action and frame.range_edge and not frame.outside_reach
+        elif command is None:
+            assert action is None and frame.kind == Kind.IDLE and frame.finished and frame.completed
+        else:
+            assert permits(frame, action), (name, frame, action)
+            if isinstance(command, int):
+                assert isinstance(action, Click) and action.button == command, (name, frame, action)
+            else:
+                assert isinstance(action, Move) and action.key == command, (name, frame, action)
+        if name == "defend":
+            assert frame.source == Source.ATTACKER and frame.combat and frame.secure
+        if name in ("decorate", "decorateStarted"):
+            assert frame.source == Source.INTERACTION and frame.kind == Kind.OPERATE
+            assert (frame.done, frame.total) == (0, 11) and not frame.combat
+            assert frame.other_objectives_clear is (name == "decorate")
+        if name == "beyond":
+            assert frame.range_edge and frame.outside_reach and not frame.action
+        if name == "escort":
+            assert frame.following and not frame.can_target and frame.kind == Kind.ESCORT
+        if name.endswith("Edge"):
+            # The exact client distance was legal, but the protocol
+            # rounded it outward. Require movement before a close click.
+            assert frame.destination and not frame.action
+
+    # Confirm real button geometry on the UIParent, including the two
+    # controls below the grid. Python's centers must not land on the link.
+    layout = Layout(0, 0, 1920, 1080)
+    for number in range(1, 11):
+        control = frames[f"RiftTaxiAction{number}"]
+        center = layout.control(number)
+        assert abs(control.left + control.width/2-center[0]) <= 1
+        assert abs(control.top + control.height/2-center[1]) <= 1
+        assert not layout.on_link(center)
+    toggle, grid = frames.RiftTaxiLink, frames.RiftTaxiGrid
+    assert layout.on_link((toggle.left+toggle.width/2, toggle.top+toggle.height/2))
+    assert layout.grid == (grid.left, grid.top, grid.width, grid.height)
+    print(f"Packaged adventure link passed for {len(expected)} decisions and 10 controls")
+
+    # Reuse test doubles only after importing the installed product.
+    # The current working directory contains the package, not the tests.
+    sys.path.insert(0, str(harness.parent))
+    from paired_adventure import check_encounters, check_fieldwork, check_supplies
+    check_encounters(start)
+    check_supplies(supplies)
+    check_fieldwork(fieldwork)
+    # Append developer helpers last. The import of rift_taxi above
+    # permanently binds its regular package to the installed wheel.
+    sys.path.append(str(harness.parent.parent))
+    from paired_adventure import check_field
+    check_field(lua, start)
+    assert not attempted, attempted
+
+
+if __name__ == "__main__":
+    main()

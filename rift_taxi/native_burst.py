@@ -13,6 +13,7 @@ import time
 from typing import Callable
 
 from .native_capture import capture_native_candidate, CandidateCaptureRefused
+from .ability_facing import verify_ability_facing
 
 
 _POSITIVE_DECIMAL = re.compile(r"[1-9][0-9]*\Z")
@@ -68,6 +69,10 @@ def _validate_sample(doc: dict, *, pid: int, start_utc_ticks: int,
     bracket = _number(evidence.get("captureBracketSeconds"), "capture bracket")
     if ts < 0 or bracket < 0:
         raise CandidateCaptureRefused("candidate clock or bracket is negative")
+    if "nativeReadStartMonotonicSeconds" in raw:
+        start = raw["nativeReadStartMonotonicSeconds"]
+        if type(start) not in (int, float) or not 0 <= start <= ts or ts - start > bracket:
+            raise CandidateCaptureRefused("native read start outside capture window")
     return (owner, (x, y, z), yaw, ts, bracket)
 
 
@@ -118,6 +123,12 @@ def _validate_matrix_evidence(doc: dict, *, requested: bool) -> dict | None:
                  != normalized["actorPlanarAngleDegreesCandidate"]):
         raise CandidateCaptureRefused("identical raw matrix bits contradict matrix interpretation")
     normalized["actorHeadingQualified"] = False
+    if "abilityFacingCandidate" in matrix:
+        try:
+            normalized["abilityFacingCandidate"] = verify_ability_facing(
+                doc["process"]["onDiskExecutableSha256"], matrix["abilityFacingCandidate"])
+        except (TypeError, ValueError) as error:
+            raise CandidateCaptureRefused(str(error)) from error
     return normalized
 
 
@@ -229,11 +240,19 @@ def capture_native_burst(
             raise CandidateCaptureRefused("candidate player owner changed during burst")
         if prior_timestamp is not None and ts <= prior_timestamp:
             raise CandidateCaptureRefused("candidate timestamps failed to advance")
+        # Bursts run each one-shot sequentially. Preserve the full decoder
+        # interval on each timed row and verify it could follow the prior read.
+        timing_key = "nativeReadStartMonotonicSeconds"
+        timing = report["candidate"]
+        if readings and ((timing_key in timing) != (timing_key in readings[0])
+                or (timing_key in timing and timing[timing_key] < prior_timestamp)):
+            raise CandidateCaptureRefused("inconsistent native read windows in burst")
         owner_key, prior_timestamp = owner, ts
         readings.append({
             "index": i + 1, "observationMonotonicSeconds": ts,
             "xyzCandidate": list(xyz), "playerSystemBearingDegreesCandidate": bearing,
             "captureBracketSeconds": bracket,
+            **({timing_key: timing[timing_key]} if timing_key in timing else {}),
             **({"matrixEvidence": matrix} if matrix is not None else {}),
             **({"refreshGuardEvidence": guard} if guard is not None else {}),
         })

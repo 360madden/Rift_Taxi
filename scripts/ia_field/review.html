@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Instant Adventures · RIFT Taxi field review</title>
+<style>
+:root {color-scheme:light dark; --bg:#f5f6f5;--sheet:#fff;--ink:#192933;--quiet:#51646d;--grid:#dce4e6;
+ --race:#08695f;--edge:#9aa8ad;--focus:#994f07;--warn:#a22e24;--track:#c7d6d8}
+@media(prefers-color-scheme:dark){:root{--bg:#10181e;--sheet:#19242b;--ink:#e7f2f5;--quiet:#acc2c9;
+ --grid:#2c404a;--race:#6be0c2;--edge:#607983;--focus:#ffc372;--warn:#ff9b86;--track:#47616b}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1120px;margin:auto;padding:clamp(13px,3vw,36px)}
+header,.row,.legend{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{align-items:flex-end;margin-bottom:22px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(23px,3vw,33px);font-weight:650;letter-spacing:-.03em}
+h2{font-size:17px;letter-spacing:-.015em}
+.eyebrow{font:600 12px/1.5 ui-monospace,Consolas,monospace;text-transform:uppercase;letter-spacing:.1em;color:var(--race)}
+select,button{font:inherit;color:inherit;background:var(--sheet);border:1px solid var(--edge);padding:8px 12px;border-radius:7px;max-width:100%}
+label{display:block;max-width:100%}
+small,.note,.legend,summary{font-size:13px;color:var(--quiet)}
+small{display:block;margin-bottom:5px}
+.sheet{background:var(--sheet);padding:clamp(12px,2.3vw,24px);border-radius:14px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(265px,32%);gap:clamp(18px,3vw,38px)}
+section,aside{min-width:0}
+canvas{display:block;width:100%}
+#path{height:clamp(295px,43vw,480px)}
+#holds{height:22px}
+input{accent-color:var(--race)}
+input[type=range]{display:block;width:100%;margin:5px 0 12px}
+#cone{margin-top:8px;font-size:14px}
+#cone input{margin:0 7px 0 0;vertical-align:middle}
+.legend{justify-content:flex-start;gap:7px 18px}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--swatch);margin-right:6px}
+.legend span:first-child::before{border-radius:2px;width:15px;height:3px;vertical-align:middle}
+hr{border:none;border-top:1px solid var(--grid);margin:18px 0}
+.good{color:var(--race)}.bad{color:var(--warn)}
+#events{margin:10px 0}
+#events button{display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;border-radius:5px;width:100%;text-align:left;padding:9px 4px}
+#events button:hover,#events button[aria-current]{background:var(--bg)}
+#events time{color:var(--quiet);font-size:13px;white-space:nowrap}
+#events b{font-weight:600;color:var(--race);margin-right:7px}
+#now{color:var(--focus);font:600 14px/1.4 ui-monospace,Consolas,monospace}
+#summary,#conclusion{margin-top:8px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:6px;margin:9px 0 0}
+dt{color:var(--quiet)}dd{text-align:right;margin:0;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:12px 0}
+th,td{text-align:right;font-weight:400;border-bottom:1px solid var(--grid);padding:8px 3px}
+th{font-weight:600}th:first-child{text-align:left}
+.playback{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.playback button{min-width:100px}
+.playback select{width:auto;padding:8px}
+#now{margin-left:auto}
+.shots{padding-top:12px}.shots .row{justify-content:flex-start;gap:6px}
+.shots button{padding:5px 10px;font-size:13px}
+#shot{margin-top:6px;min-height:1.5em}
+@media(max-width:500px){th,td{font-size:12px}#now{flex-basis:100%}}
+details{margin-top:17px}summary{cursor:pointer;font-weight:600}
+footer{padding:17px 2px}footer p{margin:4px 0}
+@media(max-width:735px){.grid{grid-template-columns:minmax(0,1fr)}section{border-bottom:1px solid var(--grid);padding-bottom:16px}header label,select{width:100%}}
+@media(pointer:coarse){button,select{min-height:44px}}
+</style>
+<main>
+<header>
+ <div><p class="eyebrow">RIFT Taxi / Offline field test</p><h1>Instant Adventures</h1>
+ <p class="note" id="site"></p></div>
+ <div style="max-width:100%">
+  <label><small>Run</small><select id="run"></select></label>
+  <label id="cone" hidden><input type="checkbox" id="facing">Limit shots to a 120° forward cone</label>
+ </div>
+</header>
+<div class="sheet">
+<div class="grid">
+ <section>
+  <div class="row"><h2>Observed route</h2><span class="note" id="scope"></span></div>
+  <canvas id="path" role="img" aria-label="Path through the test field"></canvas>
+  <div class="legend"><span style="--swatch:var(--race)">Movement</span><span style="--swatch:var(--edge)">Blocked probes</span><span style="--swatch:var(--focus)">Model position and facing</span></div>
+  <hr>
+  <label for="seek">Forward holds</label>
+  <canvas id="holds" aria-label="Forward holds across this trial"></canvas>
+  <input type="range" min="0" step="1" id="seek">
+  <div class="note" id="moment"></div>
+  <div class="playback">
+    <button type="button" id="play">Play route</button>
+    <select id="speed" aria-label="Playback speed">
+     <option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+    </select>
+    <output id="now" for="seek" aria-live="off"></output>
+  </div>
+  <div id="shooting" class="shots" hidden>
+   <div class="row">
+    <button type="button" id="prev">Previous cast</button>
+    <button type="button" id="next">Next cast</button>
+   </div>
+   <p id="shot" class="note"></p>
+  </div>
+ </section>
+ <aside>
+  <p class="eyebrow" id="name"></p><h2 id="verdict" aria-live="polite"></h2>
+  <p class="note" id="conclusion"></p><hr>
+  <h2>Objective effects</h2>
+  <div id="events"></div>
+  <p class="note" id="attacks"></p><hr>
+  <h2>Movement</h2><dl id="movement"></dl>
+ </aside>
+</div>
+<hr>
+<h2>Verification</h2><p id="summary"></p>
+<p class="note" id="challenge"></p>
+<div id="comparison" hidden>
+ <p class="note" id="tableScope"></p>
+ <table aria-label="Completed terrain variations, by course">
+  <thead><tr><th scope="col">Course</th><th scope="col">Guided<br>finished</th>
+   <th scope="col">Guided<br>clean</th><th scope="col">No map<br>finished</th></tr></thead>
+  <tbody id="totals"></tbody>
+ </table>
+ <p class="note">A finish needs every personal effect, a matching quest event and released controls. A clean run also requires zero contacts, blocked actions and unanswered casts.</p>
+</div>
+<details><summary>What the model checks</summary>
+ <p class="note" id="source"></p>
+ <p class="note" id="recorded"></p>
+ <p class="note">The arrow shows simulated facing. <span id="headingSource">Taxi sees position updates only.</span> The forward cone rejects shots more than 60° off center. This is a test assumption. Changing the checkbox loads another recorded simulation. Dousing and expected stops use the original run.</p>
+ <p class="note">Dashed lines show attempts from the sampled player position to the selected unit. A line stays visible briefly after release. The last sample shows the latest attempt on each target. Use Previous cast to inspect earlier attempts.</p>
+ <p class="note">Each dot marks a rejected stationary probe. Empty space does not establish walkability. The terrain uses source coordinates, with +X to the right and +Z down. The paths show the positions published by the add-on. The player has a modeled radius of 0.25 and a height of 2.2.</p>
+</details>
+</div>
+<footer class="note">
+ <p id="guidance">Only the offline planner has this terrain. The comparison uses the regular driver without a map.</p>
+ <p>Game input stayed off. This review cannot confirm live quest credit, actual game collision or controller safety.</p>
+</footer>
+</main>
+<script>
+"use strict";
+// Filled from private receipts on export. No fetch, account or game calls.
+const data=/*FIELD_DATA*/;
+const el=id=>document.getElementById(id);
+const color=name=>getComputedStyle(document.documentElement).getPropertyValue("--"+name);
+const cases=[...data.runs,...data.comparisons,...data.checks];
+// Pair the same starting state, including reversed controls, across the
+// two independent runs. A missing pair never borrows another character.
+const signature=v=>JSON.stringify([v.course,v.profile,v.heading,v.rate,v.speed,v.control,v.mapped]);
+const alternatives=new Map([...data.facingRuns,...data.facingComparisons].map(v=>[signature(v),v]));
+el("cone").hidden=!alternatives.size;
+el("facing").checked=alternatives.size>0;
+if(data.stationaryFacing) el("headingSource").textContent="The forward cone runs also supply stationary readings with all controls released.";
+if(data.sightPin) el("guidance").textContent="Guided runs use Taxi’s local sight layer. The simulated client checks paths and shots separately. The comparison uses the same driver without a map.";
+const fmt=t=>Number(t).toFixed(1)+" s";
+function title(r){
+ const style=r.profile==="Retained"?"Saved "+r.calling:r.profile+" "+r.calling;
+ const mode=r.control==="missing"?"Missing units":r.control==="withhold"?"No credit":r.control==="switch"?"Actor switch":!r.mapped?"No map":r.rate<0?"Reversed":"Guided";
+ return [r.course,style,mode].join(" · ");
+}
+for(const [name,list] of [["Terrain guidance",data.runs],["No map",data.comparisons],["Expected stops",data.checks]]){
+ const group=document.createElement("optgroup");group.label=name;
+ for(const r of list)group.append(new Option(title(r),cases.indexOf(r)));
+ el("run").append(group);
+}
+function tally(runs,key="passed"){return runs.filter(r=>r[key]).length+" / "+runs.length}
+el("summary").textContent=[tally(data.runs)+" guided runs clean",data.matrix.length?tally(data.matrix)+" guided variations clean":"",
+ tally(data.checks)+" expected stops",tally(data.comparisons,"participated")+" no-map comparisons finished"].filter(Boolean).join("   ·   ");
+if(data.facingRuns.length){
+ const group=data.facingMatrix.length?data.facingMatrix:data.facingRuns;
+ const noMap=data.facingUnmappedMatrix.length?data.facingUnmappedMatrix:data.facingComparisons;
+ el("challenge").textContent="Forward cone · "+tally(group,"participated")+" guided combat runs finished · "+
+  tally(group)+" clean · "+tally(noMap,"participated")+" finished without a map";
+}
+function comparison(){
+ if(!data.unmappedMatrix.length)return;
+ el("comparison").hidden=false;
+ const cone=el("facing").checked;
+ el("tableScope").textContent=cone?"Forward cone for combat · Dousing unchanged":"All directions allowed";
+ el("totals").replaceChildren();
+ for(const course of new Set(data.matrix.map(r=>r.course))){
+  for(const saved of [false,true]){
+   const include=r=>r.course===course&&(!saved||r.profile==="Retained");
+   const active=cone&&data.facingMatrix.some(v=>v.course===course);
+   const mapped=(active?data.facingMatrix:data.matrix).filter(include);
+   const unmapped=(active?data.facingUnmappedMatrix:data.unmappedMatrix).filter(include);
+   if(!mapped.length)continue;
+   const row=el("totals").insertRow();
+   const head=document.createElement("th");head.scope="row";
+   head.textContent=saved?course+" · saved":course+" · all";row.append(head);
+   for(const text of [tally(mapped,"participated"),tally(mapped),tally(unmapped,"participated")])row.insertCell().textContent=text;
+  }
+ }
+}
+const src=data.source;
+el("source").textContent="Sanctum Watch uses "+src.terrainFaces.toLocaleString("en-US")+" terrain triangles and "+src.obstacleFaces.toLocaleString("en-US")+
+ " obstacle triangles. "+src.bodies["analytic-cylinder"]+" cylinders use conservative boxes. "+
+ src.bodies.unrepresented+" body has no usable shape. Some placements remain unresolved.";
+const den=data.denSource;
+if(den?.posedIndexSha256){
+ const rows=data.outlineComparisons;
+ el("recorded").textContent="Dens uses recorded locations and the original obstacle faces. A separate client with filled outlines completed "+
+  tally(rows,"participated")+" trials with "+rows.reduce((n,v)=>n+v.rejectedEffects,0)+" rejected effects. All combat and credit are simulated.";
+}else if(den)el("recorded").textContent="The Dens course uses recorded locations, a separate height grid, "+den.treeFaces.toLocaleString("en-US")+
+ " tree faces and "+den.outlines+" conservative outlines. The model blocked "+den.rejectedReadyLines+" of "+den.firstReadyLines+
+ " earlier ready sight lines. Enemy timing, damage and quest events are simulated.";
+let r,frames,buttons;
+function seekTime(t){
+ pause();
+ const index=frames.findIndex(s=>s[0]>=t);
+ el("seek").value=index<0?frames.length-1:index;paint();
+}
+function choose(){
+ pause();
+ const base=cases[el("run").selectedIndex];
+ const variant=alternatives.get(signature(base));
+ r=el("facing").checked&&variant?variant:base;
+ frames=r.samples;
+ comparison();
+ r.shots=r.shots||[];
+ el("site").textContent=r.mode==="den"?"Den of Danger · recorded locations, simulated combat":"Sanctum Watch · simulated objectives and outcomes";
+ el("name").textContent=r.course+" / "+r.reach+" unit reach";
+ el("scope").textContent=(r.sight?"Local sight · "+r.sight.plans+" routes":r.mapped?"With terrain guidance":"Without terrain guidance")+
+  (r.requireFacing?" · Forward cone":variant?" · Any direction":"");
+ el("verdict").textContent=r.control&&r.passed?"Stopped as expected":r.passed?"Completed in model":r.participated?"Completed after recovery":r.matchingModelEvent?"Participation incomplete":"Stopped early";
+ el("verdict").className=r.passed?"good":"bad";
+ el("conclusion").textContent=(r.matchingModelEvent?"Matching quest event":r.reason)+" · "+fmt(r.seconds)+(r.released?" · All controls released":" · Check release");
+ buttons=[];
+ el("events").replaceChildren();
+ for(const [i,[t,what]] of r.effects.entries()){
+  const btn=document.createElement("button"),span=document.createElement("span"),num=document.createElement("b"),when=document.createElement("time");
+  num.textContent=String(i+1).padStart(2,"0");span.append(num,what);when.textContent=fmt(t);btn.append(span,when);
+  btn.onclick=()=>seekTime(t);
+  el("events").append(btn);buttons.push(btn);
+ }
+ if(!buttons.length)el("events").textContent="No completed objectives";
+ el("shooting").hidden=!r.shots.length;
+ const counts=new Map();
+ for(const spell of r.spells)counts.set(spell,(counts.get(spell)||0)+1);
+ el("attacks").textContent=[...Array.from(counts,([spell,n])=>spell+" × "+n),
+ r.mode==="douse"?r.distinctInteractions+" distinct units":r.observations.objectiveHits+" objective hits",
+ r.mode==="supplies"?r.distinctInteractions+" interactions":"",
+ r.mode==="den"?r.defenses+" attackers defeated separately":"",r.heals?r.heals+" heal attempts":"",
+ r.rejectedEffects+" blocked actions",r.directionRejections?r.directionRejections+" for facing":""].filter(Boolean).join(" · ");
+ el("movement").replaceChildren();
+ for(const [k,v] of [["Path length",r.distance.toFixed(1)+" units"],["W held",fmt(r.forwardSeconds)],["W presses",r.forwardPresses],
+ ["Running turns",r.runningTurns],["Blocked steps",Object.values(r.contacts).reduce((a,b)=>a+b,0)]]){
+  const a=document.createElement("dt"),b=document.createElement("dd");a.textContent=k;b.textContent=v;el("movement").append(a,b);
+ }
+ el("seek").max=frames.length-1;el("seek").value=frames.length-1;paint();
+}
+// Recompute CSS-pixel geometry on resize, retaining equal XZ scale.
+function context(id){
+ const c=el(id),w=c.clientWidth,h=c.clientHeight,d=window.devicePixelRatio||1;
+ c.width=Math.round(w*d);c.height=Math.round(h*d);
+ const g=c.getContext("2d");g.scale(d,d);return [g,w,h];
+}
+function paint(){
+ const i=Number(el("seek").value),[t,[x,y,z],kind,done,total,,,hp]=frames[i];
+ el("now").textContent=fmt(t)+" / "+fmt(r.seconds);
+ el("moment").textContent=[kind.toLowerCase(),done==null?"":done+" of "+total+" sampled",hp+"% health",
+ "X "+x.toFixed(1)+"  Y "+y.toFixed(1)+"  Z "+z.toFixed(1)].filter(Boolean).join(" · ");
+ buttons.forEach((b,n)=>b.toggleAttribute("aria-current",r.effects[n][0]<=t&&(n+1===buttons.length||r.effects[n+1][0]>t)));
+ const [g,w,h]=context("path"),points=[...r.points,...frames.map(s=>[s[1][0],s[1][2]])];
+ const xs=points.map(p=>p[0]),zs=points.map(p=>p[1]);
+ const xmin=Math.min(...xs)-3,xmax=Math.max(...xs)+3,zmin=Math.min(...zs)-3,zmax=Math.max(...zs)+3;
+ const scale=Math.min((w-16)/(xmax-xmin),(h-32)/(zmax-zmin));
+ const X=x=>w/2+(x-(xmin+xmax)/2)*scale,Z=z=>h/2+(z-(zmin+zmax)/2)*scale;
+ const line=(a,b,c,d)=>{g.beginPath();g.moveTo(a,b);g.lineTo(c,d);g.stroke()};
+ g.strokeStyle=color("grid");g.lineWidth=1;
+ for(let a=Math.ceil(xmin/5)*5;a<xmax;a+=5)line(X(a),Z(zmin),X(a),Z(zmax));
+ for(let a=Math.ceil(zmin/5)*5;a<zmax;a+=5)line(X(xmin),Z(a),X(xmax),Z(a));
+ function dot(a,b,size,ink){g.beginPath();g.arc(X(a),Z(b),size,0,Math.PI*2);g.fillStyle=color(ink);g.fill()}
+ for(const [a,b] of data.probes[r.course])if(a>=xmin&&a<=xmax&&b>=zmin&&b<=zmax)dot(a,b,Math.max(1.4,scale*.22),"edge");
+ function path(end,ink){
+  g.beginPath();g.lineJoin="round";g.lineWidth=3;g.strokeStyle=color(ink);
+  for(const s of frames.slice(0,end+1))g.lineTo(X(s[1][0]),Z(s[1][2]));
+  g.stroke();
+ }
+ path(frames.length-1,"track");path(i,"race");
+ // Use the actual pre-click observation. Do not substitute the course's
+ // list of possible future targets or an assumed target at the marker.
+ const seen=r.shots.filter(s=>s.at<=t),latest=seen.at(-1),lines=new Map();
+ for(const s of seen){
+  if(t-s.at<1.3||i===frames.length-1)lines.set(s.end.join(","),s);
+ }
+ g.save();g.setLineDash([5,4]);g.lineWidth=1.7;
+ for(const s of lines.values()){
+  g.strokeStyle=color(s.spell?"focus":"warn");
+  line(X(s.start[0]),Z(s.start[2]),X(s.end[0]),Z(s.end[2]));
+ }
+ g.restore();
+ if(r.shots.length){
+  el("shot").textContent=latest?[
+   "Cast "+seen.length+" of "+r.shots.length,fmt(latest.at),
+   latest.source==="ATTACKER"?"Self-defense":"Objective",
+   latest.spell||(latest.rejected==="facing"?"Outside cone":"Behind cover"),
+   Math.round(latest.angle)+"° off center",Math.hypot(...latest.start.map((v,j)=>v-latest.end[j])).toFixed(1)+" units"
+  ].join(" · "):"No cast yet";
+  const back=seen.length-(latest&&t-latest.at<.15?2:1);
+  el("prev").disabled=back<0;el("next").disabled=seen.length===r.shots.length;
+  el("prev").onclick=()=>seekTime(r.shots[back].at);
+  el("next").onclick=()=>seekTime(r.shots[seen.length].at);
+ }
+ g.font="600 12px system-ui";g.textAlign="center";g.textBaseline="middle";
+ for(const [n,[a,b]] of r.points.entries()){
+  const label=n===0?"S":r.mode==="camp"&&n>3?(n===4?"A":"B"):r.mode==="den"&&n>3?"A"+(n-3):n;
+  // The scout is beside the first crate. A sentry and beacon B also
+  // share a corner. Keep each pin anchored to the actual coordinates.
+  let dx=0,dy=0;
+  const campPair=r.course==="Camp"&&Math.sqrt(5)*scale<24&&(n===2||n===5);
+  const supplyPair=r.mode==="supplies"&&scale<24&&(n===1||n===11);
+  if(campPair||supplyPair){
+   const earlier=n===1||n===2;
+   dx=earlier?9:-9;dy=earlier?-10:10;
+   dot(a,b,2.5,"ink");g.lineWidth=1;g.strokeStyle=color("ink");line(X(a),Z(b),X(a)+dx,Z(b)+dy);
+  }
+  if(Math.hypot(X(a)+dx-X(x),Z(b)+dy-Z(z))<11){
+   // Preserve the numbered label when the player is on top of it.
+   dy+=Z(b)>h/2?-17:17;
+  }
+  dot(a+dx/scale,b+dy/scale,10,"ink");
+  g.fillStyle=color("sheet");g.fillText(label,X(a)+dx,Z(b)+dy);
+ }
+ // A short pointer shows the model's actual heading, including stationary
+ // rotations which leave no horizontal displacement on the route.
+ g.save();g.translate(X(x),Z(z));g.rotate(frames[i][10]);
+ g.fillStyle=color("focus");g.strokeStyle=color("sheet");g.lineWidth=1.8;
+ g.beginPath();g.moveTo(11,0);g.lineTo(-6,6);g.lineTo(-3,0);g.lineTo(-6,-6);g.closePath();
+ g.stroke();g.fill();g.restore();
+ g.textAlign="left";g.fillStyle=color("quiet");g.font="12px system-ui";
+ g.fillText(r.mode==="den"?"S = start    ·    A1, A2 = attackers":"S = start    ·    Grid spacing 5 units",0,h-7);
+ el("path").setAttribute("aria-label",title(r)+", "+r.distance.toFixed(1)+" units, "+r.runningTurns+" turns while moving");
+ const [bar,width,height]=context("holds");bar.fillStyle=color("grid");bar.fillRect(0,6,width,10);
+ const u=s=>s/r.seconds*width;
+ for(const [at,key,button,dt] of r.commands)if(key==="W"){bar.fillStyle=color("race");bar.fillRect(u(at-dt),6,Math.max(1,u(dt)),10)}
+ bar.fillStyle=color("focus");bar.fillRect(Math.min(width-2,u(t)),1,2,height-2);
+}
+// Advance over the add-on's observed timestamps, without inventing
+// intermediate position, heading or control state between samples.
+let timer=0,last=0,elapsed=0;
+function pause(){
+ cancelAnimationFrame(timer);timer=0;el("play").textContent="Play route";
+}
+function advance(time){
+ elapsed+=Math.max(0,time-last)*Number(el("speed").value)/1000;last=time;
+ let i=Number(el("seek").value);
+ while(i+1<frames.length&&frames[i+1][0]<=elapsed)i++;
+ if(i!==Number(el("seek").value)){el("seek").value=i;paint()}
+ if(i===frames.length-1)pause();else timer=requestAnimationFrame(advance);
+}
+el("play").onclick=()=>{
+ if(timer){pause();return}
+ if(Number(el("seek").value)===frames.length-1){el("seek").value=0;paint()}
+ elapsed=frames[Number(el("seek").value)][0];last=performance.now();
+ el("play").textContent="Pause";timer=requestAnimationFrame(advance);
+};
+document.addEventListener("visibilitychange",()=>{if(document.hidden)pause()});
+el("run").onchange=choose;el("facing").onchange=choose;
+el("seek").oninput=()=>{pause();paint()};
+// The optional local bookmark opens the standalone supply attempt.
+// The terrain-guided comparison remains available from the same menu.
+if(location.hash==="#supplies"){
+ const index=cases.findIndex(r=>r.mode==="supplies"&&!r.mapped&&!r.control);
+ if(index>=0)el("run").value=String(index);
+}
+choose();new ResizeObserver(paint).observe(el("path"));matchMedia("(prefers-color-scheme:dark)").addEventListener("change",paint);
+</script>
+</html>

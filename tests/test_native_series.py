@@ -176,6 +176,9 @@ class SeriesTests(unittest.TestCase):
         self.assertAlmostEqual(report["observedSampleGapSeconds"]["median"], .1)
         self.assertFalse(report["qualifications"]["nativeXYZPassiveFreshnessVerified"])
         self.assertFalse(report["qualifications"]["gameInputSent"])
+        # Legacy decoders have a completion time but no source-read start.
+        for row in report["observations"]:
+            self.assertNotIn("nativeReadStartMonotonicSeconds", row)
 
     def test_slow_initial_sha_admission_does_not_bunch_first_samples(self):
         original = self.harness.inspect
@@ -433,6 +436,68 @@ class SeriesTests(unittest.TestCase):
             self.harness.run()
         self.assertEqual(self.harness.session.closed, 1)
 
+    def test_decoder_read_start_is_preserved_separately_from_capture_and_completion(self):
+        original = self.harness.decode
+
+        def decode(session, *, clock, **options):
+            # Model 2 ms before the first source read, then 3 ms until the
+            # read and final validation complete on the same monotonic clock.
+            self.harness.clock.time += .002
+            read_started = clock()
+            self.harness.clock.time += .003
+            raw = original(session, clock=clock, **options)
+            return replace(raw, native_read_started_monotonic_s=read_started)
+
+        row = self.harness.run(decode=decode)["observations"][0]
+        self.assertAlmostEqual(row["captureStartMonotonicSeconds"], 100.)
+        self.assertAlmostEqual(row["nativeReadStartMonotonicSeconds"], 100.002)
+        self.assertAlmostEqual(row["observedMonotonicSeconds"], 100.005)
+
+    def test_malformed_decoder_windows_refused_even_when_completion_is_valid(self):
+        cases = (
+            (True, "monotonic clock"), ("100.002", "monotonic clock"),
+            (float("nan"), "monotonic clock"), (float("inf"), "monotonic clock"),
+            (10**1000, "monotonic clock"), (-1, "monotonic clock"),
+            (99.999, "native read start timestamp"),
+            (100.0035, "native read start timestamp"),
+            (100.0005, "key snapshot outside native observation bracket"),
+        )
+        for read_started, error in cases:
+            harness = SeriesHarness()
+
+            class TimedKeys:
+                def snapshot(self):
+                    harness.clock.time += .001
+                    return {"W": False, "A": False, "D": False}
+
+            def decode(session, *, clock, **options):
+                harness.clock.time += .002
+                raw = harness.decode(session, clock=clock, **options)
+                return replace(raw, native_read_started_monotonic_s=read_started)
+
+            # Completion at 100.003 remains inside the valid old envelope.
+            # Test a start before capture, after completion, and between the
+            # capture start and the completed before-key poll (100.001).
+            with self.subTest(read_started=read_started):
+                with self.assertRaisesRegex(SeriesUnavailable, error):
+                    harness.run(decode=decode, observe_manual_keys=True, keyboard_factory=TimedKeys)
+            self.assertEqual(harness.session.closed, 1)
+
+    def test_read_start_availability_must_stay_consistent_across_samples(self):
+        for first_has_timing in (False, True):
+            harness = SeriesHarness()
+
+            def decode(session, *, clock, **options):
+                raw = harness.decode(session, clock=clock, **options)
+                timed_sample = (harness.decodes == 1) is first_has_timing
+                return replace(raw, native_read_started_monotonic_s=clock() if timed_sample else None)
+
+            with self.subTest(first_has_timing=first_has_timing), self.assertRaisesRegex(
+                    SeriesUnavailable, "native read start timestamp availability changed"):
+                harness.run(decode=decode)
+            self.assertEqual(harness.decodes, 2)
+            self.assertEqual(harness.session.closed, 1)
+
     def test_unqualified_final_full_identity_aborts(self):
         self.harness.final_bad = True
         with self.assertRaisesRegex(SeriesUnavailable, "final full"):
@@ -484,11 +549,13 @@ class SeriesTests(unittest.TestCase):
                 "--start-ticks", str(TICKS), "--exe-path", PATH,
                 "--sha256", SHA, "--hwnd", str(HWND), "--host", "LEGION",
                 "--samples", "4", "--interval-ms", "100",
-                "--include-actor-translation-candidate", "--out", str(target),
+                "--include-actor-translation-candidate", "--include-owned-havok-candidate",
+                "--out", str(target),
             ]
             with patch("rift_taxi.cli.observe_native_series", return_value=data) as observe:
                 self.assertEqual(main(args), 0)
                 self.assertTrue(observe.call_args.kwargs["include_actor_translation_candidate"])
+                self.assertTrue(observe.call_args.kwargs["include_owned_havok_candidate"])
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(main(args), 2)
                 self.assertEqual(observe.call_count, 1)

@@ -1,0 +1,335 @@
+-- Entry point inside RIFT. Report the player's actual state, fail visibly on
+-- partial frames, and save only this add-on's character-local observations.
+-- SavedVariables are historical evidence after a UI reload, never live input.
+-- /rifttaxi commands only inspect observations and choose a local display.
+-- The ten secure controls and the optical link keep their separate geometry.
+local addon, taxi = ...
+local version = addon.toc and addon.toc.Version or ""
+local context = UI.CreateContext("RiftTaxi")
+local card = UI.CreateFrame("Frame", "RiftTaxiLive", context)
+card:SetPoint("TOPLEFT", UIParent, "TOPLEFT", taxi.left, taxi.top)
+card:SetWidth(522)
+card:SetHeight(128)
+card:SetBackgroundColor(.046, .075, .112, .96)
+-- RIFT's click-to-move can receive a click through plain text. Consume
+-- clicks on the card even when no selection controls are visible.
+card:SetMouseMasking("full")
+card:EventAttach(Event.UI.Input.Mouse.Left.Click, function() end, "RiftTaxi card")
+
+local lines = {}
+local function line(n, r, g, b)
+    local f = UI.CreateFrame("Text", "RiftTaxiLine"..n, card)
+    f:SetPoint("TOPLEFT", card, "TOPLEFT", 12, 6+19*(n-1))
+    f:SetFontSize(n == 1 and 15 or 14)
+    f:SetFontColor(r,g,b)
+    f:SetWidth(500)
+    f:SetHeight(19)
+    f:SetWordwrap(false)
+    f:SetMouseMasking("limited")
+    lines[n] = f
+end
+line(1, .54, .81, 1)
+line(2, .76, .83, .92)
+line(3, .97, .98, 1)
+line(4, 1, .82, .42)
+line(5, .74, .81, .89)
+line(6, .42, .91, .73)
+
+-- Reserve a separate column for distance. Even a translated title
+-- should leave the marker visible. Coordinates remain in /rifttaxi status.
+local distance = UI.CreateFrame("Text", "RiftTaxiDistance", card)
+distance:SetPoint("TOPLEFT", card, "TOPLEFT", 402, 44)
+distance:SetWidth(110)
+distance:SetHeight(19)
+distance:SetFontSize(14)
+distance:SetFontColor(.54,.81,1)
+distance:SetWordwrap(false)
+distance:SetMouseMasking("limited")
+distance:SetVisible(false)
+
+local function plain(value)
+    return (tostring(value or ""):gsub("%c"," "))
+end
+
+-- Lua 5.1 string lengths are bytes. Cut only before an entire UTF-8
+-- sequence. Use a conservative budget for wide glyphs and retain full
+-- values in the model, slash output, secure bindings and status grid.
+local function fit(value, budget)
+    local text=plain(value)
+    if #text*1.5<=budget then return text end
+    local used,cut=0,0
+    for offset,glyph in text:gmatch("()([%z\1-\127\194-\244][\128-\191]*)") do
+        local units=(#glyph>1 and 2) or (glyph:find("[WM@]") and 1.5) or 1
+        used=used+units
+        if used<=budget-3 then cut=offset+#glyph-1 end
+        if used>budget then return text:sub(1,cut).."..." end
+    end
+    return text
+end
+
+local function fresh()
+    local s=taxi.current
+    if not s then return end
+    local age=Inspect.Time.Frame()-s.at
+    if not (age>=0 and age<=.5) then return end
+    local current=taxi.player()
+    if taxi.sameOwner(s.player,current) and current.role==s.player.role then return s,current end
+end
+
+local function chooseQuest(auto)
+    local s,current=fresh()
+    if not s or not card:GetVisible() or not s.options or #s.options==0 or s.player.combat
+        or current.combat or Inspect.System.Secure()~=false then return end
+    if auto then
+        s.choice,s.watched=nil,nil
+        return "Automatic quest selection"
+    end
+    local selected=s.choice or (s.personal and s.personal.id)
+    local nextIndex=1
+    for i,q in ipairs(s.options) do
+        if q.id==selected then nextIndex=i%#s.options+1 break end
+    end
+    local quest=s.options[nextIndex]
+    s.choice=quest.id
+    return "Following   "..plain(quest.name)
+end
+
+-- These are local display preferences. Neither control writes to RIFT's
+-- quest tracker or issues any ability, movement or interaction commands.
+local function selector(name,caption,x,width,auto)
+    local box=UI.CreateFrame("Frame","RiftTaxi"..name,card)
+    box:SetPoint("TOPLEFT",card,"TOPLEFT",x,3)
+    box:SetLayer(2)
+    box:SetWidth(width)
+    box:SetHeight(22)
+    box:SetBackgroundColor(.13,.24,.34,.98)
+    box:SetMouseMasking("full")
+    box:SetVisible(false)
+    local text=UI.CreateFrame("Text","RiftTaxi"..name.."Label",box)
+    text:SetFontSize(13)
+    text:SetFontColor(.92,1,.98)
+    text:SetText(caption)
+    text:SetPoint("CENTER",box,"CENTER",0,0)
+    text:SetMouseMasking("limited")
+    box:EventAttach(Event.UI.Input.Mouse.Left.Click,function()
+        chooseQuest(auto)
+    end,"RiftTaxi "..name)
+    return box
+end
+local nextQuest=selector("NextQuest","Next quest",373,87,false)
+local autoQuest=selector("Auto","Auto",464,52,true)
+local function showSelectors(show)
+    lines[1]:SetWidth(show and 355 or 500)
+    nextQuest:SetVisible(show)
+    autoQuest:SetVisible(show)
+end
+
+local saved, last, seq, prior = false, -1, 0, nil
+local details, pendingBlock
+taxi.installLink(card)
+local function waiting(msg)
+    details,pendingBlock=nil,nil
+    distance:SetVisible(false)
+    taxi.showLink(nil)
+    taxi.syncTarget(nil,false)
+    taxi.syncUtilities(nil,false)
+    taxi.invalidate()
+    showSelectors(false)
+    lines[1]:SetText("RIFT TAXI    |    Waiting")
+    lines[2]:SetText(fit(msg,57))
+    for i=3,6 do lines[i]:SetText("") end
+    taxi.sync(nil, false)
+end
+waiting("Reading character")
+
+local function draw(s)
+    local p, q, o = s.player, s.quest or s.personal, s.objective
+    local selectable=s.options~=nil and #s.options>0 and not p.combat and Inspect.System.Secure()==false
+    showSelectors(selectable)
+    local identity="RIFT TAXI  "..version.."   /   "..p.name.."@"..p.shard
+    local profile=p.calling.." "..tostring(p.level or "?").."   /   "..s.learned.." learned   /   "
+        ..#s.quests.." quests   /   "..(p.locationName or p.zone)
+    lines[1]:SetText(fit(identity,selectable and 40 or 55))
+    lines[2]:SetText(fit(profile,60))
+    local m = taxi.activeMarker(s)
+    local title = s.ambiguous and "Multiple Instant Adventures"
+        or (q and (s.personal and "Quest   /   " or "IA   /   ")..q.name or "No active Instant Adventure")
+    local mark=m and string.format("   /   Marker  %.0f, %.0f   (%.0f away)",m.x,m.z,m.distance) or ""
+    lines[3]:SetWidth(m and 380 or 500)
+    lines[3]:SetText(fit(title,m and 44 or 60))
+    distance:SetVisible(m~=nil)
+    if m then distance:SetText(string.format("%.0f away",m.distance)) end
+    -- Keep confirmed numerical progress at the front of the objective,
+    -- even if the journal repeats it at the end of a long description.
+    local goal=o and (o.description or "See quest tracker")
+        or (s.personal and q.complete and "Objectives complete")
+        or (q and "Waiting for quest confirmation" or "IA group completions   "..s.finished)
+    if o and type(o.count)=="number" and type(o.countDone)=="number"
+        and o.count>0 and o.count%1==0 and o.countDone>=0 and o.countDone%1==0
+        and o.countDone<=o.count then
+        local count=o.countDone.."/"..o.count
+        local label,done,total=goal:match("^(.-)%s+(%d+)%s*/%s*(%d+)%s*$")
+        if tonumber(done)==o.countDone and tonumber(total)==o.count then goal=label end
+        local a,b=goal:match("^%s*(%d+)%s*/%s*(%d+)")
+        if tonumber(a)~=o.countDone or tonumber(b)~=o.count then goal=count.."   "..goal end
+    end
+    lines[4]:SetText(fit(goal,60))
+    local combat = p.combat and "Combat" or "Idle"
+    local c = s.contribution
+    local previous = s.log[#s.log]
+    local rate=c and taxi.dps(c,s.at)
+    local stats = c and ((rate and string.format("%.0f",rate) or "--").." DPS (5s)   "
+        ..c.hits.." hits   "..c.damage.." dmg") or
+        (previous and ((previous.historical and "Previous  " or "Group  ")..previous.name)
+        or (s.slots[1] and "Primary  "..s.slots[1].name or "No matching single-target attack"))
+    local live="Live "..seq.."   "..combat.."   "..stats
+    lines[5]:SetText(fit(live,60))
+    local index, hint, utility = taxi.decide(s)
+    local hold = taxi.hold(s)
+    local urgent=false
+    -- The status grid only reports whether a button is ready. Preserve
+    -- the first sustained refusal on this target's existing IA journal
+    -- row so a post-run review need not infer it from a zero button.
+    local row=s.quest and s.changes and s.changes[#s.changes]
+    if row and row.reason=="attacker" and row.kind=="observed" and row.id==s.quest.id
+        and s.target and not index and not utility and not hold and not s.recoverReady and s.bound then
+        if not pendingBlock or pendingBlock.row~=row or pendingBlock.target~=s.target.id
+            or s.at-pendingBlock.last>.5 then
+            pendingBlock={row=row,target=s.target.id,since=s.at}
+        end
+        pendingBlock.last=s.at
+        if s.at-pendingBlock.since>=2 then
+            row.attackBlock=row.attackBlock or hint
+            urgent=true
+            hint="Under attack   /   "..hint
+        end
+    else
+        pendingBlock=nil
+    end
+    if s.recoverReady then
+        hint="Recover    /    "..s.heal.name
+    elseif hold then
+        hint = hold
+    elseif s.ambiguous then
+        hint = "Waiting for a single active adventure"
+    elseif not q and p.combat and previous and not previous.historical and s.at-previous.at<=90 then
+        urgent=true
+        hint="Still in combat after IA - take control"
+    elseif not q then
+        hint = previous and ("Last IA    "..previous.hits.." hits    "..previous.damage.." damage") or
+            "Join an Instant Adventure or choose a watched quest."
+    elseif s.personal and q.complete then
+        hint = "Ready to turn in    /    Visit the quest giver"
+    elseif not o then
+        hint = "Waiting for quest confirmation"
+    elseif s.toolReady then
+        hint="Quest    /    "..s.tool.name
+    elseif s.grantReady then
+        hint="Quest    /    "..s.task.grant.name
+    elseif s.task and not taxi.targetReason(s,s.target) then
+        local messages={unverified_bag="Waiting for quest bag details",
+            need_tool="Missing matching targeted quest ability",need_items="Missing required quest items",
+            drop="Hunt",collect="Collect",container="Open",deliver="Deliver to",operate="Operate",use="Use tool on"}
+        local action=s.interaction=="loot" and "Loot" or s.task.supply and "Find" or messages[s.task.mode]
+        local noun=taxi.taskSubject(s.task)
+        hint=action..(noun and "    /    "..noun or "")
+    elseif s.tool and not m and not taxi.targetReason(s,s.target) then
+        hint="Waiting for quest progress or an eligible placement site"
+    elseif s.nearby and s.nearby.escort then
+        hint=string.format("Stay with %s    /    %.0f away",s.nearby.name,s.nearby.distance)
+    elseif not taxi.killSubject(o) and not taxi.targetReason(s,s.target) then
+        hint = taxi.interaction(o,m)
+    elseif s.nearby then
+        hint = string.format("Look for %s    /    %.0f away",s.nearby.name,s.nearby.distance)
+    elseif not s.bound then
+        hint = "Action bar unavailable    /    Use your own abilities"
+    elseif index then
+        local reason=taxi.targetReason(s,s.target)
+        local verb=reason=="attacker" and "Defend" or (reason=="assist" and "Assist" or "Use")
+        hint = string.format("%s %d  %s    /    Face %s  (%.0f away)", verb, index, hint,
+            s.target.name or "target", taxi.distance(p,s.target))
+    elseif s.target and s.target.name then
+        hint = hint.."    /    "..s.target.name
+    end
+    if urgent then lines[6]:SetFontColor(1,.55,.35)
+    else lines[6]:SetFontColor(.42,.91,.73) end
+    lines[6]:SetText(fit(hint,60))
+    details={identity,profile,title..mark,goal,live,hint}
+end
+
+local function update()
+    local now = Inspect.Time.Frame()
+    if now >= last and now - last < (taxi.linkEpoch and .10 or .20) then return end
+    last, seq = now, seq + 1
+    local frame, reason = taxi.sample(now)
+    if not frame then waiting(reason) return end
+    local s = taxi.observe(frame, prior, card:GetVisible() and taxi.findNearby)
+    prior = nil
+    s.slots, s.eligible, s.interrupt = taxi.profile(s.abilities)
+    s.bound = taxi.sync(s, card:GetVisible())
+    taxi.syncTarget(s,card:GetVisible())
+    taxi.syncUtilities(s,card:GetVisible())
+    draw(s)
+    taxi.showLink(card:GetVisible() and s or nil,seq)
+    if saved then
+        RiftTaxiJournal = {version=2, at=now, seq=seq, player=s.player, abilities=s.abilities,
+            learned=s.learned, quests=s.quests, completions=s.log, changes=s.changes, turnIns=s.turnIns,
+            slots=s.slots, interrupt=s.interrupt, bound=s.bound}
+    end
+end
+
+Command.Event.Attach(Event.Addon.SavedVariables.Load.End, function(_, id)
+    if id == "RiftTaxi" and not saved then saved, prior = true, RiftTaxiJournal end
+end, "RiftTaxi saved observations")
+Command.Event.Attach(Event.Quest.Complete, function(_, ids)
+    local p, t = taxi.player(), Inspect.Time.Frame()
+    for id in pairs(ids) do taxi.finish(id, p, t) end
+end, "RiftTaxi confirmed quest")
+Command.Event.Attach(Event.Combat.Damage, function(_, info)
+    local s = taxi.current
+    if s and (s.quest or s.personal) and info.caster == s.player.id then
+        if not info.abilityNew and info.ability then
+            local ok, a = pcall(Inspect.Ability.New.Detail, info.ability)
+            if ok and a then
+                info = {caster=info.caster, target=info.target, damage=info.damage,
+                    abilityNew=a.idNew, abilityName=info.abilityName, ability=info.ability}
+            end
+        end
+        taxi.hit(info, taxi.player(), Inspect.Time.Frame())
+    end
+end, "RiftTaxi own damage")
+Command.Event.Attach(Event.System.Update.End, function()
+    local ok, err = pcall(update)
+    if not ok then waiting(err) end
+end, "RiftTaxi live display")
+-- A local console command cannot enable the grid, arm a trial, send
+-- chat, alter RIFT tracking or invoke a secure action. Keep exact verbs
+-- so a typo cannot be interpreted as the old no-argument toggle.
+local function slash(_,args)
+    local verb=(args or ""):lower():match("^%s*(.-)%s*$")
+    if verb=="help" then
+        print("/rifttaxi   Toggle panel   |   show   hide   status   next   auto")
+        print("next cycles watched quests. auto restores automatic selection.")
+    elseif verb=="status" then
+        if not fresh() or not details then
+            print("RIFT Taxi   Waiting for a fresh character sample.")
+            return
+        end
+        print(plain(details[1])..(taxi.linkEpoch and "   /   IA link on" or "   /   IA link off"))
+        for i=2,#details do print(plain(details[i])) end
+    elseif verb=="next" or verb=="auto" then
+        print(chooseQuest(verb=="auto") or "Show the panel and select a watched quest outside combat.")
+    elseif verb=="" or verb=="show" or verb=="hide" then
+        local visible=verb=="show" or (verb=="" and not card:GetVisible())
+        if Inspect.System.Secure()~=false or (taxi.current and taxi.current.player.combat) then
+            print("RIFT Taxi   Change the panel outside combat.")
+        elseif not visible and taxi.linkEpoch then
+            print("RIFT Taxi   Turn off IA link before hiding the panel.")
+        else
+            card:SetVisible(visible)
+        end
+    else
+        print("RIFT Taxi   Use /rifttaxi help for commands.")
+    end
+end
+Command.Event.Attach(Command.Slash.Register("rifttaxi"), slash, "RiftTaxi panel commands")

@@ -157,7 +157,11 @@ class WindowsScanKeyBackend:
         self._admit = admit
         self._clock = clock
         self._max_age = float(max_arm_pose_age_s)
-        self._armed = False
+        # Only an explicit arm supplies the fallback for direct DOWN calls.
+        # A controller-supplied pose is scoped to one guarded insertion.
+        self._arm_pose: LivePose | None = None
+        self._last_clock: float | None = None
+        self._pressing = False
         self._uncertain: set[str] = set()
         self._lock = threading.RLock()
 
@@ -169,7 +173,7 @@ class WindowsScanKeyBackend:
     @property
     def armed(self) -> bool:
         with self._lock:
-            return self._armed
+            return self._arm_pose is not None
 
     @property
     def possibly_held(self) -> tuple[str, ...]:
@@ -192,16 +196,37 @@ class WindowsScanKeyBackend:
         except (OSError, RuntimeError, ValueError):
             return False
 
+    def _qualified(self, pose: LivePose) -> bool:
+        return (isinstance(pose, LivePose) and pose.session == self.session
+                and pose.actor_yaw_verified and pose.foreground_verified
+                and pose.position_verified_monotonic_s is not None)
+
+    def _current(self, pose: LivePose) -> bool:
+        """Recheck the armed identity and both relevant times, even after callbacks."""
+        try:
+            now = self._clock()
+        except Exception:
+            return False
+        if (not self._qualified(pose)
+                or (self._arm_pose is not None and self._arm_pose.session != self.session)
+                or not pose.position_verified_within(now, self._max_age)
+                or pose.observed_monotonic_s > now
+                or self._last_clock is not None and now < self._last_clock):
+            return False
+        self._last_clock = now
+        return True
+
     def arm(self, pose: LivePose) -> None:
         """Only a true independently qualified current pose may enable DOWN."""
-        if not isinstance(pose, LivePose) or pose.session != self.session \
-                or not pose.actor_yaw_verified or not pose.foreground_verified:
+        if not self._qualified(pose):
             raise ControlRefused("qualified same-session actor pose required before arming")
         with self._lock:
-            if self._uncertain:
+            if self._uncertain or self._pressing:
                 raise ControlRefused("uncertain held keys block rearming")
-            if self._armed:
+            if self._arm_pose is not None:
                 raise ControlRefused("already armed; explicit disarm first")
+            if not self._current(pose):
+                raise ControlRefused("pose stale before admitting Windows input")
             if not self._quick_exact_target():
                 raise ControlRefused("fast OS process/foreground identity unavailable")
             desktop: DesktopCandidate = self._admit(
@@ -217,30 +242,63 @@ class WindowsScanKeyBackend:
                     or desktop.window_handle != self.session.window_handle \
                     or desktop.executable_sha256.casefold() != self.session.executable_sha256.casefold():
                 raise ControlRefused("native input admission identity changed")
-            age = self._clock() - pose.observed_monotonic_s
-            if not 0 <= age <= self._max_age or not self._quick_exact_target():
-                raise ControlRefused("pose stale or focus changed while admitting Windows input")
-            self._armed = True
+            if not self._quick_exact_target():
+                raise ControlRefused("focus changed while admitting Windows input")
+            # Hashing and the final foreground/process check both take time.
+            # A new read of cached XYZ cannot renew the evidence at this edge.
+            if not self._current(pose):
+                raise ControlRefused("pose stale while admitting Windows input")
+            self._arm_pose = pose
 
-    def write_key(self, key: str, is_down: bool) -> bool:
-        """Return OS insertion acceptance only, never game-consumption proof."""
-        if type(key) is not str or key not in _SCANS or type(is_down) is not bool:
+    def press_if(self, key: str, allowed: Callable[[], bool], *, pose: LivePose | None = None) -> bool:
+        """Check the supplied pose for this DOWN only, falling back to the original arm."""
+        if not callable(allowed):
+            return False
+        return self._press(key, allowed, pose)
+
+    def _press(self, key: str, guard: Callable[[], bool] | None, pose: LivePose | None) -> bool:
+        if type(key) is not str or key not in _SCANS:
             return False
         with self._lock:
-            if is_down:
-                if key in self._uncertain:
-                    # An injected key held by this backend must not be pressed
-                    # again by a direct caller while the first edge is unresolved.
-                    self._armed = False
+            if self._pressing or self._arm_pose is None or key in self._uncertain:
+                # A reentrant callback or unresolved edge cannot issue another DOWN.
+                self._arm_pose = None
+                return False
+            evidence = self._arm_pose if pose is None else pose
+            self._pressing = True
+            try:
+                if (not self._current(evidence)
+                        or not self._quick_exact_target()
+                        or (guard is not None and guard() is not True)
+                        or not self._current(evidence) or self._arm_pose is None):
+                    self._arm_pose = None
                     return False
-                if not self._armed or not self._quick_exact_target():
-                    self._armed = False
+
+                self._uncertain.add(key)  # Mark BEFORE the sender can block or raise.
+                if self._sender.send(key, True) is not True:
+                    self._arm_pose = None
                     return False
-                self._uncertain.add(key)  # mark uncertainty BEFORE OS call
-                try:
-                    return self._sender.send(key, True) is True
-                except Exception:
+                if not self._current(evidence) or self._arm_pose is None:
+                    # Accepted after expiry. Attempt immediate compensation even
+                    # for direct callers. Failed UP stays uncertain for retry.
+                    self._arm_pose = None
+                    self.write_key(key, False)
                     return False
+                return True
+            except Exception:
+                self._arm_pose = None
+                return False
+            finally:
+                self._pressing = False
+
+    def write_key(self, key: str, is_down: bool, *,
+                  down_guard: Callable[[], bool] | None = None) -> bool:
+        """Direct DOWN retains the original arm deadline. UP never needs a pose."""
+        if type(key) is not str or key not in _SCANS or type(is_down) is not bool:
+            return False
+        if is_down:
+            return self._press(key, down_guard, None)
+        with self._lock:
             if key not in self._uncertain:
                 return True
             # Releasing a potentially held key should NOT require foreground,
@@ -260,5 +318,5 @@ class WindowsScanKeyBackend:
 
     def disarm(self) -> dict[str, bool]:
         with self._lock:
-            self._armed = False
+            self._arm_pose = None
         return self.release_all()

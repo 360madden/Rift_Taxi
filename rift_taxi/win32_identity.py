@@ -245,3 +245,16 @@ class Win32DesktopProbe:
     def foreground_root(self) -> int:
         foreground = self.u32.GetForegroundWindow()
         return int(self.u32.GetAncestor(foreground, 2) or 0) if foreground else 0
+
+    def foreground_owner(self) -> tuple[int, int]:
+        """Resolve only the window the user brought forward, returning (PID, HWND).
+
+        Never enumerate other applications looking for a substitute. This
+        quick lookup is only discovery. Call inspect_desktop with both pins
+        to check the executable and epoch before reading a game surface.
+        """
+        hwnd = self.foreground_root()
+        pid = self._window_pid(hwnd) if hwnd else 0
+        if not pid or self.foreground_root() != hwnd or not self.window_belongs_to_pid(hwnd, pid):
+            raise IdentityUnavailable("unstable or missing foreground window")
+        return pid, hwnd
