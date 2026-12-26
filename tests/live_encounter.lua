@@ -13,10 +13,11 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
     local ridge=mode=="ridge" or (field and field.hunt)
     local council=mode=="council"
     local yetis=mode=="yetis"
+    local frostpaw=mode=="frostpaw"
     local legions=mode=="legions"
     local village=mode=="gustriders" or legions
-    local winter=mode=="winterguard" or yetis or village
-    local winterName=yetis and "Winter Yeti" or "Winterguard Assassin"
+    local winter=mode=="winterguard" or yetis or village or frostpaw
+    local winterName=frostpaw and "Frostpaw Stalker" or yetis and "Winter Yeti" or "Winterguard Assassin"
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
     local dens=field and field.den
     local me=player("actor-"..name)
@@ -75,6 +76,13 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         boss={description=legions and "Kill Winterguard Commanders" or "Kill Empowered Gustrider",
             countDone=0,count=legions and 2 or 1,indicator=kill.indicator}
         quest.objective={[1]=kill,[2]=boss}
+    elseif frostpaw then
+        -- Rounded, translated marker geometry. The entry slope, cover,
+        -- nine spawns and all combat outcomes are model assumptions.
+        kill.description="Kill Frostpaw Stalkers"
+        kill.count=9
+        kill.indicator={{x=216,y=40,z=0,radius=140}}
+        quest.objective={[1]=kill}
     elseif winter then
         -- The ravine's high area marker and objective are based on a
         -- stationary preview. Visibility and every spawn are invented.
@@ -212,12 +220,16 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         elseif winter and kill.countDone<kill.count then
             -- A macro cannot see through cover. Reveal the first unit
             -- on entry into the ravine or after clearing the corner.
-            inView=inView or (x>=31 and (yetis or z>=2))
+            inView=inView or (frostpaw and x>=70) or (not frostpaw and x>=31 and (yetis or z>=2))
             local id="winter"..kill.countDone
             if inView and not world[id] then
-                local at=45+5*kill.countDone
+                local at=frostpaw and (84+kill.countDone) or (45+5*kill.countDone)
                 spawn(id,winterName,at,"hostile")
-                world[id].coordY,world[id].coordZ=8+.045*at,6+3*(kill.countDone%2)
+                if frostpaw then
+                    world[id].coordY,world[id].coordZ=1.4,3
+                else
+                    world[id].coordY,world[id].coordZ=8+.045*at,6+3*(kill.countDone%2)
+                end
             end
         elseif council and kill.countDone<kill.count then
             if x>=28 and not ambushAt then
@@ -350,7 +362,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             assert(not locked and (command=="target "..label:lower() or command=="targetexact "..label),command)
             selected=id
         elseif winter and (command=="target "..winterName:lower() or command=="targetexact "..winterName) then
-            assert(not locked and kill.countDone<8)
+            assert(not locked and kill.countDone<kill.count)
             local id="winter"..kill.countDone
             if world[id] then selected=id end
         elseif council and command:match("^targetexact ") then
@@ -382,7 +394,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             -- A ready command is only an attempt. Cover must prevent
             -- damage independently of the navigator's choice of path.
             if field and not field.clear(me.coordX,me.coordZ,unit.coordX,unit.coordZ,true) then return end
-            if legions then
+            if legions or frostpaw then
                 -- This client independently withholds damage outside a
                 -- modeled 120-degree cone. Use the actual simulated yaw
                 -- at release, regardless of the last published grid.
@@ -497,8 +509,9 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             assert(defenses==1 and kill.countDone==kill.count and boss.countDone==boss.count)
             assert(entry.hits==hits+2 and entry.objectiveHits==hits and entry.learnedDamage==(hits+2)*50)
         elseif winter then
-            assert(inView and kill.countDone==8 and entry.hits==16)
-            assert(entry.objectiveHits==16 and entry.learnedDamage==800)
+            local hits=2*kill.count
+            assert(inView and kill.countDone==kill.count and entry.hits==hits)
+            assert(entry.objectiveHits==hits and entry.learnedDamage==50*hits)
         elseif council then
             assert(kill.countDone==2 and defenses==1 and entry.hits==6)
             assert(entry.objectiveHits==4 and entry.learnedDamage==300)

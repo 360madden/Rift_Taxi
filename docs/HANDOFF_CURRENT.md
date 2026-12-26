@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Frostpaw Threat and 0.7.9, 26 December 2026 UTC
+
+**Live outbound teleport passed. Personal hunt failed.** Installed and reloaded 0.7.8 on LEGION. The one authorized six-minute trial began at 00:20 UTC on `aaeaf62` with a fresh 0/9, sight and stationary facing. Taxi handled the hover, click and arrival locally. It made 21 unsuccessful selections, moved zero units after teleport and recorded zero casts or hits. The matching event at about 110 seconds was group credit. The earlier Kingsward credit from setup was already present at departure. Both workers closed cleanly. The operator left the group after shutdown, returned to the exact Sanctum origin at full health and disabled the link. No further live run is implied. [Field notes](LIVE_ADVENTURES.md#frostpaw-threat-26-december-utc)
+
+The **0.7.9** candidate adds the Kingsward combat wording. The companion checks the surveyed near side of high, distant hunts and limits retries when only the party counter changes. Use both `--sight` and `--facing` for the new approach. Timing revision 2 retains replay of version 1. The original live receipt still fails `--verify-hunt`. The follow-up Light the Way instruction was not tested. Do not equate leading travelers with following a guide.
+
+Private artifacts stay under `artifacts/live-ia-20261226-0012/`. Preserve the original `field/`, `origin/`, `settled/` and `attempt.json`. The 564 terrain cases in `terrain37.log` use the observed landing, installed map, simulated controls and invented encounters. The paired `mesh37.log` check combines the installed wheel, saved 41-ability rogue book, recorded heading and local terrain. It reached nine modeled targets in each steering direction. Neither check proves live movement or kills.
+
 ## Winter's Chill retry and 0.7.8, 26 December 2026 UTC
 
 **No live completion.** The last authorized attempt ran on 25 December at 23:38 UTC using `3a04754` and installed add-on 0.7.7. The two visible goals were at 0/9 and 0/2. Sight and stationary facing were enabled. Taxi moved the pointer, rejected the second reading of Teleport and stopped without a button press. The two earlier group completions were already present at departure. After leaving the group the actor, position, zone and full health matched the origin. Inputs were up and the link was off. Both authorized attempts were used. Do not infer a further live authorization. [Field notes](LIVE_ADVENTURES.md#winters-chill-25-december-utc)

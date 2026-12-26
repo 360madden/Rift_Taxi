@@ -313,17 +313,29 @@ class Scene:
         """
         return self.clearance(a, b, radius, support) is True
 
-    def clearance(self, a: XZ, b: XZ, radius: float, support=frozenset()) -> bool | None:
+    def clearance(self, a: XZ, b: XZ, radius: float, support=frozenset(), *,
+                  height_band: tuple[float, float] | None = None) -> bool | None:
         """True for a clear lane, False for body contact with a modeled face.
 
         Unknown cells, steep or uncertain ground and approximate bounds
         cannot establish either result. A planner needs positive clearance.
         A steering correction away from a wall needs actual face contact.
+        A long search can additionally require every terrain piece to
+        stay within a fixed Y interval, including both sides of seams.
         """
+        previous = None
         for piece in self._pieces(a, b):
             if piece is None:
                 return None
             _, _, p, q, h0, h1, _ = piece
+            if height_band is not None:
+                # Both diagonals are linear here. Check their extrema
+                # and reject discontinuities between neighboring cells
+                # even when each cell on its own appears level.
+                if (min(*h0, *h1) < height_band[0] or max(*h0, *h1) > height_band[1]
+                        or (previous and max(*previous, *h0)-min(*previous, *h0) > .40)):
+                    return None
+                previous = h1
             if (max(abs(h0[0]-h1[0]), abs(h0[1]-h1[1])) > .70*math.dist(p, q)+1e-8
                     or max(abs(h0[0]-h0[1]), abs(h1[0]-h1[1])) > .40):
                 return None

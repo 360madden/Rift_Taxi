@@ -179,6 +179,18 @@ for _, name in ipairs({"Roaming Leatherback","Leatherback Calf","Leatherback"}) 
 end
 assert(pick(encounter("Defeat the 5 Mountain Drakes near camp 1/5","Mountain Drake"))=="A1")
 assert(pick(encounter("Kill 5 wolves in the forest", "Wolf"))=="A1")
+-- The Kingsward journal uses "Track and kill". Tracking alone does
+-- not authorize an attack and a required tool still takes precedence.
+local huntLabel="0/5: Track and kill Mutant Berserkers"
+local huntSubject=taxi.killSubject({description=huntLabel})
+assert(huntSubject=="mutant berserkers" and taxi.searchName(huntSubject)=="mutant berserker")
+assert(pick(encounter(huntLabel, "Mutant Berserker"))=="A1")
+assert(not pick(encounter(huntLabel, "Mutant Berserker Trainer")))
+for _,label in ipairs({"Track Mutant Berserkers","Track and free Mutant Berserkers",
+        "Track and kill Mutant Berserkers using a trap", "Track and kill Mutant Berserkers with bombs",
+        "Collect tracks and kill Mutant Berserkers"}) do
+    assert(not pick(encounter(label,"Mutant Berserker")),label)
+end
 for _, name in ipairs({"Leatherback Hunter","Leather","Ruinous Passage","Rotfed Ripjaw",
     "Leatherbacked","Calf","Baby Leatherback Hunter","Leatherback's Master"}) do
     assert(not pick(encounter(kill, name)), name)

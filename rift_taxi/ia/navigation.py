@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from .guard import Guard, Stop
+from .hunt_entry import HuntEntry, lane_bearing, lane_matches
 from .link import Frame, Kind, Point, Source
 from .steering import (FLANK_LIMIT, Contact, Slide, approach_state, close_attacker, fixed_approach,
                        high_marker_turn, horizontal, opening, same_range_refusal, search_turn,
@@ -202,8 +203,9 @@ class Navigator:
     turns cannot supply evidence of a change in forward course.
     """
 
-    def __init__(self, *, guide: ApproachGuide | None = None):
+    def __init__(self, *, guide: ApproachGuide | None = None, mapped_hunts: bool = True):
         self._field = guide
+        self._entry = HuntEntry() if mapped_hunts else None
         self.sight: SightGuide | None = None
         # The admitted scene can also veto a drifting forward hold
         # when the originally straight approach needed no detour.
@@ -772,12 +774,25 @@ class Navigator:
         dest, pos = frame.destination, frame.position
         if self._pending or not dest or not frame.objective or frame.casting:
             return None
-        if (search_area and frame.source == Source.MARKER and self._origin is not None
-                and horizontal(self._origin, dest) > _RADIUS):
-            dest = _area_entry(frame, self._origin)
-            if dest is None:
-                return None
-            stop_at = 2.
+        if search_area and frame.source == Source.MARKER and self._origin is not None:
+            span = horizontal(self._origin, dest)
+            rise = dest[1]-self._origin[1]
+            if (self._entry and self.clearance and self.facing is not None
+                    and self.guide is None and not face and _HEIGHT < rise <= .45*span
+                    and _uphill_hunt_stop(frame, self._origin) is None):
+                # A distant, elevated center can hide a reachable near
+                # rim. Only a surveyed corridor qualifies here. Never
+                # convert it to a point quest or raise the height limit.
+                dest = self._entry.find(frame, self._origin, self.clearance, radius=_RADIUS,
+                                        height=_SEARCH_HEIGHT, remaining=_PATH-self.travelled)
+                if dest is None:
+                    return None
+                stop_at = 2.
+            elif span > _RADIUS:
+                dest = _area_entry(frame, self._origin)
+                if dest is None:
+                    return None
+                stop_at = 2.
         distance = horizontal(pos, dest)
         covered = self.covered(frame)
         if distance > _RADIUS or distance < .8 or (distance <= stop_at and not face and not covered):
@@ -999,6 +1014,8 @@ class ForwardRun:
         self.nav = nav
         self.start = self.last = frame
         self.goal = goal
+        self._mapped_entry = bool(nav._entry and nav._entry.point == goal
+                                  and _Area.combat_marker(frame) and goal != frame.destination)
         self.stop_at = stop_at
         self.retry_limit = retry_limit
         self.observed = self.last_motion = now
@@ -1231,11 +1248,19 @@ class ForwardRun:
         self._speed = min(10., max(3., self._speed*.65+.35*moved/elapsed))
         nav._speed = self._speed
         nav._stalled = 0
-        # Return to short terrain probes on the first sustained incline.
-        # A second rising segment can request a lateral bypass.
+        # The new approach depends on positive map evidence. Unlike an
+        # ordinary marker run it cannot continue across a coverage gap,
+        # even along level ground. Recheck the actual chord through the
+        # braking horizon before considering the downhill exception.
+        if self._mapped_entry and (nav.clearance is None or not lane_matches(
+                nav.clearance, previous.position, frame, self._speed, nav._origin, _SEARCH_HEIGHT)):
+            self.until = now
+            return None
+        # Only a corroborated, straight descent can stay in stride. A
+        # second rising segment can still request a lateral bypass.
         grade = abs(rise) > max(.14, .45*moved)
         area = _Area.search(frame)
-        if grade:
+        if grade and not (self._mapped_entry and rise < 0 and moved >= .28 and not turning):
             nav._slope = True
             if rise > 0 and area and area == _Area.search(previous):
                 bearing = math.atan2(pos[2]-previous.position[2], pos[0]-previous.position[0])
@@ -1258,11 +1283,12 @@ class ForwardRun:
         # Stop to select when the real area enters likely range. A
         # temporary flank is never an NPC. A real unit appearing during
         # the traverse still interrupts W through can_continue().
-        if not nav._contact and frame.can_target and _Area.combat_marker(frame):
+        if not nav._contact and not self._mapped_entry and frame.can_target and _Area.combat_marker(frame):
             probe = max(stop_at, min(35., frame.reach*.9))
             if horizontal(self.start.position, goal) > probe+2.:
                 stop_at = probe
-        desired = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
+        desired = (lane_bearing(self.start.position, pos, goal, self._speed) if self._mapped_entry
+                   else math.atan2(goal[2]-pos[2], goal[0]-pos[0]))
         if nav.guide is not None:
             desired, remaining = nav.guide.steer(frame, goal, stop_at)
             if remaining <= 0.:
@@ -1288,7 +1314,7 @@ class ForwardRun:
         self.until = now+min(self.horizon, max(0., left/self._speed-.035))
         if nav._contact:
             self.until = min(self.until, nav._contact.expires)
-        if (nav.guide is None and nav.clearance is not None and moved >= .14
+        if (not self._mapped_entry and nav.guide is None and nav.clearance is not None and moved >= .14
                 and not nav.clearance.straight_room(frame, previous.position, self._speed)):
             # Brake now. Keep processing this observation so a first
             # straight probe still teaches us which way we were facing.

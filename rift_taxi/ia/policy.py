@@ -33,7 +33,9 @@ Action = Move | Click
 _FIGHT = (Kind.KILL, Kind.DEFEND, Kind.ESCORT)
 # Version the decision timing in new local receipts. Replay of existing
 # trials must reproduce the actual historical actions from their frames.
-COMBAT_TIMING = 1
+# 1 introduced cooldown feedback. 2 ties missed marker selections to
+# the actual search and allows mapped entry to a high, distant hunt.
+COMBAT_TIMING = 2
 _RESPONSE_SECONDS = .84
 
 
@@ -154,11 +156,11 @@ class Pilot:
     """
 
     def __init__(self, *, sight: SightGuide | None = None, combat_timing: int = COMBAT_TIMING):
-        if type(combat_timing) is not int or combat_timing not in (0, COMBAT_TIMING):
+        if type(combat_timing) is not int or combat_timing not in (0, 1, COMBAT_TIMING):
             raise ValueError("unknown combat timing")
         self._combat_timing = combat_timing
         self.sight = sight
-        self.nav = Navigator()
+        self.nav = Navigator(mapped_hunts=combat_timing >= 2)
         self.selections = self.casts = self.missed = 0
         self.interactions = 0
         self._used: set[tuple[int, int]] = set()
@@ -341,8 +343,15 @@ class Pilot:
             self._progress_at, self._goal = now, goal
             self._range_limits.clear()
             self._range_sample = None
+            # A group can finish a kill while the player is still far
+            # outside the circle. Keep the failed name-search budget in
+            # that case, independently of the journal progress clock.
+            last = self._last_select
+            if (self._combat_timing < 2 or last is None or frame.hits > self._last_hits
+                    or frame.kind not in (Kind.KILL, Kind.DEFEND)
+                    or frame.source != Source.MARKER or last.objective != frame.objective):
+                self._last_select, self._retries = None, 0
             self._last_hits = frame.hits
-            self._last_select, self._retries = None, 0
         self._escort_progress(frame, now)
         if now - self._progress_at >= 90:
             raise Stop("no journal progress, escort progress or combat response for 90 seconds")
@@ -386,12 +395,19 @@ class Pilot:
         if not frame.can_target or not frame.bound:
             return None
         last = self._last_select
-        # Do not repeatedly select the same wrong name. A new candidate,
-        # advancing counter or movement through the area permits another try.
+        # A new candidate or movement through the area permits another
+        # try. An unchanged, exhausted hunt marker cannot keep a trial
+        # alive indefinitely on group credit. Leave time for the rotating
+        # unit scan and for a real completion event on a full counter.
         if last and (last.source != frame.source or horizontal(last.position, frame.position) >= 5
                      or (last.destination and frame.destination and
                          horizontal(last.destination, frame.destination) >= 4)):
             self._retries = 0
+        if (self._combat_timing >= 2 and self._retries >= 3 and now-self._selected_at >= 30.
+                and frame.source == Source.MARKER and frame.kind in (Kind.KILL, Kind.DEFEND)
+                and not (frame.combat or frame.casting or frame.action or frame.target)
+                and frame.total and frame.done is not None and frame.done < frame.total):
+            raise Stop("no hunt target or movement after three unsuccessful selections")
         if self._retries >= 3 or now - self._selected_at < (2.5 if self._retries else .65):
             return None
         return Click(7, "select objective or engaged ally target")

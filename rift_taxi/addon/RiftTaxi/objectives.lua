@@ -59,6 +59,11 @@ function taxi.killSubject(obj)
     -- Some structures are attacked, others require the specified grant.
     -- Never drop an explicit tool clause and improvise an ordinary attack.
     if label:find(" using ",1,true) or label:find(" with ",1,true) then return end
+    -- Kingsward combines tracking and killing in one instruction. Only
+    -- drop that exact prefix after excluding tool use. Keep the original
+    -- journal label for objective identity and multi-row quest ordering.
+    local hunt=label:match("^track and (kill .+)$")
+    if hunt then return subjectFor({description=hunt},kills) end
     local nouns,verb=label:match("^(.+) (%a+)$")
     local passive={destroyed="destroy",slain="slay",killed="kill",defeated="defeat"}
     if passive[verb] and not kills[label:match("^%a+")] then

@@ -92,6 +92,26 @@ class Council(Paired):
             self.z += 6.4*seconds*math.sin(self.heading+change/2)
         self.heading += change
 
+    def survey(self, scene):
+        """Give only mapped encounters the optional sight and facing sensors."""
+        from rift_taxi.ia.cover import SightGuide
+
+        self.driver.pilot.sight = SightGuide(scene, self.frame.zone)
+        self.driver.facing = self.stationary
+        self.readings = 0
+
+    def stationary(self):
+        """Generate a pair of simulated bases independently of the last grid."""
+        import struct
+        from rift_taxi.ia.facing import Facing
+
+        assert not self.held
+        self.readings += 1
+        # Forward here is +X at angle zero. The client's forward axis is +Z.
+        x, z = math.cos(self.heading), math.sin(self.heading)
+        basis = struct.unpack("<9I", struct.pack("<9f", z, 0., x, 0., 1., 0., -x, 0., z))
+        return Facing(self.frame.actor, self.coordinates()[:3], basis, basis, self.t, self.t)
+
 
 class Ravine(Council):
     """Gradual climb on the near side of a high area. No collision map."""
@@ -140,7 +160,6 @@ class Legions(Village):
     """
 
     def __init__(self, game, rate):
-        from rift_taxi.ia.cover import SightGuide
         from rift_taxi.ia.geometry import Surface
         from test_ia_sight import flat
 
@@ -148,21 +167,44 @@ class Legions(Village):
         a, b = (24.5, 7., -20.), (36.6, 7., 2.)
         c, d = (36.6, 13., 2.), (24.5, 13., -20.)
         scene = flat(Surface("wall", (a, b, c)), Surface("wall", (a, c, d)))
-        self.driver.pilot.sight = SightGuide(scene, self.frame.zone)
-        self.driver.facing = self.stationary
-        self.readings = 0
+        self.survey(scene)
 
-    def stationary(self):
-        """Generate a pair of simulated bases independently of the last grid."""
-        import struct
-        from rift_taxi.ia.facing import Facing
 
-        assert not self.held
-        self.readings += 1
-        # Forward here is +X at angle zero. The client's forward axis is +Z.
-        x, z = math.cos(self.heading), math.sin(self.heading)
-        basis = struct.unpack("<9I", struct.pack("<9f", z, 0., x, 0., 1., 0., -x, 0., z))
-        return Facing(self.frame.actor, self.coordinates()[:3], basis, basis, self.t, self.t)
+class Frostpaw(Council):
+    """Sparse targets beyond a downhill lane. No NPCs exist at the landing.
+
+    The driver sees terrain, two triangles and its own stationary basis.
+    The client independently checks the crossing and withholds enemies
+    until past it. The marker's elevation never becomes a terrain height.
+    """
+
+    def __init__(self, game, rate):
+        from test_ia_sight import Cell, flat, wall
+
+        super().__init__(game, rate)
+        self.heading = -.22
+        self.crossed = False
+
+        def ground(x, z):
+            a, b = self.height(x), self.height(x+2)
+            return Cell(a, b, a, b)
+
+        self.survey(flat(*wall(60., low=0., high=6., z0=-.6, z1=.6), floor=ground))
+
+    @staticmethod
+    def height(x):
+        return 8.-.55*min(12., max(0., x-46.))
+
+    def coordinates(self):
+        return self.x, self.height(self.x), self.z, self.heading
+
+    def advance(self, seconds):
+        last_x, last_z = self.x, self.z
+        super().advance(seconds)
+        if last_x < 60. <= self.x:
+            z = last_z+(self.z-last_z)*(60.-last_x)/(self.x-last_x)
+            assert abs(z) > .6+.32, "collided with the modeled tree"
+            self.crossed = True
 
 
 class Ridge(Paired):
@@ -378,6 +420,23 @@ def check_encounters(start):
             assert p.readings and sight.blocks and sight.openings
             assert not p.touched and not p.driver.pilot.nav.recoveries
     print("Paired Winterguard Legions passed nine invaders and two commanders with sight and facing")
+    # A fresh marker at the landing allows one unsuccessful name search.
+    # All nine subsequent acquisitions require actual spawns on the far
+    # side of the obstacle. A party counter alone can never pass this.
+    for profile in profiles[:5]:
+        for rate in (math.pi, -2.4):
+            p = Frostpaw(start(*profile[:-1], False, "frostpaw"), rate)
+            assert (p.frame.done, p.frame.total) == (0, 9)
+            result = p.run()
+            assert result.completed, (profile, rate, str(result), p.frame)
+            assert p.crossed and p.readings and p.driver.pilot.sight.checks
+            assert p.game.receipt() == 18 and p.driver.pilot.selections == 10
+            facts = p.driver.observations.summary(completed=True)
+            assert facts["distinctObjectiveTargets"] == facts["killStepsWithHits"] == 9
+            assert facts["objectiveHits"] == facts["playerHits"] == 18
+            if profile[3] >= 21:
+                assert p.events.count(("down", "W")) == 1
+    print("Paired Frostpaw passed nine targets on a surveyed descent for five callings")
     # The game swaps actors in the middle of W. The incoming player
     # must receive neither a follow-up click nor another movement edge.
     p = Paired(start(*profiles[1]), switch=True)

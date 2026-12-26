@@ -292,7 +292,7 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
     timing = start.get("combatTiming", 0)
     _require(("combatTiming" not in start and "combatTiming" not in result)
              or (type(timing) is int and type(result.get("combatTiming")) is int
-                 and timing == result["combatTiming"] == COMBAT_TIMING),
+                 and timing == result["combatTiming"] and timing in (1, COMBAT_TIMING)),
              "combat timing")
     pilot, obs = Pilot(sight=sight, combat_timing=timing), Observations()
     with_facing = start.get("facing", False)
