@@ -138,8 +138,12 @@ _OUTBOUND = re.compile(
 # The English client announces an IA by name rather than asking a
 # question. Accept a short proper place name only within the whole phrase.
 _PLACE = r"[A-Z][A-Za-z'\-]{1,26}"
+# The cross-shard Iron Pine offer wrapped immediately after "on". Join
+# centered OCR lines as usual and allow just one named shard at the end
+# of the destination. Keep every word for pixel and hover comparisons.
 _ANNOUNCEMENT = re.compile(
-    rf"Your Adventure in {_PLACE}(?: (?:of |of the |the )?{_PLACE}){{0,4}} awaits!"
+    rf"Your Adventure in {_PLACE}(?: (?:of |of the |the )?{_PLACE}){{0,4}}"
+    rf"(?: on {_PLACE})? awaits!"
 )
 
 

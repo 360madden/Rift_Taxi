@@ -86,6 +86,42 @@ class PromptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _pixels(self.layout, data[:-1])
 
+    def test_cross_shard_offer_wraps_without_losing_destination_identity(self):
+        """Replay the two centered title lines in the Iron Pine queue.
+
+        These synthetic word boxes are local to the prompt, in UI units.
+        An enlarged button must preserve both lines, including the shard.
+        A second valid destination cannot substitute for the first one.
+        """
+        def wrapped(shard):
+            first = words("Your Adventure in Iron Pine Peak on")
+            second = words(f"{shard} awaits!")
+            return first + [replace(word, y=105) for word in second[2:]]
+
+        row = wrapped("Wolfsbane")
+        offer = recognize(self.layout, list(reversed(row)))
+        self.assertIsNotNone(offer)
+        self.assertEqual(offer.words[-4].word, "Wolfsbane")
+        self.assertEqual(offer.point, recognize(self.layout, words()).point)
+        for shard in ("Wolfsbane", "Deepwood"):
+            lit = wrapped(shard)
+            lit[0] = Word("Teleport", 144, 135, 60, 16)
+            candidate = recognize(self.layout, lit)
+            self.assertIsNotNone(candidate)
+            self.assertEqual(offer.confirm_hover(candidate) is not None, shard == "Wolfsbane")
+
+    def test_shard_suffix_is_one_named_world_on_a_complete_ia_offer(self):
+        """Do not generalize the observed separator to arbitrary trailing words."""
+        for title in ("Your Adventure in Iron Pine Peak on awaits!",
+                      "Your Adventure in Iron Pine Peak on wolfsbane awaits!",
+                      "Your Adventure in Iron Pine Peak on Wolfsbane on Deepwood awaits!",
+                      "Your Adventure in Iron Pine Peak on Wolfsbane costs 5!",
+                      "Your Adventure in on Wolfsbane awaits!",
+                      "Return to Sanctum on Deepwood?",
+                      "Your Adventure in Iron Pine Peak on Wolfsbane awaits! Return"):
+            with self.subTest(title=title):
+                self.assertIsNone(recognize(self.layout, words(title)))
+
     def test_requires_a_positive_and_negative_control_on_the_same_row(self):
         left, top, w, h = self.layout.question
         self.assertEqual((left, top, w, h), (-1215, 433, 520, 240))
