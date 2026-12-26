@@ -1,10 +1,10 @@
-"""Kill-counter correlations never certify a personal kill or a solo run."""
+"""Counter correlations never certify personal credit or a solo run."""
 import unittest
 from dataclasses import replace
 
 from test_ia_guard import sample
 from test_ia_policy import combat
-from rift_taxi.ia.evidence import Observations
+from rift_taxi.ia.evidence import InteractionSteps, Observations
 from rift_taxi.ia.link import Kind, Source
 from rift_taxi.ia.runs import outcome
 
@@ -15,6 +15,67 @@ def opponent(**kwargs):
 
 def cleared(f, **kwargs):
     return sample(f, source=Source.MARKER, action=0, target=0, target_health=0, **kwargs)
+
+
+class InteractionStepTests(unittest.TestCase):
+    def use(self, **fields):
+        return replace(opponent(kind=Kind.USE, flags=0, controls=129, reach=3,
+                                source=Source.INTERACTION, destination=(18., -9., 3.),
+                                action=10, hover=10), **fields)
+
+    def test_every_step_needs_a_separate_released_action_then_a_clear(self):
+        for case in ("valid", "reused", "late", "retained", "other", "no release", "during",
+                     "no hover", "no ready", "new adventure", "no event", "wrap"):
+            with self.subTest(case=case):
+                first = self.use(clock=2**24-25 if case == "wrap" else 200)
+                seen = InteractionSteps(first)
+                seen.released(first)
+                second = cleared(first, done=1)
+                seen.record(second)
+                use = self.use(done=1, target=first.target if case == "reused" else 345,
+                               clock=(second.clock+10) % 2**24, sequence=second.sequence+1,
+                               hover=0 if case == "no hover" else 10,
+                               action=0 if case == "no ready" else 10)
+                seen.record(use)
+                if case == "during":
+                    seen.record(cleared(use, done=2))
+                if case != "no release":
+                    seen.released(use)
+                event = sample(use, 41 if case == "late" else 2, quest=123 if case == "new adventure" else 0,
+                               objective=0, kind=Kind.IDLE, action=0, controls=0, target_health=0,
+                               target=use.target if case == "retained" else 22 if case == "other" else 0,
+                               source=Source.NONE, destination=None, done=None, total=None)
+                if case != "no event":
+                    seen.confirm(event)
+                self.assertEqual(seen.matched, 2 if case in ("valid", "wrap") else 1)
+
+    def test_gaps_cannot_be_filled_by_the_group_or_a_repaint(self):
+        for change in (dict(done=2), dict(done=None), dict(total=3), dict(objective=33),
+                       dict(kind=Kind.KILL), dict(target=27), dict(target=444),
+                       dict(objective=0, kind=Kind.CONFIRM), dict(other_objectives_clear=False)):
+            with self.subTest(change=change):
+                use = self.use()
+                seen = InteractionSteps(use)
+                seen.released(use)
+                seen.record(replace(cleared(use, done=1), **change))
+                seen.record(cleared(use, done=1))
+                self.assertEqual(seen.matched, 0)
+        # No click for the second step. The terminal update cannot
+        # supply both a missing count and a missing recipient.
+        seen = InteractionSteps(use)
+        seen.released(use)
+        seen.confirm(cleared(use, quest=0, objective=0, kind=Kind.IDLE))
+        self.assertEqual(seen.matched, 0)
+
+    def test_two_targets_before_one_increment_are_ambiguous(self):
+        first = self.use()
+        seen = InteractionSteps(first)
+        seen.released(first)
+        second = sample(first, target=567)
+        seen.record(second)
+        seen.released(second)
+        seen.record(cleared(second, done=1))
+        self.assertEqual(seen.matched, 0)
 
 
 class KillStepTests(unittest.TestCase):

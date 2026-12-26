@@ -8,7 +8,7 @@ local pickups={collect=true,gather=true,find=true,fetch=true,retrieve=true,
 local deliveries={bring=true,deliver=true,give=true,["return"]=true}
 -- Decoration uses the named object rules, including its modifiers.
 -- A "with" or "using" clause still requires a matching quest grant.
-local operations={decorate=true,light=true,ignite=true,disable=true,repair=true,cleanse=true,disarm=true,
+local operations={assemble=true,decorate=true,light=true,ignite=true,disable=true,repair=true,cleanse=true,disarm=true,
     sabotage=true,close=true,open=true,search=true,examine=true,inspect=true,read=true,
     touch=true,seal=true,extinguish=true,unlock=true,restore=true,attune=true,charge=true,
     purify=true,interact=true,aid=true,revive=true,disrupt=true}
@@ -21,7 +21,7 @@ local location={at=true,["in"]=true,near=true,by=true,around=true,inside=true,ou
 -- of a command. Only convert explicit verbs for a known type of task.
 local passive={collected="collect",gathered="gather",retrieved="retrieve",obtained="obtain",
     harvested="harvest",recovered="recover",looted="loot",stolen="steal",opened="open",
-    decorated="decorate",repaired="repair",disabled="disable",cleansed="cleanse",extinguished="extinguish",
+    assembled="assemble",decorated="decorate",repaired="repair",disabled="disable",cleansed="cleanse",extinguished="extinguish",
     disarmed="disarm",sabotaged="sabotage",sealed="seal",purified="purify",
     unlocked="unlock",activated="activate",released="release",rescued="rescue",freed="free"}
 local function instruction(o)
@@ -224,7 +224,9 @@ local function toolTask(s,implement,unit,verb,source)
     local subject=noun(unit)
     if subject and implement then
         local grant,missing=taxi.targetGrant(s,implement,subject,verb)
-        if grant then return {mode="use",subject=subject,grant=grant} end
+        if grant then
+            return {mode="use",subject=subject,grant=grant,friendly=verb=="thaw"}
+        end
         if missing then
             if not source then return {mode="need_tool",implement=implement} end
             -- One pickup can precede the grant by several samples. A
@@ -268,6 +270,14 @@ function taxi.planTask(s)
     -- world. It is neither a cast nor an attack against the bonfire.
     if taxi.interactSubject(o) and verb=="douse" then return end
     local tool,unit,action
+    -- "Deliver Wassail to thaw out Frozen Guards" states a purpose,
+    -- not a shipment of eight items to an NPC named "thaw out ...".
+    -- Require the complete phrasal verb. Ordinary deliveries still
+    -- require the named recipient and verified personal bag counts.
+    if verb=="deliver" or verb=="use" then
+        tool,unit=tail:match("^(.+) to thaw out (.+)$")
+        if tool then return toolTask(s,noun(tool),unit,"thaw") end
+    end
     if pickups[verb] or taxi.killSubject(o) then
         local first,use=tail:match("^(.+) and use it (.+)$")
         if use then
@@ -330,6 +340,15 @@ function taxi.noteInteraction()
         and s.target and s.interaction and ((taxi.hover==8 and s.canInteract)
             or (taxi.hover==10 and s.grantReady))) then return end
     attempts(s)[s.target.id]=true
+    -- The controller already waits one second after a use. Defer the
+    -- next batch scan within that interval until the journal updates.
+    -- Scanning immediately just sees the spent target and can leave
+    -- an empty cache exactly when the next approach is ready to start.
+    local o=s.objective
+    if type(o.countDone)=="number" and type(o.count)=="number" and o.countDone<o.count then
+        s.contribution.scanAfterUse={index=s.index,label=taxi.label(o),done=o.countDone,
+            total=o.count,at=s.at,link=taxi.linkEpoch}
+    end
     s.canInteract,s.grantReady=false,false
 end
 

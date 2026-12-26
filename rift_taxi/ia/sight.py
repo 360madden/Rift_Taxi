@@ -15,7 +15,7 @@ from functools import lru_cache
 import math
 from typing import Callable, Iterable
 
-from .geometry import Surface, XZ, XYZ, _cuts, _tiles, interpolate
+from .geometry import Surface, XZ, XYZ, _clip, _cuts, _side, _tiles, interpolate
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +107,29 @@ def _intersection(a: XYZ, d: XYZ, face: Surface) -> float | None:
     if u >= -1e-9 and v >= -1e-9 and u+v <= 1.+1e-9 and -1e-9 <= t <= 1.+1e-9:
         return min(1., max(0., t))
     return None
+
+
+def _shallow(face: Surface) -> bool:
+    if face.box_bound or face.label == "tree":
+        return False
+    a, b, c = face.points
+    u, v, w = b[0]-a[0], b[1]-a[1], b[2]-a[2]
+    i, j, k = c[0]-a[0], c[1]-a[1], c[2]-a[2]
+    area = abs(w*i-u*k)
+    return area >= 1e-6 and math.hypot(v*k-w*j, u*j-v*i) <= .70*area
+
+
+def _submerged_edge(a: Surface, b: Surface, rear: XZ, center: XZ, floor: float) -> bool:
+    """Does the rear-to-center segment cross an exact shared edge below ground?"""
+    shared = set(a.points).intersection(b.points)
+    if len(shared) != 2:
+        return False
+    p, q = shared
+    u, v = p[::2], q[::2]
+    left, right = _side(rear, center, u), _side(rear, center, v)
+    if left*right >= 0 or _side(u, v, rear)*_side(u, v, center) >= 0:
+        return False
+    return p[1]+(q[1]-p[1])*left/(left-right) < floor
 
 
 def _contact(lo: float, hi: float) -> float:
@@ -268,7 +291,7 @@ class Scene:
         """
         return self._support(point, lambda face: all(self.matches(q) for q in face.points))
 
-    def departure_lane(self, point: XYZ, end: XZ, radius: float) -> bool:
+    def departure_lane(self, point: XYZ, end: XZ, radius: float, *, trailing: bool = False) -> bool:
         """Test a single short sweep off the ramp already beneath the actor.
 
         A corner *behind* the feet can disqualify an entire face for
@@ -298,7 +321,59 @@ class Scene:
         if high-low >= 1.1:
             return False
         support = self._support(point, local)
+        if (trailing and not support and low == high and low <= point[1] <= low+.13
+                and radius < math.dist(start, end)):
+            support = self._trailing_face(start, end, radius, low, local)
         return bool(support and self.lane(start, end, radius, support))
+
+    def _trailing_face(self, start: XZ, end: XZ, radius: float, floor: float,
+                       eligible: Callable[[Surface], bool]) -> frozenset[Surface]:
+        """Prove that a single descending ramp crosses flat ground behind us.
+
+        The rear of the body still overlaps after the center has cleared
+        the seam. Require actual overlap behind us and a measured hit
+        below ground at the center. No further contact after one radius.
+        """
+        nearby = {face for key in _tiles(start, start, radius) for face in self.faces(*key)}
+        touched = {face for face in nearby if face.touches(start, start, radius, floor, floor+2.75)}
+        if len(touched) != 1:
+            return frozenset()
+        face, = touched
+        if (not _shallow(face) or any(math.dist(start, q[::2]) > 7. for q in face.points)
+                or not eligible(face)):
+            return frozenset()
+        rise = .70*radius
+        factor = radius/math.dist(start, end)
+        rear, ahead = interpolate(start, end, -factor), interpolate(start, end, factor)
+        if (face.touches(ahead, end, radius, floor, math.inf)
+                or face.touches(start, end, radius, floor+rise, math.inf)):
+            return frozenset()
+        back = _intersection((rear[0], floor, rear[1]), (0., rise, 0.), face)
+        feet = start[0], floor, start[1]
+        down = 0., -rise, 0.
+        center = _intersection(feet, down, face)
+        if back is None or back <= 0:
+            # An oblique departure may leave only a side of the heel
+            # touching. Every exposed vertex must lie strictly behind
+            # the center. By convexity every point is then receding.
+            # Require the center on this same face for this test.
+            dx, dz = end[0]-start[0], end[1]-start[1]
+            exposed = _clip(face.points, floor, 1)
+            if (center is None or not exposed or any(
+                    dx*(x-start[0])+dz*(z-start[1]) >= -1e-8 for x, _, z in exposed)):
+                return frozenset()
+        if center is None:
+            # A triangle edge can split the two hits. Only one exact
+            # neighbor may establish the submerged center. It never
+            # joins the exemption and still participates in collision.
+            neighbors = [other for other in nearby if other.label == face.label
+                         and _shallow(other) and _submerged_edge(face, other, rear, start, floor)]
+            if len(neighbors) != 1 or not eligible(neighbors[0]):
+                return frozenset()
+            center = _intersection(feet, down, neighbors[0])
+        if center is None or center <= 0:
+            return frozenset()
+        return frozenset(touched)
 
     def _support(self, point: XYZ, eligible: Callable[[Surface], bool]) -> frozenset[Surface]:
         """Flood only shallow edge neighbors of a triangle hit underfoot."""
@@ -312,14 +387,9 @@ class Scene:
         support = set()
         x, y, z = point
         for face in nearby:
-            if face.box_bound or face.label == "tree":
+            if not _shallow(face):
                 continue
             a, b, c = face.points
-            u, v, w = b[0]-a[0], b[1]-a[1], b[2]-a[2]
-            i, j, k = c[0]-a[0], c[1]-a[1], c[2]-a[2]
-            area = abs(w*i-u*k)
-            if area < 1e-6 or math.hypot(v*k-w*j, u*j-v*i) > .70*area:
-                continue
             if any(math.dist(p, q[::2]) > 7. for q in face.points) or not eligible(face):
                 continue
             # A few hundredths of a unit separate the observed feet

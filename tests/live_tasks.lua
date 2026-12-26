@@ -35,6 +35,65 @@ do
     expect("Harvest Moon Lilies near the road","collect","moon lilies")
     expect("Search the Smuggler's Chests","operate","smuggler's chests")
     expect("Repair the broken consoles","operate","broken consoles")
+    -- Real Iron Pine tracker words. Object names and active spell
+    -- records here are hypotheses, never receipts from the game.
+    do
+        local boxes="boxes of decorations"
+        local assembly=expect("Assemble the Boxes of Decorations 0/8","operate",boxes)
+        expect("Boxes of Decorations assembled 1/8","operate",boxes)
+        assert(taxi.searchName(boxes)=="box of decorations")
+        assert(taxi.exactSubject(boxes,"Box of Decorations"))
+        assert(taxi.targetCommand({name="Box of Decorations"},boxes)=="targetexact Box of Decorations")
+        assert(not taxi.killSubject(assembly.objective))
+        local box={id="box",zone=who.zone,availability="full",coordX=4,coordY=1,coordZ=2}
+        assembly.objective.indicator={{x=4,y=1,z=2,radius=1}}
+        for _,wrong in ipairs({"Box","Box of Decoration","Boxes of Decoration",
+                "Box of Decorations Keeper","Empty Box of Decorations"}) do
+            box.name=wrong
+            assert(not taxi.interactTarget(assembly,box),wrong)
+        end
+        box.name="Box of Decorations"
+        assert(taxi.interactTarget(assembly,box)=="prop")
+        assembly.objective.indicator[1].radius=120
+        assert(not taxi.interactTarget(assembly,box))
+        expect("Assemble the Boxes of Decorations with a Hammer","need_tool")
+    end
+    do
+        local label="Deliver Wassail to thaw out Frozen Guards at the Chancel of Labors 0/8"
+        local s=expect(label,"need_tool",nil,8)
+        -- Even a full bag cannot turn an infinitive phrase into an NPC
+        -- or authorize casting an unrelated ability on the guards.
+        bag.a.name,bag.a.stack="Wassail",8
+        local spell={id="cup",name="Deliver Wassail",description="Thaws out a Frozen Guard."}
+        s.abilities.cup=spell
+        assert(taxi.planTask(s).mode=="need_tool")
+        s.beforeQuest={cup=true}
+        assert(taxi.planTask(s).mode=="need_tool")
+        s.beforeQuest={}
+        for _,name in ipairs({"Deliver Wassail","Wassail","Use Wassail"}) do
+            spell.name=name
+            s.task=taxi.planTask(s)
+            assert(s.task.mode=="use" and s.task.grant==spell and s.task.subject=="frozen guards")
+        end
+        local guard={id="guard",name="Frozen Guard",zone=who.zone,availability="full",health=100}
+        for _,relation in ipairs({"hostile","neutral","friendly"}) do
+            guard.relation=relation
+            assert((taxi.interactTarget(s,guard)=="use")==(relation=="friendly"))
+        end
+        guard.name="Frozen Guard Captain"
+        assert(not taxi.interactTarget(s,guard))
+        for _,bad in ipairs({"Thaws out a Guard.", "Thaws out a Frozen Guard Captain.",
+            "Thaws out a Frozen Guard. Costs one charge.", "Heals a Frozen Guard."}) do
+            spell.description=bad
+            assert(taxi.planTask(s).mode=="need_tool",bad)
+        end
+        spell.description="Thaws a Frozen Guard."
+        assert(taxi.planTask(s).mode=="use")
+        s.abilities.copy={id="copy",name="Wassail",description="Thaws a Frozen Guard."}
+        assert(taxi.planTask(s).mode=="need_tool")
+        expect("Deliver Wassail to Quartermaster Tia","deliver","quartermaster tia",8)
+        bag.a.name,bag.a.stack="Sealed Crate",1
+    end
     -- The tracker named Unadorned Yule Trees. A similar prop, a
     -- different noun, or a tool clause must not become a generic click.
     do
@@ -450,4 +509,156 @@ do
         assert(not taxi.riftDefense({description="Close a Shadow Rift"}))
     end
     print("Quest bag, fetch, drop ownership and interaction checks passed")
+end
+
+-- A verified tool may be present before the IA portal opens. Reproduce
+-- loading without keeping a target, readiness bit or previous combat
+-- record. All ability details are simulated, never read from a character.
+do
+    local original=taxi.linkEpoch
+    local label="Deliver Wassail to thaw out Frozen Guards at the Chancel of Labors"
+    for index,change in ipairs({"same","absent","no-proof","late","clock","actor","shard","role",
+            "link","quest","row","words","count","old-zone","id","name","effect","cost","duplicate",
+            "legacy","credit","nonzero-start","second-zone","interrupted","expired"}) do
+        local id="transfer-"..index
+        local before=player(id)
+        before.role=1
+        local goal={description=label,countDone=0,count=8}
+        local q={id="chill",name="Something for the Chill",domain="instant",objective={[1]=goal}}
+        local function spell()
+            return {id="tool",name="Deliver Wassail",description="Thaws out a Frozen Guard."}
+        end
+        local function scan(t,p,active,a)
+            local s=sample(t,p,active and {q} or {})
+            s.abilities.shot={id="shot",name="Shot"}
+            if a then s.abilities[a.id]=a end
+            if change=="duplicate" and p.zone=="z2" then
+                s.abilities.copy={id="copy",name="Wassail",description="Thaws a Frozen Guard."}
+            end
+            return taxi.observe(s)
+        end
+        taxi.linkEpoch=5
+        scan(1,before,false)
+        if change=="nonzero-start" then goal.countDone=1 end
+        local origin=scan(1.2,before,true,change~="no-proof" and spell())
+        assert((origin.task.mode=="use")==(change~="no-proof"),change)
+        taxi.invalidate()
+        local after=player(id)
+        after.role,after.zone=1,"z2"
+        local time,a=4,spell()
+        if change=="absent" then a=nil
+        elseif change=="late" then time=32
+        elseif change=="clock" then time=.8
+        elseif change=="actor" then after.id="someone"
+        elseif change=="shard" then after.shard="Elsewhere"
+        elseif change=="role" then after.role=2
+        elseif change=="link" then taxi.linkEpoch=6
+        elseif change=="quest" then q.id="new"
+        elseif change=="row" then q.objective={[2]=goal}
+        elseif change=="words" then goal.description=label.."  at the Bridge"
+        elseif change=="count" then goal.count=10
+        elseif change=="old-zone" then after.zone=before.zone
+        elseif change=="credit" then goal.countDone=1
+        elseif change=="nonzero-start" then goal.countDone=0
+        elseif change=="legacy" then a.legacyId="different"
+        elseif change=="interrupted" then scan(3,after,false,a)
+        elseif change=="second-zone" or change=="expired" then
+            local first=scan(2,after,true,a)
+            assert(first.task.mode=="use")
+            if change=="second-zone" then
+                after=player(id)
+                after.role,after.zone,time=1,"z3",2.2
+            end
+        elseif change=="id" then a.id="new"
+        elseif change=="name" then a.name="Wassail"
+        elseif change=="effect" then a.description="Thaws a Frozen Guard."
+        elseif change=="cost" then a.costMana=1 end
+        local landed=scan(time,after,true,a)
+        -- A real idle sample supplies a new baseline. That baseline
+        -- already contains the tool, so it cannot prove a new grant.
+        if change=="interrupted" then assert(landed.beforeQuest.tool)
+        else assert(not landed.beforeQuest,change) end
+        assert(landed.contribution~=origin.contribution,change)
+        assert((landed.task.mode=="use")==(change=="same"),change)
+        if change=="same" then
+            assert(landed.task.grant==a and not landed.grantReady)
+            local proof=landed.changes[#landed.changes]
+            assert(proof.toolState=="matched" and proof.toolName==a.name and proof.toolText==a.description)
+            goal.countDone=1
+            assert(scan(4.2,after,true,spell()).task.mode=="use")
+            local lost=scan(4.4,after,true,nil)
+            assert(lost.task.mode=="need_tool")
+            local last=lost.changes[#lost.changes]
+            assert(last.toolState=="no-baseline" and not last.toolName and not last.toolText)
+            assert(proof.toolState=="matched" and proof.toolName==a.name)
+            assert(scan(4.6,after,true,spell()).task.mode=="need_tool")
+        end
+    end
+    taxi.linkEpoch=original
+    taxi.invalidate()
+end
+
+-- A temporary ability can disappear on zoning before the game saves
+-- the final book. Preserve one bounded observation for diagnosis only.
+do
+    local original=taxi.linkEpoch
+    taxi.linkEpoch=3
+    local p=player("diagnostic")
+    p.role=1
+    local q={id="thaw",domain="instant",objective={[1]={count=8,countDone=0,
+        description="Deliver Wassail to thaw out Frozen Guards"}}}
+    local function read(at,active,spell,other)
+        local s=sample(at,p,active and {q} or {})
+        s.abilities={base={id="base",name="Base"},cup=spell,extra=other}
+        local rows=taxi.observe(s).changes
+        assert(not (s.task and s.task.grant))
+        return rows[#rows]
+    end
+    read(1,false)
+    assert(read(1.2,true).toolState=="unchanged")
+    local cup={id="cup",name="Surprise",description="Unknown effect.",target="private"}
+    local note=read(1.4,true,cup)
+    assert(note.toolState=="candidate" and note.toolText==cup.description and note.toolName==cup.name)
+    assert(not note.target and not note.abilities and read(1.6,true,cup)==note)
+    cup.description=string.rep("x",513)
+    local long=read(1.8,true,cup)
+    assert(long~=note and not long.toolText and note.toolText=="Unknown effect.")
+    local mixed=read(2,true,cup,{id="extra",name="Unrelated"})
+    assert(mixed.toolState=="multiple" and not mixed.toolName and not mixed.toolText)
+    taxi.linkEpoch=original
+    taxi.invalidate()
+end
+
+-- An unchanged count must not suppress a search indefinitely. One
+-- action may defer one batch, with no per-frame rescans or extra credit.
+do
+    local old,epoch,hover=Inspect.Unit,taxi.linkEpoch,taxi.hover
+    local scans=0
+    Inspect.Unit={List=function() scans=scans+1 return {} end,Lookup=function() end}
+    taxi.linkEpoch,taxi.hover=3,8
+    for _,change in ipairs({"timeout","progress","link","goal"}) do
+        local s=sample(10,player("scan"),{})
+        s.quest,s.contribution,s.index={id="q",domain="instant"},{},1
+        s.objective={description="Assemble the Boxes of Decorations",count=8,countDone=0}
+        s.quest.objective={[1]=s.objective}
+        s.task=taxi.planTask(s)
+        s.target,s.interaction,s.canInteract={id="prior"},"prop",true
+        taxi.current=s
+        taxi.noteInteraction()
+        s.target=nil
+        local before=scans
+        s.at=10.12
+        assert(not taxi.findNearby(s) and scans==before)
+        s.at=10.25
+        if change=="timeout" then s.at=11
+        elseif change=="progress" then s.objective.countDone=1
+        elseif change=="link" then taxi.linkEpoch=4
+        else s.objective.description="Assemble the Packages" end
+        assert(not taxi.findNearby(s) and scans==before+1,change)
+        assert(not s.contribution.scanAfterUse)
+        s.at=s.at+.12
+        assert(not taxi.findNearby(s) and scans==before+1)
+        taxi.invalidate()
+    end
+    Inspect.Unit,taxi.linkEpoch,taxi.hover=old,epoch,hover
 end

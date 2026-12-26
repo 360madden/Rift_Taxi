@@ -200,6 +200,11 @@ def _show_verification(check: dict, term: Terminal) -> None:
             fields["Kill steps"] = f"{check['killStepsWithHits']}/{check['firstTotal']} with direct hits"
         fields["Coverage"] = ("From zero through the quest event" if check["allKillStepsMatched"]
                               else "Partial evidence")
+    if "interactionStepsMatched" in check:
+        fields["Use steps"] = (f"{check['interactionStepsMatched']}/{check['interactionStepTotal']} "
+                               "with a distinct use before shared progress")
+        fields["Coverage"] = ("From zero through the quest event" if check["allInteractionStepsMatched"]
+                              else "Partial evidence")
     term.rows(fields)
     if check["combatAtCompletion"]:
         term.line("RIFT reported combat at the finish. Check before teleporting.", indent=2)

@@ -15,7 +15,7 @@ from pathlib import Path
 from ..ability_facing import IA_FACING_BUILD
 from . import runs, sight_map
 from .cover import SightGuide
-from .evidence import Observations
+from .evidence import InteractionSteps, Observations
 from .facing import Facing
 from .guard import Guard, Scope, Stop, require_zero
 from .link import Frame, Kind, Source
@@ -211,6 +211,10 @@ def _travel(path: Path, proof: dict, deadline: float) -> float:
              "teleport status and desktop")
     first, origin = _frame(old["frame"]), _frame(meta["origin"])
     prior, arrived = _frame(meta["prior"]), _frame(proof["frame"])
+    # Older receipts stored the second arrival sample only in admission.
+    # New ones may also record an arrival that never qualified for motion.
+    _require("lostZero" not in meta and ("landing" not in meta or _frame(meta["landing"]) == arrived),
+             "fresh teleport landing")
     for observed in (first, origin):
         Scope(**old["scope"]).require(observed)
     _require(math.dist(first.position, origin.position) <= Guard.max_idle_displacement
@@ -274,9 +278,13 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
         return True
 
     clean_start = zero_at_start(preview)
+    uses = (InteractionSteps(preview) if preview.interaction_goal and preview.objective
+            and preview.total and preview.done is not None and preview.done < preview.total else None)
     if "startup" in start:
         startup = _frame(start["startup"]["frame"])
         guard.accept(startup, baseline)
+        if uses:
+            uses.record(startup)
         clean_start = clean_start and zero_at_start(startup)
         guard.gap(t0)
     if proof.get("teleport") or (path is not None and (path/"travel").exists()):
@@ -292,7 +300,7 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
     timing = start.get("combatTiming", 0)
     _require(("combatTiming" not in start and "combatTiming" not in result)
              or (type(timing) is int and type(result.get("combatTiming")) is int
-                 and timing == result["combatTiming"] and timing in (1, 2, COMBAT_TIMING)),
+                 and timing == result["combatTiming"] and 1 <= timing <= COMBAT_TIMING),
              "combat timing")
     pilot, obs = Pilot(sight=sight, combat_timing=timing), Observations()
     with_facing = start.get("facing", False)
@@ -336,6 +344,8 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
             if not count and not deferred:
                 clean_start = clean_start and zero_at_start(current)
             obs.record(current)
+            if uses:
+                uses.record(current)
             if moving:
                 samples.append((current, now))
             choice = None
@@ -396,6 +406,8 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
                 forward += duration
             if button in (1, 2, 3, 4, 6):
                 obs.released_cast(pending)
+            elif uses and button in (8, 10) and finish is None:
+                uses.released(pending)
             released = row["run"]["up"] if "run" in row else at
             if timing >= 3 and with_facing and key in ("A", "D"):
                 # The ledger brackets the actual edges. Using the later
@@ -435,6 +447,13 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
     if "combatAtCompletion" in result:
         _require(result["combatAtCompletion"] is finish.combat, "final combat state")
     _require(result["observations"] in (prior, stats), "saved hit and progress counts")
+    if uses:
+        # Enrich only the offline report. Do not rewrite the saved
+        # result or treat a group event as an interaction receipt.
+        uses.confirm(finish)
+        stats["interactionStepsMatched"] = uses.matched
+        stats["interactionStepTotal"] = preview.total
+        stats["allInteractionStepsMatched"] = uses.valid and clean_start and uses.matched == preview.total
     steps = stats.get("killStepsWithHits")
     # Compare the independent admission with the first real counter.
     # A second line needs its own zero and disjoint recipients. Never

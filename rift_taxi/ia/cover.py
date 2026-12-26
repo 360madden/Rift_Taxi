@@ -184,6 +184,7 @@ class SightGuide:
 
     def _drop_path(self):
         self._search = None
+        self._task_exit = False
         self._route = []
         self._goal = None
         self._width = .45
@@ -207,6 +208,11 @@ class SightGuide:
     def active(self) -> bool:
         return bool(self._route)
 
+    @property
+    def task_exit(self) -> bool:
+        """This direct departure requires a measured, clear initial heading."""
+        return self._task_exit and self.active
+
     def bind(self, f: Frame):
         """Drop guidance on any recipient change, unavailable action or hold."""
         key = _key(f)
@@ -228,7 +234,7 @@ class SightGuide:
             self._sample, self._result = f, prediction(self.scene, self.zone, f)
         return self._result
 
-    def check(self, f: Frame, now: float, travelled: float) -> bool:
+    def check(self, f: Frame, now: float, travelled: float, *, task_exit: bool = False) -> bool:
         """True withholds this shot. Only a prepared route may request motion."""
         waiting = _waiting(f)
         task = _task(f)
@@ -310,11 +316,34 @@ class SightGuide:
             support = self.scene.footing(f.position)
             self._lane = partial(self.scene.lane, support=support) if support else self.scene.lane
             self._width = .45 if self._lane(pos, pos, .45) else .25
-            self._search = _Search(self.scene, pos, self._width, remaining, self._lane)
             self._goal = goal
             self.plans += 1
+            # At a portal, a high corner behind the player can exclude
+            # the entire supporting triangle from general pathfinding.
+            # Test only the straight approach to a selected quest unit,
+            # after the two idle samples above. Never give the search a
+            # reusable exemption for the ramp, a wall or a firing line.
+            self._task_exit = False
+            if (task_exit and waiting and task and f.source == Source.INTERACTION
+                    and view.window and not self._lane(pos, pos, .32)):
+                gap = math.dist(pos, goal[::2])
+                distance = gap-.8*reach
+                if _ARRIVAL <= distance <= remaining:
+                    end = interpolate(pos, goal[::2], distance/gap)
+                    if (_stance(self.scene, end, goal, reach)
+                            and self._exit_lane(f.position, end, .32)):
+                        # Ordinary support can cover only part of the
+                        # ramp. Never reuse even that part on a new chord.
+                        self._lane = self.scene.lane
+                        self._task_exit = True
+                        self._width = .32
+                        self._route = [end]
+                        return True
+            self._search = _Search(self.scene, pos, self._width, remaining, self._lane)
         path = self._search.advance(goal, reach)
         if path == [] and not defensive:
+            if task:
+                raise ApproachStop("no reachable interaction point in the local sight model")
             raise ApproachStop("no reachable firing position in the local sight model")
         # A melee attacker can clear the wall on its way to us. Keep
         # the exhausted defensive search until it moves or time runs out.
@@ -323,6 +352,27 @@ class SightGuide:
             self._goal = goal
             self._search = None
         return True
+
+    def _exit_lane(self, feet: Point, end: XZ, radius: float) -> bool:
+        """Keep the underfoot test local, including on a longer direct approach.
+
+        The sweep can use only the real player's measured XYZ. On a long
+        segment the second sweep overlaps the first at a common, ordinary
+        clear point. No projected point may seed a new support check.
+        """
+        start = feet[::2]
+        length = math.dist(start, end)
+        if length <= 4.:
+            return self.scene.departure_lane(feet, end, radius, trailing=True)
+        # Stay strictly below the four-unit cap after world-coordinate rounding.
+        joint = interpolate(start, end, 3.99/length)
+        return (self.scene.departure_lane(feet, joint, radius, trailing=True)
+                and self.scene.lane(joint, end, radius))
+
+    def _clear(self, f: Frame, end: XZ, radius: float) -> bool:
+        """Check the current chord again after each turn or change in position."""
+        return (self._lane(f.position[::2], end, radius)
+                or (self._task_exit and self._exit_lane(f.position, end, radius)))
 
     def covered(self, f: Frame) -> bool:
         """A fresh opening, changed objective or lost line ends this leg."""
@@ -353,7 +403,7 @@ class SightGuide:
         for i in reversed(range(min(6, len(self._route)))):
             q = self._route[i]
             length = math.dist(p, q)
-            if length < _ARRIVAL or not self._lane(p, q, self._width):
+            if length < _ARRIVAL or not self._clear(f, q, self._width):
                 continue
             distance = length+sum(math.dist(a, b) for a, b in zip(self._route[i:], self._route[i+1:]))
             # Keep the preceding bend until we actually pass it. The
@@ -448,6 +498,6 @@ class SightGuide:
         horizon = .27*speed
         for angle in (course, course-.12, course+.12):
             q = p[0]+horizon*math.cos(angle), p[1]+horizon*math.sin(angle)
-            if not self._lane(p, q, min(self._width, .32)):
+            if not self._clear(f, q, min(self._width, .32)):
                 return False
         return True

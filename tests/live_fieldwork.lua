@@ -4,6 +4,8 @@
 -- Append to live_addon.lua in the isolated installed-package test.
 local function beginFieldwork(mode)
     local drill=mode=="drill" or mode=="missing-gem" or mode=="high-site"
+    local thaw=mode=="wassail" or mode=="lost-wassail" or mode=="wrong-wassail"
+    local assembly=mode=="assemble" or mode=="unmarked-box"
     local edge=mode=="defense-edge"
     local rift=mode=="defense" or mode=="idle-ally" or edge
     local me=player("field-"..mode)
@@ -18,11 +20,14 @@ local function beginFieldwork(mode)
     local book={shot=attack}
     local world,events={},{}
     local scene=drill and "Drilling for Gems" or rift and "Planar Defense" or "Gnar Gems"
+    if thaw then scene="Something for the Chill" end
+    if assembly then scene="Assemble With Care" end
     local q={id="fieldwork-"..mode,name=scene,domain="instant"}
     local active,complete,selected,hovered,unit,stage,goal,pending
     local n=1
     local function spawn(id,label,x,relation)
         local t=visible(id,label,x)
+        t.zone=me.zone
         t.coordY,t.coordZ,t.relation,t.healthMax=8,0,relation,100
         world[id]=t
         return t
@@ -32,6 +37,19 @@ local function beginFieldwork(mode)
         if stage=="done" then
             handlers.complete(nil,{[q.id]=true})
             active,complete=false,true
+        elseif stage=="thaw" then
+            -- No inventory command is valid here. The only positive
+            -- response is the simulated grant on the correct guard.
+            local x=6*n
+            spawn("wrong","Frozen Guard Captain",x-3,"friendly")
+            spawn("enemy","Frozen Guard",x-2,"hostile")
+            unit=spawn("guard"..n,"Frozen Guard",x,"friendly")
+        elseif stage=="assemble" then
+            local x=6*n
+            spawn("look","Box of Decoration",x-2,"friendly")
+            unit=spawn("box"..n,"Box of Decorations",x,nil)
+            unit.health,unit.healthMax=nil,nil
+            goal.indicator={{x=x,y=8,z=0,radius=mode=="unmarked-box" and 120 or 1}}
         elseif stage=="place" then
             local site=goal.indicator[n]
             -- An eligible-looking gem by a later drill site cannot be
@@ -79,7 +97,7 @@ local function beginFieldwork(mode)
             else
                 goal.countDone=n-1
                 goal.description=goal.description:gsub("%d+/%d+$",tostring(n-1).."/"..goal.count)
-                change(n>goal.count and "done" or drill and "place" or "hunt")
+                change(n>goal.count and "done" or (thaw or assembly) and stage or drill and "place" or "hunt")
             end
         end
     end
@@ -120,7 +138,27 @@ local function beginFieldwork(mode)
     assert(taxi.current and taxi.current.player.id==me.id)
     frames.RiftTaxiLink.click()
     active=true
-    if drill then
+    if thaw then
+        -- Match the recorded tracker and rounded distance. The actual
+        -- tooltip and unit positions are unknown. Simulate a new tool
+        -- before a portal and a fresh book immediately after loading.
+        goal={description="Deliver Wassail to thaw out Frozen Guards at the Chancel of Labors 0/8",
+            count=8,countDone=0,indicator={{x=76.56,y=10.84,z=0,radius=120}}}
+        q.objective={[1]=goal}
+        tool={id="tool",name="Deliver Wassail",description="Thaws out a Frozen Guard."}
+        book.tool=tool
+        tick()
+        assert(taxi.current.task.mode=="use" and not taxi.current.grantReady)
+        taxi.invalidate()
+        me.zone="z2"
+        now=now+3
+        if mode=="lost-wassail" then book.tool=nil end
+        if mode=="wrong-wassail" then tool.description="Heals a Frozen Guard." end
+        change("thaw")
+    elseif assembly then
+        goal={description="Assemble the Boxes of Decorations 0/8",count=8,countDone=0}
+        change("assemble")
+    elseif drill then
         goal={description="Place a drill on volatile ground and pick up any gems found 0/8",
             count=8,countDone=0,indicator={}}
         for i=1,8 do
@@ -180,6 +218,11 @@ local function beginFieldwork(mode)
             local d=math.abs(me.coordX-unit.coordX)
             if stage=="probe" then
                 assert(command=="cast Gnar Probe" and mode~="wrong-probe" and d<=3)
+            elseif stage=="thaw" then
+                assert(mode=="wassail" and command=="cast Deliver Wassail" and d<=3)
+                assert(tool.target==unit.id and unit.relation=="friendly")
+            elseif stage=="assemble" then
+                assert(mode=="assemble" and command=="interact" and d<=3 and not unit.health)
             elseif stage=="hunt" or stage=="fight" then
                 assert(command=="cast Ranger Shot" and unit.health>0 and d<=30)
                 assert(not rift or ally.combat)

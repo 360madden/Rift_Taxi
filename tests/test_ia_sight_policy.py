@@ -217,6 +217,61 @@ class SightPolicyTests(unittest.TestCase):
             self.assertIsNone(p.choose(close, 6.2))
             self.assertFalse(p.sight.active)
 
+    def test_selected_quest_unit_can_leave_the_low_side_of_a_sloping_portal(self):
+        """The far rear vertex is high, the actual downhill chord is clear.
+
+        Use the same geometry as the short swept ramp check. The approach
+        still needs a selected unit, two observations, sight and heading.
+        An earlier decision revision must reproduce its original refusal.
+        """
+        a, b = (-2., 8.75, -2.), (-2., 8.75, 2.)
+        c, d = (3., 8., 2.), (3., 8., -2.)
+        ramp = [Surface("building", (a, b, c)), Surface("building", (a, c, d))]
+        scene = flat(*ramp)
+        f = ready(position=(0., 8.51, 0.), destination=(6., 8., 0.), action=0, reach=3,
+                  kind=Kind.USE, source=Source.INTERACTION, controls=129, target_health=100)
+        for frame in (f, replace(f, kind=Kind.PROP, target_health=0), replace(f, destination=(10., 8., 0.))):
+            p = pilot(scene)
+            self.assertIsNone(p.choose(frame, 0., heading=0.))
+            self.assertEqual(decide(p, frame).key, "W")
+            self.assertTrue(p.sight.active and p.sight.room(frame, 0., 6.4))
+            self.assertFalse(p.sight.room(frame, math.pi, 6.4))
+            self.assertFalse(p.sight.room(replace(frame, target=12345), 0., 6.4))
+            self.assertFalse(p.interactions or p.casts)
+        with self.assertRaisesRegex(Stop, "no reachable"):
+            decide(Pilot(sight=SightGuide(scene, f.zone), combat_timing=3), f)
+        with self.assertRaisesRegex(Stop, "no reachable"):
+            decide(pilot(scene), f, heading=None)
+        # Just before the ramp ends the center can lie on its lower
+        # triangle while the body's rear still overlaps a high corner.
+        # Partial ordinary support must not exclude a safe local sweep.
+        left, right = (-.1, 8.18, -2.), (-.1, 8.18, 2.)
+        low = (1., 7.90, 0.)
+        seam = flat(Surface("building", (left, right, low)),
+                    Surface("building", (left, right, (-2., 8.82, 0.))))
+        edge = replace(f, position=(0., 8.22, 0.))
+        support = seam.footing(edge.position)
+        self.assertTrue(support)
+        self.assertFalse(seam.lane((0., 0.), (0., 0.), .32, support))
+        self.assertEqual(decide(pilot(seam), edge).key, "W")
+        # A walkable line to the goal does not authorize a different,
+        # unchecked chord. Turn first on the ramp, even on a short leg.
+        self.assertEqual(decide(pilot(scene), f, heading=.26).key, "A")
+        lip = flat(*ramp, *wall(.5, z0=.345, z1=1.))
+        self.assertTrue(lip.departure_lane(f.position, (3.6, 0.), .32))
+        self.assertFalse(lip.departure_lane(f.position, (.7, .06), .32))
+        p = pilot(lip)
+        for n in range(4):
+            current = replace(f, sequence=f.sequence+n, clock=f.clock+10*n)
+            move = p.choose(current, n/10, heading=.08)
+            self.assertTrue(move is None or move.key != "W")
+        # An apparently open shot over the sill cannot clear a body.
+        # Check the prefix, the tail beyond the ramp, and head room.
+        for barrier in (wall(2., high=8.35), wall(5., high=8.35), wall(2., low=10.3),
+                        [Surface.box("proxy", (1., 8., -.1), (1.1, 9., .1))]):
+            with self.assertRaisesRegex(Stop, "no reachable"):
+                decide(pilot(flat(*ramp, *barrier)), replace(f, destination=(10., 8., 0.)))
+
     def test_selected_tool_cannot_be_spent_through_a_wall(self):
         p = pilot(flat(*wall(1.)))
         f = ready(action=10, kind=Kind.TOOL, source=Source.MARKER, radius=0, reach=0,

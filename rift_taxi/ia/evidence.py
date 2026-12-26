@@ -9,6 +9,66 @@ from __future__ import annotations
 from .link import Frame, Kind, Source
 
 
+class InteractionSteps:
+    """Correlate verified releases with one counted interaction objective.
+
+    Used only in replay, after the independent ledger and action checks.
+    The journal is shared. Even a perfect correlation cannot prove that
+    the game accepted a click or that another player did not help.
+    """
+
+    def __init__(self, first: Frame):
+        self._last = self._first = first
+        self._done = first.done
+        self._pending: Frame | None = None
+        self._tried: set[int] = set()
+        self._targets: set[int] = set()
+        self.matched = 0
+        self.valid = True
+
+    def released(self, frame: Frame) -> None:
+        # A count received during the hold precedes the proven release.
+        # Do not pair it retroactively, or choose between two attempts.
+        if (not self.valid or frame != self._last or not frame.interaction_ready
+                or frame.hover != frame.action):
+            return
+        self._pending = None if self._done in self._tried or frame.target in self._targets else frame
+        self._tried.add(self._done)
+        self._targets.add(frame.target)
+
+    def _advance(self, frame: Frame, done: int) -> None:
+        use = self._pending
+        if use and (frame.target not in (0, use.target) or (frame.clock-use.clock) % 2**24 > 400):
+            self._pending = None
+        if done != self._done:
+            if self._pending and done == self._done+1 and not frame.target and not frame.target_health:
+                self.matched += 1
+            self._pending, self._done = None, done
+
+    def record(self, frame: Frame) -> None:
+        # The add-on can switch between OPERATE and PROP as a named
+        # object enters range. Require one continuous journal identity.
+        # A missing row can precede the terminal event. It cannot bridge
+        # a disappearance and a later repaint of the counter.
+        had_row = bool(self._last.objective)
+        self._last = frame
+        if not frame.objective:
+            self._advance(frame, self._done)
+        elif (not had_row or not frame.interaction_goal or frame.other_objectives_clear is False
+              or frame.objective != self._first.objective
+              or frame.total != self._first.total or frame.done is None or frame.done < self._done):
+            self.valid = False
+            self._pending = None
+        elif self.valid:
+            self._advance(frame, frame.done)
+
+    def confirm(self, event: Frame) -> None:
+        """Guard has already verified the matching in-run completion event."""
+        if (self.valid and self._done+1 == self._first.total and not event.quest
+                and not event.objective and event.kind == Kind.IDLE and not event.blocked and event.health):
+            self._advance(event, self._first.total)
+
+
 class _KillSteps:
     """Correlate one counted objective with distinct, observed cast recipients.
 

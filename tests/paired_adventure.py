@@ -301,11 +301,17 @@ def check_fieldwork(start):
     count as named kills. No journal or damage total can replace the event.
     """
     for mode, events, counts, named in (
+            ("wassail", ["thaw"]*8, (0, 8, 0), 0),
+            ("assemble", ["assemble"]*8, (0, 8, 0), 0),
             ("drill", ["place", "pickup"]*8, (8, 8, 0), 0),
             ("probe", ["probe"]+["loot"]*10, (0, 11, 20), 20),
             ("defense", ["fight"]*4, (0, 0, 8), 0),
             ("defense-edge", ["fight"]*4, (0, 0, 8), 0)):
         p = Paired(start(mode))
+        if mode in ("wassail", "assemble"):
+            assert p.frame.other_objectives_clear and (p.frame.done, p.frame.total) == (0, 8)
+            p.driver.guard = Guard(Scope.from_frame(p.frame), p.frame, start=p.t, seconds=80,
+                                   fresh=p.frame)
         outcome = p.run()
         assert outcome.completed, (mode, str(outcome), p.frame)
         pilot = p.driver.pilot
@@ -314,9 +320,16 @@ def check_fieldwork(start):
         observed = p.driver.observations.summary()
         assert (observed["playerHits"], observed["objectiveHits"]) == (counts[2], named)
         assert observed["distinctObjectiveTargets"] == (10 if mode == "probe" else 0)
+        if mode in ("wassail", "assemble"):
+            assert pilot.selections == 8 and 45 <= p.x <= 51
+            # All eight subjects require a stop. A stale scan between
+            # them must not add a start, brake, select, restart cycle.
+            assert p.events.count(("down", "W")) == 8, (mode, p.events.count(("down", "W")))
         if mode == "defense-edge":
             assert 180.47 <= p.x < 210, p.x
-    for mode, cause in (("missing-gem", "interaction target"), ("high-site", "expired"),
+    for mode, cause in (("lost-wassail", "quest ability"), ("wrong-wassail", "quest ability"),
+                        ("unmarked-box", "interaction target"),
+                        ("missing-gem", "interaction target"), ("high-site", "expired"),
                         ("wrong-probe", "quest ability"), ("idle-ally", "expired")):
         p = Paired(start(mode))
         outcome = p.run()
@@ -326,9 +339,13 @@ def check_fieldwork(start):
         assert pilot.placements == len(p.game.effects) == int(mode == "missing-gem")
         if mode == "missing-gem":
             assert 5 <= p.x < 8
+        elif mode == "unmarked-box":
+            # A journal marker permits approach only. The broad area
+            # cannot authorize an interaction with a healthless prop.
+            assert 4 <= p.x < 6
         else:
             assert p.x == 0
-    print("Drill and pickup, probe and loot, planar defense and four expected stops passed")
+    print("Wassail, box assembly, drill and pickup, probe and loot, planar defense and seven stops passed")
 
 
 def check_encounters(start):

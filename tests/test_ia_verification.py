@@ -120,6 +120,44 @@ class CheckRunTests(unittest.TestCase):
         self.assertNotIn("verification", json.loads(out))
         self.assertNotIn("91238", out+err)
 
+    def test_single_use_reports_only_the_counter_step_it_preceded(self):
+        """A real release plus the group event cannot account for a skipped use."""
+        self.frames.clear()
+        del self.events[1:]
+        del self.ledger[1:]
+        self.frame = combat(flags=0, kind=Kind.PROP, source=Source.INTERACTION, controls=129,
+                            destination=(18., -9., 3.), reach=3, target_health=0, action=8, hover=8,
+                            done=0, total=2, hits=0, named_hits=0)
+        self.save(self.root/"admission.json", dict(scope=self.scope, observed=9.,
+                  desktop=dict(pid=91238, foreground=True), frame=asdict(self.frame)))
+        self.tick()
+        self.tick()
+        seq = self.frame.sequence
+        reason = "interact with verified target"
+        self.events.append(dict(event="proposal", at=10.11, sequence=seq, action=dict(button=8, reason=reason)))
+        self.command("reserve", "MOUSE_LEFT", 10.112, ["MOUSE_LEFT"])
+        self.command("clear", "MOUSE_LEFT", 10.163, [])
+        self.events.append(dict(event="released", at=10.165, key="MOUSE_LEFT",
+                                button=8, duration=.045, sequence=seq, reason=reason))
+        self.tick(done=1, source=Source.MARKER, target=0, action=0, hover=0, kind=Kind.OPERATE)
+        self.tick(quest=0, objective=0, kind=Kind.IDLE, source=Source.NONE, controls=0,
+                  destination=None, done=None, total=None, finished=1, completed=self.scope["quest"])
+        self.command("stop", None, self.at+.01, [], stopped=True)
+        status = self.ledger[-1]["status"]
+        self.ledger.append(dict(event="stop", monotonicSeconds=self.at+.02, **status))
+        self.events.append(dict(event="stop", at=self.at+.03, status=status, released=True))
+        self.result.update(actions=1, casts=0, interactions=1, observations=dict(samples=3, firstDone=0,
+                           firstTotal=2, lastDone=1, lastTotal=2, playerHits=0, objectiveHits=0,
+                           distinctObjectiveTargets=0))
+        self.flush()
+        code, out, err = self.check("--json")
+        self.assertEqual(code, 0, (out, err))
+        reviewed = json.loads(out)["verification"]
+        self.assertEqual(reviewed["interactionStepsMatched"], 1)
+        self.assertFalse(reviewed["allInteractionStepsMatched"])
+        self.assertIsNone(reviewed["allKillStepsMatched"])
+        self.assertIn("1/2", self.check()[1])
+
     def test_file_free_replay_of_legacy_runs_cannot_skip_teleport_evidence(self):
         from rift_taxi.ia.audit import _replay
         proof = json.loads((self.root/"admission.json").read_text())
@@ -158,7 +196,15 @@ class CheckRunTests(unittest.TestCase):
         code, out, err = self.check("--json")
         self.assertEqual(code, 0, (out, err))
         self.assertEqual(json.loads(out)["verification"]["teleportSeconds"], 1.)
+        # New transfers record a landing even when shared progress
+        # prevents admission. Appending a successful field trial to
+        # such a transfer must never produce a verified fresh clear.
+        meta["landing"] = field
+        self.save(travel/"result.json", meta)
+        self.assertEqual(self.check("--json")[0], 0)
         for change in (dict(deadline=69.), dict(clickedAt=8.19), dict(arrivedAt=8.27),
+                       dict(lostZero=dict(field, done=1)), dict(landing=dict(field, done=1)),
+                       dict(landing=dict(field, zone=503)),
                        dict(released=False), dict(prior=field), dict(prior=dict(meta["prior"], actor=9)),
                        dict(prior=dict(meta["prior"], other_objectives_clear=False))):
             self.save(travel/"result.json", dict(meta, **change))

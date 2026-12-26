@@ -1,8 +1,9 @@
 """Adversarial one-click and post-loading tests with a fake clock and input ledger."""
 
 from dataclasses import replace
+from itertools import chain, repeat
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from rift_taxi.ia.guard import Stop
 from rift_taxi.ia.link import InvalidFrame
@@ -168,6 +169,58 @@ class TeleportTests(unittest.TestCase):
         with self.assertRaisesRegex(Stop, "arrival"):
             self.trip.arrive()
         self.assertLess(self.p.t, 33.)
+        ended = self.p.t
+        with self.assertRaisesRegex(Stop, "unused"):
+            self.trip.arrive()
+        self.assertEqual(ended, self.p.t)
+
+    def test_shared_progress_after_release_can_only_establish_location(self):
+        """Keep the first lost zero through loading, even after a counter reset.
+
+        The old scene can repaint before the loading gap. No later zero,
+        delayed second sample or advancing group can grant a new start.
+        The destination still needs two consecutive, stationary samples.
+        """
+        for change in (dict(done=1), dict(other_objectives_clear=False)):
+            with self.subTest(change=change):
+                self.setUp()
+                self.send()
+                advanced = sample(self.p.frame, **change)
+                landing = replace(self.p.frame, zone=656, position=(50., 0., 20.))
+                final = sample(landing, 5)
+                reads = iter([advanced, sample(landing, 2), InvalidFrame("loading"),
+                              sample(landing, 3), sample(landing, 3), sample(landing, 4), final])
+                def read():
+                    item = next(reads)
+                    if isinstance(item, InvalidFrame):
+                        raise item
+                    return item
+                self.p.read = read
+                with self.assertRaisesRegex(Stop, "fresh"):
+                    self.trip.arrive()
+                self.assertEqual(self.trip.lost_zero, advanced)
+                self.assertEqual(self.trip.prior, sample(landing, 3))
+                self.assertEqual(self.trip.landing, sample(landing, 4))
+                self.assertEqual(next(reads), final)
+                self.assertFalse(self.p.held or self.p.ledger)
+                self.assertEqual(self.p.events.count(("down", "MOUSE_LEFT")), 1)
+
+    def test_progress_cannot_hide_a_replacement_or_supply_a_missing_pair(self):
+        """Arrival reporting is held to the same identity, health and clock limits."""
+        for change in (dict(epoch=5), dict(actor=7), dict(quest=42), dict(objective=17),
+                       dict(total=10), dict(done=None), dict(other_objectives_clear=None),
+                       dict(health=0), dict(finished=9), dict(character=42), None):
+            with self.subTest(change=change):
+                self.setUp()
+                self.send()
+                first = replace(self.p.frame, zone=656, position=(50., 0., 20.), done=1)
+                # A duplicate is a timeout, even when its coordinates look convincing.
+                following = sample(first, **change) if change else first
+                self.p.read = Mock(side_effect=chain([first], repeat(following)))
+                with self.assertRaises(Stop):
+                    self.trip.arrive()
+                self.assertIsNone(self.trip.landing)
+                self.assertFalse(self.p.held or self.p.ledger)
 
     def test_refuse_foreign_identity_combat_and_group_progress(self):
         for change in (dict(actor=7), dict(epoch=5), dict(character=42), dict(flags=1),

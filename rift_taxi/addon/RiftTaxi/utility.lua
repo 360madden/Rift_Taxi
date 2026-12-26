@@ -61,34 +61,48 @@ end
 -- but only on the verified unit. A matching ordinary skill or an item
 -- in a bag is insufficient. Require a new unique ability, a full tool
 -- name, and one simple effect explicitly naming the requested subject.
-local effects={destroys=true,shatters=true,breaks=true,disables=true,repairs=true,decorates=true,
+local effects={destroys=true,shatters=true,breaks=true,disables=true,repairs=true,decorates=true,assembles=true,
     frees=true,rescues=true,cleanses=true,purifies=true,activates=true,ignites=true,
     lights=true,extinguishes=true,opens=true,unlocks=true,seals=true,disarms=true,
     restores=true,charges=true,heals=true,captures=true,marks=true,weakens=true,uproots=true}
 local alternatives={destroy={shatters=true,breaks=true},repair={restores=true},free={rescues=true},
     rescue={frees=true},cleanse={purifies=true},ignite={lights=true},sabotage={destroys=true,disables=true}}
 function taxi.targetGrant(s,implement,subject,verb)
-    if not s.beforeQuest then return end
+    local arrival=s.arrivingGrant
+    if not s.beforeQuest and not arrival then return end
     local match,seen
     for id,a in pairs(s.abilities) do
-        local named=taxi.exactSubject(implement,taxi.words(a.name):gsub("^use ",""))
+        local name=taxi.words(a.name)
+        local named=taxi.exactSubject(implement,name:gsub("^use ",""))
+            or (verb=="thaw" and taxi.exactSubject(implement,name:gsub("^deliver ","")))
         -- The secure command addresses a name. Even if only one
         -- description matches, a namesake would make it ambiguous.
         if named and seen then return end
         if named then seen=true end
-        if named and not s.beforeQuest[id] and eligible(a,id) and free(a)
+        -- A portal can clear the pre-quest book. Only an independently
+        -- recognized grant, identical on both sides, can substitute for
+        -- that comparison. All checks below use the destination record.
+        local proven=(s.beforeQuest and not s.beforeQuest[id])
+            or (arrival and id==arrival.id and a.legacyId==arrival.legacyId
+                and a.name==arrival.name and a.description==arrival.description)
+        if named and proven and eligible(a,id) and free(a)
             and not a.description:find("[\r\n]") and not a.description:find("%.%s*%S") then
             local effect,object=taxi.words(a.description):match("^(%a+) (.+)$")
             local fits=verb=="use" or effect==verb.."s" or effect==verb.."es"
                 or (alternatives[verb] and alternatives[verb][effect])
-            if effects[effect] and fits and taxi.exactSubject(subject,object:gsub("^an? ",""):gsub("^the ","")) then
+            -- Preserve both nouns. A plain "Use" instruction cannot
+            -- turn any utility with the same label into a thaw action.
+            local thaw=verb=="thaw" and effect=="thaws"
+            if thaw then object=object:gsub("^out ","") end
+            if (effects[effect] or thaw) and fits
+                and taxi.exactSubject(subject,object:gsub("^an? ",""):gsub("^the ","")) then
                 match=a
             end
         end
     end
     -- An old or incompatible tool with this name cannot justify
     -- fetching a second copy. Only a wholly missing tool can do so.
-    return match,not seen
+    return match,s.beforeQuest and not seen
 end
 
 function taxi.canUseGrant(s,a)

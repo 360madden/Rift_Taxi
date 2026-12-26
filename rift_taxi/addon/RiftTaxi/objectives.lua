@@ -109,6 +109,15 @@ end
 local irregular={wolves="wolf",elves="elf",calves="calf",leaves="leaf",loaves="loaf",
     knives="knife",thieves="thief",hooves="hoof",dwarves="dwarf",mice="mouse",teeth="tooth"}
 local function irregularUnit(subject)
+    -- In "Boxes of Decorations" the quantity modifies the container.
+    -- Keep its entire contents phrase, including a plural ending, in
+    -- both the discovery command and the actual unit comparison.
+    local head,contents=subject:match("^(.-) of (.+)$")
+    if head then
+        local modifier=head=="boxes" and "" or head:match("^(.* )boxes$")
+        if modifier then return modifier.."box of "..contents end
+        if head=="box" or head:match(" box$") then return subject end
+    end
     local prefix,last=subject:match("^(.* )(%a+)$")
     local noun=irregular[last or subject]
     if noun then return (prefix or "")..noun end
@@ -369,7 +378,7 @@ local cues={
     collect="Collect the marked items", gather="Gather the marked items",
     loot="Loot the required items", use="Use the indicated item or ability",
     activate="Activate the marked object", light="Light the marked object",
-    decorate="Decorate the named object",
+    decorate="Decorate the named object", assemble="Assemble the named object",
     talk="Talk to the named NPC", speak="Speak to the named NPC",
     free="Free the marked captives", rescue="Rescue the marked captives",
     escort="Escort the group and stay close", follow="Follow the named guide",

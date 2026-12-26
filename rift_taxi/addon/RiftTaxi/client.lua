@@ -297,6 +297,18 @@ function taxi.findNearby(s)
         return assistCandidate(s)
     end
     if not subject or p.combat then search=nil return end
+    -- Let the first scan after an interaction see the next stage.
+    -- A stalled counter cannot extend the wait. Rebuild on a new
+    -- objective or link and never treat the counter as proof of use.
+    local pending=s.contribution.scanAfterUse
+    if pending then
+        search=nil
+        if s.quest and not guide and pending.link==taxi.linkEpoch
+            and pending.index==s.index and pending.label==taxi.label(s.objective)
+            and pending.total==s.objective.count and pending.done==s.objective.countDone
+            and s.at>=pending.at and s.at-pending.at<1 then return end
+        s.contribution.scanAfterUse=nil
+    end
     -- Rebuild from this journal, including on a cached unit recheck.
     -- Rescan as soon as a multi-kill list becomes a single objective.
     local bounties=taxi.otherBounties(s)

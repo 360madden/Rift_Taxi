@@ -47,6 +47,12 @@ class Crossing:
         self.used = self.attempted = self.clicked = False
         self.hover_verified = False
         self.prior: Frame | None = None
+        # A successful transfer and an eligible fresh start can diverge.
+        # These observations are for the private receipt only. The caller
+        # may create an admission only from a normal return of arrive().
+        self.landing: Frame | None = None
+        self.lost_zero: Frame | None = None
+        self._arrival_started = False
         now = clock()
         if deadline-now < 1:
             raise Stop("no time left for IA travel")
@@ -172,10 +178,14 @@ class Crossing:
 
         A vanished popup alone proves nothing. Require a large relocation or
         changed zone and a stable, advancing pair under the same link. Never
-        follow another actor, replacement IA, reload or changed counter.
+        follow another actor, replacement IA or reload. Shared progress
+        after release permanently rules out movement, even if a later
+        frame repaints the old zero. Keep observing only to distinguish a
+        real landing from an unanswered offer within the original limit.
         """
-        if not self.clicked:
-            raise Stop("no released travel click")
+        if not self.clicked or self._arrival_started:
+            raise Stop("no unused released travel click")
+        self._arrival_started = True  # even a failed observation spends the window
         origin = self.origin
         end = min(self.deadline, self.clock()+30.)
         previous = None
@@ -189,13 +199,31 @@ class Crossing:
                 if (frame.character, frame.actor, frame.epoch, frame.finished) != (
                         origin.character, origin.actor, origin.epoch, origin.finished):
                     raise Stop("identity or adventure changed during IA travel")
-                require_zero(frame, origin)
                 if frame.blocked or not frame.health:
                     raise Stop("player unavailable during IA travel")
+                # Only a known count for this exact row can lose freshness
+                # without ending observation immediately. In particular, a
+                # replacement row at 0 or an older grid is not a landing.
+                if ((frame.quest, frame.objective, frame.total) !=
+                        (origin.quest, origin.objective, origin.total)
+                        or type(frame.done) is not int or not 0 <= frame.done <= origin.total
+                        or type(frame.other_objectives_clear) is not bool):
+                    raise Stop("cannot confirm the same counted IA objective during travel")
+                if self.lost_zero is None and (frame.done or not frame.other_objectives_clear):
+                    self.lost_zero = frame
                 if relocated(origin, frame):
                     if previous and stable_pair(previous, frame):
                         self._check()
-                        self.prior = previous
+                        if self.clock() >= end:
+                            break
+                        self.prior, self.landing = previous, frame
+                        if self.lost_zero is not None:
+                            changed = self.lost_zero
+                            detail = (f"The counter advanced to {changed.done}/{changed.total}"
+                                      if changed.done else "Another objective was no longer clear")
+                            raise Stop(f"Cannot start fresh. {detail} during travel.")
+                        require_zero(previous, origin)
+                        require_zero(frame, origin)
                         return frame
                     previous = frame
                 else:

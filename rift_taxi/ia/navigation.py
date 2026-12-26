@@ -983,6 +983,13 @@ class Navigator:
                             "finish turn before forward probe")
         if self.guide is not None and not face:
             open_run = open_run and self.guide.room(frame, course, self._speed)
+        # A narrow departure from a portal was checked toward the unit.
+        # Align on the pad before W, especially when the first steering
+        # response could have either sign. Never convert a blocked sweep
+        # into a shorter forward probe on an unverified heading.
+        exit_pad = self.sight is not None and self.sight.task_exit
+        if exit_pad and self.facing is None:
+            return None
         # A first facing check has zero travel allowance. After an
         # observed approach and calibrated turn we may keep the probe
         # down, subject to the usual fresh displacement on the next tick.
@@ -1014,14 +1021,14 @@ class Navigator:
                 probe = min(probe, .04 if fast else .06)
             return Move("W", probe, "measure forward course")
         error = wrap_angle(desired-(self.facing if self.facing is not None else self._course))
-        if abs(error) > (.11 if not open_run else .34 if face or distance < 7 else .19):
+        if abs(error) > (.11 if exit_pad or not open_run else .34 if face or distance < 7 else .19):
             time_to_turn = error/self._rate
             # Avoid aliasing an unknown turn speed past +/- pi. Observe
             # again after each correction instead of queuing more turns.
             cap = .28 if self._measured else .19
             return Move("D" if time_to_turn > 0 else "A",
                         min(cap, max(.045, abs(time_to_turn)*.94)), "correct course")
-        if distance <= stop_at or (self._lane and not open_run):
+        if distance <= stop_at or ((self._lane or exit_pad) and not open_run):
             return None
         if (self._survey_search and search_area and self.clearance and self.facing is not None
                 and not (face or self.guide or self._contact or self._bypass or self._stalled)

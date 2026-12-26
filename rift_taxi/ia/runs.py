@@ -266,7 +266,7 @@ def _travel_stop(path: Path, trial: Path, error: str) -> Message | None:
     if (attempted and not released) or (clicked and not attempted) or (arrived and not clicked):
         return uncertain()
     if trial.exists():
-        return None if arrived else uncertain()
+        return None if arrived and "lostZero" not in data else uncertain()
     reason = clean(data.get("reason")) or clean(error)
     if arrived:
         return Message("Arrived in RIFT  /  Trial did not start",

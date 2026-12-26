@@ -275,6 +275,44 @@ class TrialTests(unittest.TestCase):
         self.assertTrue(all(pos == [20., 0., 51.] for pos in fixes))
         self.assertFalse(any(e[0] == "down" and e[1] != "MOUSE_LEFT" for e in self.client.events))
 
+    def test_group_credit_during_loading_reports_arrival_without_admitting_motion(self):
+        """The real trip reached a new zone after 0/8. Simulate 1/8 on landing.
+
+        No field lease, reusable admission, second click, positive completion
+        or clock restart may follow that observation.
+        """
+        from rift_taxi.ia import runs
+        from test_ia_prompt import words
+        origin = replace(self.initial, done=0, total=8, kind=Kind.NEED_ITEMS,
+                         source=Source.NONE, action=0, target=0, flags=0, destination=None)
+        arrival = replace(origin, done=1, position=(20., 0., 51.), zone=356)
+        self.client.point = (10, 10)
+        self.client.question = lambda point=None: bytes([15, 235])*(520*120)
+        def read():
+            current = arrival if ("up", "MOUSE_LEFT") in self.client.events else origin
+            return sample(current, int((time.monotonic()-self.started)*10))
+        self.client.read = read
+        self.assertEqual(self.invoke("--pin", self.anchor, "--observe", self.path, "--teleport"), 0)
+        args = ("--trial", self.path, "--current-character", "--seconds", 8, "--teleport", "--fresh")
+        with patch("rift_taxi.ia.teleport.read_words", return_value=words()):
+            self.assertNotEqual(self.invoke(*args), 0)
+        result = json.loads((self.path/"travel"/"result.json").read_text())
+        self.assertTrue(all(result[key] for key in ("released", "arrived", "clicked")))
+        self.assertEqual(result["origin"]["done"], 0)
+        self.assertEqual(result["lostZero"]["done"], 1)
+        self.assertEqual(result["landing"]["zone"], 356)
+        self.assertLess(result["clickedAt"], result["arrivedAt"])
+        self.assertLess(result["arrivedAt"], result["deadline"])
+        review = runs.read_run(self.path)
+        self.assertIn("Arrived", review.title)
+        self.assertIn("1/8", review.detail)
+        self.assertFalse(review.success)
+        self.assertFalse((self.path/"trial").exists() or (self.path/"admission.json").exists())
+        self.assertNotEqual(self.invoke(*args), 0)
+        self.assertEqual(self.worker.call_count, 1)
+        self.assertEqual(self.client.events.count(("up", "MOUSE_LEFT")), 1)
+        self.assertFalse(self.client.held or self.client.ledger)
+
     def _travel_and_fight(self, *options, highlighted=False):
         from test_ia_prompt import words, highlight
         self.initial = replace(self.initial, done=0)

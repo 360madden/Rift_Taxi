@@ -71,7 +71,7 @@ Inside the game, use `/rifttaxi status` for the full text behind shortened label
 
 ## One supervised Instant Adventure
 
-Use the **0.7.9** add-on and matching companion. Version 0.7.8 also supports the counter checks for fresh starts and outbound teleport. Reload the RIFT UI after updating. The preview warns if the selected line shows zero but Taxi cannot confirm the other objectives. The panel and `/rifttaxi status` show your five-second [personal damage rate](LIVE_ADVENTURES.md#combat) during a quest.
+Use the **0.7.10** add-on and matching companion. Version 0.7.8 also supports the counter checks for fresh starts and outbound teleport. Reload the RIFT UI after updating. Leave the grid fully visible. Press the period key to close the Instant Adventure window if it covers the grid. Leave the outbound question open. The preview warns if the selected line shows zero but Taxi cannot confirm the other objectives. The panel and `/rifttaxi status` show your five-second [personal damage rate](LIVE_ADVENTURES.md#combat) during a quest.
 
 | Where you are | Command |
 | --- | --- |

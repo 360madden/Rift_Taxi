@@ -146,6 +146,62 @@ class SightTests(unittest.TestCase):
         gap = flat(*top, floor=lambda x, z: None if x == 2 else Cell(8., 8., 8., 8.))
         self.assertFalse(gap.departure_lane(foot, end, .32))
 
+    def test_ramp_below_flat_ground_can_only_clear_the_trailing_cap(self):
+        """The center is past the seam. Only the rear still overlaps.
+
+        A 60% ramp crosses ground behind X=0. Its height at the
+        center is -.14 relative to the terrain and +.052 at the heel.
+        This cannot authorize a turn back, reuse or an overhead clip.
+        """
+        ramp = Surface("building", ((-.5, 8.16, -1.), (-.5, 8.16, 1.), (.6, 7.5, 0.)))
+        scene = flat(ramp)
+        feet, end = (0., 8.06, 0.), (2., 0.)
+        self.assertFalse(scene.lane(feet[::2], end, .32))
+        self.assertFalse(scene.departure_lane(feet, end, .32))
+        self.assertTrue(scene.departure_lane(feet, end, .32, trailing=True))
+        self.assertFalse(scene.lane(feet[::2], end, .32))
+        for xz in ((-2., 0.), (0., 2.), (.20, 0.), (4.1, 0.)):
+            self.assertFalse(scene.departure_lane(feet, xz, .32, trailing=True))
+        for obstacle in (wall(1., high=8.1), wall(1., low=10.3),
+                         [Surface.box("proxy", (-.4, 8., -.1), (-.2, 9., .1))]):
+            self.assertFalse(flat(ramp, *obstacle).departure_lane(feet, end, .32, trailing=True))
+        for face in (Surface("tree", ramp.points),
+                     Surface("mesh", ((-.5, 8.35, -1.), (-.5, 8.35, 1.), (.5, 7.35, 0.)))):
+            self.assertFalse(flat(face).departure_lane(feet, end, .32, trailing=True))
+        self.assertFalse(scene.departure_lane((0., 8.5, 0.), end, .32, trailing=True))
+        seam = flat(ramp, floor=lambda x, z: Cell(8., 8., 8.02, 8.02))
+        self.assertFalse(seam.departure_lane(feet, end, .32, trailing=True))
+
+    def test_submerged_shared_edge_can_split_rear_and_center_hits(self):
+        a, b = (-.1, 7.92, -1.), (-.1, 7.92, 1.)
+        rear = Surface("building", (a, b, (-.5, 8.16, 0.)))
+        front = Surface("building", (a, b, (.5, 7.56, 0.)))
+        feet, end = (0., 8.06, 0.), (2., 0.)
+        scene = flat(rear, front)
+        self.assertTrue(scene.departure_lane(feet, end, .32, trailing=True))
+        self.assertFalse(scene.departure_lane(feet, (-2., 0.), .32, trailing=True))
+        # A small gap, just one shared vertex or a second possible
+        # surface is not a continuous ramp, even below the ground.
+        detached = Surface("building", ((-.09, 7.92, -1.), b, (.5, 7.56, 0.)))
+        extra = Surface("building", (a, b, (.5, 7.58, 0.)))
+        for invalid in ((), (detached,), (front, extra), (Surface("tree", front.points),),
+                        (Surface("building", (a, b, (.1, 7.53, 0.))),)):
+            self.assertFalse(flat(rear, *invalid).departure_lane(feet, end, .32, trailing=True))
+
+    def test_oblique_exit_requires_every_exposed_point_behind_the_player(self):
+        # The straight rear sample misses the ramp but the trailing
+        # arc still touches it. Moving forward separates every point
+        # of this clipped surface from the center of the swept circle.
+        face = Surface("building", ((-.52, 8.14, -.1), (-.52, 8.14, .2), (.5, 7.53, 0.)))
+        scene = flat(face)
+        feet, end = (0., 8.06, 0.), (1.6, 1.2)
+        self.assertFalse(scene.lane(feet[::2], end, .32))
+        self.assertTrue(scene.departure_lane(feet, end, .32, trailing=True))
+        self.assertFalse(scene.departure_lane(feet, (0., 2.), .32, trailing=True))
+        # The same center depth is insufficient with a corner ahead.
+        long = Surface("building", (face.points[0], (-.52, 8.14, 1.), face.points[2]))
+        self.assertFalse(flat(long).departure_lane(feet, end, .32, trailing=True))
+
     def test_observed_shallow_ramp_is_support_only_for_a_body_already_on_it(self):
         # The ramp falls from .4 above the terrain to flush with it.
         # Keep the disconnected step, upper slab and vertical wall.

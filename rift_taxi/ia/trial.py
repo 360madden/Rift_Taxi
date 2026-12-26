@@ -177,7 +177,7 @@ def _preview(screen: GridReader, pointer: tuple[int, int] | None = None, *,
                 return frame
             previous = frame
         time.sleep(.02)
-    raise Stop("no stable Taxi status, check IA link and UI scale")
+    raise Stop("no stable Taxi status, close windows covering the grid and check IA link and UI scale")
 
 
 def _select_desktop(args: argparse.Namespace) -> DesktopCandidate:
@@ -424,10 +424,19 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool, f
                 raise Stop("IA travel release unconfirmed")
             # No release worker or held input during loading. The arrival
             # ticket is new. Do not mutate or relax the origin's zone guard.
-            arrived = trip.arrive()
-            result.update(arrived=True, arrivedAt=time.monotonic(), prior=asdict(trip.prior),
-                          origin=asdict(frame),
-                          distance=round(math.dist(first.position, arrived.position), 3))
+            # Shared progress can invalidate the fresh start after the
+            # mouse is up. Preserve the destination and first changed
+            # sample even on that stop. Never issue a movement ticket
+            # from these diagnostic fields or restart the travel clock.
+            try:
+                arrived = trip.arrive()
+            finally:
+                if trip.lost_zero is not None:
+                    result["lostZero"] = asdict(trip.lost_zero)
+                if trip.landing is not None:
+                    result.update(arrived=True, arrivedAt=time.monotonic(), prior=asdict(trip.prior),
+                                  origin=asdict(frame), landing=asdict(trip.landing),
+                                  distance=round(math.dist(first.position, trip.landing.position), 3))
             proof.update(scope=asdict(Scope.from_frame(arrived)), observed=time.monotonic(),
                          frame=asdict(arrived), teleport=True)
             proof.pop("facing", None)

@@ -36,7 +36,8 @@ _FIGHT = (Kind.KILL, Kind.DEFEND, Kind.ESCORT)
 # 1 introduced cooldown feedback. 2 ties missed marker selections to
 # the actual search and allows mapped entry to a high, distant hunt.
 # 3 defers pose reads through a turn and surveys the remaining search.
-COMBAT_TIMING = 3
+# 4 checks the swept exit from a sloped pad to a selected quest unit.
+COMBAT_TIMING = 4
 _RESPONSE_SECONDS = .84
 
 
@@ -157,7 +158,7 @@ class Pilot:
     """
 
     def __init__(self, *, sight: SightGuide | None = None, combat_timing: int = COMBAT_TIMING):
-        if type(combat_timing) is not int or combat_timing not in (0, 1, 2, COMBAT_TIMING):
+        if type(combat_timing) is not int or not 0 <= combat_timing <= COMBAT_TIMING:
             raise ValueError("unknown combat timing")
         self._combat_timing = combat_timing
         self.sight = sight
@@ -438,7 +439,8 @@ class Pilot:
         """Recheck at aim, hover and release. No geometry creates a button."""
         if self.sight is None:
             return False
-        withheld = self.sight.check(frame, now, self.nav.travelled)
+        withheld = self.sight.check(frame, now, self.nav.travelled,
+                                    task_exit=self._combat_timing >= 4 and self.nav.facing is not None)
         self.nav.sight = self.sight if self.sight.active else None
         return withheld
 

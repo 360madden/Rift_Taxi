@@ -84,6 +84,30 @@ local function description(o)
     return ((o.description or ""):gsub("%d+%s*/%s*%d+", "#/#"))
 end
 
+-- A temporary quest button can disappear while zoning. The final
+-- saved book then cannot explain what the add-on saw at departure.
+-- Keep at most one name and short description in this character's
+-- change log. An unmatched candidate is never used to choose a spell.
+local function toolObservation(s)
+    if not (s.quest and s.task and taxi.linkEpoch) then return end
+    local a,state=s.task.grant,"matched"
+    if not a then
+        if s.task.mode~="need_tool" then return end
+        if not s.beforeQuest then return "no-baseline" end
+        for id,ability in pairs(s.abilities) do
+            if not s.beforeQuest[id] then
+                if a then return "multiple" end
+                a,state=ability,"candidate"
+            end
+        end
+        if not a then return "unchanged" end
+    end
+    local name,text=a.name,a.description
+    if type(name)~="string" or #name>96 then name=nil end
+    if type(text)~="string" or #text>512 then text=nil end
+    return state,name,text
+end
+
 -- Only record changes, never frames of idle time. There is no raw chat,
 -- other player's identity, or attempt to resume off these private records.
 local function record(s, kind)
@@ -94,22 +118,53 @@ local function record(s, kind)
     local reason = taxi.targetReason(s,t)
     local npc = reason and t.name or nil
     local c = s.contribution
+    local toolState,toolName,toolText=toolObservation(s)
     if last and last.kind == kind and last.domain == domain and last.id == q.id and last.index == s.index
         and last.done == o.countDone and last.total == o.count and last.label == o.description
         and last.target == npc and last.reason == reason
+        and last.toolState==toolState and last.toolName==toolName and last.toolText==toolText
         and last.hits == c.hits and last.zone == s.player.zone then return end
     changes[#changes+1] = {kind=kind, at=s.at, id=q.id, quest=q.name, domain=domain,
         index=s.index, label=o.description, done=o.countDone, total=o.count, target=npc,
         hits=c.hits, damage=c.damage, learnedHits=c.learnedHits, learnedDamage=c.learnedDamage,
         reason=reason, objectiveHits=c.objectiveHits, objectiveDamage=c.objectiveDamage,
         lastAbility=c.lastAbility, zone=s.player.zone,
+        toolState=toolState, toolName=toolName, toolText=toolText,
         x=s.player.coordX, y=s.player.coordY, z=s.player.coordZ, marker=taxi.nearest(s)}
     if #changes > 192 then table.remove(changes,1) end
 end
 
--- Losing the authoritative source must also disarm pending event attribution.
--- Retain only the UI preference through loading screens. The next valid
--- sample must prove the same owner and resolve it to a fresh personal quest.
+-- An IA can grant its tool before the player accepts travel. Keep only
+-- the already validated spell identity for one crossing, never the old
+-- book, target, macro, position, range or readiness. The first sample in
+-- the new zone must revalidate the tool against the live role and row.
+-- The 30-second gap matches the companion's maximum transfer window.
+local verifiedGrant
+local function resolveLinked(s,prior,continuing)
+    local p,o=s.player,s.objective
+    if not s.beforeQuest and prior and o and prior.role==p.role and prior.link==taxi.linkEpoch
+        and prior.quest==s.quest.id and prior.index==s.index and prior.label==taxi.label(o)
+        and prior.count==o.count and s.at>=prior.at and s.at-prior.at<=30 then
+        -- A second zone change or a missing destination grant ends
+        -- continuity. Within the zone require the ordinary short gap.
+        if (not prior.crossed and p.zone~=prior.zone and prior.done==0 and o.countDone==0)
+            or (prior.crossed and continuing and p.zone==prior.zone) then
+            s.arrivingGrant=prior
+        end
+    end
+    taxi.resolveTask(s)
+    local grant=s.task and s.task.grant
+    local crossed=s.arrivingGrant~=nil
+    s.arrivingGrant=nil
+    if grant and p.role and o and type(o.count)=="number" and o.count>0 then
+        return {role=p.role,link=taxi.linkEpoch,zone=p.zone,at=s.at,crossed=crossed,
+            quest=s.quest.id,index=s.index,label=taxi.label(o),count=o.count,done=o.countDone,
+            id=grant.id,legacyId=grant.legacyId,name=grant.name,description=grant.description}
+    end
+end
+
+-- Losing the authoritative source disarms all pending attribution.
+-- Only the display choice and revocable grant identity survive a gap.
 local interruptedChoice
 function taxi.invalidate()
     if taxi.current then interruptedChoice=taxi.current.choice end
@@ -118,12 +173,15 @@ end
 
 function taxi.observe(s, saved, scan)
     local previous = taxi.current
+    local priorGrant=verifiedGrant
+    verifiedGrant=nil  -- any inactive, ambiguous or unmatched sample revokes it
     if not owner or owner.id ~= s.player.id or owner.shard ~= s.player.shard
         or owner.name ~= s.player.name or owner.calling ~= s.player.calling
         or (previous and s.at < previous.at) then
         previous, history, settled, confirmed = nil, {}, nil, 0
         changes, turnIns, turnedIn = {}, {}, {}
         interruptedChoice=nil
+        priorGrant=nil
     end
     -- A display preference can follow the same player across a portal.
     -- Combat observations and damage attribution remain zone-local.
@@ -159,7 +217,8 @@ function taxi.observe(s, saved, scan)
             and s.at-previous.at<=recent
         -- A quest tool must be a new spell on the current role. Remember
         -- only an in-session set of IDs, never a saved or different book.
-        -- No previous same-zone sample means no proof of a new grant.
+        -- Without a previous same-zone sample there is no fresh
+        -- comparison. resolveLinked may revalidate one known grant.
         if s.quest and previous and previous.player.role==s.player.role
             and s.at-previous.at<=recent and not previous.ambiguous then
             if continuing then
@@ -179,7 +238,7 @@ function taxi.observe(s, saved, scan)
             s.objective, s.index = taxi.openObjective(s,active)
             -- Resolve after selecting the actual IA objective, before
             -- search, attribution or any button state can use its nouns.
-            if taxi.linkEpoch and s.quest then taxi.resolveTask(s) end
+            if taxi.linkEpoch and s.quest then verifiedGrant=resolveLinked(s,priorGrant,continuing) end
             if scan then
                 s.nearby=scan(s)
                 -- A second open bounty can be visible before the first.
@@ -316,6 +375,7 @@ function taxi.finish(id, player, at)
         learnedHits=c.learnedHits, learnedDamage=c.learnedDamage}
     if #log>32 then table.remove(log, 1) end
     if s.quest then
+        verifiedGrant=nil
         settled,confirmed=id,confirmed+1
         s.finished=confirmed
     else
