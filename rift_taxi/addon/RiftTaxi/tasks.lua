@@ -6,7 +6,9 @@ local _, taxi = ...
 local pickups={collect=true,gather=true,find=true,fetch=true,retrieve=true,
     obtain=true,harvest=true,steal=true,recover=true,take=true,loot=true}
 local deliveries={bring=true,deliver=true,give=true,["return"]=true}
-local operations={light=true,ignite=true,disable=true,repair=true,cleanse=true,disarm=true,
+-- Decoration uses the named object rules, including its modifiers.
+-- A "with" or "using" clause still requires a matching quest grant.
+local operations={decorate=true,light=true,ignite=true,disable=true,repair=true,cleanse=true,disarm=true,
     sabotage=true,close=true,open=true,search=true,examine=true,inspect=true,read=true,
     touch=true,seal=true,extinguish=true,unlock=true,restore=true,attune=true,charge=true,
     purify=true,interact=true,aid=true,revive=true,disrupt=true}
@@ -19,7 +21,7 @@ local location={at=true,["in"]=true,near=true,by=true,around=true,inside=true,ou
 -- of a command. Only convert explicit verbs for a known type of task.
 local passive={collected="collect",gathered="gather",retrieved="retrieve",obtained="obtain",
     harvested="harvest",recovered="recover",looted="loot",stolen="steal",opened="open",
-    repaired="repair",disabled="disable",cleansed="cleanse",extinguished="extinguish",
+    decorated="decorate",repaired="repair",disabled="disable",cleansed="cleanse",extinguished="extinguish",
     disarmed="disarm",sabotaged="sabotage",sealed="seal",purified="purify",
     unlocked="unlock",activated="activate",released="release",rescued="rescue",freed="free"}
 local function instruction(o)

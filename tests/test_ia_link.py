@@ -12,7 +12,7 @@ from rift_taxi.ia.link import Frame, InvalidFrame, Kind, Source, checksum, finge
 
 def example(*, action=2):
     """A fresh kill quest, player at a known coordinate facing one selected NPC."""
-    packet = bytearray(b"\xe4\x2f\x97")
+    packet = bytearray(b"\xe4\x2f\x98")
     packet.append(1)
     for value, size in [(51, 2), (84416, 3), (fingerprint("Demo@World"), 4),
                         (72, 4), (111, 4), (222, 4), (333, 4), (444, 4), (0, 4)]:
@@ -45,6 +45,24 @@ class LinkTests(unittest.TestCase):
         self.assertTrue(frame.combat and frame.bound)
         self.assertEqual((frame.done, frame.total, frame.hits, frame.named_hits), (1, 6, 22, 17))
         self.assertEqual((frame.hover, frame.action, frame.epoch), (2, 2, 0x040506))
+
+    def test_another_objective_does_not_change_the_current_kind_or_action(self):
+        # A fresh check needs to know about other journal rows, while a
+        # driver already in the field must still be able to finish them.
+        data = bytearray(example()[:-2])
+        data[62:64] = bytes(2)
+        self.assertIs(Frame.decode(data+checksum(data)).other_objectives_clear, True)
+        data[57] |= 128
+        seen = read_grid(cells(data+checksum(data)))
+        self.assertIs(seen.other_objectives_clear, False)
+        self.assertEqual((seen.kind, seen.done, seen.action), (Kind.KILL, 0, 2))
+        # Old grids lack this observation. Never interpret previously
+        # invalid legacy kind values as valid modern packets.
+        data[2] = 151
+        with self.assertRaises(InvalidFrame):
+            Frame.decode(data+checksum(data))
+        data[57] = 1
+        self.assertIsNone(Frame.decode(data+checksum(data)).other_objectives_clear)
 
     def test_each_corrupt_byte_and_unsupported_command_refused(self):
         data = example()

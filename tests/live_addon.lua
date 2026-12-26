@@ -1344,6 +1344,46 @@ do
     tick()
     assert(not interact.visible)
     interact.leave()
+    -- O Yule Tree is an interaction. Exercise the synthetic UI, grid
+    -- and Python pilot with a named non-hostile unit inside three yards.
+    -- The unit type is a fixture, not evidence of a live interactable.
+    do
+        local count,done=original.count,original.countDone
+        original.description="Decorate the Unadorned Yule Trees"
+        original.count,original.countDone=11,0
+        ids["player.target"]=nil
+        captive.name="Unadorned Yule Tree"
+        for _=1,4 do tick() end
+        assert(selectButton.visible and selectButton.macro=="targetexact Unadorned Yule Tree")
+        assert(not interact.visible and not pick(taxi.current))
+        ids["player.target"]="captive"
+        tick()
+        assert(interact.visible and interact.macro=="interact" and not pick(taxi.current))
+        interact.enter()
+        tick()
+        samplesForPython.decorate=taxi.linkPacket(taxi.current,58)
+        -- Only the selected row fits in the visible grid. A sparse
+        -- second row with credit must still veto a new zero start.
+        local current=taxi.current
+        local journal=current.quest.objective
+        local second={description="Kill Blackcloud Cyborgs",count=2,countDone=0}
+        current.quest.objective={[current.index]=current.objective,bonus=second}
+        assert(taxi.linkPacket(current,58)[58]==12)
+        second.countDone=1
+        samplesForPython.decorateStarted=taxi.linkPacket(current,58)
+        assert(samplesForPython.decorateStarted[58]==128+12,"missed other progress")
+        second.countDone=nil
+        assert(taxi.linkPacket(current,58)[58]==128+12,"missing count treated as zero")
+        second.countDone,second.complete=0,true
+        assert(taxi.linkPacket(current,58)[58]==128+12,"completed side objective")
+        current.quest.objective=journal
+        interact.leave()
+        captive.name="Decorated Yule Tree"
+        tick()
+        assert(not interact.visible and not pick(taxi.current))
+        captive.name="Captive Scout"
+        original.count,original.countDone=count,done
+    end
     -- The object of "douse" is the fire, but the named control is
     -- the water barrel. A map area alone must never be clickable.
     do

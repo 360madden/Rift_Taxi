@@ -61,7 +61,7 @@ end
 -- but only on the verified unit. A matching ordinary skill or an item
 -- in a bag is insufficient. Require a new unique ability, a full tool
 -- name, and one simple effect explicitly naming the requested subject.
-local effects={destroys=true,shatters=true,breaks=true,disables=true,repairs=true,
+local effects={destroys=true,shatters=true,breaks=true,disables=true,repairs=true,decorates=true,
     frees=true,rescues=true,cleanses=true,purifies=true,activates=true,ignites=true,
     lights=true,extinguishes=true,opens=true,unlocks=true,seals=true,disarms=true,
     restores=true,charges=true,heals=true,captures=true,marks=true,weakens=true,uproots=true}

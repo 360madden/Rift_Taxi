@@ -84,6 +84,7 @@ class MotionLab:
             actor=1, zone=2, epoch=3, quest=4, objective=5, target=0, completed=0,
             position=pos, destination=dest, health=100, target_health=0,
             kind=Kind.ESCORT, source=Source.NEARBY, action=0, hover=0, reach=0,
+            other_objectives_clear=True,  # This exercise has only an escort.
             done=0, total=1, hits=0, named_hits=0, finished=0, radius=0, controls=37).validated()
 
     def _walk(self, dx, dz):

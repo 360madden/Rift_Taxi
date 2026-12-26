@@ -71,7 +71,7 @@ Inside the game, use `/rifttaxi status` for the full text behind shortened label
 
 ## One supervised Instant Adventure
 
-Choose how to start a counted objective at zero. Use the **0.7.7** add-on with the matching companion and reload the RIFT UI after updating. The panel and `/rifttaxi status` show your five-second [personal damage rate](LIVE_ADVENTURES.md#combat) during a quest.
+Use the **0.7.8** add-on and matching companion for a fresh start or outbound teleport. Reload the RIFT UI after updating. The preview warns if the selected line shows zero but Taxi cannot confirm the other objectives. The panel and `/rifttaxi status` show your five-second [personal damage rate](LIVE_ADVENTURES.md#combat) during a quest.
 
 | Where you are | Command |
 | --- | --- |
@@ -79,7 +79,7 @@ Choose how to start a counted objective at zero. Use the **0.7.7** add-on with t
 | At the initial English IA prompt, **Teleport** and **Ignore** visible | `python taxi.py ia start --teleport --minutes 6` |
 | Require a zero start with outbound travel, installed sight maps and stationary facing | `python taxi.py ia start --fresh --teleport --sight --facing --minutes 6` |
 
-The second command includes recognition, the click and loading in the same six minutes. Taxi checks for a stable arrival at zero before it can move. **If it stops, check the prompt, group and position in RIFT immediately.** Leaving the group and accepting a return trip are separate. See [travel and recovery](LIVE_ADVENTURES.md#travel-before-the-first-action).
+Both teleport commands include recognition, the click and loading in the same six minutes. Taxi checks for a stable arrival at zero before it can move. **If it stops, check the prompt, group and position in RIFT immediately.** Leaving the group and accepting a return trip are separate. See [travel and recovery](LIVE_ADVENTURES.md#travel-before-the-first-action).
 
 On the supported Windows build 1185, add `--facing` for a read-only check of your character's ability direction while stationary. Try `python taxi.py ia preview --facing` with the link on for an input-free reading. See [stationary facing](LIVE_ADVENTURES.md#stationary-facing) for limits. For an offline run with no game or desktop access, use `python taxi.py ia practice --scenario snow-furies --style ranged --facing`.
 

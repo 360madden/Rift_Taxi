@@ -1,5 +1,13 @@
 # Current RIFT Taxi handoff
 
+## Winter's Chill retry and 0.7.8, 26 December 2026 UTC
+
+**No live completion.** The last authorized attempt ran on 25 December at 23:38 UTC using `3a04754` and installed add-on 0.7.7. The two visible goals were at 0/9 and 0/2. Sight and stationary facing were enabled. Taxi moved the pointer, rejected the second reading of Teleport and stopped without a button press. The two earlier group completions were already present at departure. After leaving the group the actor, position, zone and full health matched the origin. Inputs were up and the link was off. Both authorized attempts were used. Do not infer a further live authorization. [Field notes](LIVE_ADVENTURES.md#winters-chill-25-december-utc)
+
+The **0.7.8** package is for offline verification and the next separately authorized test. Update the add-on and reload the UI before that test. The 78-byte grid now uses header 228,47,152. The high bit of the objective kind prevents fresh admission when another visible journal row has progress or lacks a required reading. The companion continues to read the previous header for ordinary runs and preview. Legacy evidence cannot establish a whole-journal zero. The new interaction rule covers the observed decoration instruction. Whether RIFT exposes the trees as eligible targets remains unverified.
+
+Keep the private directory `artifacts/live-ia-20261225-2337/` local. The original stop is in `field/travel/result.json`. The 63 highlighted patches are post-stop samples, not the failed frame. The tighter text box, white stroke comparison and two updates before recognition passed the 1,365-case replay in `sweep34b.log`. The packaged Windows OCR check in `replay35.log` uses simulated input. `advanced35.log` and `repeat35.log` use the packaged Lua and Python pair with the retained 41-ability book, invented enemies and a modeled wall. Both steering signs completed the synthetic 9+2 hunt and refused a missing release record.
+
 ## Winterguard Assassins, 25 December 2026 UTC
 
 The 0.7.7 trial on `fd2af72` started at 0/8 with sight and facing enabled. Taxi recognized the outbound question and pointed to Teleport. The highlighted label changed shape, so the last check stopped travel before a mouse press. The worker stopped with nothing held. The party reached 1/8 after shutdown. The character left the party at the exact departure point with full health and the link off. This run establishes neither teleport nor combat. [Field notes](LIVE_ADVENTURES.md#winterguard-assassins-hover-25-december-utc)

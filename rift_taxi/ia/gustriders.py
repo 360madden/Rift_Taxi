@@ -116,6 +116,8 @@ class Gustriders(HuntLab):
             kind=Kind.IDLE if finish else Kind.KILL, source=Source.NONE if finish else source,
             action=int(ready), hover=self.hover, reach=self.reach,
             done=int(self.empowered) if boss else self.kills, total=1 if boss else 6,
+            # The first six are already credited when the boss opens.
+            other_objectives_clear=finish or not boss,
             hits=self.hits, named_hits=self.named, finished=int(finish), radius=175,
             controls=5 if pending or self.selected or self.empowered else 7).validated()
 

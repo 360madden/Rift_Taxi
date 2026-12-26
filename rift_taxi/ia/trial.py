@@ -141,10 +141,11 @@ def _json(path: Path, data: dict) -> None:
 
 
 def _preview(screen: GridReader, pointer: tuple[int, int] | None = None, *,
-             stationary: Point | None = None) -> Frame:
+             stationary: Point | None = None, fresh: bool = False) -> Frame:
     """Obtain two consecutive advancing observations of the same scene."""
     end = time.monotonic()+2.
     previous = None
+    opening = None
     while time.monotonic() < end:
         if pointer is not None and screen.cursor() != pointer:
             raise Stop("manual pointer movement during preview")
@@ -153,6 +154,11 @@ def _preview(screen: GridReader, pointer: tuple[int, int] | None = None, *,
         except InvalidFrame:
             previous = None
         else:
+            # The first half of the pair may already show progress.
+            # Do not replace it with a later zero, even across a torn grid.
+            if fresh:
+                opening = opening or frame
+                require_zero(frame, opening)
             # A read-only observation can follow a moving player. An
             # active launch must start at rest, including the interval
             # between the operator's click and the identity recheck.
@@ -309,7 +315,7 @@ def observe(args: argparse.Namespace, *, launcher_lost: threading.Event | None =
             _await_link(screen, path, announce=True, launcher_lost=launcher_lost)
             pointer = screen.cursor()
             _json(path/"clicked.json", {"at": time.monotonic()})
-        frame = _preview(screen, pointer)
+        frame = _preview(screen, pointer, fresh=bool(args.start_current and (args.fresh or args.teleport)))
         screen.verify()
         if args.character and fingerprint(args.character) != frame.character:
             raise Stop("unexpected character")
@@ -378,7 +384,7 @@ def _travel(path: Path, character: str | None, seconds: int, *, current: bool, f
             if asdict(screen.layout) != proof["layout"]:
                 raise Stop("RIFT layout changed before travel")
             pointer = screen.cursor() if launch_pointer is None else launch_pointer
-            frame = _preview(screen, pointer, stationary=first.position)
+            frame = _preview(screen, pointer, stationary=first.position, fresh=True)
             scope.require(frame)
             require_zero(frame, first)
             if reason := unsupported_objective(frame):
@@ -470,7 +476,7 @@ def execute(path: Path, character: str | None, seconds: int, *, current: bool = 
                 # and reopening the screen. Separate previews are inert.
                 pointer = screen.cursor() if launch_pointer is None else launch_pointer
                 stationary = tuple(proof["frame"]["position"]) if launch_pointer is not None else None
-                frame = _preview(screen, pointer, stationary=stationary)
+                frame = _preview(screen, pointer, stationary=stationary, fresh=fresh)
                 if (Scope.from_frame(frame) != scope or frame.blocked or not frame.health
                         or frame.finished != scope.finished):
                     raise Stop("preview no longer matches an available player and adventure")

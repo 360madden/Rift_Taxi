@@ -33,6 +33,15 @@ class Word:
         return self.x+self.w//2, self.y+self.h//2
 
 
+def _hover_limits(layout: Layout, label: Word) -> tuple[int, int]:
+    """Maximum center drift and enlarged width, both in physical pixels.
+
+    Use the same limits when isolating the lit label and validating OCR.
+    A wider scan can turn the pulsing side bevel into another word.
+    """
+    return max(1, round(2*layout.scale)), math.ceil(label.w*1.2)
+
+
 @dataclass(frozen=True)
 class Offer:
     """One OCR result. Recheck every word against current pixels before DOWN."""
@@ -78,16 +87,20 @@ class Offer:
                 if max(new)-min(new) < 55 or sum(n > bright for n in new) < len(old)//12:
                     return False
                 continue
-            # Suppress the pulsing bevel under white hover lettering.
-            # The title and gold Ignore label keep their original limits.
+            # The bevel pulses underneath the enlarged lettering. Compare
+            # the white stroke cores independently of the lower-contrast
+            # pixels kept for OCR. The recorded peaks were 252-253 and
+            # more than 15% of the box stayed bright at this cutoff.
+            minimum = 3
             if positive and self.highlighted:
-                cutoff = round(max(old)*.87)
+                cutoff = round(max(old)*.95)
+                minimum = max(minimum, len(old)//12)
             elif word in self.words[-2:]:
                 cutoff = round(max(old)*.76)
             else:
                 cutoff = (max(old)+min(old))//2
             ink = sum(n > cutoff for n in old)
-            if ink < 3 or sum((a > cutoff) != (b > cutoff) for a, b in zip(old, new)) > ink*.19:
+            if ink < minimum or sum((a > cutoff) != (b > cutoff) for a, b in zip(old, new)) > ink*.19:
                 return False
         return True
 
@@ -101,14 +114,14 @@ class Offer:
         if (candidate is None or candidate.layout != self.layout or self.highlighted
                 or len(self.words) != len(candidate.words)):
             return None
-        tolerance = max(1, round(2*self.layout.scale))
-        for old, new in zip(self.words, candidate.words):
-            if (old.word != new.word or abs(old.center[0]-new.center[0]) > tolerance
-                    or abs(old.center[1]-new.center[1]) > tolerance):
-                return None
         old, new = self.words[-2], candidate.words[-2]
+        tolerance, max_width = _hover_limits(self.layout, old)
+        for first, second in zip(self.words, candidate.words):
+            if (first.word != second.word or abs(first.center[0]-second.center[0]) > tolerance
+                    or abs(first.center[1]-second.center[1]) > tolerance):
+                return None
         x, y, _, _ = self.layout.question
-        if (not old.w <= new.w <= math.ceil(old.w*1.2)
+        if (not old.w <= new.w <= max_width
                 or not old.h <= new.h <= math.ceil(old.h*1.25)
                 or (old.w, old.h) == (new.w, new.h)
                 or not x+new.x <= self.point[0] < x+new.x+new.w
@@ -251,14 +264,21 @@ def _pixels(layout: Layout, pixels: bytes, *, hover: Word | None = None) -> tupl
         # bright as the label, so exclude the bevel using the measured
         # text box, including space for the larger font and its descender.
         # The entire title and right half are processed exactly as before.
-        margin = hover.w//2
-        left = max(0, hover.x-margin)
-        right = min(w//2, hover.x+hover.w+margin)
+        # Union of all possible accepted boxes. Word.center rounds down
+        # so an odd width includes one more pixel on the right. On the
+        # observed 49 px label the old half-width padding admitted a
+        # 19x3 flash which Windows sometimes recognized as "=" or "e".
+        drift, max_width = _hover_limits(layout, hover)
+        center = hover.center[0]
+        left = max(0, center-drift-max_width//2)
+        right = min(w//2, center+drift+(max_width+1)//2)
         # The cap line stays put. Including just one row above it can
         # merge the "T" into the animated edge at peak brightness.
         top_row = hover.y
         end_row = hover.y+hover.h+max(1, round(layout.scale))
-        lit = contrast(202, 254)
+        # The glow can still reach the text box. Discard it below 228
+        # but keep antialiasing leading up to the white stroke cores.
+        lit = contrast(218, 254)
         panel = bytearray(gray)
         for row in range(middle//w, bottom//w):
             start = row*w

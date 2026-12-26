@@ -13,9 +13,11 @@ from enum import IntEnum
 import math
 from typing import Iterable
 
-# 0.6.0 adds explicit recovery and quest-tool controls. Reject older
-# grids outright, even if they have a valid checksum and the same length.
-MAGIC = b"\xe4\x2f\x97"
+# 0.7.8 also reports whether any sibling objective contradicts a
+# fresh start. Retain 0.6.0 through 0.7.7 for previews and ordinary runs.
+_LEGACY = b"\xe4\x2f\x97"
+MAGIC = b"\xe4\x2f\x98"
+_OTHER_UNCONFIRMED = 128  # High bit of the kind byte, never a control.
 COLS, ROWS = 52, 4
 LENGTH = 78
 Point = tuple[float, float, float]
@@ -129,6 +131,7 @@ class Frame:
     controls: int
     epoch: int
     range_edge: int = 0  # Older recordings have no precise edge observation.
+    other_objectives_clear: bool | None = None  # Unknown on legacy grids.
 
     @property
     def range_refused(self) -> bool:
@@ -263,7 +266,7 @@ class Frame:
     @classmethod
     def decode(cls, data: bytes) -> Frame:
         """Reject even a correctly checksummed but contradictory action."""
-        if len(data) != LENGTH or data[:3] != MAGIC or checksum(data[:-2]) != data[-2:]:
+        if len(data) != LENGTH or data[:3] not in (MAGIC, _LEGACY) or checksum(data[:-2]) != data[-2:]:
             raise InvalidFrame("missing or torn Taxi status grid")
 
         def integer(offset: int, size: int = 4) -> int:
@@ -278,8 +281,13 @@ class Frame:
             number = integer(offset, 2)
             return None if number == 65535 else number
 
+        raw_kind = data[57]
+        clear = None
+        if data[:3] == MAGIC:
+            clear = not (raw_kind & _OTHER_UNCONFIRMED)
+            raw_kind &= ~_OTHER_UNCONFIRMED
         try:
-            kind, source = Kind(data[57]), Source(data[58])
+            kind, source = Kind(raw_kind), Source(data[58])
         except ValueError as exc:
             raise InvalidFrame("unknown quest or destination type") from exc
         edge = data[59] if data[59] in (_BEYOND, _WITHIN, _REFUSED) else 0
@@ -288,7 +296,7 @@ class Frame:
             *(integer(i) for i in range(9, 37, 4)), point(37), point(46) if source else None,
             data[55], data[56], kind, source, 0 if edge else data[59], data[60], data[61],
             count(62), count(64), integer(66, 2), integer(68, 2),
-            data[70], data[71], data[72], integer(73, 3), edge,
+            data[70], data[71], data[72], integer(73, 3), edge, clear,
         )
         return result.validated()
 
@@ -296,6 +304,8 @@ class Frame:
         """Apply the same action consistency checks to live and recorded frames."""
         kind, source = self.kind, self.source
         if (not all((self.actor, self.character, self.zone, self.epoch))
+                or (self.other_objectives_clear is not None and type(self.other_objectives_clear) is not bool)
+                or (self.other_objectives_clear is False and not self.objective)
                 or self.health > 100 or self.target_health > 100
                 or self.hover > 10 or self.action not in (0, 1, 2, 3, 4, 6, 8, 9, 10)
                 or self.named_hits > self.hits

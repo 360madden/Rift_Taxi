@@ -58,7 +58,9 @@ def _frame(data) -> Frame:
     for key, value in values.items():
         if key in ("position", "destination"):
             continue
-        if key in ("done", "total"):
+        if key == "other_objectives_clear":
+            _require(value is None or type(value) is bool)
+        elif key in ("done", "total"):
             _require(value is None or (_uint(value, 16) and value != 65535))
         elif key in ("character", "actor", "zone", "quest", "objective", "target", "completed"):
             _require(_uint(value))
@@ -261,8 +263,21 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
     baseline = _time(start["startup"]["observed"]) if "startup" in start else t0
     _require(proof["observed"] <= baseline <= t0 and t0-baseline < Guard.max_age, "startup age")
     guard = Guard(scope, preview, start=baseline, seconds=max(1., deadline-baseline))
+    # An ordinary partial run can be valid. A full-hunt claim additionally
+    # needs the same evidence as --fresh until the first physical input.
+    # A legacy record cannot establish what the other counters showed.
+    def zero_at_start(frame: Frame) -> bool:
+        try:
+            require_zero(frame, preview)
+        except Stop:
+            return False
+        return True
+
+    clean_start = zero_at_start(preview)
     if "startup" in start:
-        guard.accept(_frame(start["startup"]["frame"]), baseline)
+        startup = _frame(start["startup"]["frame"])
+        guard.accept(startup, baseline)
+        clean_start = clean_start and zero_at_start(startup)
         guard.gap(t0)
     if proof.get("teleport") or (path is not None and (path/"travel").exists()):
         _require(path is not None, "teleport records")
@@ -318,6 +333,8 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
                 finish = current
                 continue
             first = first or current
+            if not count and not deferred:
+                clean_start = clean_start and zero_at_start(current)
             obs.record(current)
             if moving:
                 samples.append((current, now))
@@ -402,7 +419,7 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
     # Compare the independent admission with the first real counter.
     # A second line needs its own zero and disjoint recipients. Never
     # attribute a boss to the original counter, even if totals match.
-    fresh = (preview.kind == first.kind == Kind.KILL and preview.objective == first.objective
+    fresh = (clean_start and preview.kind == first.kind == Kind.KILL and preview.objective == first.objective
              and preview.done == stats["firstDone"] == 0 and preview.total == stats["firstTotal"])
     complete = fresh and steps == stats["firstTotal"] if steps is not None else None
     stages = obs.kill_stages()

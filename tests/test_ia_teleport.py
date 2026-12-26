@@ -48,6 +48,40 @@ class TeleportTests(unittest.TestCase):
         self.assertEqual([e[0] for e in self.p.events], ["point", "reserve", "down", "up", "clear"])
         self.assertFalse(self.p.held or self.p.ledger)
 
+    def test_first_repaint_cannot_supply_the_hover_reading_or_spend_a_zero(self):
+        # The first publication after the move can coincide with a font
+        # transition. A modelled blend can qualify for a reread despite
+        # lacking legible text. Wait through a second update without
+        # reserving a button, and keep checking the original counter.
+        for progress in (False, True):
+            with self.subTest(progress=progress):
+                self.setUp()
+                active = self.light_button()
+                blend = bytes((a+9*b)//10 for a, b in zip(self.picture, self.lit))
+                self.assertTrue(self.offer.can_read_hover(self.picture, blend))
+                def panel(point=None):
+                    if self.p.point != self.offer.point:
+                        return self.picture
+                    return blend if self.p.t < 1.2 else self.lit
+                self.p.question = panel
+                if progress:
+                    def tick():
+                        n = int((self.p.t-1)*10)
+                        self.p.frame = sample(self.start, n, done=int(n >= 2))
+                    self.p.hook = tick
+                with patch("rift_taxi.ia.teleport.read_words", return_value=active) as reader:
+                    if progress:
+                        with self.assertRaisesRegex(Stop, "zero"):
+                            self.send()
+                        reader.assert_not_called()
+                        self.assertEqual(self.p.events, [("point", self.offer.point)])
+                    else:
+                        self.send()
+                        reader.assert_called_once()
+                        self.assertIs(reader.call_args.args[1], self.lit)
+                        self.assertTrue(self.trip.clicked and self.trip.hover_verified)
+                self.assertFalse(self.p.held or self.p.ledger)
+
     def test_hover_never_repairs_an_unrelated_or_preexisting_change(self):
         for changed in ("before", "title", "ignore", "blank", "short"):
             with self.subTest(changed=changed):
@@ -138,7 +172,7 @@ class TeleportTests(unittest.TestCase):
     def test_refuse_foreign_identity_combat_and_group_progress(self):
         for change in (dict(actor=7), dict(epoch=5), dict(character=42), dict(flags=1),
                        dict(flags=2), dict(flags=8), dict(done=1), dict(objective=17),
-                       dict(zone=7), dict(position=(1., 2., 3.))):
+                       dict(zone=7), dict(position=(1., 2., 3.)), dict(other_objectives_clear=False)):
             with self.subTest(change=change):
                 self.setUp()
                 self.p.frame = sample(self.start, **change)
@@ -184,7 +218,8 @@ class TeleportTests(unittest.TestCase):
 
     def test_arrival_cannot_switch_identity_or_credit_another_quest(self):
         for change in (dict(epoch=5), dict(actor=7), dict(quest=42), dict(done=1),
-                       dict(finished=17), dict(character=42), dict(objective=17)):
+                       dict(finished=17), dict(character=42), dict(objective=17),
+                       dict(other_objectives_clear=False)):
             with self.subTest(change=change):
                 self.setUp()
                 self.send()

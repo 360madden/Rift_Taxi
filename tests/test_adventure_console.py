@@ -129,6 +129,14 @@ class CommandTests(unittest.TestCase):
             self.assertIn("level", result.lower())
         self.session.start.assert_not_called()
 
+    def test_preview_explains_when_zero_is_only_for_the_selected_goal(self):
+        for clear, message in ((False, "another objective"), (None, "0.7.8")):
+            self.read_current.return_value = combat(flags=0, done=0, total=9, other_objectives_clear=clear)
+            data = json.loads(invoke("ia", "preview", "--json")[1])
+            self.assertIs(data["otherObjectivesClear"], clear)
+            self.assertIn(message, invoke("ia", "preview")[1].lower())
+        self.session.start.assert_not_called()
+
     def test_preview_never_implies_readiness_while_blocked_or_without_an_objective(self):
         for flag, expected in ((4, "AFK"), (8, "PvP"), (16, "Multiple"), (32, "service"),
                                (64, "health")):

@@ -128,6 +128,7 @@ class SnowFuries(HuntLab):
             kind=Kind.IDLE if closed else Kind.KILL, source=source, hover=self.hover,
             action=int(available and distance <= self._range()), range_edge=192 if refused else 0,
             reach=self.reach, done=self.kills, total=8, hits=self.hits, named_hits=self.hits,
+            other_objectives_clear=True,  # Single counter in this model.
             finished=int(closed), radius=125, controls=5 if self.selected or done else 7).validated()
 
     def _click(self):

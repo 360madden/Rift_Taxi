@@ -64,7 +64,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.7.7 add-on** and the companion from the same package. Update all ten add-on files, including `tasks.lua`, and reload the UI before enabling the link. Older readers cannot interpret the new range refusal. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the **0.7.8 add-on** and the companion from the same package. Update all ten add-on files, including `link.lua`, and reload the UI before enabling the link. Previous companions cannot read this grid. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one adventure through the game. Either accept the initial travel and check the destination or use the travel option below. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or unrelated modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 
@@ -98,11 +98,13 @@ Taxi detects the character from the current game session and reads the active ro
 
 ### Travel before the first action
 
-For an already accepted trip, use `python taxi.py ia start --fresh --minutes 6` to require a visible zero on the same counted objective through the first gameplay input. This option cannot establish whether an earlier stage was already finished.
+For an already accepted trip, use `python taxi.py ia start --fresh --minutes 6` to require a visible zero on the same counted objective through the first gameplay input. A completed journal row, progress on another row or a missing reading for another counted goal also prevents a fresh start. For example, a group at 0/9 and 1/2 is already underway. Later progress during the run is expected. A stage that has already disappeared from the journal cannot be checked.
+
+The 0.7.8 grid reports this check without exposing other quest text. In `ia preview --json`, `otherObjectivesClear` is false if another row rules out a fresh start. Older grids report null and support ordinary previews and runs. Fresh starts, outbound teleport and full-hunt verification require evidence for the other rows.
 
 With a fresh IA and its initial question still open, use `python taxi.py ia start --teleport --minutes 6`. Keep the panel centered and **IA link** off until the usual launch gesture. This enables one real outbound click. Windows needs its English OCR language component. Taxi reads the central question area locally, confirms a supported IA question with **Teleport** and **Ignore**, checks the live character, counter, focus and pixels again, and presses only the recognized positive label. Ambiguous or changed text stops the launch. The clock includes recognition and loading.
 
-RIFT can enlarge **Teleport** when the pointer arrives. Leave the pointer still. Taxi checks the original question and **Ignore**, then reads the illuminated button and the whole question again before reserving the mouse. It keeps the original point only if it lies inside both readings. The clock and zero-credit checks continue throughout. In `travel/result.json`, `hoverVerified` records use of this extra check. See `clicked` and `arrived` separately for the outcome.
+RIFT can enlarge **Teleport** when the pointer arrives. Leave the pointer still. After moving it, Taxi waits for two distinct updates and checks the original question and **Ignore**. For an enlarged label it reads the whole question again, limiting the button scan to the space the enlarged text can occupy. It keeps the original point only if it lies inside both readings. The clock and zero-credit checks continue throughout. In `travel/result.json`, `hoverVerified` records use of this extra check. Check `clicked` and `arrived` separately for the outcome.
 
 The current reader recognizes the whole announcement “Your Adventure in Iron Pine Peak awaits!” and similarly formatted English place names. It reads the white title and gold buttons separately. The button labels by themselves also occur on “Return to Sanctum?” and cannot authorize travel. Taxi never presses **Ignore** or answers a return prompt. A failed recognition leaves the decision to the operator.
 
@@ -173,6 +175,7 @@ Use `python taxi.py ia practice --scenario supplies` for a local rehearsal. The 
 | Journal instruction | Evidence before acting |
 | --- | --- |
 | Collect, gather, harvest, retrieve or open | Exact named unit or container, including a direct plural. A prop without health fields must be fully visible, neutral and within a precise 3D objective marker. |
+| Decorate a named object | Keep the full name. “Unadorned Yule Trees” can match “Unadorned Yule Tree” only with an eligible unit or precisely marked prop. A required implement needs a matching new grant. |
 | Loot an item from a named creature | Eligible living hostile source for combat. Only a corpse explicitly assigned to the character can receive the loot attempt. An automatic journal update can advance the task without a click. |
 | Kill, collect and deliver in one instruction | After each drop, check the actual quantity in the quest bag. Once stocked, ignore remaining sources and approach the exact friendly recipient even if the journal still reads 0/1. |
 | Bring, deliver, give or return | Check every required quantity from one quest bag sample. Each item in a mixed delivery needs an explicit count. Choose the first missing supply, including a single matching open collection objective listed after the hand-in. Select the exact friendly recipient only once stocked. |
@@ -356,6 +359,12 @@ In offline replay, Windows split the positive label into two incorrect words. Th
 **Recognized the prompt and stopped before clicking.** The initial Winterguard Legions and Take the Power Back offers already showed progress. Neither was used. Winterguard Assassins at Dayblind Hollows opened at 0/8. The six-minute test used the same 0.7.7 add-on with sight and stationary facing. The pointer reached Teleport, then the check rejected the changed text mask. The release worker shut down without a reservation. Shared progress after shutdown is excluded. The operator left the party, verified no displacement and full health, and turned the link off.
 
 The regular label measured 49 by 12 pixels. On hover the white lettering occupied 52 by 13 pixels and the border pulsed. Both captured highlights passed a second exact Windows OCR reading in offline tests. The return question remained ineligible. Those tests used simulated clicks and arrivals.
+
+### Winter's Chill, 25 December UTC
+
+**Stopped before clicking.** The six-minute retry on `3a04754` opened at 0/9 Deadwater Abyssal and 0/2 Blackcloud Cyborgs with sight and stationary facing enabled. The outbound question was recognized. The second reading of the highlighted button failed. No click was reserved or sent. The worker finished with nothing held. Both earlier group completions predated this launch. Neither is a Taxi result. The character left the group at the original location in Sanctum with full health and the link off.
+
+The exact rejected frame was not saved. With the same question still open after shutdown, the previous reader mistook a pulsing edge for an extra word in 8 of 63 samples. Some correctly read frames also failed comparison at a different brightness. The revised reader passed 65 recorded highlights at 21 positions in Windows OCR replay. It still refused the recorded return prompt. Four offline simulations used the retained rogue abilities, the two quest descriptions and simulated targets, cover, mouse input and relocation. Live outbound travel and completion remain unverified.
 
 ## Developer verification
 

@@ -159,7 +159,8 @@ class CheckRunTests(unittest.TestCase):
         self.assertEqual(code, 0, (out, err))
         self.assertEqual(json.loads(out)["verification"]["teleportSeconds"], 1.)
         for change in (dict(deadline=69.), dict(clickedAt=8.19), dict(arrivedAt=8.27),
-                       dict(released=False), dict(prior=field), dict(prior=dict(meta["prior"], actor=9))):
+                       dict(released=False), dict(prior=field), dict(prior=dict(meta["prior"], actor=9)),
+                       dict(prior=dict(meta["prior"], other_objectives_clear=False))):
             self.save(travel/"result.json", dict(meta, **change))
             self.reject()
         self.save(travel/"result.json", meta)
@@ -224,13 +225,19 @@ class CheckRunTests(unittest.TestCase):
         self.assertTrue(json.loads(out)["verification"]["allKillStepsMatched"])
         admission = self.root/"admission.json"
         proof = json.loads(admission.read_bytes())
-        for changes in (dict(done=1), dict(kind=Kind.DEFEND), dict(objective=651)):
+        for changes in (dict(done=1), dict(kind=Kind.DEFEND), dict(objective=651),
+                        dict(other_objectives_clear=False), dict(other_objectives_clear=None)):
             with self.subTest(change=changes), patch.dict(proof["frame"], changes):
                 self.save(admission, proof)
                 code, out, err = invoke(*args, "--json")
                 self.assertEqual(code, 1, (out, err))
                 self.assertIs(json.loads(out)["verification"]["allKillStepsMatched"], False)
         self.save(admission, proof)
+        with patch.dict(self.frames[1], other_objectives_clear=False):
+            self.flush()
+            code, out, err = invoke(*args, "--json")
+            self.assertEqual(code, 1, (out, err))
+            self.assertIs(json.loads(out)["verification"]["allKillStepsMatched"], False)
         self.frames[-1].update(target=445, target_health=4)
         self.flush()
         code, out, err = invoke(*args)

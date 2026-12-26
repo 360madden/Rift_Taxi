@@ -112,21 +112,27 @@ class Crossing:
             if not self.controls.position(*offer.point):
                 raise Stop("cannot point to IA travel")
             self.pointer = offer.point
-        # Require a new add-on sample after the pointer moved. Re-read the
-        # hovered dialog itself too, before and after the child acknowledges.
-        at = self.clock()
-        while self.guard.last_change <= at or self.clock()-at < .055:
-            self.sleep(.015)
-            self.check_origin()
+        # A publication immediately after moving the pointer can show
+        # a blend of two fonts. Wait for two distinct updates on a move,
+        # checking ownership and zero throughout. Neither a repeated
+        # sample nor a slow OCR call substitutes for a new publication.
+        for _ in range(2 if moved else 1):
+            at = self.clock()
+            while self.guard.last_change <= at or self.clock()-at < .055:
+                self.sleep(.015)
+                self.check_origin()
         current = read_panel()
         if not offer.still_visible(picture, current):
             # Read the enlarged white label once, with no button held
             # or reserved. The second reading cannot redirect the click.
             if not moved or not offer.can_read_hover(picture, current):
                 raise Stop("IA question changed or closed on hover")
-            highlighted = offer.confirm_hover(self._read_offer(current, hover=offer.words[-2]))
+            candidate = self._read_offer(current, hover=offer.words[-2])
+            if candidate is None:
+                raise Stop("unrecognized IA question or button text on hover")
+            highlighted = offer.confirm_hover(candidate)
             if highlighted is None:
-                raise Stop("could not verify the highlighted IA Teleport button")
+                raise Stop("IA question, button size or position changed on hover")
             offer, picture = highlighted, current
             if not offer.still_visible(picture, read_panel()):
                 raise Stop("IA question changed during hover verification")

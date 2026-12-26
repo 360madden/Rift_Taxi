@@ -89,7 +89,7 @@ def preview_message(data: dict) -> tuple[str, str]:
              if data["done"] is not None and data["total"] else "")
     control = "Controls bound" if data["bound"] else "Controls unavailable"
     summary = commands.preview_context(data)
-    note = data.get("objectiveNote") or control+". Turn IA link off before starting."
+    note = commands.fresh_note(data) or data.get("objectiveNote") or control+". Turn IA link off before starting."
     title = "Hunt already started" if data.get("huntInProgress") else data["objective"].title()+" objective"
     return title+count, state+"\n"+summary+"\n"+note
 

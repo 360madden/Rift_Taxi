@@ -20,6 +20,22 @@ class GuardTests(unittest.TestCase):
     def new(self):
         return Guard(self.scope, "Demo@World", start=10, seconds=45)
 
+    def test_sibling_progress_blocks_the_opening_but_not_the_second_stage(self):
+        opening = replace(self.first, done=0)
+        for clear in (False, None, 1):
+            for before in (True, False):
+                with self.subTest(clear=clear, before=before):
+                    changed = replace(opening, other_objectives_clear=clear)
+                    guard = Guard(self.scope, opening, start=10, seconds=45,
+                                  fresh=changed if before else opening)
+                    with self.assertRaises(Stop):
+                        guard.accept(opening if before else changed, 10)
+        guard = Guard(self.scope, opening, start=10, seconds=45, fresh=opening)
+        guard.accept(opening, 10)
+        guard.input_started()
+        self.assertTrue(guard.accept(sample(opening, objective=99, total=2,
+                                            other_objectives_clear=False), 10.1))
+
     def test_expected_player_and_one_active_ia(self):
         for identity in ("", "Demo", "Other@World", "Demo@World ", "@", "Demo@@World"):
             with self.assertRaises(ValueError):

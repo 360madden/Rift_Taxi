@@ -76,6 +76,7 @@ class Winterguard(HuntLab):
             health=100, target_health=(50 if self.hits%2 else 100) if self.selected else 0,
             kind=Kind.IDLE if finish else Kind.KILL, source=Source.NONE if finish else source,
             action=int(ready), hover=self.hover, reach=self.reach, done=self.kills, total=8,
+            other_objectives_clear=True,  # Single counter in this model.
             hits=self.hits, named_hits=self.hits, finished=int(finish), radius=75,
             controls=5 if self.selected or done else 7).validated()
 

@@ -364,6 +364,7 @@ local cues={
     collect="Collect the marked items", gather="Gather the marked items",
     loot="Loot the required items", use="Use the indicated item or ability",
     activate="Activate the marked object", light="Light the marked object",
+    decorate="Decorate the named object",
     talk="Talk to the named NPC", speak="Speak to the named NPC",
     free="Free the marked captives", rescue="Rescue the marked captives",
     escort="Escort the group and stay close", follow="Follow the named guide",

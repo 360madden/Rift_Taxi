@@ -46,7 +46,8 @@ def main() -> None:
     supplies, fieldwork, samples, frames, start = lua.execute(
         fixtures + "\nlocal function encounters()\n" + scenario.read_text(encoding="utf-8")
         + "\nend\nreturn beginSupplies, beginFieldwork, encounters()")
-    expected = {"search": 7, "interact": 8, "attack": 1, "defend": 1,
+    expected = {"search": 7, "interact": 8, "decorate": 8, "decorateStarted": 8,
+                "attack": 1, "defend": 1,
                 "recovery": 9, "hurtDefense": 9, "tool": 10, "travel": "W", "escort": "W",
                 "interactEdge": "W", "toolEdge": "W", "beyond": "W", "within": None,
                 "refused": "W", "complete": None}
@@ -75,6 +76,10 @@ def main() -> None:
                 assert isinstance(action, Move) and action.key == command, (name, frame, action)
         if name == "defend":
             assert frame.source == Source.ATTACKER and frame.combat and frame.secure
+        if name in ("decorate", "decorateStarted"):
+            assert frame.source == Source.INTERACTION and frame.kind == Kind.OPERATE
+            assert (frame.done, frame.total) == (0, 11) and not frame.combat
+            assert frame.other_objectives_clear is (name == "decorate")
         if name == "beyond":
             assert frame.range_edge and frame.outside_reach and not frame.action
         if name == "escort":

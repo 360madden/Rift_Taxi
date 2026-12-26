@@ -30,6 +30,24 @@ local function kind(o)
     return 5
 end
 
+-- A 0/9 selection can hide a completed row or a second counter at
+-- 1/2. Check the same journal snapshot, including sparse keys. An open
+-- uncounted instruction has no counter to check. A declared positive
+-- total without a reading cannot establish a fresh start.
+local function otherObjectivesClear(q,index)
+    if type(q.objective)~="table" or not q.objective[index] then return false end
+    for i,row in pairs(q.objective) do
+        if i~=index then
+            if type(row)~="table" or row.complete
+                or (row.countDone~=nil and row.countDone~=0)
+                or (row.count and row.count~=0 and row.countDone==nil) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 local function interacting()
     -- Native.Question stays loaded when invisible on build 1185. This
     -- narrower signal covers services such as mail, bank and auction.
@@ -113,7 +131,9 @@ function taxi.linkPacket(s,seq)
         local inside=taxi.distance(p,t)<=reach
         if inside~=closeOnGrid(p,dest,math.floor(reach)) then action=inside and 128 or 64 end
     end
-    local packet={228,47,151}
+    -- 0.7.8 reports the other objectives without adding cells to the
+    -- grid. A previous add-on cannot attest to their starting counts.
+    local packet={228,47,152}
     local function push(n,size)
         for i=size-1,0,-1 do packet[#packet+1]=math.floor(n/256^i)%256 end
     end
@@ -121,7 +141,8 @@ function taxi.linkPacket(s,seq)
         push(gridCoord(n),3)
     end
     local function count(n)
-        push(type(n)=="number" and math.min(65534,math.max(n,0)) or 65535,2)
+        -- Clamping or truncating malformed values can manufacture zero.
+        push(type(n)=="number" and n>=0 and n<65535 and n%1==0 and n or 65535,2)
     end
     local unavailable=not p.health or not p.healthMax or p.healthMax<=0
     local flags=(p.combat and 1 or 0)+(s.casting and 2 or 0)+(p.afk and 4 or 0)
@@ -165,7 +186,10 @@ function taxi.linkPacket(s,seq)
         and closeOnGrid(p,dest,math.floor(reach)) and not closeOnGrid(p,dest,.6*math.floor(reach)) then
         action=192
     end
-    push(goal,1)
+    -- The high bit vetoes a zero start only. Do not suppress valid
+    -- second-stage actions after the controller has started playing.
+    local other=q and o and not otherObjectivesClear(q,s.index)
+    push(goal+(other and 128 or 0),1)
     push(source,1)
     push(action,1)
     push(taxi.hover or 0,1)

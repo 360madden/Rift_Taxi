@@ -171,6 +171,61 @@ class PromptTests(unittest.TestCase):
             start = 8+row*520*scale+260*scale
             self.assertEqual(image[start:start+260*scale], baseline[start:start+260*scale])
 
+    def test_pulsing_side_bevel_is_outside_every_possible_highlight(self):
+        # In the observed 49-pixel label, an unrelated 19x3 streak began
+        # 24 pixels left of Teleport. At some phases OCR read it as an
+        # extra word. Preserve all possible enlarged lettering, including
+        # a two-unit center shift, without teaching OCR to skip extra words.
+        for ratio in (1., 1.5, 2.):
+            with self.subTest(scale=ratio):
+                layout = replace(self.layout, scale=ratio)
+                _, _, width, height = layout.question
+                word = Word("Teleport", *(round(n*ratio) for n in (156, 137, 49, 12)))
+                data = bytearray(width*height)
+                start = word.y*width
+                data[start:start+width//2] = bytes([251])*(width//2)
+                scale, image = _pixels(layout, data, hover=word)
+                first = 8+start*scale*scale
+                row = image[first:first+width*scale//2:scale]
+                # 49 -> at most 59 pixels. Rounding odd/even widths
+                # must not crop either end of a valid text bounding box.
+                cap = -(-word.w*6//5)
+                dx = round(2*ratio)
+                left = word.center[0]-dx-cap//2
+                right = word.center[0]+dx+(cap+1)//2
+                self.assertEqual(row[:left], bytes([255])*left)
+                self.assertEqual(row[left:right], bytes(right-left))
+                self.assertEqual(row[right:], bytes([255])*(len(row)-right))
+
+        for streak in ("=", "e"):
+            extra = Word(streak, 126, 135, 16, 3)
+            self.assertIsNone(recognize(self.layout, words()+[extra]))
+
+    def test_glow_changes_do_not_replace_the_white_glyph_mask(self):
+        # Preserve the letter cores while a band of weaker glare pulses
+        # in the same box. It must neither invalidate the real letters
+        # nor be enough for a missing or severely clipped label to pass.
+        _, lit, active = highlight()
+        original = recognize(self.layout, words())
+        offer = original.confirm_hover(recognize(self.layout, active))
+        button = offer.words[-2]
+        glare = bytearray(lit)
+        missing = bytearray(lit)
+        for y in range(button.y, button.y+button.h):
+            start = y*520+button.x
+            if y < button.y+4:
+                glare[start:start+button.w:2] = bytes([225])*(button.w//2)
+            missing[start:start+button.w] = bytes([165])*button.w
+        self.assertTrue(offer.still_visible(lit, glare))
+        self.assertTrue(offer.still_visible(glare, lit))
+        self.assertFalse(offer.still_visible(glare, missing))
+        # A handful of stray bright points must not qualify as letters.
+        missing[start:start+5] = bytes([251])*5
+        self.assertFalse(offer.still_visible(missing, missing))
+        scale, img = _pixels(self.layout, glare, hover=original.words[-2])
+        first = 8+(button.y*520*scale+button.x)*scale
+        self.assertEqual(img[first:first+2*scale:scale], bytes([255, 0]))
+
     def test_hover_can_only_confirm_the_original_hotspot(self):
         before, hover, active = highlight()
         original = recognize(self.layout, words())

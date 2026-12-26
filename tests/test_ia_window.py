@@ -213,6 +213,10 @@ class WindowTests(TestCase):
         title, detail = self.window.preview_message(dict(data, huntInProgress=True))
         self.assertIn("already started", title.lower())
         self.assertIn("Slot 3", detail)
+        title, detail = self.window.preview_message(dict(data, done=0, otherObjectivesClear=False))
+        self.assertIn("another objective", detail.lower())
+        title, detail = self.window.preview_message(dict(data, done=0, otherObjectivesClear=None))
+        self.assertIn("0.7.8", detail)
         title, detail = self.window.preview_message(dict(data, blocked=True,
                                                         blockedReason="Multiple Instant Adventures"))
         self.assertIn("Multiple", title+detail)

@@ -150,6 +150,7 @@ class _Scene:
             kind=Kind.IDLE if complete else kind,
             source=Source.NONE if complete else source, action=action, hover=0, reach=reach,
             done=site.total if self.finished else site.done, total=site.total,
+            other_objectives_clear=complete or all(row.goal == site.goal for row in self.sites[:self.index]),
             hits=self.hits, named_hits=self.named_hits, finished=int(complete),
             radius=1 if kind in (Kind.TOOL, Kind.PROP) else 10, controls=controls).validated()
 

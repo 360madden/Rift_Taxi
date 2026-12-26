@@ -110,6 +110,21 @@ class TrialTests(unittest.TestCase):
         self.sender.assert_not_called()
         self.worker.assert_not_called()
 
+    def test_fresh_mode_cannot_discard_an_earlier_nonzero_sibling_in_preview(self):
+        # The selected line remains at zero. The first active preview
+        # frame contradicts a fresh start and must not be discarded just
+        # because the next frame would clear the obstruction.
+        self.initial = replace(self.initial, done=0)
+        self.observe()
+        previous = self.client.read
+        def mixed():
+            self.client.read = previous
+            return replace(previous(), other_objectives_clear=False)
+        self.client.read = mixed
+        self.assertNotEqual(self.invoke("--trial", self.path, "--current-character", "--fresh"), 0)
+        self.sender.assert_not_called()
+        self.worker.assert_not_called()
+
     def test_fresh_mode_rechecks_group_progress_before_reserving_input(self):
         self.initial = replace(self.initial, done=0)
         self.observe()

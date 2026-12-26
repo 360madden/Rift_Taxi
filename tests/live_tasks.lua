@@ -35,6 +35,35 @@ do
     expect("Harvest Moon Lilies near the road","collect","moon lilies")
     expect("Search the Smuggler's Chests","operate","smuggler's chests")
     expect("Repair the broken consoles","operate","broken consoles")
+    -- The tracker named Unadorned Yule Trees. A similar prop, a
+    -- different noun, or a tool clause must not become a generic click.
+    do
+        local subject="unadorned yule trees"
+        local s=expect("Decorate the Unadorned Yule Trees 0/11","operate",subject)
+        expect("1/11 Unadorned Yule Trees decorated","operate",subject)
+        assert(not taxi.killSubject(s.objective))
+        assert(taxi.interaction(s.objective):find("Decorate",1,true))
+        local tree={id="tree",name="Unadorned Yule Tree",zone=who.zone,availability="full",
+            coordX=4,coordY=1,coordZ=2}
+        assert(not taxi.interactTarget(s,tree)) -- A static prop needs a tight marker.
+        s.objective.indicator={{x=4,y=0,z=2,radius=1}}
+        assert(not taxi.interactTarget(s,tree)) -- Zero elevation is an unknown floor.
+        s.objective.indicator[1].y=1
+        assert(taxi.interactTarget(s,tree)=="prop")
+        for _,other in ipairs({"Yule Tree","Decorated Yule Tree","Unadorned Yule Tree Keeper"}) do
+            tree.name=other
+            assert(not taxi.interactTarget(s,tree),other)
+        end
+        local use=expect("Decorate the Unadorned Yule Trees with a Star","need_tool")
+        use.beforeQuest={}
+        local star={id="star",name="Star",description="Decorates a Yule Tree."}
+        use.abilities.star=star
+        assert(taxi.planTask(use).mode=="need_tool")
+        star.description="Decorates an Unadorned Yule Tree."
+        assert(taxi.planTask(use).mode=="use")
+        use.beforeQuest.star=true
+        assert(taxi.planTask(use).mode=="need_tool")
+    end
     expect("Collect Crystal Shards from Iron Chests","container","iron chests")
     expect("Loot the Scout Orders from Black Wolves","drop","black wolves")
     expect("Collect Shipment Manifests by defeating Highwaymen","drop","highwaymen")

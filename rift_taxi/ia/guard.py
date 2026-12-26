@@ -57,7 +57,12 @@ class Scope:
 
 
 def require_zero(frame: Frame, opening: Frame) -> None:
-    """Bind a fresh start to a counted objective, even across a loading screen."""
+    """Require a counted zero and no other progress, including across travel."""
+    for sample in (opening, frame):
+        if sample.other_objectives_clear is None:
+            raise Stop("fresh IA requires the 0.7.8 add-on or newer, update and reload the RIFT UI")
+        if sample.other_objectives_clear is not True:
+            raise Stop("cannot confirm zero on another objective in this IA")
     if (not opening.quest or not opening.objective or opening.done != 0
             or not opening.total or opening.total < 1
             or (frame.quest, frame.objective, frame.done, frame.total) !=

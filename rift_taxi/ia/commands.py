@@ -123,7 +123,7 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--delay", type=int, default=5, metavar="SECONDS",
                             help="time to switch to RIFT, 0 to 15 (default 5)")
     if command == "start":
-        parser.add_argument("--fresh", action="store_true", help="require a counted objective at zero")
+        parser.add_argument("--fresh", action="store_true", help="require a zero start across the IA journal")
         parser.add_argument("--teleport", action="store_true",
                             help="accept one recognized English IA travel offer at zero before starting")
         limit = parser.add_mutually_exclusive_group()
@@ -434,6 +434,7 @@ def preview_data(args):
         note = ("Waiting for a verified target. A marker alone cannot be used." if frame.named_interaction
                 else "No named interaction. The marker provides guidance only.")
     return dict(objective=objective, health=frame.health, blocked=frame.blocked,
+                otherObjectivesClear=frame.other_objectives_clear,
                 huntInProgress=bool(frame.kind == Kind.KILL and frame.objective and frame.total
                                     and frame.done is not None and frame.done > 0),
                 objectiveNote=note, areaDistance=math.ceil(gap) if gap is not None else None,
@@ -481,6 +482,8 @@ def _preview(args, term):
             summary["Progress"] = f"{data['done']}/{data['total']} shared"
         if data["huntInProgress"] and not data["blockedReason"]:
             summary["Hunt"] = "Already started. A full hunt check requires a zero start."
+        elif note := fresh_note(data):
+            summary["Fresh start"] = note
         if args.character:
             summary["Player"] = "Matches the requested name and shard"
         term.rows(summary)
@@ -488,6 +491,15 @@ def _preview(args, term):
             term.line(LEAVE_HINT, code="1;33")
         term.line("Turn IA link off before a separate start.")
     return data
+
+
+def fresh_note(data: dict) -> str | None:
+    """Share the same explanation for an ambiguous zero in both previews."""
+    if data.get("active") and data.get("done") == 0 and not data.get("blocked"):
+        if data.get("otherObjectivesClear") is False:
+            return "Cannot confirm zero on another objective."
+        if data.get("otherObjectivesClear") is None:
+            return "Update to 0.7.8 and reload the RIFT UI to check all counters."
 
 
 def _start(args, term):
