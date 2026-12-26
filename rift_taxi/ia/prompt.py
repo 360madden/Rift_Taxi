@@ -254,10 +254,14 @@ def _pixels(layout: Layout, pixels: bytes, *, hover: Word | None = None) -> tupl
         return bytes(max(0, min(255, (194-round(255*(n-low)/(high-low)))*2))
                      for n in range(256))
     top, middle, bottom = (round(h*row/240)*w for row in (64, 120, 174))
+    # Keep the gap above the dot in "awaits!" light enough to separate
+    # it from the stem. On Kingsward the gap measured green 56. A title
+    # ceiling of 150 maps that to 198 while keeping thin strokes at 78
+    # (green 91). Never repair an uncertain title by guessing punctuation.
     # In the label band, fade from background at 155 to solid ink at
     # 181. Keeping the dim bevel made Windows split "Teleport" when the
     # same glyphs moved a few rows. Keep the exact two-word button check.
-    gray = (b"\xff"*top + pixels[top:middle].translate(contrast(0, 140))
+    gray = (b"\xff"*top + pixels[top:middle].translate(contrast(0, 150))
             + pixels[middle:bottom].translate(contrast(142, 193)) + b"\xff"*(w*h-bottom))
     if hover is not None:
         # Only after an exact unlit reading. The illuminated frame is as

@@ -366,6 +366,12 @@ The regular label measured 49 by 12 pixels. On hover the white lettering occupie
 
 The exact rejected frame was not saved. With the same question still open after shutdown, the previous reader mistook a pulsing edge for an extra word in 8 of 63 samples. Some correctly read frames also failed comparison at a different brightness. The revised reader passed 65 recorded highlights at 21 positions in Windows OCR replay. It still refused the recorded return prompt. Four offline simulations used the retained rogue abilities, the two quest descriptions and simulated targets, cover, mouse input and relocation. Live outbound travel and completion remain unverified.
 
+### Kingsward prompt, 26 December UTC
+
+With 0.7.8 loaded, the first offer arrived at 4/5. The group advanced while the character remained in Sanctum. No trial started. Windows read the exclamation mark as a lowercase L on two outbound offers. The companion now preserves the light gap above the dot. Recognition still requires the exact sentence and both controls.
+
+Offline Windows replay checked six saved dialogs at six offsets, including the return dialog. All 36 classifications matched. All 130 hover comparisons passed. Half combined Kingsward titles with earlier illuminated controls, so these checks do not establish a live teleport.
+
 ## Developer verification
 
 For a new run, the start event includes the last startup sample and its observation time. The first logged frame can repeat that sample. Both the controller and verifier require two advancing updates after startup before using a facing measurement or proposing an action. The verifier still reads older logs using their original starting state.

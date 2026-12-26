@@ -47,7 +47,7 @@ class PromptTests(unittest.TestCase):
     def test_live_english_offer_and_return_are_distinct(self):
         # Both actual questions used exactly the same two small gold
         # labels. Neither a destination nor those labels alone suffice.
-        for zone in ("Iron Pine Peak", "Cape Jule", "The Dendrome", "Scarwood Reach"):
+        for zone in ("Iron Pine Peak", "Cape Jule", "The Dendrome", "Scarwood Reach", "Kingsward"):
             row = words(f"Your Adventure in {zone} awaits!")
             row[:2] = [Word("Teleport", 156, 137, 49, 12), Word("Ignore", 333, 137, 36, 12)]
             offer = recognize(self.layout, row)
@@ -57,6 +57,7 @@ class PromptTests(unittest.TestCase):
             # grows down and right from the hotspot, across any text there.
             self.assertTrue(196 <= offer.point[0]-x < 205 and 145 <= offer.point[1]-y < 149)
         for text in ("Return to Sanctum?", "Your Adventure in Iron Pine Peak costs 5!",
+                     "Your Adventure in Kingsward awaitsl",
                      "Your Adventure in a guild hall awaits!", "Your Adventure tn Iron Pine Peak awaits!",
                      "Your Adventure in Iron Pine Peak awaits! OK", "Your Adventure in awaits!"):
             self.assertIsNone(recognize(self.layout, words(text)), text)
@@ -67,12 +68,19 @@ class PromptTests(unittest.TestCase):
         data = bytearray([255])*(520*240)
         for row in (90, 141):
             data[row*520:row*520+4] = bytes([2, 91, 142, 205])
+        # Consecutive rows down the Kingsward exclamation mark. The faint
+        # gap must stay distinct from the stem or OCR reads a trailing "l".
+        for row, value in enumerate((204, 104, 56, 250), 94):
+            data[row*520] = value
         scale, image = _pixels(self.layout, data)
         def level(row, column):
             return image[8+(row*520*scale+column)*scale]
         self.assertEqual(level(38, 10), 255)  # Player name above the dialog.
         self.assertEqual(level(90, 0), 255)
         self.assertLess(level(90, 1), 90)
+        self.assertLess(level(95, 0), 45)
+        self.assertGreater(level(96, 0), 192)
+        self.assertEqual(level(97, 0), 0)
         self.assertGreater(level(141, 2), 215)
         self.assertLess(level(141, 3), 15)
         with self.assertRaises(ValueError):
