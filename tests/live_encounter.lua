@@ -15,7 +15,8 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
     local yetis=mode=="yetis"
     local frostpaw=mode=="frostpaw"
     local legions=mode=="legions"
-    local village=mode=="gustriders" or legions
+    local storm=mode=="storm"
+    local village=mode=="gustriders" or legions or storm
     local winter=mode=="winterguard" or yetis or village or frostpaw
     local winterName=frostpaw and "Frostpaw Stalker" or yetis and "Winter Yeti" or "Winterguard Assassin"
     local barrels=mode=="units" or mode=="objects" or (field and field.douse)
@@ -67,13 +68,15 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
         -- Both counters are open at the start. Only the fake server
         -- awards credit. The Winterguard wording and initial counts
         -- were observed, but unit names, positions and order are modeled.
-        patrolName=legions and "Storm Legion Invader" or "Rimetaloned Gustrider"
-        leaderName=legions and "Winterguard Commander" or "Empowered Gustrider"
+        patrolName=(legions or storm) and "Storm Legion Invader" or "Rimetaloned Gustrider"
+        leaderName=(legions or storm) and "Winterguard Commander" or "Empowered Gustrider"
         kill.description=legions and "Kill Storm Legion Invaders at the Chancel of Labors"
+            or storm and "Kill Storm Legion Invaders near the Yule Village"
             or "Kill Rimetaloned Gustriders near the Yule Village"
         kill.count=legions and 9 or 6
         kill.indicator={{x=75,y=35,z=65,radius=legions and 100 or 175}}
-        boss={description=legions and "Kill Winterguard Commanders" or "Kill Empowered Gustrider",
+        boss={description=legions and "Kill Winterguard Commanders" or storm and "Kill Winterguard Commander"
+            or "Kill Empowered Gustrider",
             countDone=0,count=legions and 2 or 1,indicator=kill.indicator}
         quest.objective={[1]=kill,[2]=boss}
     elseif frostpaw then
@@ -211,10 +214,17 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
                 end
             else
                 local id="village"..n
-                if not world[id] then
+                -- A blind name search at the Storm Legion landing has
+                -- no effect. Only walking into view reveals the patrol.
+                if not world[id] and (not storm or x>=12) then
                     local label=n<kill.count and patrolName or leaderName
-                    spawn(id,label,n<2 and 8+n*14 or 78+(n-2)*6,"hostile")
-                    if n>=2 then world[id].coordZ=1 end
+                    if storm then
+                        spawn(id,label,31+n*4,"hostile")
+                        world[id].coordZ=24+n*3
+                    else
+                        spawn(id,label,n<2 and 8+n*14 or 78+(n-2)*6,"hostile")
+                        if n>=2 then world[id].coordZ=1 end
+                    end
                 end
             end
         elseif winter and kill.countDone<kill.count then
@@ -297,7 +307,7 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             end
             if reveal and not world[id] then spawn(id,"Water Barrel",55+4*douse.countDone,"friendly") end
         end
-        if retained or legions then me[resource]=math.min(100,me[resource]+1.1) end
+        if retained or legions or storm then me[resource]=math.min(100,me[resource]+1.1) end
         for _,a in pairs(byCommand) do
             if type(a)=="table" then
                 a.target=selected
@@ -358,6 +368,11 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             if world[id] then selected=id end
         elseif village and command:match("^target") then
             local id="village"..(kill.countDone+boss.countDone)
+            if storm and not world[id] then
+                local expected=kill.countDone<kill.count and patrolName or leaderName
+                assert(not locked and (command=="target "..expected:lower() or command=="targetexact "..expected),command)
+                return
+            end
             local label=assert(world[id]).name
             assert(not locked and (command=="target "..label:lower() or command=="targetexact "..label),command)
             selected=id
@@ -394,14 +409,14 @@ local function beginEncounter(name,calling,spell,reach,resource,recovery,mode,re
             -- A ready command is only an attempt. Cover must prevent
             -- damage independently of the navigator's choice of path.
             if field and not field.clear(me.coordX,me.coordZ,unit.coordX,unit.coordZ,true) then return end
-            if legions or frostpaw then
+            if storm or legions or frostpaw then
                 -- This client independently withholds damage outside a
                 -- modeled 120-degree cone. Use the actual simulated yaw
                 -- at release, regardless of the last published grid.
                 local dx,dz=unit.coordX-me.coordX,unit.coordZ-me.coordZ
                 if dx*math.cos(heading)+dz*math.sin(heading)<.5*math.sqrt(dx*dx+dz*dz) then return end
             end
-            if village and unit.coordX>36.7 then
+            if village and not storm and unit.coordX>36.7 then
                 -- Intersect the line of fire with the independent
                 -- client's cover plane through (35.5,0), ending at Z=2.
                 local a=me.coordX-35.5-.55*me.coordZ

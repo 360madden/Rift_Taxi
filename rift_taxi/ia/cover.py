@@ -392,7 +392,23 @@ class SightGuide:
                     return delta
         return 0.
 
-    def straight_room(self, f: Frame, previous: Point, speed: float) -> bool:
+    def search_room(self, f: Frame, course: float, distance: float) -> bool:
+        """Veto restarting a marker approach into the same immediate wall.
+
+        The caller has already established that the actor is inside the
+        hunt. A sweep beginning on an overlapping floor cannot identify
+        a wall ahead, so leave that case to the measured chord check.
+        """
+        if f.zone != self.zone or not self.scene.matches(f.position):
+            return True
+        p = f.position[::2]
+        if not self.scene.lane(p, p, .32):
+            return True
+        end = p[0]+distance*math.cos(course), p[1]+distance*math.sin(course)
+        return self.scene.lane(p, end, .32)
+
+    def straight_room(self, f: Frame, previous: Point, speed: float, *,
+                      departure: bool = False) -> bool:
         """Check one measured chord ahead for an otherwise unplanned W hold.
 
         A search marker supplies no NPC or firing position. Its approach
@@ -410,7 +426,17 @@ class SightGuide:
         # Cover the same renewal and braking horizon as a planned
         # corridor. Avoid doing a path search while keys are held.
         end = interpolate(p, origin, -.27*speed/length)
-        return self.scene.lane(p, end, .32)
+        if self.scene.lane(p, end, .32):
+            return True
+        # A shallow static ramp can appear to intersect the player.
+        # Only after a measured downhill chord in a hunt can we recheck
+        # from the last feet. Never use this for a new W or a firing line.
+        drop = previous[1]-f.position[1]
+        return (departure and f.source == Source.MARKER and f.kind in (Kind.KILL, Kind.DEFEND)
+                and f.quest != 0 and f.objective != 0 and f.bound and f.can_target and f.reach > 0
+                and f.destination is not None and 16 <= f.radius < 255
+                and not f.target and 0. < drop <= .70*length
+                and self.scene.departure_lane(previous, end, .32))
 
     def room(self, f: Frame, course: float | None, speed: float) -> bool:
         """Reject a held run near a blind corner. Short controls remain guarded."""

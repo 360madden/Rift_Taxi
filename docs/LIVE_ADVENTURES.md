@@ -124,6 +124,8 @@ For an explicitly armed launch, add `--facing` to `ia start` or the direct `--tr
 
 Taxi requires the same actor, a position within 1/64 unit of the grid, a sample at most 50 ms old and agreement within half a degree between two orientation matrices in the same component. Missing or inconsistent data stops the attempt. Taxi samples with controls released, avoids forward settling and remeasures a stationary turn before the next action. It can face a ready enemy without a forward probe. A walking leg still needs real position changes. The reading does not establish camera direction, independently verified body yaw or a clear shot.
 
+After an in-place A/D turn Taxi waits at least 140 ms from key release. Two new positions must agree within 0.06 units at least 75 ms apart. Taxi checks movement, identity and time limits throughout the wait. It stops if the motion has not settled within 600 ms. It then needs a fresh pair of orientation readings before acting. The private log records the actual turn edges, each wait and any rejected self sample. Decision revision 3 replays the same checks and retains the earlier timing rules for old recordings.
+
 ### Local line of sight
 
 **RIFT does not confirm enemy visibility in the grid.** The add-on's documented `blocked` reading covers group members. `--sight` estimates what lies between the observed player and a selected enemy, identified interaction or exact placement site. Facing, ability readiness, observed damage and quest credit remain separate. The JSON field `lineOfSight` stays null.
@@ -238,9 +240,13 @@ The 0.6.6 link checks both client and serialized positions for actions with a th
 
 The 0.7.6 link can report an explicit range refusal from a learned ranged attack with no minimum distance. This is a no-click observation. Two consecutive refusals from the same healthy, unchanged hunt outside combat can permit a short approach in the outer 40 percent of learned reach. The player can follow gradual patrol motion during that hold. A jump, hit, ordinary wait or ready action ends the correction. The allowance is eight seconds and at most eight units or one third of learned range, whichever distance is smaller. An ordinary zero-action sample cannot start it.
 
-For a local development check, the [IA field rehearsal](../scripts/ia_field/README.md) pairs the shipped Lua and Python code with numerical terrain. The offline planner can use a checked surface to find a clear line to a target. The ordinary controller receives no such map. The review distinguishes movement, blocked actions, quest effects, defensive attacks and the matching end event.
+For a local development check, the [IA field rehearsal](../scripts/ia_field/README.md) pairs the shipped Lua and Python code with numerical terrain. Its full scenario map stays in the simulator. An armed controller with `--sight` can use the installed local scene. The review distinguishes movement, blocked actions, quest effects, defensive attacks and the matching end event.
 
 ### Steep approaches and creature groups
+
+With both `--sight` and `--facing`, a hunt marker can guide a search before an enemy is visible. A solid obstruction between the landing and the near side of the search area can prompt a single bend. Taxi checks both segments and steers through the bend while holding forward. An unknown cell cannot justify a detour. An enemy, damage, loss of ground agreement or a change of task can end the hold.
+
+Inside a high hunt area, a descending floor can put the center above the grade limit. Taxi can still survey the unfinished part of the original approach. The same radial stop and height budget apply. On short downhill steps a surface directly underfoot may support the player. Taxi checks only the part crossed by the body, keeping the full surface for shots. A stopped marker approach checks for a wall before pressing forward again.
 
 On an open kill or defense objective, Taxi can try a short traverse after two uphill measurements on similar bearings. The first can come from a running approach that encounters an incline. It requires a valid area containing the player, room to move sideways and enough remaining travel budget. A changed marker, nearby unit, combat or a new objective ends the detour. There are at most two traverses in a run. Unsettled movement, unsafe grades, falls and unexpected displacement still stop the trial.
 
@@ -387,6 +393,16 @@ The last visible counter was 8/9. All 21 target selections failed. Travel after 
 The marker was 215.7 horizontal units away and 31.84 units higher. The near edge of its 140-unit circle was only 75.7 units away. Taxi rejected the entire area based on the center and reopened its selection budget on shared kills. The updated approach and retry rules above were tested offline. The separate **Light the Way** instruction to lead travelers to safety remains unsupported. It did not enter the trial.
 
 The candidate passed 493 synthetic hunts and 71 empty scenes on the local Iron Pine terrain with no modeled body contacts. Each empty scene used one forward hold. A separate simulation paired the packaged Lua and Python with the saved rogue ability book, recorded landing and heading, and invented enemies. Both steering directions covered about 63 units in one forward hold, recorded 18 objective hits on nine distinct targets and passed the independent hunt verifier. Removing a release record invalidated the replay. These results do not establish server behavior.
+
+### Storm Legion, 26 December UTC
+
+**Outbound teleport passed. The local trial stopped at 0/6.** The 0.7.9 add-on was installed and reloaded. During setup, shared progress in an earlier group led to an inactivity removal and a temporary restriction on joining. A later offer already at 3/6 was declined before travel. Neither entered the trial.
+
+At 01:07 UTC the one authorized six-minute attempt on `19306b9` began at zero with sight and stationary facing. The journal showed six Storm Legion Invaders and a Winterguard Commander. Taxi clicked the verified outbound button once at 3.18 seconds and confirmed arrival at 4.77 seconds. A target search found no enemy. An in-place turn lasted 192 ms. Taxi stopped at 6.33 seconds on inconsistent stationary facing. There was no forward motion, cast or hit. Both workers released all inputs. After shutdown the operator left the party, returned to the original Sanctum position at full health and turned off the link.
+
+The first new frame followed the turn release log by 40 ms. The rejected matrices were not saved. A separate stationary observation later showed a 33.34° change at unchanged coordinates. That observation cannot establish the exact disagreement at failure. Replaying the original sequence now reaches a wait on that frame. A hypothetical later stable publication paired with the separate reading gives the measured turn direction.
+
+Two simulations paired the installed Lua and Python with the recorded landing, orientation, local terrain and a saved 41-ability rogue book. Enemy locations, combat responses, the teleport and later journal events were modeled. Each direction of steering cleared the simulated 6+1 hunt with 14 objective hits and two defensive hits. Both passed strict replay and rejected a missing travel release record. The real trial remains incomplete.
 
 ## Developer verification
 

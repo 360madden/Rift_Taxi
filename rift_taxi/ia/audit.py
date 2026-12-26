@@ -292,7 +292,7 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
     timing = start.get("combatTiming", 0)
     _require(("combatTiming" not in start and "combatTiming" not in result)
              or (type(timing) is int and type(result.get("combatTiming")) is int
-                 and timing == result["combatTiming"] and timing in (1, COMBAT_TIMING)),
+                 and timing == result["combatTiming"] and timing in (1, 2, COMBAT_TIMING)),
              "combat timing")
     pilot, obs = Pilot(sight=sight, combat_timing=timing), Observations()
     with_facing = start.get("facing", False)
@@ -345,15 +345,24 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
                     # Reconstruct every observation, including stationary
                     # ticks which led to no action. Never consult a live client.
                     note = next(events)
-                    _require(note["event"] == "facing" and note["sequence"] == current.sequence,
-                             "stationary facing order")
                     when, logged = _time(note["observed"]), _time(note["at"])
-                    _require(at <= when <= logged < deadline and logged-at < guard.max_age,
+                    _require(note["sequence"] == current.sequence and at <= when <= logged < deadline
+                             and logged-at < guard.max_age,
                              "stationary facing order")
-                    sample = Facing(**note["sample"])
-                    heading = sample.course(current, proof["desktop"]["executable_sha256"], when)
-                    _require(sample.started >= at, "stationary facing age")
-                    choice = pilot.choose(current, when, heading=heading)
+                    if timing >= 3 and note["event"] == "turnSettle":
+                        # Only the pending turn can justify a skipped pose.
+                        # Still replay the position and every stop condition.
+                        _require("sample" not in note and pilot.nav.wait_for_turn(current, when),
+                                 "stationary turn settlement")
+                        choice = pilot.choose(current, when, settle_only=True)
+                    else:
+                        _require(note["event"] == "facing", "stationary facing order")
+                        sample = Facing(**note["sample"])
+                        heading = sample.course(current, proof["desktop"]["executable_sha256"], when)
+                        _require(sample.started >= at and
+                                 (timing < 3 or not pilot.nav.wait_for_turn(current, sample.started)),
+                                 "stationary facing age")
+                        choice = pilot.choose(current, when, heading=heading)
                 else:
                     choice = pilot.choose(current, now, settle_only=with_facing)
         elif event == "point":
@@ -387,7 +396,18 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
                 forward += duration
             if button in (1, 2, 3, 4, 6):
                 obs.released_cast(pending)
-            pilot.sent(pending, action, row["run"]["up"] if "run" in row else at, duration)
+            released = row["run"]["up"] if "run" in row else at
+            if timing >= 3 and with_facing and key in ("A", "D"):
+                # The ledger brackets the actual edges. Using the later
+                # log-write time here can lose the first rest observation.
+                down, released = _time(row["turn"]["down"]), _time(row["turn"]["up"])
+                _require("run" not in row and lease.begin <= down < released <= lease.end
+                         and observed <= released and round(released-down, 5) == duration,
+                         "stationary turn edges")
+                duration = released-down
+            else:
+                _require("turn" not in row, "unexpected stationary turn")
+            pilot.sent(pending, action, released, duration)
             count += 1
             pending = choice = None
         else:

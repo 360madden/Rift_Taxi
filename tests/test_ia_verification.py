@@ -381,6 +381,57 @@ class CheckRunTests(unittest.TestCase):
                     self.flush()
                     self.reject()
 
+    def test_turn_settlement_replays_only_with_matching_idle_frames_and_release(self):
+        # A wait has no action authority. Moving it to a normal decision
+        # or inventing a new turn clock must not pass strict hunt replay.
+        from rift_taxi.ia.snow_furies import SnowFuries
+        self.record_hunt(SnowFuries("ranged", facing=True))
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 0, (out, err))
+        waits = [row for row in self.events if row["event"] == "turnSettle"]
+        self.assertTrue(waits)
+        first = next(row for row in self.events if row["event"] == "facing")
+        turn = next(row for row in self.events if row["event"] == "released"
+                    and row["key"] in ("A", "D"))
+        self.assertIn("turn", turn)
+        # The logger can finish just before the next publication. Its
+        # timestamp is not the start of the physical settlement interval.
+        following = self.events[self.events.index(turn)+1]
+        self.assertEqual(following["event"], "frame")
+        with patch.dict(turn, at=following["at"]-.001):
+            self.flush()
+            self.assertEqual(self.check("--verify-hunt", "--json")[0], 0)
+        for row, change in ((first, dict(event="turnSettle")),
+                            (waits[0], dict(sequence=0)),
+                            (turn["turn"], dict(up=turn["at"]+.1)),
+                            (turn["turn"], dict(down=0.))):
+            with self.subTest(change=change), patch.dict(row, change):
+                self.flush()
+                self.reject()
+        turn.pop("turn")
+        self.flush()
+        self.reject()
+
+    def test_replay_previous_turn_protocol_still_requires_its_early_readings(self):
+        from rift_taxi.ia.navigation import Navigator
+        from rift_taxi.ia.snow_furies import SnowFuries
+        # Construct the previous receipt format without exposing a
+        # runtime option that disables the guard in the current driver.
+        with patch.object(Navigator, "wait_for_turn", return_value=False):
+            self.record_hunt(SnowFuries("ranged", facing=True))
+        self.events[0]["combatTiming"] = self.result["combatTiming"] = 2
+        for row in self.events:
+            row.pop("turn", None)
+        self.flush()
+        code, out, err = self.check("--verify-hunt", "--json")
+        self.assertEqual(code, 0, (out, err))
+        idx = next(i for i, r in enumerate(self.events) if r.get("key") in ("A", "D")
+                   and r["event"] == "released")
+        sample = next(r for r in self.events[idx+1:] if r["event"] == "facing")
+        sample["event"] = "turnSettle"
+        self.flush()
+        self.reject()
+
     def test_sight_replay_requires_same_layer_and_exact_decisions(self):
         from rift_taxi.ia import sight_map
         from rift_taxi.ia.snow_furies import SnowFuries

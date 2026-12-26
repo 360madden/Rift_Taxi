@@ -3,6 +3,7 @@
 The plant has independent actor, screen, clock, cursor and lease state.
 Neither a game, native sender nor keyboard is ever opened by these tests.
 """
+import math
 import unittest
 from dataclasses import replace
 
@@ -126,6 +127,88 @@ class Plant:
             elif event == "up":
                 assert stack and stack.pop() == key
         assert not stack
+
+
+class StationaryTurnTests(unittest.TestCase):
+    """Feed only simulated self poses to the real clock, lease and status path."""
+
+    def turn(self):
+        from rift_taxi.ia.motion_lab import MotionLab
+
+        class TurningPlant(Plant):
+            heading = .39
+
+            @property
+            def time(self):
+                return self.t
+
+            def pose(self):
+                self.reads.append(self.time)
+                return MotionLab.simulated_facing(self, self.frame.position)
+
+        p = TurningPlant()
+        p.reads, p.notes = [], []
+        p.driver.log = lambda event, **fields: p.notes.append((event, fields))
+        p.driver.facing = p.pose
+        p.driver.tick()
+        p.tick()
+        p.assert_released()
+        self.assertEqual([("down", "D")], [e for e in p.events if e[0] == "down"])
+        p.heading += math.radians(33.34)
+        return p
+
+    def test_turn_uses_a_fresh_basis_only_after_two_settled_publications(self):
+        # A real first publication followed a turn release log by 40 ms.
+        # At that point the two bases can still disagree. Neither reading
+        # them nor recycling the old yaw can establish a safe new bearing.
+        p = self.turn()
+        released = p.t
+        p.t += .0401
+        p.frame = sample(p.frame)
+        p.driver.tick()
+        p.driver.tick()  # the same publication cannot settle a turn
+        self.assertEqual(len(p.reads), 1)
+        self.assertIsNone(p.driver.pilot.nav.facing)
+        self.assertTrue(p.driver.pilot.nav.settling)
+        self.assertEqual(p.notes[-1][0], "turnSettle")
+        self.assertEqual(p.driver.actions, 1)
+        p.tick()
+        self.assertEqual(len(p.reads), 2)
+        self.assertEqual(p.reads[-1], p.t)
+        self.assertFalse(p.driver.pilot.nav.settling)
+        self.assertAlmostEqual(p.driver.pilot.nav._rate,
+                               math.radians(33.34)/(released-p.reads[0]), places=5)
+        self.assertEqual(p.driver.pilot.nav.travelled, 0.)
+        self.assertEqual(p.point, p.layout.control(2))
+        p.assert_released()
+
+    def test_inconsistent_settled_basis_and_strafe_still_stop(self):
+        p = self.turn()
+        p.tick()
+        p.driver.facing = lambda: replace(p.pose(), secondary=(0,)*9)
+        with self.assertRaisesRegex(ValueError, "inconsistent stationary facing"):
+            p.tick()
+        p.assert_released()
+        self.assertEqual(p.driver.actions, 1)
+        self.assertEqual(p.notes[-1][0], "facingRejected")
+        self.assertEqual(p.notes[-1][1]["sequence"], p.frame.sequence)
+        self.assertEqual(p.notes[-1][1]["sample"]["secondary"], (0,)*9)
+        p = self.turn()
+        x, y, z = p.frame.position
+        with self.assertRaisesRegex(Stop, "strafe"):
+            p.tick(position=(x+.5, y, z))
+        self.assertEqual(len(p.reads), 1)
+        p.assert_released()
+
+    def test_jitter_cannot_extend_settlement_or_trigger_a_pose_read(self):
+        p = self.turn()
+        x, y, z = p.frame.position
+        with self.assertRaisesRegex(Stop, "did not settle"):
+            for i in range(6):
+                p.tick(position=(x+.125*(i % 2), y, z))
+        self.assertEqual(len(p.reads), 1)
+        self.assertEqual(p.driver.actions, 1)
+        p.assert_released()
 
 
 class DriverTests(unittest.TestCase):

@@ -5,6 +5,7 @@ walls and combat are synthetic. Run with unittest discovery, without RIFT,
 desktop access, native orientation reads or an installed map.
 """
 from dataclasses import replace
+import math
 import unittest
 
 from test_ia_policy import search
@@ -34,6 +35,103 @@ def missed(f, scene, **options):
 
 
 class HuntEntryTests(unittest.TestCase):
+    def test_stopped_inside_the_search_does_not_repress_forward_into_a_building(self):
+        # A forward hold already braked inside the area. The unchanged
+        # marker is still ahead but cannot justify walking through cover.
+        f = hunt(destination=(63., 8., 0.), radius=75, total=8)
+        scene = flat(*wall(34., z0=-18., z1=18.))
+        there = replace(f, position=(32., 8., 0.))
+        for revision in (2, 3):
+            p = missed(f, scene, combat_timing=revision)
+            step = p.choose(there, 1.6, heading=0.)
+            if revision == 2:
+                self.assertEqual(step.key, "W")
+                continue
+            self.assertIsNone(step)
+            self.assertEqual(p.choose(there, 4., heading=0.).button, 7)
+            # A real recipient on this side still gets its own range
+            # and sight checks on the next independent publication.
+            unit = replace(there, destination=(32., 8., 10.), source=Source.OBJECTIVE,
+                           target=417, target_health=100, controls=5, action=2)
+            self.assertEqual(p.choose(unit, 4.1, heading=math.pi/2).button, 2)
+
+    def test_ramp_clearance_is_bound_to_an_observed_descending_hunt_chord(self):
+        from rift_taxi.ia.geometry import Surface
+
+        a, b = (-2., 8.75, -2.), (-2., 8.75, 2.)
+        c, d = (3., 8., 2.), (3., 8., -2.)
+        scene = flat(Surface("building", (a, b, c)), Surface("building", (a, c, d)))
+        f = hunt(position=(.625, 8.421875, 0.), destination=(63., 8., 0.), radius=75)
+        before = (0., 8.515625, 0.)
+        guide = SightGuide(scene, f.zone)
+        self.assertFalse(guide.straight_room(f, before, 6.4))
+        self.assertTrue(guide.straight_room(f, before, 6.4, departure=True))
+        for change in (dict(target=902), dict(kind=Kind.TRAVEL), dict(position=(.625, 8.53, 0.)),
+                       dict(controls=5), dict(radius=255), dict(reach=0)):
+            self.assertFalse(guide.straight_room(replace(f, **change), before, 6.4, departure=True))
+
+    def test_wall_before_a_small_hunt_uses_one_clear_bend_and_keeps_the_marker(self):
+        # A central wall leaves a path to the circle, but no direct line
+        # to the near rim. The first steer must occur before reaching it.
+        scene = flat(*wall(45., z0=-5., z1=5.))
+        f = hunt(destination=(131., 8., 0.), radius=20, total=2)
+        old = missed(f, scene, combat_timing=2)
+        self.assertEqual(old.choose(f, 1.6, heading=0.).key, "W")
+        p = missed(f, scene)
+        for i in range(15):
+            step = p.choose(f, 1.6+i*.1, heading=0.)
+            if step:
+                break
+        self.assertIsNotNone(step)
+        self.assertIsNotNone(p.nav.guide)
+        desired, remaining = p.nav.guide.steer(f, f.destination, 4.)
+        self.assertGreater(abs(desired), .12)
+        self.assertGreater(remaining, 121.)
+        self.assertLess(remaining, 130.)
+        step = p.choose(f, 3.1, heading=desired)
+        self.assertEqual(step.key, "W")
+        run = p.nav.begin_run(f, step, 3.1)
+        self.assertTrue(run._mapped_entry)
+        self.assertEqual(run.goal, f.destination)
+        self.assertEqual(run.start.target, 0)
+        # The advice does not create a line of fire or survive a new
+        # search, a selected unit or an uncorroborated displacement.
+        advice = p.nav.guide
+        self.assertFalse(advice.covered(f))
+        # A fast approach drifted just inside the wall at the corner.
+        # Correct while the swept body is still in the surveyed lane.
+        s, c = math.sin(desired), math.cos(desired)
+        offset = (42*c-.68*s, 8., 42*s+.68*c)
+        correction, _ = advice.steer(replace(f, position=offset), f.destination, 4.)
+        self.assertGreater(desired-correction, .13)
+        for changes in (dict(actor=7), dict(epoch=11), dict(total=5),
+                        dict(objective=27), dict(target=37), dict(flags=128),
+                        dict(destination=(135., 8., 0.)), dict(radius=25), dict(action=1)):
+            changed = replace(f, **changes)
+            self.assertEqual(advice.steer(changed, f.destination, 4.)[1], 0.)
+            self.assertFalse(advice.room(changed, desired, 6.4))
+        pt = (.625*math.cos(desired), 7.82, .625*math.sin(desired))
+        run.advance(replace(f, position=pt, sequence=f.sequence+1, clock=f.clock+10),
+                    3.2, turning=False)
+        self.assertLessEqual(run.until, 3.2)
+
+    def test_no_walk_through_a_known_wall_or_unsafe_second_leg(self):
+        f = hunt(destination=(131., 8., 0.), radius=20, total=2)
+        for scene in (
+            flat(*wall(45., z0=-75., z1=75.)),
+            flat(*wall(45.), floor=lambda x, z: None if x == 90 else Cell(8., 8., 8., 8.)),
+            flat(*wall(45.), *wall(85., z0=-60., z1=60.)),
+        ):
+            p = missed(f, scene)
+            for i in range(18):
+                self.assertIsNone(p.choose(f, 1.6+i*.1, heading=0.))
+        # Ordinary travel and out-of-map cells are not evidence of a
+        # wall. The existing approach remains responsible in both cases.
+        for scene in (flat(), flat(floor=lambda x, z: None if x == 16 else Cell(8., 8., 8., 8.))):
+            p = missed(f, scene)
+            self.assertEqual(p.choose(f, 1.6, heading=0.).key, "W")
+            self.assertIsNone(p.nav.guide)
+
     def test_group_kills_do_not_buy_stationary_target_clicks(self):
         for rev in (1, 2):
             # Preserve the old decision stream for receipts predating this fix.
@@ -72,6 +170,41 @@ class HuntEntryTests(unittest.TestCase):
         self.assertAlmostEqual(horizontal(run.goal, f.destination), f.radius-10.)
         self.assertEqual(run.start.destination, f.destination)
         self.assertAlmostEqual(run.stop_at, 2.)
+
+    def test_inside_high_hunt_can_finish_the_original_lane_after_descending(self):
+        # The marker rises 28 units while the actual ground falls by six.
+        # A second objective may still be just beyond the visible units.
+        # Keep the old radial stop and never walk toward the high center.
+        def slope(x, z):
+            return Cell(8.-x*.225, 8.-(x+2)*.225, 8.-x*.225, 8.-(x+2)*.225)
+
+        start = hunt(destination=(101., 36., 0.), radius=175, total=6)
+        there = replace(start, position=(27., 1.921875, 0.))
+        for revision, scene, allowed in (
+            (2, flat(floor=slope), False),
+            (3, flat(floor=slope), True),
+            (3, flat(), False),
+            (3, flat(*wall(31., low=-3.), floor=slope), False),
+            (3, flat(floor=lambda x, z: None if x == 32 else slope(x, z)), False),
+        ):
+            p = missed(start, scene, combat_timing=revision)
+            step = p.choose(there, 1.6, heading=0.)
+            if not allowed:
+                self.assertIsNone(step)
+                continue
+            self.assertEqual(step.key, "W")
+            run = p.nav.begin_run(there, step, 1.6)
+            self.assertTrue(run._mapped_entry)
+            self.assertAlmostEqual(run.goal[0], 101.-28./.45-2.)
+            self.assertEqual(run.start.destination, start.destination)
+            self.assertEqual(run.stop_at, 2.)
+        # No reset of the radius on shared progress, no blind continuation.
+        for change in (dict(position=(38., -.55, 0.), done=3), dict(flags=128),
+                       dict(health=54), dict(controls=5)):
+            p = missed(start, flat(floor=slope))
+            self.assertIsNone(p.choose(replace(there, **change), 1.6, heading=0.))
+        p = missed(start, flat(floor=slope))
+        self.assertIsNone(p.choose(there, 1.6))
 
     def test_open_side_is_checked_against_real_geometry(self):
         # A thin tree trunk crosses the radial line. A small lateral offset

@@ -120,6 +120,32 @@ class SightTests(unittest.TestCase):
         self.assertFalse(s.lane((0., 0.), (2., 0.), .35))
         self.assertTrue(s.lane((0., -2.), (0., 2.), .35))
 
+    def test_short_departure_clips_raised_corner_to_body_sweep_only(self):
+        # One corner of the supporting triangle is .75 above the terrain,
+        # behind the actor. Under the feet the surface is only .45 above
+        # ground and falls to meet it. Full-face support remains ineligible.
+        a, b = (-2., 8.75, -2.), (-2., 8.75, 2.)
+        c, d = (3., 8., 2.), (3., 8., -2.)
+        top = [Surface("building", (a, b, c)), Surface("building", (a, c, d))]
+        foot, end = (0., 8.51, 0.), (3.2, 0.)
+        scene = flat(*top)
+        self.assertFalse(scene.footing(foot))
+        self.assertFalse(scene.lane(foot[::2], end, .32))
+        self.assertTrue(scene.departure_lane(foot, end, .32))
+        # A local test grants no reusable support, raised return path,
+        # leap over a gap or license to disregard a second body.
+        self.assertFalse(scene.lane(foot[::2], end, .32))
+        self.assertFalse(scene.departure_lane(foot, (-1., 0.), .32))
+        self.assertFalse(scene.departure_lane(foot, (6., 0.), .32))
+        self.assertFalse(scene.departure_lane((0., 8., 0.), end, .32))
+        for obstacle in (wall(2., high=8.4), wall(2., low=10.3),
+                         [Surface.box("proxy", (1., 8., -.1), (1.1, 9., .1))],
+                         [Surface("mesh", ((1., 8.4, -.5), (1., 8.4, .5), (1.8, 8.3, 0.)))]):
+            self.assertFalse(flat(*top, *obstacle).departure_lane(foot, end, .32))
+        self.assertFalse(flat(*(Surface("tree", f.points) for f in top)).departure_lane(foot, end, .32))
+        gap = flat(*top, floor=lambda x, z: None if x == 2 else Cell(8., 8., 8., 8.))
+        self.assertFalse(gap.departure_lane(foot, end, .32))
+
     def test_observed_shallow_ramp_is_support_only_for_a_body_already_on_it(self):
         # The ramp falls from .4 above the terrain to flush with it.
         # Keep the disconnected step, upper slab and vertical wall.

@@ -123,13 +123,30 @@ class Driver:
             raise Stop(reason)
         # Optional orientation is a pre-decision observation only. No
         # extra reads under an input lease or during W-up translation.
+        # A/D can leave both orientation bases updating even when XYZ
+        # never changed. Observe the release tail without reading either
+        # basis until this frame can settle the turn. Never retry or
+        # accept a mismatched pose on the actual decision frame.
         if self.facing is not None and not self.pilot.nav.settling_forward:
-            sample = self.facing()
             now = self.clock()
-            heading = sample.course(frame, IA_FACING_BUILD, now)
-            self.log("facing", sequence=frame.sequence, sample=asdict(sample), observed=now)
-            self._check()
-            action = self.pilot.choose(frame, now, heading=heading)
+            if self.pilot.nav.wait_for_turn(frame, now):
+                self.log("turnSettle", sequence=frame.sequence, observed=now)
+                action = self.pilot.choose(frame, now, settle_only=True)
+            else:
+                sample = self.facing()
+                now = self.clock()
+                try:
+                    heading = sample.course(frame, IA_FACING_BUILD, now)
+                except ValueError:
+                    # Preserve a rejected self reading privately so a later
+                    # stationary sample is never mistaken for the failed one.
+                    # This event is diagnostic only. Replay cannot use it.
+                    if sample.actor == frame.actor:
+                        self.log("facingRejected", sequence=frame.sequence, sample=asdict(sample), observed=now)
+                    raise
+                self.log("facing", sequence=frame.sequence, sample=asdict(sample), observed=now)
+                self._check()
+                action = self.pilot.choose(frame, now, heading=heading)
         else:
             now = self.clock()
             action = self.pilot.choose(frame, now, settle_only=self.facing is not None)
@@ -429,6 +446,11 @@ class Driver:
                 self.log("frame", frame=asdict(sample), observed=observed)
             if attempted:
                 details = dict(run=dict(down=start, up=released, turns=turns)) if run else {}
+                if self.facing is not None and key in ("A", "D"):
+                    # A supervisor acknowledgement and deferred logging
+                    # separate physical UP from the receipt timestamp.
+                    # Replay must use the same edges for both rest and yaw.
+                    details["turn"] = dict(down=start, up=released)
                 self.log("released", key=key, button=control, sequence=frame.sequence,
                          duration=round(released-start, 5), reason=action.reason, **details)
         if released is not None:

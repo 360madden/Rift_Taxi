@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from .guard import Guard, Stop
-from .hunt_entry import HuntEntry, lane_bearing, lane_matches
+from .hunt_entry import HuntBend, HuntEntry, lane_bearing, lane_matches
 from .link import Frame, Kind, Point, Source
 from .steering import (FLANK_LIMIT, Contact, Slide, approach_state, close_attacker, fixed_approach,
                        high_marker_turn, horizontal, opening, same_range_refusal, search_turn,
@@ -197,15 +197,19 @@ class ApproachGuide(Protocol):
 class Navigator:
     """Learn turn direction, turn rate and speed from post-release positions.
 
-    Each turn needs a new, short W displacement before trusting course again.
-    The first turn is a probe. Even if the user's keys are reversed the
-    signed course difference then updates the model. Stationary or strafing
-    turns cannot supply evidence of a change in forward course.
+    Without stationary facing each turn needs a new displacement to
+    establish forward course. With it, settled bearings can calibrate a
+    turn without a W probe. Neither path invents distance from rotation.
+    A reversed key layout is learned through the signed angular change.
     """
 
-    def __init__(self, *, guide: ApproachGuide | None = None, mapped_hunts: bool = True):
+    def __init__(self, *, guide: ApproachGuide | None = None, mapped_hunts: bool = True,
+                 survey_search: bool = True):
         self._field = guide
         self._entry = HuntEntry() if mapped_hunts else None
+        self._survey_search = mapped_hunts and survey_search
+        self._bend = HuntBend() if self._survey_search else None
+        self._lane: HuntBend | None = None
         self.sight: SightGuide | None = None
         # The admitted scene can also veto a drifting forward hold
         # when the originally straight approach needed no detour.
@@ -240,7 +244,7 @@ class Navigator:
     @property
     def guide(self) -> ApproachGuide | None:
         """Local cover advice is transient. The full field is offline only."""
-        return self.sight or self._field
+        return self.sight or self._field or self._lane
 
     @property
     def can_recover(self) -> bool:
@@ -265,6 +269,26 @@ class Navigator:
     def settling_forward(self) -> bool:
         """A translated XYZ may still be newer than the visible grid."""
         return bool(self._pending and self._pending.move.key == "W")
+
+    def _at_rest(self, pos: Point, now: float) -> bool:
+        """Test the second position without consuming the pending move.
+
+        Both the pre-read gate and observe() use the same two-publication
+        rule. A first position is recorded only by observe(), after the
+        path, strafe, grade, release-time and displacement checks.
+        """
+        return (self._pending is not None and self._rest is not None
+                and .14 <= now-self._pending.released <= .60
+                and now-self._rest[0] >= .075 and math.dist(self._rest[1], pos) <= .06)
+
+    def wait_for_turn(self, frame: Frame, now: float) -> bool:
+        """Defer a stationary pose until this frame could settle an A/D tap.
+
+        The driver must still feed every waiting frame to observe(), even
+        on timeout. Keep the before-turn heading for signed calibration.
+        """
+        return (self._pending is not None and self._pending.move.key in ("A", "D")
+                and not self._at_rest(frame.position, now))
 
     def sent(self, frame: Frame, move: Move, released: float, duration: float) -> None:
         """Record only an accepted and released move, using actual held time."""
@@ -357,6 +381,9 @@ class Navigator:
         A ceiling on the sum of observed steps and a separate radius from
         admission limit oscillation and displacement even with no progress.
         """
+        # A bend belongs to one proposal or hold. It has to qualify
+        # again before the next action, including after an ambush.
+        self._lane = None
         pos = frame.position
         if self._origin is None:
             self._origin = pos
@@ -409,10 +436,9 @@ class Navigator:
             self._settling_path.append(frame)
         if elapsed < .04:
             return False
-        if self._rest is None or math.dist(self._rest[1], pos) > .06:
-            self._rest = now, pos
-            return False
-        if elapsed < .14 or now-self._rest[0] < .075:
+        if not self._at_rest(pos, now):
+            if self._rest is None or math.dist(self._rest[1], pos) > .06:
+                self._rest = now, pos
             return False
         self._pending = self._rest = None
         self.travelled += moved
@@ -770,7 +796,7 @@ class Navigator:
         cast. Zero height on a marker is unknown. Markers with infeasible
         elevation or beyond the local scene do not justify blind travel.
         """
-        self._leg = None
+        self._leg = self._lane = None
         dest, pos = frame.destination, frame.position
         if self._pending or not dest or not frame.objective or frame.casting:
             return None
@@ -806,6 +832,19 @@ class Navigator:
                 if limit is None or distance <= limit:
                     return None
                 stop_at = max(stop_at, limit)
+                if (self._survey_search and self._entry and self.clearance and self.facing is not None
+                        and not (face or self.guide or self._contact or self._bypass or self._stalled)
+                        and abs(dest[1]-pos[1]) > max(4., .45*distance)):
+                    # The marker's elevation no longer describes the
+                    # remaining approach. Only survey the original inner
+                    # search, stopping two units short of its radial cap.
+                    dest = self._entry.inside(frame, self._origin, self.clearance, limit=stop_at,
+                                              height=_SEARCH_HEIGHT, remaining=_PATH-self.travelled)
+                    if dest is None:
+                        return None
+                    distance, stop_at = horizontal(pos, dest), 2.
+                    if distance <= stop_at:
+                        return None
             if (horizontal(dest, self._origin) > _RADIUS
                     or self.travelled + distance - stop_at > _PATH):
                 return None
@@ -892,6 +931,12 @@ class Navigator:
         desired = math.atan2(dest[2]-pos[2], dest[0]-pos[0])
         open_run = True
         course = self.facing if self.facing is not None else self._course if now <= self._expires else None
+        if (search_area and self._bend and self._origin and self.clearance and self.facing is not None
+                and dest == frame.destination and not (face or self.guide or self._contact
+                                                       or self._bypass or self._stalled or self._slope)
+                and self._bend.blocked(frame, self._origin, self.clearance, radius=_RADIUS,
+                                       height=_SEARCH_HEIGHT, remaining=_PATH-self.travelled)):
+            self._lane = self._bend
         if self.guide is not None and not face:
             desired, remaining = self.guide.steer(frame, dest, stop_at)
             if self.sight is not None:
@@ -976,7 +1021,15 @@ class Navigator:
             cap = .28 if self._measured else .19
             return Move("D" if time_to_turn > 0 else "A",
                         min(cap, max(.045, abs(time_to_turn)*.94)), "correct course")
-        if distance <= stop_at:
+        if distance <= stop_at or (self._lane and not open_run):
+            return None
+        if (self._survey_search and search_area and self.clearance and self.facing is not None
+                and not (face or self.guide or self._contact or self._bypass or self._stalled)
+                and dest == frame.destination and _Area.search(frame)
+                and not self.clearance.search_room(frame, self.facing,
+                                                   min(distance-stop_at, max(2.5, .38*self._speed)))):
+            # A braked hold must not become a series of W taps into the
+            # same wall. Keep the unit scan and target selection available.
             return None
         if (search_area and self.clearance is not None and self.guide is None
                 and dest == frame.destination and distance-stop_at > 7. and abs(error) <= .19
@@ -1014,8 +1067,8 @@ class ForwardRun:
         self.nav = nav
         self.start = self.last = frame
         self.goal = goal
-        self._mapped_entry = bool(nav._entry and nav._entry.point == goal
-                                  and _Area.combat_marker(frame) and goal != frame.destination)
+        self._mapped_entry = bool(nav._lane or (nav._entry and nav._entry.point == goal
+                                  and _Area.combat_marker(frame) and goal != frame.destination))
         self.stop_at = stop_at
         self.retry_limit = retry_limit
         self.observed = self.last_motion = now
@@ -1287,14 +1340,16 @@ class ForwardRun:
             probe = max(stop_at, min(35., frame.reach*.9))
             if horizontal(self.start.position, goal) > probe+2.:
                 stop_at = probe
-        desired = (lane_bearing(self.start.position, pos, goal, self._speed) if self._mapped_entry
-                   else math.atan2(goal[2]-pos[2], goal[0]-pos[0]))
         if nav.guide is not None:
             desired, remaining = nav.guide.steer(frame, goal, stop_at)
             if remaining <= 0.:
                 self.until = now
                 return None
             gap = remaining+stop_at
+        elif self._mapped_entry:
+            desired = lane_bearing(self.start.position, pos, goal, lookahead=max(6., 1.5*self._speed))
+        else:
+            desired = math.atan2(goal[2]-pos[2], goal[0]-pos[0])
         room = min(_PATH-nav.travelled-self.distance, _RADIUS-horizontal(pos, nav._origin))
         if nav.sight is not None:
             room = min(room, nav.sight.allowance(now, nav.travelled+self.distance))
@@ -1315,7 +1370,8 @@ class ForwardRun:
         if nav._contact:
             self.until = min(self.until, nav._contact.expires)
         if (not self._mapped_entry and nav.guide is None and nav.clearance is not None and moved >= .14
-                and not nav.clearance.straight_room(frame, previous.position, self._speed)):
+                and not nav.clearance.straight_room(frame, previous.position, self._speed,
+                                                    departure=nav._survey_search and nav.facing is not None)):
             # Brake now. Keep processing this observation so a first
             # straight probe still teaches us which way we were facing.
             # As usual a turn or slide cannot teach a straight course.

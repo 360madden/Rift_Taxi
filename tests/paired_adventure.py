@@ -170,6 +170,31 @@ class Legions(Village):
         self.survey(scene)
 
 
+class Storm(Council):
+    """Delay visible spawns and refuse pose reads in the turn release tail.
+
+    The starting yaw and journal counts model a failed physical attempt.
+    All enemies, hit rules and the level field belong to this offline plant.
+    """
+
+    def __init__(self, game, rate):
+        from test_ia_sight import flat
+
+        super().__init__(game, rate)
+        self.heading = -1.88
+        self.turn_up = -math.inf
+        self.survey(flat())
+
+    def send(self, key, down):
+        if not down and key in ("A", "D") and "W" not in self.held:
+            self.turn_up = self.t
+        return super().send(key, down)
+
+    def stationary(self):
+        assert self.t-self.turn_up >= .14, "read an unsettled turn"
+        return super().stationary()
+
+
 class Frostpaw(Council):
     """Sparse targets beyond a downhill lane. No NPCs exist at the landing.
 
@@ -420,6 +445,21 @@ def check_encounters(start):
             assert p.readings and sight.blocks and sight.openings
             assert not p.touched and not p.driver.pilot.nav.recoveries
     print("Paired Winterguard Legions passed nine invaders and two commanders with sight and facing")
+    # The 6+1 variant starts without a visible enemy. Force at least one
+    # failed name search and a real turn before movement or combat.
+    for profile in profiles[:5]:
+        for rate in (3.04, -2.4):
+            p = Storm(start(*profile[:-1], False, "storm"), rate)
+            assert (p.frame.done, p.frame.total, p.frame.other_objectives_clear) == (0, 6, True)
+            result = p.run()
+            assert result.completed, (profile, rate, str(result), p.frame)
+            assert p.game.receipt() == 16 and p.game.defenses() == 1
+            facts = p.driver.observations.summary(completed=True)
+            assert (facts["objectiveHits"], facts["distinctObjectiveTargets"]) == (14, 7)
+            assert p.driver.observations.kill_stages() == (6, 1)
+            keys = [key for event, key in p.events if event == "down"]
+            assert keys[:2] == ["MOUSE_LEFT", "D"] and "W" in keys and p.readings
+    print("Paired Storm Legion passed an empty landing, six invaders, one commander and an ambush")
     # A fresh marker at the landing allows one unsuccessful name search.
     # All nine subsequent acquisitions require actual spawns on the far
     # side of the obstacle. A party counter alone can never pass this.

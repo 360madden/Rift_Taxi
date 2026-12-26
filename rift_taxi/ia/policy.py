@@ -35,7 +35,8 @@ _FIGHT = (Kind.KILL, Kind.DEFEND, Kind.ESCORT)
 # trials must reproduce the actual historical actions from their frames.
 # 1 introduced cooldown feedback. 2 ties missed marker selections to
 # the actual search and allows mapped entry to a high, distant hunt.
-COMBAT_TIMING = 2
+# 3 defers pose reads through a turn and surveys the remaining search.
+COMBAT_TIMING = 3
 _RESPONSE_SECONDS = .84
 
 
@@ -156,11 +157,11 @@ class Pilot:
     """
 
     def __init__(self, *, sight: SightGuide | None = None, combat_timing: int = COMBAT_TIMING):
-        if type(combat_timing) is not int or combat_timing not in (0, 1, COMBAT_TIMING):
+        if type(combat_timing) is not int or combat_timing not in (0, 1, 2, COMBAT_TIMING):
             raise ValueError("unknown combat timing")
         self._combat_timing = combat_timing
         self.sight = sight
-        self.nav = Navigator(mapped_hunts=combat_timing >= 2)
+        self.nav = Navigator(mapped_hunts=combat_timing >= 2, survey_search=combat_timing >= 3)
         self.selections = self.casts = self.missed = 0
         self.interactions = 0
         self._used: set[tuple[int, int]] = set()
@@ -498,7 +499,7 @@ class Pilot:
 
     def choose(self, frame: Frame, now: float, *, heading: float | None = None,
                settle_only: bool = False) -> Action | None:
-        """Return a single proposal or just record motion after W-up.
+        """Return a single proposal or just record motion after release.
 
         With the optional sensor, the observation that proves forward
         travel has stopped has no current heading. Wait for the next

@@ -266,6 +266,42 @@ class Scene:
         one departure. No proxy, separate ledge, tree or high deck joins.
         All faces still participate in every shot.
         """
+        return self._support(point, lambda face: all(self.matches(q) for q in face.points))
+
+    def departure_lane(self, point: XYZ, end: XZ, radius: float) -> bool:
+        """Test a single short sweep off the ramp already beneath the actor.
+
+        A corner *behind* the feet can disqualify an entire face for
+        general routing. Here clip each triangle to the swept body and
+        keep the same ±.55 height limit against every touched ground
+        cell. The local set cannot be reused for pathfinding or firing.
+        """
+        start = point[::2]
+        if not 0. < radius <= .45 or not 0. < math.dist(start, end) <= 4.:
+            return False
+        low, high = math.inf, -math.inf
+        for key in _tiles(start, end, radius):
+            cell = self.cell(*key)
+            if not cell:
+                return False
+            low = min(low, cell.a, cell.b, cell.c, cell.d)
+            high = max(high, cell.a, cell.b, cell.c, cell.d)
+
+        def local(face: Surface) -> bool:
+            # Height interpolation cannot leave the corner extrema on
+            # either diagonal. Use the most restrictive limits, retaining
+            # even a thin part of a high face if it enters either end cap.
+            return (face.touches(start, end, radius, high-.55, low+.55)
+                    and not face.touches(start, end, radius, low+.55, math.inf)
+                    and not face.touches(start, end, radius, -math.inf, high-.55))
+
+        if high-low >= 1.1:
+            return False
+        support = self._support(point, local)
+        return bool(support and self.lane(start, end, radius, support))
+
+    def _support(self, point: XYZ, eligible: Callable[[Surface], bool]) -> frozenset[Surface]:
+        """Flood only shallow edge neighbors of a triangle hit underfoot."""
         p = point[::2]
         if not self.matches(point) or self.lane(p, p, .45):
             return frozenset()
@@ -284,7 +320,7 @@ class Scene:
             area = abs(w*i-u*k)
             if area < 1e-6 or math.hypot(v*k-w*j, u*j-v*i) > .70*area:
                 continue
-            if any(math.dist(p, q[::2]) > 7. or not self.matches(q) for q in face.points):
+            if any(math.dist(p, q[::2]) > 7. for q in face.points) or not eligible(face):
                 continue
             # A few hundredths of a unit separate the observed feet
             # from the top of the static body on a recorded ramp.
