@@ -66,7 +66,7 @@ class CatalogTests(unittest.TestCase):
         with Catalog(self.path) as db:
             for role in ("giver", "receiver", "attacker", "assist", "marker"):
                 db.sighting(note(role=role, point=HERE))
-            for p in [(2, None, 3), (1, 27, 3), (9, 3, 4), (300, 2, 2)]:
+            for p in [(2, None, 3), (1, 27, 3), (12, 3, 4), (300, 2, 2)]:
                 db.sighting(note(point=p))
             self.assertEqual([h.limit for h in db.rank(STAGE, HERE, build="1185", area=AREA)],
                              ["unchecked", "unknown_height", "height", "radius"])
@@ -154,9 +154,10 @@ class CatalogTests(unittest.TestCase):
     def test_saved_survey_ingests_rejections_without_confusing_spelling_or_map_coverage(self):
         from scripts.ia_field.history import load_survey
         raw = b'''RiftTaxiJournal={version=2, discovery={version=1, last=2,
-            counts={distant=1,spelling=1}, stats={errors=0}, stages={{
+            counts={distant=1,spelling=1}, stats={errors=0,overflows=2,hidden="private"}, stages={{
             zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
-            total=6,rows=8,sweeps=1,candidate=0,distant=0}},rows={{
+            total=6,rows=8,sweeps=1,candidate=0,distant=0,farXZ=4,namedFarXZ=3,
+            distinctFarIDs=2,limitedIDs=false}},rows={{
             zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
             total=6,reason="spelling",name="Device",x=1,y=2,z=3,mx=20,my=4,mz=5,radius=10},{
             zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
@@ -166,13 +167,52 @@ class CatalogTests(unittest.TestCase):
             for _ in range(2):
                 report = load_survey(db, raw, "1185")
                 self.assertEqual(report["observations"], 2)
+                self.assertEqual(report["coverage"][0]["namedFarXZ"], 3)
+                self.assertEqual(report["coverage"][0]["distinctFarIDs"], 2)
+                self.assertEqual(report["cost"]["overflows"], 2)
+                self.assertNotIn("private", str(report))
+                self.assertNotIn("Device", str(report))
             self.assertEqual(db.reasons(), {"spelling": 1, "survey_no_candidate": 1})
             hit, = db.rank(STAGE, HERE, area=AREA, build="1185")
             self.assertEqual(hit.spatial, 144)
             self.assertEqual(hit.note.origin.confidence, "observed")
             self.assertEqual(hit.note.template, "t0000000ABCDEF123")
             self.assertEqual(db.counts()["interaction"], 0)
+            pair = raw.replace(b"spatial=144", b"spatial=144,paired=true,motion=1,elapsed=0.25")
+            self.assertEqual(load_survey(db, pair, "1185")["repeat_sightings"], 1)
             for bad in [raw+b' invoke()', raw.replace(b"spelling", b"verified"),
+                        pair.replace(b"elapsed=0.25", b"elapsed=0.35"),
+                        raw.replace(b"namedFarXZ=3", b"namedFarXZ=5"),
                         raw.replace(b"x=145", b"x=true"), raw.replace(b"spatial=144", b"spatial=50")]:
                 with self.assertRaises(ValueError):
                     load_survey(db, bad, "1185")
+
+    def test_prepared_stage_reuses_only_history_and_recomputes_current_range(self):
+        from unittest.mock import patch
+        with Catalog(self.path) as db:
+            db.sighting(note())
+            db.sighting(note(point=(28, 2, 3)))
+            def shortlist(here=HERE):
+                return db.rank(STAGE, here, build="1185", area=AREA, limit=1)
+            first, = shortlist()
+            with patch.object(Note, "read", side_effect=AssertionError("reloaded same stage")):
+                second, = shortlist((27, 2, 3))
+            self.assertNotEqual(first.note.point, second.note.point)
+            self.assertEqual(second.spatial, 1)
+            db.sighting(note(point=(11, 2, 3)))
+            self.assertEqual(shortlist()[0].spatial, 10)
+            self.assertEqual(db.rank(STAGE, HERE, area=AREA, build="1183"), [])
+            self.assertEqual(shortlist()[0].spatial, 10)
+            db.forget_stage()
+            with patch.object(Note, "read", wraps=Note.read) as read:
+                self.assertEqual(shortlist()[0].spatial, 10)
+                self.assertEqual(read.call_count, 3)
+
+    def test_near_but_out_of_area_never_outranks_an_in_circle_site(self):
+        with Catalog(self.path) as db:
+            db.sighting(note(point=HERE))
+            db.sighting(note(point=(30, 2, 5)))  # exactly on the boundary
+            first, last = db.rank(STAGE, HERE, build="1185", area=AREA)
+            self.assertEqual(first.limit, "unchecked")
+            self.assertEqual(last.limit, "outside_indicator")
+            self.assertEqual(last.note.point, HERE)

@@ -134,6 +134,7 @@ class Catalog:
                 1 <= per_stage <= min(256, capacity) and capacity <= 8192):
             raise ValueError("invalid catalog limit")
         self._stage_limit, self._limit = per_stage, capacity
+        self.forget_stage()
         new = not path.exists()
         # Reserve new files exclusively. Never initialize an unrelated
         # existing database, even one with no database tables.
@@ -159,6 +160,7 @@ class Catalog:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        self.forget_stage()
         try:
             self._db.__exit__(exc_type, exc, tb)
         finally:
@@ -171,6 +173,10 @@ class Catalog:
     def reasons(self):
         return dict(self._db.execute("SELECT reason,count(*) FROM history "
                                      "WHERE reason IS NOT NULL GROUP BY reason"))
+
+    def forget_stage(self):
+        """Drop the one prepared set. Never cache an ID or a travel decision."""
+        self._binding, self._places = None, ()
 
     def _save(self, kind, note, reason=None):
         if (kind == "interaction") != (note.origin.source == "replay"):
@@ -190,6 +196,7 @@ class Catalog:
              note.template, reason, payload))
         if not inserted.rowcount:
             return
+        self.forget_stage()
         for where, args, limit in (("kind=? AND stage=?", (kind, stage), self._stage_limit),
                                    ("kind=?", (kind,), self._limit)):
             # Evict oldest imports. Re-reading a file cannot refresh a row's age.
@@ -236,19 +243,11 @@ class Catalog:
             self._save("interaction", Note(stage, origin, "objective", f.destination, "", area))
         return len(frames)
 
-    def rank(self, stage: Stage, here: Point, *, build: str, area: Area | None = None,
-             role="objective", template=None, floor=None, limit=8) -> list[Hint]:
-        """Offline shortlist. Even 'unchecked' has no sight, path or entity proof.
-
-        Supplying a floor or template excludes unknowns. Require exact area
-        agreement even for absence. Retain unknown heights as weaker hints.
-        An area center is never treated as a possible objective by default.
-        """
-        if type(limit) is not int or not 1 <= limit <= 32 or role not in _ROLES:
-            raise ValueError("invalid shortlist")
-        here = _coords(here, unknown=False)
-        if area is not None:
-            area = _coords(area, area=True)
+    def _prepare(self, stage, build, area, role, floor, template):
+        """Reuse inert rows only for this exact lookup in the same transaction."""
+        binding = (stage, build, area, role, floor, template)
+        if self._binding == binding:
+            return self._places
         query = ("SELECT payload FROM history WHERE kind IN ('interaction','sighting') "
                  "AND stage=? AND build=? AND area=? AND role=?")
         args = [_json(asdict(stage)), build, _json(area), role]
@@ -256,10 +255,34 @@ class Catalog:
             if value is not None:
                 query += " AND "+key+"=?"
                 args.append(value)
-        order = ("unchecked", "unknown_height", "height", "radius")
+        # The absolute per-stage limit is 256 in each of two partitions.
+        # Bound reads as well as writes, even for a malformed local file.
+        places = tuple(Note.read(row[0]) for row in self._db.execute(
+            query+" ORDER BY id DESC LIMIT 512", args))
+        if any(r.stage != stage or r.origin.build != build or r.area != area or r.role != role
+               or r.point is None or floor is not None and r.floor != floor
+               or template is not None and r.template != template for r in places):
+            raise ValueError("inconsistent catalog index")
+        self._binding, self._places = binding, places
+        return places
+
+    def rank(self, stage: Stage, here: Point, *, build: str, area: Area | None = None,
+             role="objective", template=None, floor=None, limit=8) -> list[Hint]:
+        """Offline shortlist. Even 'unchecked' has no sight, path or entity proof.
+
+        Supplying a floor or template excludes unknowns. Require exact area
+        agreement even for absence. Retain unknown heights as weaker hints.
+        An area center is never treated as a possible objective by default.
+        Current feet, distances, limits and ordering are recomputed each call.
+        """
+        if type(limit) is not int or not 1 <= limit <= 32 or role not in _ROLES:
+            raise ValueError("invalid shortlist")
+        here = _coords(here, unknown=False)
+        if area is not None:
+            area = _coords(area, area=True)
+        order = ("unchecked", "unknown_height", "outside_indicator", "height", "radius")
         ranked = []
-        for (data,) in self._db.execute(query+" ORDER BY id DESC", args):
-            row = Note.read(data)
+        for row in self._prepare(stage, build, area, role, floor, template):
             p = row.point
             horizontal = math.dist(here[::2], p[::2])
             spatial = math.dist(here, p) if p[1] is not None else None
@@ -269,6 +292,11 @@ class Catalog:
                 status = "unknown_height"
             elif abs(here[1]-p[1]) > navigation._HEIGHT:
                 status = "height"
+            elif (area and 0 < area[3] < 255
+                  and math.hypot(area[0]-p[0], area[2]-p[2]) > area[3]):
+                # A patrol can leave the circle. Retain that observation
+                # for review, but prefer locations inside this indicator.
+                status = "outside_indicator"
             else:
                 status = "unchecked"
             priority = (order.index(status), tuple(_CONFIDENCE).index(row.origin.source),

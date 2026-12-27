@@ -246,7 +246,8 @@ do
     pulse(q,s,0)
     list.missed,units.missed=false,unit("missed")
     for i=1,301 do pulse(q,s,i/10) end
-    assert(seen.missed==1 and lists==2,"missed event never recovered")
+    assert(seen.missed and requests[1].at<8,"slow recovery on missing availability event")
+    assert(lists<=3,"unnecessary repeated membership checks after a match")
     for _,case in ipairs({"actor","role","zone","shard","contribution","stage","counter",
                            "clock","gap","missing","link","secure","combat"}) do
         local old=scene()
@@ -360,4 +361,175 @@ do
     s.objective.countDone=2
     pulse(q,s,.6)
     assert(q.stats.resets==reset)
+end
+
+do
+    -- Reconcile membership while an older population is still queued.
+    -- Query the new ID promptly without rechecking all existing bystanders.
+    local s=roster(1920)
+    local q=taxi.newSurvey(8)
+    for i=0,8*60 do
+        if i==240 then list.missed,units.missed=false,unit("missed") end
+        pulse(q,s,i/60)
+    end
+    assert(seen.missed==1 and lists==2,"slow missed-event recovery in a crowd")
+    for _,n in pairs(seen) do assert(n==1,"unexpected repeated details") end
+    -- Cancel an ID while a diff is in flight. A late enumeration should
+    -- not treat an identity removed from the client as a new unit.
+    s=roster(960)
+    q=taxi.newSurvey(8)
+    for i=0,6*60-1 do pulse(q,s,i/60) end
+    for i=1,50 do list["new"..i]=false end
+    pulse(q,s,6)
+    local gone={}
+    for i=1,50 do
+        local id="new"..i
+        if not seen[id] then gone[id]=false end
+    end
+    assert(next(gone))
+    q:notify("none",gone,6.01)
+    for i=361,480 do pulse(q,s,i/60) end
+    for id in pairs(gone) do assert(not seen[id],"resurrected a removed diff ID") end
+end
+
+do
+    -- Resolve the quest once. Unrelated unit names never need to parse
+    -- a kill instruction again. The name screen may not cache a position,
+    -- owner, availability result, health or relation for a future unit.
+    local s=roster(48)
+    s.objective.description="Kill the scouts 0/5"
+    for id,t in pairs(units) do t.name="Bystander "..id end
+    local calls,original=0,taxi.killSubject
+    taxi.killSubject=function(o) calls=calls+1 return original(o) end
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local initial=calls
+    for i=1,12 do pulse(q,s,i/10) end
+    assert(initial<8 and calls==initial,"reparsed bystanders")
+    taxi.killSubject=original
+    local plan=taxi.discoveryPlan(s)
+    local wolf=unit("unit","Roaming Scout")
+    wolf.relation="friendly"
+    assert(taxi.reviewUnit(plan,s,wolf,wolf.id,false)~="candidate")
+    wolf.relation="hostile"
+    assert(taxi.reviewUnit(plan,s,wolf,wolf.id,false)=="candidate")
+    wolf.owner="new"
+    assert(taxi.reviewUnit(plan,s,wolf,wolf.id,false)~="candidate")
+    -- Special collective/family rules still call the actual area filter.
+    s.objective.description="Kill leaders of the Goblin War Council"
+    s.objective.indicator={{x=4,y=10,z=0,radius=30}}
+    local leader=unit("boss","Goblin War Council Leader")
+    leader.relation="hostile"
+    review(s,leader,"candidate","hunt")
+    s.objective.description="Kill Dark Forest creatures"
+    local family=unit("spawn","Dark Forest Beast")
+    family.relation="hostile"
+    review(s,family,"candidate","hunt")
+end
+
+do
+    -- A single distant point is weak evidence. Reserve at most one ID
+    -- for a fresh second read, charge the existing budget, never extend
+    -- its deadline and never infer active authority from the pair.
+    for _,case in ipairs({"repeat","owner","changed","partial","stale","near","removed","slow"}) do
+        local s=roster(0)
+        units.far,list.far=unit("far",nil,160),false
+        units.far.type="t000000000000000A"
+        local q=taxi.newSurvey(case=="slow" and 24 or 8)
+        pulse(q,s,0)
+        assert(q.book.counts.distant==1)
+        if case=="owner" then units.far.owner="other"
+        elseif case=="changed" then units.far.type="t000000000000000B"
+        elseif case=="partial" then q:notify("partial",{far=false},.01)
+        elseif case=="removed" then q:notify("none",{far=false},.01)
+        elseif case=="near" then units.far.coordX=10
+        else units.far.coordX=159 end
+        q:update(s,.17)
+        assert(#requests==1,"reused same player sample")
+        pulse(q,s,case=="stale" and .35 or .2)
+        pulse(q,s,.36)
+        pulse(q,s,.6)
+        local stage=q.book.stages[1]
+        assert(stage.pairs==(case=="repeat" and 1 or 0),case)
+        if case=="repeat" then
+            local row=q.book.rows[q.book.last]
+            assert(row.paired and row.elapsed==.2 and row.motion==1 and seen.far==2)
+            assert(stage.rechecks==1)
+        end
+        if case=="slow" or case=="removed" or case=="partial" or case=="stale" then
+            assert(seen.far==1,case)
+        end
+        assert(not s.nearby and not s.target and not taxi.linkEpoch)
+    end
+end
+
+do
+    -- A slow List result cannot be preempted. Never stack Detail on it
+    -- if the real elapsed time has spent the allowance. Normal progress
+    -- resumes on the very next frame even under a large time offset.
+    local s=roster(500)
+    local q=taxi.newSurvey(8)
+    Inspect.Time.Real=function() return 999.0002 end
+    q:update(s,0,999)
+    assert(lists==1 and #requests==0 and q.stats.deferred==1,"detail stacked on slow List")
+    q:update(s,.01,999.0002)
+    assert(#requests==1 and requests[1].n==8)
+    for i=1,1000 do q:notify("full",{["burst"..i]=false},.02) end
+    assert(q.stats.overflows>0 and q.scene.urgent.size==192)
+    q:notify("none",{burst1=false},.02)
+    assert(q.scene==nil,"missed removal in oversized frame")
+    local second=roster(200)
+    local z=taxi.newSurvey(8)
+    pulse(z,second,0)
+    for i=1,32 do
+        units["extra"..i]=unit("extra"..i)
+        z:notify("full",{["extra"..i]=false},.01)
+    end
+    for i=1,30 do pulse(z,second,i/10) end
+    assert(z.stats.urgentRows==32 and z.stats.normalRows>32)
+    assert(z.stats.urgentWait<=1.61 and z.stats.oldest>z.stats.urgentWait)
+end
+
+do
+    -- Distinguish non-self far observations, paired names, repeated API
+    -- IDs and actual subject matches. No ID escapes a scene. Saturate
+    -- explicitly instead of growing without bound under sustained churn.
+    local s=roster(600)
+    for i=1,600 do units["unit"..i].coordX=150 end
+    units.unit1.name=nil
+    units.unit2.coordY=nil
+    local q=taxi.newSurvey(8)
+    for i=0,130 do pulse(q,s,i/10) end
+    local stats=q.book.stages[1]
+    assert(stats.namedFarXZ and stats.namedFarXZ==stats.farXZ-(seen.unit1 or 0))
+    assert(stats.distinctFarIDs==512 and stats.limitedIDs and stats.distant==0)
+    for i=131,155 do pulse(q,s,i/10) end
+    assert(stats.farXZ==600 and stats.far3D==599 and stats.namedFar3D==598)
+    assert(stats.maxNamed3D==150 and stats.namedFarXZ==599)
+    assert(not q.book.rows[1])
+end
+
+-- Return a minimal, entirely fictional SavedVariables value to the
+-- Python integration check. No Lua is run by the ordinary importer.
+do
+    local s=roster(0)
+    s.player.zone,s.quest.id="z0000000000000001","q0000000000000002"
+    local t=unit("privateID",nil,165)
+    t.zone,t.type=s.player.zone,"t0000000000000001"
+    units.privateID,list.privateID=t,false
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    pulse(q,s,.2)
+    assert(q.book.stages[1].namedFar3D==2 and q.book.stages[1].distinctFarIDs==1)
+    local function literal(value)
+        if type(value)=="string" then return string.format("%q",value) end
+        if type(value)~="table" then return tostring(value) end
+        local parts={}
+        for i,v in ipairs(value) do parts[i]=literal(v) end
+        for k,v in pairs(value) do
+            if type(k)=="string" then parts[#parts+1]=k.."="..literal(v) end
+        end
+        return "{"..table.concat(parts,",").."}"
+    end
+    return "RiftTaxiJournal="..literal({version=2,discovery=q.book})
 end

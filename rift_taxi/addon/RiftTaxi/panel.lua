@@ -294,7 +294,7 @@ local function studyTick()
     local start=Inspect.Time.Real and Inspect.Time.Real()
     local stats=study.stats
     local before=stats.lists+stats.batches
-    survey:update(s,Inspect.Time.Frame())
+    survey:update(s,Inspect.Time.Frame(),start)
     if before~=stats.lists+stats.batches then measure(stats,start,false) end
 end
 

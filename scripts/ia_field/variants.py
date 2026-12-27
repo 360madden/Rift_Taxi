@@ -138,6 +138,32 @@ def field_frames(field: Path):
                                               if r["event"] == "frame")]
 
 
+def exposure(frames):
+    """Report selected units by source, never markers or an exposure radius.
+
+    Count short target tags only inside one recorded link session. They
+    cannot establish distinct world identities across sessions or reveal
+    unpublished candidates. Exclude admission in the caller.
+    """
+    rows = defaultdict(list)
+    first = None
+    for frame in frames:
+        if first is None:
+            first = _session(frame)
+        if _session(frame) != first:
+            raise ValueError("mixed field sessions")
+        if (frame.source not in (*_REASONS.values(), Source.INTERACTION)
+                or not frame.target or frame.destination is None):
+            continue
+        rows[Source(frame.source).name.lower()].append(
+            (frame.target, math.dist(frame.position[::2], frame.destination[::2]),
+             math.dist(frame.position, frame.destination)))
+    return {name: dict(tags=len({t for t, _, _ in pts}), samples=len(pts),
+                       max_xz=max(xz for _, xz, _ in pts), max_3d=max(d for _, _, d in pts),
+                       over_xz=sum(xz > 120 for _, xz, _ in pts), over_3d=sum(d > 120 for _, _, d in pts))
+            for name, pts in rows.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("field", type=Path)
@@ -147,7 +173,9 @@ def main():
     for path in args.journals:
         with path.open("rb") as src:
             originals.append(src.read(MAX_BYTES + 1))
-    result = compare(field_frames(args.field), originals)
+    frames = field_frames(args.field)
+    result = compare(frames, originals)
+    result["trial_targets"] = exposure(frames[1:])
     result["journal_sha256"] = [hashlib.sha256(b).hexdigest() for b in originals]
     print(json.dumps(result, indent=2, allow_nan=False))
 

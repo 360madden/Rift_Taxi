@@ -96,3 +96,18 @@ class VariantTests(unittest.TestCase):
                        (Z, Q, 1, "", 1), (Z, Q, 1, "Visit", -1)):
             with self.assertRaises(ValueError):
                 variants.Stage(*fields)
+
+    def test_target_ranges_count_distinct_tags_and_exclude_all_markers(self):
+        target, marker = scene()
+        # On a slope a target at 120 horizontal is over 120 in 3D.
+        far = replace(target, destination=(121, 3, 3))
+        data = variants.exposure([target, marker, far])
+        self.assertEqual(set(data), {"attacker"})
+        self.assertEqual(data["attacker"]["tags"], 1)
+        self.assertEqual(data["attacker"]["samples"], 2)
+        self.assertEqual(data["attacker"]["max_xz"], 120)
+        self.assertEqual(data["attacker"]["over_xz"], 0)
+        self.assertEqual(data["attacker"]["over_3d"], 1)
+        self.assertGreater(data["attacker"]["max_3d"], 120)
+        with self.assertRaisesRegex(ValueError, "session"):
+            variants.exposure([target, replace(target, epoch=5)])

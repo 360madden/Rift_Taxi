@@ -140,6 +140,16 @@ def _ring(report, key, size):
     return table
 
 
+def _counters(table, names):
+    """Whitelist aggregate measurements. Never pass through arbitrary strings."""
+    if not isinstance(table, dict):
+        raise ValueError("invalid study counters")
+    values = {k: table[k] for k in names.split() if k in table}
+    if any(type(v) not in (int, float) or not 0 <= v <= 1e12 for v in values.values()):
+        raise ValueError("invalid study measurement")
+    return values
+
+
 def load_survey(db, raw, build):
     """Read the character-local survey only as data. Build is declared.
 
@@ -162,6 +172,7 @@ def load_survey(db, raw, build):
             or len(rows) == 64 and not 1 <= last <= 64):
         raise ValueError("invalid survey cursor")
     pending = []
+    pairs = 0
     for i in range(len(rows)):
         row = rows[1+(last+i) % len(rows)]
         reason = row.get("reason")
@@ -170,6 +181,12 @@ def load_survey(db, raw, build):
                 (row["mx"], row.get("my"), row.get("mz"), row.get("radius", 0)))
         note = Note(_stage(row), origin, "objective", point, row.get("name"), area,
                     template=row.get("template"))
+        if "paired" in row:
+            if (row["paired"] is not True or reason != "distant"
+                    or type(row.get("elapsed")) not in (int, float) or not 0 < row["elapsed"] < .35
+                    or type(row.get("motion")) not in (int, float) or not 0 <= row["motion"] <= 1e6):
+                raise ValueError("invalid survey pair")
+            pairs += 1
         if reason in ("candidate", "distant"):
             xz, dy, d = (row.get(k) for k in ("horizontal", "dy", "spatial"))
             if (not point or point[1] is None or not note.name or
@@ -182,18 +199,35 @@ def load_survey(db, raw, build):
             pending.append((db.reject, (note, reason)))
         else:
             raise ValueError("unknown survey reason")
+    cost = _counters(report.get("stats", {}),
+                     "lists batches rows duplicates peak overflows errors resets invalidations "
+                     "events oldest deferred cancelled urgentRows normalRows urgentWait timed "
+                     "maxEventUs maxSliceUs over250 over500")
+    coverage = []
     for summary in stages.values():
         # A full iteration that saw no candidates is a search outcome.
         # An interrupted, empty or unsupported survey is inconclusive.
         if any(type(summary.get(k)) is not int or summary[k] < 0
                for k in ("rows", "candidate", "distant", "sweeps")):
             raise ValueError("invalid survey summary")
+        values = _counters(summary, "rows partial named positioned unknownHeight namedFarXZ namedFar3D "
+                           "maxNamed3D distinctFarIDs farXZ far3D candidate distant sweeps pairs rechecks expired")
+        for sub, total in (("namedFarXZ", "farXZ"), ("namedFar3D", "far3D"), ("pairs", "distant"),
+                           ("distinctFarIDs", "farXZ"), ("distant", "far3D")):
+            if values.get(sub, 0) > values.get(total, values["rows"]):
+                raise ValueError("survey counts disagree")
+        if any(v > values["rows"] for k, v in values.items() if k not in ("maxNamed3D", "sweeps")):
+            raise ValueError("survey counts exceed samples")
+        values["limitedIDs"] = summary.get("limitedIDs") is True
+        values["public_id"] = _stage(summary).public_id
+        coverage.append(values)
         if summary["sweeps"] and summary["rows"] and not (summary["candidate"] or summary["distant"]):
             note = Note(_stage(summary), origin, "unknown", None, "")
             pending.append((db.failure, (note, "survey_no_candidate")))
     for action, args in pending:
         action(*args)
-    return dict(observations=len(rows), stage_summaries=len(stages), declared_build=build)
+    return dict(observations=len(rows), repeat_sightings=pairs, coverage=coverage, cost=cost,
+                declared_build=build)
 
 
 def main():

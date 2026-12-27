@@ -37,7 +37,14 @@ def main() -> None:
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
-    discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
+    saved_study = discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
+    assert "privateID" not in saved_study
+    # Compare API counts and missed-event recovery using the installed
+    # add-on. Wall-clock targets are measured separately on a named host.
+    study = LuaRuntime(register_eval=False, register_builtins=False)
+    workload = harness.parent.parent/"scripts"/"ia_field"/"bench_discovery.lua"
+    make_trial = study.execute(workload.read_text(encoding="utf-8"))
+    study.execute(harness.with_name("discovery_benchmark.lua").read_text(encoding="utf-8"), make_trial)
     # Execute the same entry points the game loads. Preserve the original
     # packets including header, flags, byte order and checksum.
     scenario = harness.with_name("live_encounter.lua")
@@ -117,6 +124,16 @@ def main() -> None:
     # Append developer helpers last. The import of rift_taxi above
     # permanently binds its regular package to the installed wheel.
     sys.path.append(str(harness.parent.parent))
+    # Round-trip the actual survey ring through a synthetic saved literal,
+    # the bounded data parser and the installed SQLite implementation.
+    import tempfile
+    from scripts.ia_field.history import load_survey
+    from rift_taxi.ia.catalog import Catalog
+    with tempfile.TemporaryDirectory() as tmp, Catalog(Path(tmp)/"study.sqlite") as db:
+        review = load_survey(db, saved_study.encode("utf-8"), "synthetic")
+        assert review["repeat_sightings"] == 1 and review["coverage"][0]["namedFar3D"] == 2
+        assert db.counts()["sighting"] == 1 and not db.counts()["interaction"]
+        print("Bounded survey, API comparisons and inert history import passed")
     from paired_adventure import check_field
     check_field(lua, start)
     assert not attempted, attempted

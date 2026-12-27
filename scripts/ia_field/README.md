@@ -120,3 +120,18 @@ Example query for this fictional study. The result is an unknown-height referenc
 For an existing saved study, run `python -B -m scripts.ia_field.history $db survey $journal --build 1185` only if a separate record of that session identifies 1185. This is a declared build. The add-on cannot authenticate it. The importer uses the same bounded data-only parser as the practice tool. An independent exact stage is still required for lookup. A completed sweep with observations and no candidate is stored as a survey failure. It says nothing about unloaded or unexposed objects.
 
 The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.
+
+### Check historical approach geometry
+
+Run `python -B -m scripts.ia_field.site_review $db $field $journal $backup` with an existing private catalog and the normal, pinned local sight layer. The tool reports geometry evidence at admission and does not issue movement. For a prospective comparison, start with a fresh catalog and query each field **before** importing its events. For a retrospective comparison use the completed catalog. Do not treat the latter as a prediction.
+
+### Compare the scanners
+
+Use the repository root, a trusted directory containing Lupa 2.9 for the local interpreter, and new paths under an ignored study directory. These are modeled seconds with invented observations. The script creates no real game session. It loads Taxi-owned Lua, creates temporary SQLite files and writes only the requested report.
+
+```powershell
+python -B -m scripts.ia_field.bench_discovery --lupa $lupa --repeat 9 --out $mainReport
+python -B -m scripts.ia_field.bench_discovery --lupa $lupa --seconds 360 --case overload --case churn --case none --case far --out $stressReport
+```
+
+See the [measured comparison](../../docs/IA_SURVEY_RESULTS.md) for interpretation. The report includes input hashes, full per-trial API counters and nearest-rank percentiles. `work_us` measures active slices, `api_us` includes even single rechecks, and `bulk_us` isolates frames with a list or batch request. `age_s` measures the oldest queued item per batch. Keep wall-clock assertions out of CI. The Lua contract uses the installed wheel and checks correctness under synthetic load.

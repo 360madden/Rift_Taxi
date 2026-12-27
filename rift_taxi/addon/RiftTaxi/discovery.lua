@@ -26,11 +26,30 @@ function taxi.discoveryPlan(s)
     -- establishes a corresponding singular unit. Keep this exception out
     -- of the shared matcher and secure button search name.
     local hint=subject=="storm legion automata" and "storm legion automaton" or nil
-    return {mode=mode,subject=subject,hint=hint,label=taxi.label(o),index=s.index,quest=s.quest.id}
+    local hunt=mode=="hunt" or mode=="destructible"
+    return {mode=mode,subject=subject,hint=hint,label=taxi.label(o),index=s.index,quest=s.quest.id,
+        hunt=hunt,leaders=hunt and taxi.leaderGroup(subject),family=hunt and taxi.creatureFamily(subject)}
 end
 
 local function finite(n)
     return type(n)=="number" and n>-math.huge and n<math.huge
+end
+
+-- Reject only impossible *names*. Checking targetReason on every unrelated
+-- unit reparses the same instruction. Use the real matcher for each branch
+-- including age variants, family names and named leaders. Memoize only the
+-- last impossible label for repeated bystanders. No cached ID, position or
+-- health can establish eligibility, even for two identical names.
+local function possible(plan,name)
+    if type(name)~="string" or name==plan.miss then return false end
+    if plan.hint and taxi.words(name)==plan.hint then return true,true end
+    local subject=plan.subject
+    if plan.hunt then
+        if taxi.matches(subject,name) or (plan.leaders and taxi.leaderName(subject,name))
+            or (plan.family and taxi.familyName(subject,name)) then return true end
+    elseif taxi.exactSubject(subject,name) then return true end
+    if #name<=256 then plan.miss=name end
+    return false
 end
 
 -- Return reason, semantic class and (when measured) 3D world distance.
@@ -42,10 +61,12 @@ function taxi.reviewUnit(plan,s,t,id,spec)
     if t.availability~="full" then return "partial" end
     if t.zone~=s.player.zone then return "zone" end
     if not plan or not plan.subject then return "no_subject" end
-    local subject=plan.subject
-    local hint=plan.hint and taxi.words(t.name)==plan.hint
+    local match,hint=possible(plan,t.name)
+    if not match then return "unrelated" end
     local objective=taxi.targetReason(s,t)=="objective"
-    if not hint and not objective and not taxi.exactSubject(subject,t.name) then return "unrelated" end
+    if plan.hunt and not hint and not objective and not taxi.exactSubject(plan.subject,t.name) then
+        return "unrelated"
+    end
     if type(spec)=="string" and Inspect.Unit.Lookup(spec)~=id then return "rebound" end
     if t.owner or (type(spec)=="string" and Inspect.Unit.Lookup(spec..".owner")) then return "owned" end
     if t.offline or t.pvp or t.blocked or t.tagged=="other" then return "excluded" end

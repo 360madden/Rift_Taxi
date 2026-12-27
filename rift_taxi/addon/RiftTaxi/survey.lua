@@ -8,7 +8,7 @@ local _,taxi=...
 local Survey={}
 Survey.__index=Survey
 local normalCap,urgentCap,chunk,maxChanged=128,256,64,2048
-local recovery,retry=30,5
+local recovery,retry,compareEvery=30,5,6
 
 -- Pending IDs occupy one intrusive FIFO node each. Unlike array removal,
 -- promotion, coalescing and cancellation have constant cost. No stale IDs
@@ -44,18 +44,42 @@ local function insert(self,g,id,spec,at,urgent)
         n={id=id,spec=spec,at=at}
         g.pending[id]=n
     end
+    if urgent then n.urgentAt=at end
     n.queue,n.next,n.prev=q,nil,q.last
     if q.last then q.last.next=n else q.first=n end
     q.last,q.size=n,q.size+1
     self.stats.peak=math.max(self.stats.peak,g.normal.size+g.urgent.size)
 end
 
-function taxi.newSurvey(batch)
+function taxi.newSurvey(batch,rate)
     assert(batch==8 or batch==16 or batch==24,"unsupported survey size")
+    -- The panel always uses 48. Only the offline comparison tries a
+    -- separate doubled budget to quantify the cost in dense scenes.
+    rate=rate or 48
+    assert(rate==48 or (rate==96 and batch==8),"unsupported survey budget")
     local stats={lists=0,batches=0,rows=0,duplicates=0,peak=0,overflows=0,errors=0,
-        resets=0,age=0,invalidations=0,events=0,oldest=0}
-    return setmetatable({batch=batch,due=0,allowList=0,stats=stats,
+        resets=0,age=0,invalidations=0,events=0,oldest=0,deferred=0,cancelled=0,
+        urgentRows=0,normalRows=0,urgentWait=0}
+    return setmetatable({batch=batch,period=batch/rate,due=0,allowList=0,stats=stats,
         book={version=1,counts={},rows={},stages={},stats=stats},slot=0,stageSlot=0},Survey)
+end
+
+-- Keep the last baseline for membership tests until we have a subject
+-- or the next full pass starts. Only newly listed IDs need a detail
+-- request. Cap the set of IDs added since that baseline. If exhausted,
+-- leave baseline service intact and fall back to the next full pass.
+local function forgetDiff(g)
+    g.base,g.diff,g.extra=nil,nil,nil
+end
+
+local function remember(self,g,id,now)
+    if not g.base or g.base[id]~=nil or g.extra[id] then return end
+    if g.extras>=maxChanged then
+        forgetDiff(g)
+        retryLater(self,g,now)
+        return
+    end
+    g.extra[id],g.extras=true,g.extras+1
 end
 
 -- Availability.Full includes false specifiers. Partial/None cancel even
@@ -66,15 +90,22 @@ function Survey:notify(event,units,now)
     local g=self.scene
     if not g or not g.plan.subject then return end
     self.stats.events=self.stats.events+1
+    if self.eventFrame~=now then self.eventFrame,self.visited=now,0 end
     local count=0
     for id,spec in pairs(units) do
         count=count+1
-        if count>chunk then
+        -- Bound many tiny notifications within one frame as well as
+        -- an isolated large table. Invalidations must fail closed.
+        if count>chunk or self.visited>=3*chunk then
             retryLater(self,g,now)
+            g.follow=nil
             if event~="full" then self.scene=nil end
             return
         end
-        if g.snapshot and not g.changed[id] then
+        self.visited=self.visited+1
+        -- Even another Full event may be an identity transition.
+        if g.follow and g.follow.id==id then g.follow=nil end
+        if g.snapshot and g.snapshot[id]~=nil and not g.changed[id] then
             if g.changes>=maxChanged then
                 -- Bound memory even with more churn than an entire list.
                 g.snapshot,g.changed=nil,nil
@@ -84,35 +115,65 @@ function Survey:notify(event,units,now)
                 g.changed[id],g.changes=true,g.changes+1
             end
         end
+        if g.diff and g.diff.list[id]~=nil and not g.diff.skip[id] then
+            local d=g.diff
+            if d.count>=maxChanged then
+                g.diff=nil
+                retryLater(self,g,now)
+            else d.skip[id],d.count=true,d.count+1 end
+        end
         if event=="full" then
+            remember(self,g,id,now)
             insert(self,g,id,spec,now,true)
         else
             self.stats.invalidations=self.stats.invalidations+1
-            if g.pending[id] then remove(g,g.pending[id]) end
+            if g.pending[id] then
+                self.stats.cancelled=self.stats.cancelled+1
+                remove(g,g.pending[id])
+            end
+            if g.extra and g.extra[id] then g.extra[id],g.extras=nil,g.extras-1 end
         end
     end
 end
 
--- The engine List call itself cannot be subdivided. Hold at most one
--- snapshot, walk at most 64 entries per update, never sort or clone it.
--- The next recovery waits for this cursor and its normal queue to drain.
--- Queue age includes time spent waiting in the original list.
+-- An unannounced arrival can miss the entire 30 s no-target window.
+-- Compare membership while unresolved, including while a dense baseline
+-- is still draining. Share the 64-entry iteration budget between both
+-- cursors. Never mutate, sort or clone an engine-owned snapshot. List
+-- itself is indivisible. At most two returned tables coexist.
 local function seed(self,g,now)
-    if not g.snapshot and g.normal.size==0 and now>=g.refresh and now>=self.allowList then
+    local full=not g.snapshot and g.normal.size==0 and now>=g.refresh
+    local compare=g.base and not g.diff and now>=g.compareAt
+    if (full or compare) and now>=self.allowList then
         self.stats.lists=self.stats.lists+1
         self.allowList=now+retry
         local ok,list=pcall(Inspect.Unit.List)
         if not ok or type(list)~="table" then
             self.stats.errors=self.stats.errors+1
             g.refresh=now+retry
-            return
+        elseif full then
+            g.snapshot,g.cursor,g.stamp,g.changed,g.changes=list,nil,now,{},0
+            g.base,g.diff,g.extra,g.extras=list,nil,{},0
+            g.sweeping=true
+            g.refresh=now+recovery
+        else
+            g.diff={list=list,skip={},count=0,stamp=now}
         end
-        g.snapshot,g.cursor,g.stamp,g.changed,g.changes=list,nil,now,{},0
-        g.sweeping=true
-        g.refresh=now+recovery
+        g.compareAt=now+compareEvery
+    end
+    local budget=chunk
+    while g.diff and budget>chunk/2 do
+        local d=g.diff
+        local id,spec=next(d.list,d.cursor)
+        if id==nil then g.diff=nil break end
+        d.cursor,budget=id,budget-1
+        if g.base[id]==nil and not g.extra[id] and not d.skip[id] then
+            remember(self,g,id,now)
+            insert(self,g,id,spec,d.stamp,true)
+        end
     end
     if not g.snapshot then return end
-    for i=1,chunk do
+    for i=1,budget do
         if g.normal.size>=normalCap then return end
         local id,spec=next(g.snapshot,g.cursor)
         if id==nil then
@@ -146,14 +207,15 @@ local function bind(self,s,now)
         g={actor=p.id,shard=p.shard,name=p.name,zone=p.zone,role=p.role,
             run=s.contribution,quest=s.quest.id,label=label,total=o.count,index=s.index,
             lens=lens,plan=taxi.discoveryPlan(lens),pending={},normal={size=0},
-            urgent={size=0},refresh=now}
+            urgent={size=0},refresh=now,farIDs={}}
         self.scene=g
-        -- Counters describe samples, never distinct identities. Include
-        -- the whole stage even when no named subject or unit is exposed.
+        -- Most counts describe samples. Distinct IDs are scoped to this
+        -- scene only, never stable NPC identities or spawn assertions.
         self.stageSlot=self.stageSlot%16+1
         g.summary={quest=g.quest,zone=g.zone,slot=g.index,total=g.total,label=label,
             mode=g.plan.mode,rows=0,partial=0,named=0,positioned=0,unknownHeight=0,
-            farXZ=0,far3D=0,candidate=0,distant=0,sweeps=0}
+            namedFarXZ=0,namedFar3D=0,maxNamed3D=0,distinctFarIDs=0,limitedIDs=false,
+            farXZ=0,far3D=0,candidate=0,distant=0,sweeps=0,pairs=0,rechecks=0,expired=0}
         self.book.stages[self.stageSlot]=g.summary
     end
     g.sample,g.sampleTime,g.x,g.y,g.z=s,s.at,p.coordX,p.coordY,p.coordZ
@@ -164,7 +226,7 @@ end
 -- One bounded ring, no player names, unit IDs, specifiers, owner IDs or
 -- typed automation requests. A saved reason never refreshes the queue.
 -- Persist the nearest journal indicator separately from the observed NPC.
-local function record(self,g,t,reason,kind,distance)
+local function record(self,g,item,now,t,reason,kind,distance)
     local counts=self.book.counts
     counts[reason]=(counts[reason] or 0)+1
     local stage=g.summary
@@ -172,17 +234,37 @@ local function record(self,g,t,reason,kind,distance)
     if reason=="candidate" or reason=="distant" or reason=="partial" then
         stage[reason]=stage[reason]+1
     end
+    if reason=="candidate" or reason=="distant" then forgetDiff(g) end
     -- Include bystanders in exposure measurements, never their names.
     -- Partial, player and cross-zone rows cannot extend measured coverage.
     if t and type(t)=="table" and reason~="missing" and reason~="player"
         and reason~="zone" and reason~="partial" then
-        if type(t.name)=="string" and #t.name>0 then stage.named=stage.named+1 end
+        local named=type(t.name)=="string" and #t.name>0
+        if named then stage.named=stage.named+1 end
         if finite(t.coordX) and finite(t.coordZ) then
             local span=(g.x-t.coordX)^2+(g.z-t.coordZ)^2
-            if span>14400 then stage.farXZ=stage.farXZ+1 end
+            if span>120^2 then
+                stage.farXZ=stage.farXZ+1
+                if named then stage.namedFarXZ=stage.namedFarXZ+1 end
+                -- Match the native range study's horizontal grouping.
+                -- Keep only a lower bound once 512 distinct keys are seen.
+                if not g.farIDs[item.id] then
+                    if stage.distinctFarIDs<512 then
+                        g.farIDs[item.id]=true
+                        stage.distinctFarIDs=stage.distinctFarIDs+1
+                    else stage.limitedIDs=true end
+                end
+            end
             if finite(t.coordY) then
                 stage.positioned=stage.positioned+1
-                if span+(g.y-t.coordY)^2>14400 then stage.far3D=stage.far3D+1 end
+                local spatial=span+(g.y-t.coordY)^2
+                if spatial>120^2 then
+                    stage.far3D=stage.far3D+1
+                    if named then stage.namedFar3D=stage.namedFar3D+1 end
+                end
+                if named and finite(spatial) and spatial>stage.maxNamed3D^2 then
+                    stage.maxNamed3D=math.sqrt(spatial)
+                end
             else stage.unknownHeight=stage.unknownHeight+1 end
         end
     end
@@ -199,6 +281,21 @@ local function record(self,g,t,reason,kind,distance)
     end
     local m=taxi.nearest(g.lens)
     if m then row.mx,row.my,row.mz,row.radius=m.x,m.y,m.z,m.radius end
+    -- A second sample can test short-term persistence of a distant
+    -- result. Charge it to the same batch. Never chase all matches or
+    -- extend the window. Name and class must still agree on the same ID.
+    if reason=="distant" then
+        if item.follow then
+            if item.name==t.name and item.kind==kind and item.template==t.type then
+                stage.pairs=stage.pairs+1
+                row.paired,row.elapsed=true,now-item.at
+                row.motion=math.sqrt((row.x-item.x)^2+(row.y-item.y)^2+(row.z-item.z)^2)
+            end
+        elseif not g.follow then
+            g.follow={id=item.id,spec=item.spec,follow=true,at=now,sample=g.sampleTime,
+                name=t.name,template=t.type,kind=kind,x=row.x,y=row.y,z=row.z}
+        end
+    end
     self.slot=self.slot%64+1
     self.book.rows[self.slot]=row
     self.book.last=self.slot
@@ -211,16 +308,28 @@ local function inspect(self,g,now)
     local request,batch,n={}, {},0
     local stats=self.stats
     stats.age=0
-    for i=1,self.batch do
+    if g.follow and g.sampleTime>g.follow.sample then
+        local item=g.follow
+        g.follow=nil
+        if g.pending[item.id] then remove(g,g.pending[item.id]) end
+        request[item.id],batch[1],n=true,item,1
+        g.summary.rechecks=g.summary.rechecks+1
+        stats.age=now-item.at
+    end
+    for i=n+1,self.batch do
         local item=i%2==1 and g.urgent.first or g.normal.first
         item=item or g.urgent.first
         if not item then break end
+        if item.urgentAt then
+            stats.urgentRows=stats.urgentRows+1
+            stats.urgentWait=math.max(stats.urgentWait,now-item.urgentAt)
+        else stats.normalRows=stats.normalRows+1 end
         remove(g,item)
         request[item.id],batch[i],n=true,item,i
         stats.age=math.max(stats.age,now-item.at)
     end
     if n==0 then return end
-    self.due=now+self.batch/48
+    self.due=now+self.period
     stats.batches,stats.rows=stats.batches+1,stats.rows+n
     stats.oldest=math.max(stats.oldest,stats.age)
     local ok,results=pcall(Inspect.Unit.Detail,request)
@@ -233,11 +342,11 @@ local function inspect(self,g,now)
     for i=1,n do
         local item=batch[i]
         local t=results[item.id]
-        record(self,g,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec))
+        record(self,g,item,now,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec))
     end
 end
 
-function Survey:update(s,now)
+function Survey:update(s,now,start)
     local p=s and s.player
     -- Check clock discontinuities even on ticks with no fresh player.
     -- Preserve rate limits across stage changes. A clock reset invalidates
@@ -259,8 +368,21 @@ function Survey:update(s,now)
     end
     local g=bind(self,s,now)
     if not g.plan.subject then return end
+    local before=self.stats.lists
     seed(self,g,now)
-    if now+1e-8>=self.due and (g.normal.first or g.urgent.first) then inspect(self,g,now) end
+    if g.follow and now-g.follow.at>=.35 then
+        g.follow=nil
+        g.summary.expired=g.summary.expired+1
+    end
+    if now+1e-8>=self.due and (g.normal.first or g.urgent.first
+        or (g.follow and g.sampleTime>g.follow.sample)) then
+        -- List is indivisible. If it already used most of the provisional
+        -- 250 us target, defer Detail to the next frame. Lists are spaced
+        -- by at least five seconds, so this cannot indefinitely defer IDs.
+        if before~=self.stats.lists and start and Inspect.Time.Real()-start>=.00015 then
+            self.stats.deferred=self.stats.deferred+1
+        else inspect(self,g,now) end
+    end
     if g.sweeping and not g.snapshot and not g.normal.first then
         g.summary.sweeps=g.summary.sweeps+1
         g.sweeping=false
