@@ -242,6 +242,8 @@ local function bind(self,s,now)
         self.stageSlot=self.stageSlot%16+1
         g.summary={quest=g.quest,zone=g.zone,slot=g.index,total=g.total,label=label,
             mode=g.plan.mode,rows=0,partial=0,named=0,positioned=0,unknownHeight=0,
+            detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,unnamed=0,
+                noZone=0,wrongZone=0,namedNoZone=0,namedWrongZone=0},
             namedFarXZ=0,namedFar3D=0,maxNamed3D=0,distinctFarIDs=0,limitedIDs=false,
             farXZ=0,far3D=0,candidate=0,distant=0,sweeps=0,pairs=0,rechecks=0,expired=0}
         self.book.stages[self.stageSlot]=g.summary
@@ -276,12 +278,30 @@ local function record(self,g,item,now,t,reason,kind,distance)
         stage[reason]=stage[reason]+1
     end
     if reason=="candidate" or reason=="distant" then forgetDiff(g) end
-    -- Include bystanders in exposure measurements, never their names.
-    -- Partial, player and cross-zone rows cannot extend measured coverage.
-    if t and type(t)=="table" and reason~="missing" and reason~="player"
-        and reason~="zone" and reason~="partial" then
+    -- Account for each reviewed ID using only the existing keyed result.
+    -- An absent entry differs from a table with a missing or stale ID.
+    -- Never inspect a name until reviewUnit has verified identity, full
+    -- availability and non-player status. Zone rejects cannot add coverage.
+    local d=stage.detail
+    if reason=="missing" then
+        if t==nil then d.noDetail=d.noDetail+1
+        elseif type(t)~="table" then d.invalidDetail=d.invalidDetail+1
+        elseif t.id==nil then d.noID=d.noID+1
+        else d.wrongID=d.wrongID+1 end
+    elseif reason=="player" then d.player=d.player+1
+    elseif reason~="partial" then
         local named=type(t.name)=="string" and #t.name>0
-        if named then stage.named=stage.named+1 end
+        if reason=="zone" then
+            if t.zone==nil then
+                d.noZone=d.noZone+1
+                if named then d.namedNoZone=d.namedNoZone+1 end
+            else
+                d.wrongZone=d.wrongZone+1
+                if named then d.namedWrongZone=d.namedWrongZone+1 end
+            end
+            return
+        end
+        if named then stage.named=stage.named+1 else d.unnamed=d.unnamed+1 end
         if finite(t.coordX) and finite(t.coordZ) then
             local span=(g.x-t.coordX)^2+(g.z-t.coordZ)^2
             if span>120^2 then
@@ -310,7 +330,7 @@ local function record(self,g,item,now,t,reason,kind,distance)
         end
     end
     if reason=="player" or reason=="unrelated" or reason=="missing"
-        or reason=="partial" or reason=="zone" or reason=="no_subject" then return end
+        or reason=="partial" or reason=="no_subject" then return end
     if type(t.name)~="string" or #t.name>256 or #g.label>1024 then return end
     -- Count all variants above. Save one example of each name per scene,
     -- at most eight in the whole study, and never evict a prior row.

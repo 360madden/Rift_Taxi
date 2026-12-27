@@ -149,6 +149,8 @@ def main() -> None:
         review = load_survey(db, saved_study.encode("utf-8"), "synthetic")
         assert review["repeat_sightings"] == 1 and review["coverage"][0]["namedFar3D"] == 2
         assert review["coverage"][0]["search"] == "observed_match"
+        for stage in review["coverage"]:
+            assert len(stage["detail"]) == 10 and not any(stage["detail"].values())
         assert review["coverage"][0]["indicator"] == dict(
             horizontal=211.81, dy=105.66, radius=50, changed=False)
         assert db.counts()["sighting"] == 1 and not db.counts()["interaction"]

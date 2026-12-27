@@ -150,6 +150,25 @@ def _counters(table, names):
     return values
 
 
+def _detail_counts(table, stage):
+    """One outcome per reviewed ID. Named zone rejects are subsets only."""
+    buckets = "noDetail invalidDetail noID wrongID player noZone wrongZone unnamed"
+    fields = buckets + " namedNoZone namedWrongZone"
+    detail = _counters(table, fields)
+    if any(type(detail.get(k)) is not int for k in fields.split()):
+        raise ValueError("invalid survey detail count")
+    if "named" not in stage or "partial" not in stage:
+        raise ValueError("missing survey exposure totals")
+    named = stage["named"]
+    if (sum(detail[k] for k in buckets.split()) + named + stage["partial"] != stage["rows"]
+            or detail["namedNoZone"] > detail["noZone"]
+            or detail["namedWrongZone"] > detail["wrongZone"]
+            or stage["candidate"] + stage["distant"] + stage.get("variants", 0) > named
+            or stage.get("positioned", 0) + stage.get("unknownHeight", 0) > named + detail["unnamed"]):
+        raise ValueError("inconsistent survey detail counts")
+    return detail
+
+
 def _window(report):
     """Return time and event evidence without copying arbitrary journal text.
 
@@ -305,6 +324,10 @@ def load_survey(db, raw, build):
                 raise ValueError("survey counts disagree")
         if any(v > values["rows"] for k, v in values.items() if k not in ("maxNamed3D", "sweeps")):
             raise ValueError("survey counts exceed samples")
+        # Older studies cannot distinguish absent, malformed and stale
+        # responses. Leave that breakdown unknown rather than invent zeros.
+        if "detail" in summary:
+            values["detail"] = _detail_counts(summary["detail"], values)
         values["limitedIDs"] = summary.get("limitedIDs") is True
         values["public_id"] = _stage(summary).public_id
         marker, area = _indicator(summary)

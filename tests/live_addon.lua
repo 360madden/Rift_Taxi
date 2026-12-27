@@ -738,6 +738,42 @@ do
     tick()
     assert(RiftTaxiJournal.discovery==log and reads==n and slash("survey"):find("survey off",1,true))
 
+    -- Visually named units can still yield no eligible names. Account for
+    -- each requested ID exactly once, without requesting a second detail.
+    do
+        local prior,probe=seen,taxi.newSurvey(16)
+        seen={bad=false,noId={name="Scout"},wrongId=visible("different","Scout",2),
+            stranger=prior.stranger,partial=prior.partial,other=prior.other,
+            noZone=visible("noZone","Scout",3),elsewhere=visible("elsewhere","Scout",3),
+            blank=visible("blank","",4),unknown=visible("unknown",nil,5)}
+        seen.noZone.zone,seen.elsewhere.zone,seen.unknown.zone=nil,"z2","z2"
+        local calls=0
+        Inspect.Unit.List=function()
+            calls=calls+1
+            local list={absent=false}
+            for id in pairs(seen) do list[id]=false end
+            return list
+        end
+        probe:update(taxi.current,now)
+        local stage,count=probe.book.stages[1],probe.book.counts
+        assert(reads==n+1 and calls==1 and probe.stats.rows==11 and probe.stats.batches==1)
+        assert(count.missing==4 and count.zone==3 and count.player==1 and count.partial==1)
+        assert(stage.named==1 and stage.partial==1 and stage.positioned==2 and #probe.book.rows==0)
+        local d=assert(stage.detail,"no breakdown of missing or cross-zone detail")
+        assert(d.noDetail==1 and d.invalidDetail==1 and d.noID==1 and d.wrongID==1)
+        assert(d.noZone==1 and d.wrongZone==2 and d.namedNoZone==1 and d.namedWrongZone==1)
+        assert(d.player==1 and d.unnamed==1)
+        -- Invalidate the scene while List is rate limited. No detail or
+        -- diagnostic survives into the replacement scene.
+        probe:update(nil,now)
+        probe:update(taxi.current,now)
+        local nextStage=probe.book.stages[2]
+        assert(nextStage.rows==0 and nextStage.detail~=d and stage.rows==11)
+        for k,v in pairs(d) do assert(type(v)=="number" and nextStage.detail[k]==0) end
+        assert(reads==n+1 and calls==1 and not taxi.linkEpoch and RiftTaxiJournal.discovery==log)
+        seen,Inspect.Unit.List=prior,listing
+    end
+
     -- The approved observation interval is defined by elapsed real time,
     -- including periods with no updates. An event can arrive before the
     -- first frame after a pause. It must not reopen or extend the window.

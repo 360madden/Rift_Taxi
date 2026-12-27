@@ -1,6 +1,6 @@
 # IA objective discovery
 
-Build 1185 has no verified method here for identifying a relevant entity beyond 120. The [0.7.13 field sample](IA_SURVEY_RESULTS.md#live-observation-on-0713) reached the unit search but exposed only player details. A range study still needs a safe viewpoint with named units, their positions, task eligibility and repeat observations. [Performance comparison](IA_SURVEY_RESULTS.md) · [Current handoff](HANDOFF_CURRENT.md) · [Reproduction](../scripts/ia_field/README.md#reproduce-discovery-checks)
+Build 1185 has no verified method here for identifying a relevant entity beyond 120. The first [0.7.13 hunt](IA_SURVEY_RESULTS.md#live-observation-on-0713) returned only players. A [second hunt with four visible NPCs](IA_SURVEY_RESULTS.md#visible-npcs-in-scarwood-reach) still yielded no usable NPC names. A range study needs an API name paired with a position, task eligibility and repeat observations. [Performance comparison](IA_SURVEY_RESULTS.md) · [Current handoff](HANDOFF_CURRENT.md) · [Reproduction](../scripts/ia_field/README.md#reproduce-discovery-checks)
 
 ## What the available readers can establish
 
@@ -137,7 +137,7 @@ The [observer](../rift_taxi/addon/RiftTaxi/survey.lua) is dormant by default. It
 - A scene owns all temporary IDs. Rebuild on a clock discontinuity, different actor, shard, zone, role, run, slot, stage, required total, or a position jump above 24 between samples. Retain no queue across unavailable samples. A changing fraction within the same stage does not trigger a new list. [Frame time](https://www.seebs.net/rift/pts/inspect_time_frame.html) schedules work. [Real time](https://www.seebs.net/rift/pts/inspect_time_real.html) measures elapsed time within individual calls. Never compare those clocks to one another.
 - The journal records 16 recent scene summaries and 64 recent relevant unit observations. Counts measure samples. It records the marker separately from the unit, horizontal and 3D range, vertical change, reason, and a template only when the expected type namespace is present. It omits player and unrelated unit names. A scene with no usable subject does no unit scan. Broad scenery, an inventory-dependent task and ground-only goals may remain unresolved. If an engine call fails, lost data cannot be interpreted as a negative sighting.
 
-The public reference describes signals and arguments. The 0.7.12 observation verified the real timer and journal save. The 0.7.13 observation verified readiness, list and detail calls, and a complete timed stop. Event completeness, visibility distance, prop coverage, API cost and throughput still need live evidence.
+The public reference describes signals and arguments. The 0.7.12 observation verified the real timer and journal save. The 0.7.13 observations verified readiness, list and detail calls, and automatic stops. The 0.7.14 offline candidate adds aggregate diagnostics for rejected details. Event completeness, visibility distance, prop coverage, sustained API cost and throughput still need live evidence.
 
 ### What an unlinked survey can measure
 

@@ -2,7 +2,37 @@
 
 27 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
 
-**Recommendation** · Keep active decisions unchanged. Retain eight rows per batch and 48 rows per second for the opt-in observer. Look for named units at a verified safe viewpoint before drawing conclusions about detection distance. A longer stationary wait cannot guarantee new information.
+**Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
+
+## Visible NPCs in Scarwood Reach
+
+One separate 60.0-second 0.7.13 window on build 1185 tested [Everything Is Better With Bacon](https://rift.magelo.com/en/quest/1360625360/Everything-Is-Better-With-Bacon). The preview resolved `rooteater boars` and four named bystanders were visible in Perspice. The last preview showed 6/9. The first image after the automatic stop showed 7/9 and the same four names. These observations bracket the window. They establish neither the time of the shared change nor continuous visibility. The controller and link stayed off. There were no directed inputs during the minute and no recorded personal hits.
+
+| Evidence | Result |
+| --- | --- |
+| Two full sweeps and eight comparisons | Seven newly listed IDs relative to the comparison baselines. Zero observed availability events. |
+| Seven detail batches, 19 requested rows | Eleven missing or invalid details or IDs, six player rows and two absent or unequal zone values. Rows can repeat. |
+| Same-zone non-player details available for name comparison | Zero. No match, range estimate or failed site. No mapping between screen names and requested IDs. |
+| Ten timed updates with list or batch work | Peak 244.14 µs, zero errors or overflows. Too sparse for a sustained timing claim. |
+
+The indicator center was 187.40 away horizontally with radius 100. Of 64 distinct historical [Rooteater Boar](https://rift.magelo.com/en/npc/894235608/Rooteater-Boar) XZ pairs inside that indicator, four were within 120 of the earlier Spice Road position and none within 120 at the final stop. Their nearest horizontal distances were 92.20 and 121.03 respectively. These integer map points lack verified heights, timing and current occupancy. The 120 comparison is in uncalibrated client coordinates. The passive observer can already record farther results. This window lost coverage before distance could be tested.
+
+## Detail diagnostics in 0.7.14
+
+Four synthetic response patterns reproduced the same 0.7.13 outcome and 14 scheduling counters. The [new scene counts](../scripts/ia_field/README.md#retained-observation-study) distinguish all four in an offline wheel replay. They cannot recover the original responses. In separate positive controls, a fully available, unowned, hostile singular boar was detected at both modeled distances. The four bystander names remained unrelated. Those controls use invented unit details.
+
+Three passes per version used 11 scenarios, six methods and three repetitions of 60 simulated seconds, yielding 594 paired trials. All per-trial results agreed except time cost and memory measurements. Match timing, request counts and queue behavior were identical. The table shows the range of pooled percentiles across passes and the worst individual list or batch slice on LEGION. All times are milliseconds.
+
+| Method | p95 | p99 | Worst | Cases within both limits by pass |
+| --- | ---: | ---: | ---: | --- |
+| Active scanner, unchanged, measured with 0.7.14 | 1.654–1.690 | 1.797–2.064 | 3.550 | 1 / 1 / 1 |
+| 0.7.13 passive, 8 at 48/s | 0.076–0.078 | 0.161–0.164 | 0.546 | 11 / 11 / 11 |
+| 0.7.14 passive, 8 at 48/s | 0.075–0.076 | 0.161–0.171 | 0.572 | 11 / 11 / 11 |
+| 0.7.14 passive, 16 at 48/s | 0.145–0.152 | 0.270–0.294 | 0.791 | 11 / 11 / 11 |
+| 0.7.14 passive, 24 at 48/s | 0.222–0.229 | 0.380–0.393 | 0.677 | 9 / 9 / 9 |
+| 0.7.14 passive, 8 plus map | 0.076–0.077 | 0.219–0.224 | 1.565 | 10 / 9 / 9 |
+
+Each eight-row passive version issued 420 lists and 17,982 detail batches covering 137,241 rows. Median retained Lua memory across trials rose from 28.85 to 30.26 KiB. No rolling modeled second exceeded 48 rows. No tested method produced a false match or a suspended read. Host variation affects small timing differences. These simulations neither measure game FPS nor verify live behavior on 0.7.14.
 
 ## Live observation on 0.7.13
 
@@ -20,7 +50,7 @@ The [Steppes of Infinity index](https://rift.magelo.com/en/zone/798793247/Steppe
 
 The local render mesh agreed with the landing height. At the indicator center it was roughly 64 lower than the marker. None of 25 sampled approaches passed the existing terrain checks. Elevated structures, alternate paths and actual credit remain unresolved. Distances here use client coordinates, with XZ horizontal and Y vertical.
 
-### How much fits in a minute
+## How much fits in a minute
 
 In a separate 48-case simulation with a fixed roster and the test subject last, at 60 frames per second a 1,920-ID list yielded the first sighting at 39.83 seconds and a repeat at 40.00. Eight seconds of simulated combat split the scene and left 192 of those IDs unseen. A steady 2,880-ID list yielded one sighting and no repeat. A steady 3,600-ID list never finished. These checks exercise scheduling with a deliberately visible subject. For a field decision, record completion of each sweep, names exposed, first and repeat matches, interruptions and changes of position or stage.
 

@@ -135,6 +135,19 @@ Check `coverage[].search` for each scene before interpreting a timed window.
 
 Even a recorded failure says nothing about unloaded objects. Counts refer to samples and can include the same unit more than once.
 
+Starting with 0.7.14, each scene also reports `coverage[].detail`. Earlier studies omit this field. Do not infer a zero from missing history.
+
+| Count | Meaning |
+| --- | --- |
+| `noDetail`, `invalidDetail` | No result at the requested ID, or a value other than a table |
+| `noID`, `wrongID` | Table lacks an ID, or its ID differs from the request |
+| `player` | Player row excluded before availability and zone checks |
+| `noZone`, `wrongZone` | Full non-player row lacks a zone, or the zone differs from the observer's |
+| `unnamed` | Full same-zone non-player row without a nonempty name |
+| `namedNoZone`, `namedWrongZone` | Subsets of the two zone exclusions with nonempty names |
+
+Sum the first eight counters and the scene's existing `named` and `partial` counts to reproduce the scene's `rows`. The two named zone subsets cannot count toward name coverage. Batch errors are recorded in `cost.errors` and can leave fewer reviewed rows than requests. Scene counts cover only the retained 16 scenes. The observer does no extra lookup or retry for these diagnostics and records no rejected ID or bystander name.
+
 The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.
 
 The 60-second panel window records elapsed real seconds and a stop reason. Check `events_supported`, `stop`, `cost`, `coverage` and `slice_targets` in the import summary. The threshold checks use the fraction of timed list or batch slices over budget. They remain unknown without timed samples or a positive slice measurement. A recorded threshold crossing supplies that evidence for older exports lacking the peak. Neither the wall timer nor an event callback can resolve slice timing. `diffNew` counts new IDs found by membership comparison before queue admission. The marker range and elevation in `indicator` refer to the first observed indicator in that scene. A changed marker, observer error, overflow, clock fault or missing end to the timed window excludes a negative site. Inspect coverage even after a normal timeout, as the baseline can still be incomplete.

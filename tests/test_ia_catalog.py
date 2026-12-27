@@ -263,6 +263,48 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(legacy["coverage"][0]["search"], "inconclusive")
             self.assertFalse(any(db.counts().values()))
 
+    def test_detail_diagnostics_separate_zone_names_from_searchable_exposure(self):
+        from scripts.ia_field.history import load_survey
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Kill beetles",
+            rows=19,named=0,partial=0,sweeps=2,candidate=0,distant=0,positioned=0,
+            detail={noDetail=5,invalidDetail=1,noID=3,wrongID=2,player=6,
+            noZone=1,wrongZone=1,unnamed=0,namedNoZone=1,namedWrongZone=1,unit="private"}}}}}'''
+        with Catalog(self.path) as db:
+            scene, = load_survey(db, raw, "1185")["coverage"]
+            self.assertEqual(scene["search"], "no_named_units")
+            self.assertEqual(scene["detail"], dict(noDetail=5, invalidDetail=1, noID=3, wrongID=2,
+                             player=6, noZone=1, wrongZone=1, unnamed=0, namedNoZone=1, namedWrongZone=1))
+            self.assertNotIn("private", str(scene))
+            self.assertFalse(any(db.counts().values()))
+            legacy, = load_survey(db, raw.replace(b"detail={", b"other={"), "1185")["coverage"]
+            self.assertNotIn("detail", legacy)
+            self.assertEqual(legacy["search"], scene["search"])
+
+    def test_invalid_detail_partition_cannot_write_an_earlier_scene(self):
+        from scripts.ia_field.history import load_survey
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Kill beetles",
+            rows=1,named=1,sweeps=1,candidate=0,distant=0},{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=4,label="Kill wasps",
+            rows=4,named=0,partial=1,sweeps=2,candidate=0,distant=0,positioned=1,
+            detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=1,
+            noZone=1,wrongZone=0,unnamed=1,namedNoZone=1,namedWrongZone=0}}}}}'''
+        with Catalog(self.path) as db:
+            for key, bad in ((b"noID=0,", b""), (b"noDetail=0", b"noDetail=false"),
+                             (b"wrongID=0", b"wrongID=-1"), (b"player=1", b"player=1.0"),
+                             (b"unnamed=1", b"unnamed=0"), (b"partial=1,", b""),
+                             (b"named=0,", b""), (b"namedNoZone=1", b"namedNoZone=2"),
+                             (b"namedWrongZone=0", b"namedWrongZone=1"),
+                             (b"positioned=1", b"positioned=1,unknownHeight=1"),
+                             (b"positioned=1", b"positioned=1,variants=1")):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    load_survey(db, raw.replace(key, bad), "1185")
+            self.assertFalse(any(db.counts().values()))
+            stages = load_survey(db, raw, "1185")["coverage"]
+            self.assertEqual([s["search"] for s in stages], ["no_candidate", "no_named_units"])
+            self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
+
     def test_only_the_scene_with_measurable_name_coverage_creates_a_failure(self):
         from scripts.ia_field.history import load_survey
         # One window can cross stages. A name seen in the next stage
