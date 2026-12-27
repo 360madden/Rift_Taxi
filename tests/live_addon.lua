@@ -418,10 +418,31 @@ assert(RiftTaxiJournal.changes[n].done == 1)
 assert(RiftTaxiJournal.changes[n-1].done == 0, "no frame aliasing")
 tick()
 assert(#RiftTaxiJournal.changes == n)
+-- One coarse server time at an actual IA event can be archived. Frame
+-- time is still the only clock used for freshness and elapsed duration.
+local serverReads=0
+Inspect.Time.Server=function() serverReads=serverReads+1 return 1782215000 end
+handlers.complete(nil,{other=true})
+assert(serverReads==0)
 handlers.complete(nil,{q1=true})
 journal = {}
 tick()
 assert(RiftTaxiJournal.completions[1].source=="Event.Quest.Complete")
+do
+    local c=RiftTaxiJournal.completions[1]
+    assert(serverReads==1 and c.serverTime==1782215000 and c.addonVersion==Version,
+        "missing archive time or add-on version")
+    assert(c.firstStage.done==0 and c.lastStage.done==1 and c.lastStage.total==3,
+        "do not fill the last sample with group credit")
+    assert(c.lastStage.label=="Kill the scouts 1/3" and c.lastStage.index==3)
+    assert(c.lastStage.marker.x==5 and c.lastStage.marker.y==nil and c.lastStage.marker.z==6)
+    assert(c.lastStage.feet.x==who.coordX and c.lastStage.feet.y==who.coordY
+        and c.lastStage.feet.z==who.coordZ, "record player separately from indicator")
+    assert(c.lastStage.feet.x~=c.lastStage.marker.x)
+    assert(not c.lastStage.target and not c.lastStage.player and not c.lastStage.x)
+    assert(c.lastStage.marker~=RiftTaxiJournal.changes[#RiftTaxiJournal.changes].marker)
+end
+Inspect.Time.Server=nil
 assert(RiftTaxiJournal.changes[#RiftTaxiJournal.changes].kind=="confirmed")
 print("Live indicator and changing objective descriptions passed")
 
@@ -439,6 +460,9 @@ local function reload(previous)
 end
 local restored = reload(saved)
 assert(#restored.completions==1 and restored.completions[1].name==q.name)
+assert(restored.completions[1].lastStage.done==1 and restored.completions[1].firstStage.done==0)
+assert(restored.completions[1].serverTime==1782215000 and restored.completions[1].addonVersion==Version)
+assert(restored.completions[1].lastStage~=saved.completions[1].lastStage)
 assert(taxi.current.finished==0 and not taxi.current.quest)
 assert(frames.RiftTaxiLine5.text:find("Previous",1,true))
 assert(#reload(restored).completions==1, "a second reload duplicated the result")
@@ -453,6 +477,57 @@ who.id="u4"
 ids.player=who.id
 assert(#reload({version=99,player=who,completions=saved.completions}).completions==0)
 assert(#reload({version=2,player=false,completions={false}}).completions==0)
+do
+    -- A bad optional clock or injected nested fields cannot erase a valid
+    -- historical receipt or import controls. The live counter stays zero.
+    local c=saved.completions[1]
+    c.serverTime=-1
+    c.firstStage.index={}
+    c.lastStage.target="other-player"
+    c.lastStage.marker.extra="other-player"
+    c.lastStage.feet.id="other-player"
+    local safe=reload(saved).completions[1]
+    assert(safe and not safe.serverTime and not safe.firstStage and not safe.lastStage.target)
+    assert(not safe.lastStage.marker.extra and not safe.lastStage.feet.id and taxi.current.finished==0)
+    -- Keep the latest 128 events without allowing a reload to manufacture
+    -- a new finish. Personal turn-ins remain entirely separate.
+    local model={}
+    for _,file in ipairs({"objectives","tasks","model"}) do
+        assert(loadfile("rift_taxi/addon/RiftTaxi/"..file..".lua"))({},model)
+    end
+    local who=player("retained")
+    local state
+    for i=1,131 do
+        local key="task"..i
+        state=model.observe(sample(i,who,{quest(key,0,3)}))
+        assert(model.finish(key,who,i+.1))
+    end
+    assert(#state.log==128 and state.log[1].id=="task4" and state.log[128].id=="task131")
+    local many=reload({version=2,player=saved.player,completions=state.log})
+    assert(#many.completions==128 and many.completions[1].id=="task4" and taxi.current.finished==0)
+    -- A target can disappear before the finish. Retain the place it was
+    -- seen with its actual role. No unit ID is needed after the session.
+    local frame=sample(200,who,{quest("objective",0,2)})
+    frame.target={id="mobile",relation="hostile",name="Scout",zone=who.zone,health=3,
+        availability="full",coordX=17,coordY=3,coordZ=-9}
+    model.observe(frame)
+    assert(frame.changes[#frame.changes].unit.x==17)
+    frame.target.coordX=888
+    local closing=sample(200.2,who,{quest("objective",1,2)})
+    model.observe(closing)
+    local gone=sample(200.4,who,{quest("objective",2,2)})
+    model.observe(gone)
+    local eventPlayer=player("retained")
+    eventPlayer.coordX=42
+    assert(model.finish("objective",eventPlayer,200.5))
+    local entry=closing.log[#closing.log]
+    assert(entry.firstStage.unit.x==17 and entry.firstStage.unit.z==-9 and not entry.firstStage.unit.id)
+    assert(entry.firstStage.unit.role=="objective" and not entry.lastStage.unit)
+    assert(entry.firstStage.feet.x==2 and not entry.firstStage.marker)
+    assert(entry.lastStage.feet.x==2 and entry.finishFeet.x==42)
+    assert(entry.lastStage.done==1,"last observed open stage, not the completion counter")
+    reload(nil)
+end
 print("Character-local historical receipts passed")
 
 -- Finish immediately after a neutral turns hostile. No extra sample is

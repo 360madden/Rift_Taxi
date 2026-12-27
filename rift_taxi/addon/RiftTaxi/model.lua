@@ -5,6 +5,7 @@ local _, taxi = ...
 local history, settled, owner, confirmed = {}, nil, nil, 0
 local turnIns, turnedIn = {}, {}
 local changes = {}
+local historyLimit=128 -- bounded bridge to the offline completion archive
 local recent = 1.0  -- seconds, five ordinary observations before an event expires
 local finalHit = .4 -- at most two ordinary observations after a target clears
 
@@ -25,10 +26,50 @@ end
 local function label(s)
     return type(s)=="string" and #s>0 and #s<=256 and not s:find("%c")
 end
+
+-- The detailed change list rolls over independently. Retain only the
+-- endpoints of an IA, including the last *observed* objective count.
+-- Store the observed feet, nearest marker and qualified target separately.
+-- Keep no actor IDs or reference to arbitrary saved subtables. Missing
+-- indicator height stays unknown. These coordinates are private history.
+local function coord(v) return type(v)=="number" and math.abs(v)<=1000000 end
+local function position(x,y,z)
+    if coord(x) and coord(y) and coord(z) then return {x=x,y=y,z=z} end
+end
+local function observedUnit(role,x,y,z)
+    if role~="objective" and role~="attacker" and role~="assist" then return end
+    local point=position(x,y,z)
+    if point then point.role=role end
+    return point
+end
+local function stageCopy(row)
+    if type(row)~="table" or not label(row.label) then return end
+    local function count(n) return number(n) and n%1==0 and n<65535 end
+    if not (count(row.index) or (label(row.index) and #row.index<=64)) then return end
+    local out={index=row.index,label=row.label}
+    if count(row.total) and row.total>0 then
+        out.total=row.total
+        if count(row.done) and row.done<=out.total then out.done=row.done end
+    end
+    -- A new change records feet directly in XYZ. A stored endpoint
+    -- uses the explicit 'feet' name to prevent location substitution.
+    local feet=type(row.feet)=="table" and row.feet or row
+    out.feet=position(feet.x,feet.y,feet.z)
+    local u=row.unit
+    if type(u)=="table" then out.unit=observedUnit(u.role,u.x,u.y,u.z) end
+    local m=row.marker
+    if type(m)=="table" and coord(m.x) and coord(m.z) then
+        out.marker={x=m.x,z=m.z}
+        if coord(m.y) then out.marker.y=m.y end
+        if number(m.radius) and m.radius<=1000000 then out.marker.radius=m.radius end
+    end
+    return out
+end
+
 local function restore(saved, p)
     if type(saved)~="table" or (saved.version~=1 and saved.version~=2) then return end
     local before, rows = saved.player, saved.completions
-    if type(before)~="table" or type(rows)~="table" or #rows>32 or #history>0
+    if type(before)~="table" or type(rows)~="table" or #rows>historyLimit or #history>0
         or before.id~=p.id or before.name~=p.name or before.shard~=p.shard
         or before.calling~=p.calling then return end
     for _, row in ipairs(rows) do
@@ -39,6 +80,14 @@ local function restore(saved, p)
             local entry = {id=row.id, name=row.name, source=row.source, at=row.at, started=row.started,
                 zone=row.zone, hits=row.hits, damage=row.damage, historical=true}
             if label(row.lastAbility) then entry.lastAbility=row.lastAbility end
+            entry.firstStage,entry.lastStage=stageCopy(row.firstStage),stageCopy(row.lastStage)
+            local feet=row.finishFeet
+            if type(feet)=="table" then entry.finishFeet=position(feet.x,feet.y,feet.z) end
+            if number(row.serverTime) and row.serverTime>0 and row.serverTime<253402300800 then
+                entry.serverTime=row.serverTime
+            end
+            if label(row.addonVersion) and #row.addonVersion<=32
+                and row.addonVersion:match("^%d+%.%d+%.%d+$") then entry.addonVersion=row.addonVersion end
             if number(row.learnedHits) and row.learnedHits<=row.hits and row.learnedHits%1==0
                 and number(row.learnedDamage) and row.learnedDamage<=row.damage then
                 entry.learnedHits, entry.learnedDamage = row.learnedHits, row.learnedDamage
@@ -131,6 +180,15 @@ local function record(s, kind)
         lastAbility=c.lastAbility, zone=s.player.zone,
         toolState=toolState, toolName=toolName, toolText=toolText,
         x=s.player.coordX, y=s.player.coordY, z=s.player.coordZ, marker=taxi.nearest(s)}
+    -- No new scan or per-frame search. Hold the already computed records
+    -- only on this contribution, which is discarded at a zone or IA change.
+    if s.quest and s.objective then
+        if reason and t.zone==s.player.zone then
+            changes[#changes].unit=observedUnit(reason,t.coordX,t.coordY,t.coordZ)
+        end
+        c.firstStage=c.firstStage or changes[#changes]
+        c.lastStage=changes[#changes]
+    end
     if #changes > 192 then table.remove(changes,1) end
 end
 
@@ -373,8 +431,13 @@ function taxi.finish(id, player, at)
         zone=player.zone, started=c.started, hits=c.hits, damage=c.damage, lastAbility=c.lastAbility,
         objectiveHits=c.objectiveHits,objectiveDamage=c.objectiveDamage,
         learnedHits=c.learnedHits, learnedDamage=c.learnedDamage}
-    if #log>32 then table.remove(log, 1) end
+    if #log>(s.quest and historyLimit or 32) then table.remove(log, 1) end
     if s.quest then
+        local entry=log[#log]
+        entry.firstStage,entry.lastStage=stageCopy(c.firstStage),stageCopy(c.lastStage)
+        -- The last open objective and the completion event may be in
+        -- different places. Neither proves a spawn or an interaction.
+        entry.finishFeet=position(player.coordX,player.coordY,player.coordZ)
         verifiedGrant=nil
         settled,confirmed=id,confirmed+1
         s.finished=confirmed

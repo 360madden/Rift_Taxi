@@ -416,7 +416,20 @@ Command.Event.Attach(Event.Addon.SavedVariables.Load.End, function(_, id)
 end, "RiftTaxi saved observations")
 Command.Event.Attach(Event.Quest.Complete, function(_, ids)
     local p, t = taxi.player(), Inspect.Time.Frame()
-    for id in pairs(ids) do taxi.finish(id, p, t) end
+    for id in pairs(ids) do
+        local s=taxi.current
+        local ia=s and s.quest
+        if taxi.finish(id,p,t) and ia then
+            -- This optional Unix timestamp is evidence for later analysis
+            -- only. The event is already settled by the normal frame clock.
+            local entry=s.log[#s.log]
+            entry.addonVersion=version
+            local ok,stamp=pcall(Inspect.Time.Server)
+            if ok and type(stamp)=="number" and stamp>0 and stamp<253402300800 then
+                entry.serverTime=stamp
+            end
+        end
+    end
 end, "RiftTaxi confirmed quest")
 Command.Event.Attach(Event.Combat.Damage, function(_, info)
     local s = taxi.current
