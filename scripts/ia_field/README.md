@@ -77,3 +77,40 @@ python -I -S -B tests/check_ia_variations.py $installed
 ```
 
 Here `$installed` is an isolated wheel installation outside the source package. The paired tests use invented terrain, attacks and control changes. Hosted tests need no player data or local survey.
+
+## Private history
+
+Run from the Taxi checkout using an ignored local study directory and Python 3.11 or later. A new file is created only for import. Store no personal files or evidence databases in Git. Example PowerShell with existing private paths:
+
+```powershell
+$db = 'artifacts/study/ia.sqlite'
+python -B -m scripts.ia_field.history $db field $field $journal $backup
+python -B -m scripts.ia_field.history $db stats
+python -B -m scripts.ia_field.history $db points $points
+python -B -m scripts.ia_field.history $db query $query
+```
+
+The field reader recognizes the qualified 1185 executable digest and uses the original frame and journal checks. An ambiguous match writes nothing. A successful trial with recorded uses must also pass the replay verifier to contribute interaction sites. Query results contain private locations and source digests. Keep them local.
+
+For reviewed, reusable locations only, the following fictional JSON illustrates the points file. Keep unknown altitude as null. Preserve the source variant, title-independent objective text, original slot type, radius, full keys and reuse terms. The optional template forms `t` + 16 hex digits and `npc:` + 8 hex digits are separate namespaces. Do not infer either from an ephemeral unit ID. The build must describe the evidence. Never mark old data current to get a hit.
+
+```json
+{
+  "schema": "taxi.ia-points/1",
+  "build": "example", "terms": "own fixture, local only",
+  "rows": [{
+    "stage": {"zone":"z0000000000000001","quest":"q0000000000000002","slot":3,"label":"Use lamps #/#","total":4},
+    "area": [30, 10, 20, 12], "point": [32, null, 21],
+    "name": "Lamp", "role": "objective"
+  }]
+}
+```
+
+Example query for this fictional study. The result is an unknown-height reference. Supply `floor`, `template` or an explicit role such as `giver` or `receiver` to restrict the query further. A location is never authorization to act.
+
+```json
+{
+  "stage": {"zone":"z0000000000000001","quest":"q0000000000000002","slot":3,"label":"Use lamps 0/4","total":4},
+  "area": [30, 10, 20, 12], "build": "example", "here": [2, 4, 5]
+}
+```

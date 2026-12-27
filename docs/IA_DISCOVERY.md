@@ -95,3 +95,22 @@ The export independently checks manifest, source selections and numerical grid d
 - In a bounded, hypothetical survey with an 18-unit vertical reserve band, 20 viewpoints had a usable rim estimate. Bare terrain put 16 within 120 in 3D of the nearest rim ground. Adding the exploratory bodies reduced this to 14. The closest distance with these bodies was 102.95. All 20 were beyond the sight model's 96-unit limit. The calculation concerns ground, not an observed unit. The original 354 recorded player positions did not move.
 
 The offline report measures a real coverage gap and a separate movement limit. A larger search radius, a new spelling and the new ground alone would not have produced a qualified interaction on the recorded evidence.
+
+## Private evidence and map lookup
+
+The optional [catalog](../rift_taxi/ia/catalog.py) is a local SQLite file created only on explicit request. Neither the controller nor the add-on opens it. [Reproduction commands](../scripts/ia_field/README.md#private-history) use ordinary Taxi journals and validated grid frames. A separate import accepts small, reviewed point lists with their own terms. No third-party database ships with Taxi.
+
+| Partition | Evidence | Default objective lookup |
+| --- | --- | --- |
+| Sighting | Matching journal and selected frame, an observation or a reviewed map reference | Objective role only |
+| Interaction | A fully replayed counted sequence, matching release ledger, target clear, counter steps and in-run quest event | Pre-release destination, subject to the same stage and location checks |
+| Rejected | Candidate with a specific failed eligibility check | Excluded |
+| Failure | Incomplete search or ended trial and reason | Excluded |
+
+Record the full stage tuple, build, typed objective key, indicator including height and radius, role, optional template and optional floor. Require exact stage, build and indicator agreement. A requested floor or template excludes unknowns. Keep the source category, digest and reuse terms. Reimporting an identical observation is idempotent. Cap each partition at 4,096 entries and at 128 per stage by default. The query reads only the requested stage and returns at most 32 sites. The file stores no live actor tags, account, character or input records.
+
+Rank by coarse distance limits, then evidence strength and distance. A measured point within 210 horizontal and 24 vertical is still **unchecked** for obstacles, path length, slope, line of sight and current occupants. Omit neither the spatial distance nor the unknown-height flag when presenting hints. A reviewed map can suggest places to look. It cannot resolve an open-world unit ID without a current observation. Area centers, attackers, assistants, givers and receivers remain distinct. A validated location records a historical correlation with shared progress. It cannot establish who earned final credit or that the location persists.
+
+### Retained import on LEGION
+
+Of the seven runs, five supplied exact stages. Leave the two history-only proposals out of the catalog. Their original files remain unchanged. The 95 joined selected observations collapsed to 40 distinct positions by stage, role and name. Of these, 18 belonged to Gustriders and 19 to Snow Furies. The remaining three were attacker sites. Including five markers gives 45 sightings. Four incomplete field trials supplied failure rows. No historical rejection stream was available. **Zero interactions passed replay.** The private file measured 96 KiB and stayed byte-identical on reimport. The exact Anima objective lookup returned no candidates. Selecting the attacker role found one Terrormaw site.

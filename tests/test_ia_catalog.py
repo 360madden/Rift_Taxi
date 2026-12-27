@@ -1,0 +1,152 @@
+"""Synthetic IA catalog, replay boundary and spatial ranking regressions.
+
+Use throwaway files and the same field/journal mock as the join tests. No
+game setup or third-party catalog is required, including on installed CI.
+"""
+from dataclasses import asdict, replace
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from rift_taxi.ia.catalog import Catalog, Note, Origin
+from rift_taxi.ia.discovery import Stage
+from test_ia_variants import RAW, Q, Z, scene
+from scripts.ia_field import variants
+
+
+STAGE = Stage(Z, Q, 3, "Disable devices 0/6", 6)
+AREA = (20, 4, 5, 10)
+HERE = (1, 2, 3)
+SOURCE = Origin("survey", "1185", "a"*64, "local only")
+
+
+def note(**changes):
+    return replace(Note(STAGE, SOURCE, "objective", (22, 4, 3), "Device", area=AREA), **changes)
+
+
+class CatalogTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name)/"study.sqlite"
+
+    def test_history_survives_session_without_transient_identity(self):
+        with Catalog(self.path) as db:
+            for _ in range(20):
+                db.sighting(note())
+        with Catalog(self.path) as db:
+            self.assertEqual(db.counts(), dict(sighting=1, interaction=0, rejected=0, failure=0))
+            hit, = db.rank(STAGE, HERE, build="1185", area=AREA)
+            self.assertEqual(hit.note, note())
+            self.assertEqual(hit.horizontal, 21)
+            self.assertAlmostEqual(hit.spatial, (21**2+2**2)**.5)
+            self.assertEqual(hit.limit, "unchecked")
+            self.assertIsNone(hit.note.template)
+            self.assertFalse(hasattr(hit, "target"))
+
+    def test_no_cross_stage_floor_radius_template_or_build_matches(self):
+        with Catalog(self.path) as db:
+            db.sighting(note(template="t0000000ABCDEF123", floor="north"))
+            def lookup(stage=STAGE, **fields):
+                options = dict(area=AREA, floor="north", template="t0000000ABCDEF123", build="1185")
+                return db.rank(stage, HERE, **{**options, **fields})
+            self.assertEqual(len(lookup(replace(STAGE, label="Disable devices 4/6"))), 1)
+            for fields in [dict(zone=Z[:-1]+"4"), dict(quest=Q[:-1]+"3"), dict(slot="3"),
+                           dict(slot=1), dict(total=5), dict(label="Disable other #/#")]:
+                self.assertEqual(lookup(replace(STAGE, **fields)), [])
+            for fields in [dict(area=None), dict(area=(20, 4, 5, 9)), dict(area=(20, None, 5, 10)),
+                           dict(floor="south"), dict(build="1182"), dict(template="t0000000ABCDEF122")]:
+                self.assertEqual(lookup(**fields), [])
+            db.sighting(note())
+            self.assertEqual(len(lookup()), 1)  # unknown floor and template cannot fill known ones
+
+    def test_skip_attacker_and_services_and_show_unknown_height(self):
+        with Catalog(self.path) as db:
+            for role in ("giver", "receiver", "attacker", "assist", "marker"):
+                db.sighting(note(role=role, point=HERE))
+            for p in [(2, None, 3), (1, 27, 3), (9, 3, 4), (300, 2, 2)]:
+                db.sighting(note(point=p))
+            self.assertEqual([h.limit for h in db.rank(STAGE, HERE, build="1185", area=AREA)],
+                             ["unchecked", "unknown_height", "height", "radius"])
+            service, = db.rank(STAGE, HERE, area=AREA, build="1185", role="receiver")
+            self.assertEqual(service.note.role, "receiver")
+            self.assertIsNone(db.rank(STAGE, HERE, area=AREA, build="1185")[1].spatial)
+
+    def test_quota_is_separate_for_failures_rejections_and_verified_uses(self):
+        with Catalog(self.path, per_stage=2, capacity=3) as db:
+            db.sighting(note())
+            for i in range(6):
+                db.reject(note(name=f"O{i}"), "owned")
+                db.failure(note(role="marker", point=(i, 1, 2), name=""), "no_match")
+            for i in range(4, 9):
+                db.reject(note(stage=replace(STAGE, slot=i)), "unproved_prop")
+            self.assertEqual(db.counts(), dict(sighting=1, rejected=3, failure=2, interaction=0))
+            self.assertEqual(len(db.rank(STAGE, HERE, build="1185", area=AREA)), 1)
+            self.assertEqual(db.reasons(), {"no_match": 2, "unproved_prop": 3})
+            with self.assertRaises(ValueError):
+                db.sighting(note(origin=replace(SOURCE, source="replay")))
+            with self.assertRaises(ValueError):
+                db.verified(STAGE, AREA, self.path.parent/"missing", "1185")
+            self.assertEqual(db.counts()["interaction"], 0)
+
+    def test_never_guess_invalid_coordinates_or_trust_arbitrary_database(self):
+        with self.assertRaisesRegex(ValueError, "position"):
+            with Catalog(self.path) as db:
+                db.sighting(note())
+                db.sighting(note(point=(2, False, 3)))
+        with Catalog(self.path) as db:
+            self.assertEqual(db.counts()["sighting"], 0)
+            for row in [dict(point=(1, float("nan"), 2)), dict(template="u0000000000000001"),
+                        dict(area=(1, 2, 3, -1)), dict(role="player"), dict(name="x"*300)]:
+                with self.assertRaises(ValueError):
+                    db.sighting(note(**row))
+        other = self.path.with_name("foreign.db")
+        con = sqlite3.connect(other)
+        con.execute("create table other (sample)")
+        con.close()
+        before = other.read_bytes()
+        with self.assertRaisesRegex(ValueError, "catalog"):
+            with Catalog(other):
+                self.fail()
+        self.assertEqual(other.read_bytes(), before)
+
+    def test_field_coordinates_are_selected_positions_and_never_personal_credit(self):
+        selected, marker = scene()
+        result, witnesses = variants.join([selected, marker], [RAW, RAW])
+        self.assertEqual(result, variants.compare([selected, marker], [RAW]))
+        self.assertEqual(witnesses, [("attacker", "Hound", (2, 2, 4))])
+        self.assertEqual(variants.join([selected, marker], [RAW.replace(b"Hound", b"Dog"), RAW])[1], [])
+        self.assertEqual(variants.join([selected], [RAW])[1], [])
+
+    def test_reviewed_points_only_import_as_private_reference_hints(self):
+        from scripts.ia_field.history import load_points
+        data = dict(schema="taxi.ia-points/1", terms="own study only", build="1185",
+                    rows=[dict(stage=asdict(STAGE), role="objective", point=(21, None, 4),
+                               name="Device", area=AREA)])
+        with Catalog(self.path) as db:
+            load_points(db, json.dumps(data).encode())
+            hint, = db.rank(STAGE, HERE, build="1185", area=AREA)
+            self.assertEqual(hint.note.origin.confidence, "reference")
+            self.assertEqual(hint.note.origin.terms, "own study only")
+            self.assertEqual(hint.limit, "unknown_height")
+            for change in [dict(schema="other"), dict(terms=""),
+                           dict(rows=[dict(data["rows"][0], verified=True)]), dict(rows=[])]:
+                with self.assertRaises(ValueError):
+                    load_points(db, json.dumps({**data, **change}).encode())
+
+    def test_field_import_omits_ambiguous_rows_and_does_not_rank_the_attacker(self):
+        from scripts.ia_field.history import retain
+        with Catalog(self.path) as db:
+            failed = dict(reason="no usable interaction target for 30 seconds", completed=False)
+            self.assertEqual(retain(db, scene(), [RAW], SOURCE.sha256, failed)["selected"], 1)
+            self.assertEqual(db.reasons(), {"no_interaction": 1})
+            self.assertEqual(db.rank(STAGE, HERE, build="1185", area=AREA), [])
+            attacker, = db.rank(STAGE, HERE, build="1185", area=AREA, role="attacker")
+            self.assertEqual(attacker.note.point, (2, 2, 4))
+            self.assertEqual(db.counts()["sighting"], 2)
+            rejected = retain(db, scene(), [RAW.replace(b"id=\"u1\"", b"id=\"u2\"")],
+                              SOURCE.sha256, failed)
+            self.assertEqual(rejected["status"], "unknown")
+            self.assertEqual(db.counts()["sighting"], 2)

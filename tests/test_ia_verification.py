@@ -120,16 +120,24 @@ class CheckRunTests(unittest.TestCase):
         self.assertNotIn("verification", json.loads(out))
         self.assertNotIn("91238", out+err)
 
-    def test_single_use_reports_only_the_counter_step_it_preceded(self):
-        """A real release plus the group event cannot account for a skipped use."""
+    def interaction(self, total):
+        """Arrange one verified release and a counter change before completion."""
+        from rift_taxi.ability_facing import IA_FACING_BUILD
+        from rift_taxi.ia.discovery import Stage
+        from rift_taxi.ia.link import fingerprint
+        self.stage = Stage("z0000000100000002", "q0000000300000004", 3, "Use devices #/#", total)
         self.frames.clear()
         del self.events[1:]
         del self.ledger[1:]
         self.frame = combat(flags=0, kind=Kind.PROP, source=Source.INTERACTION, controls=129,
+                            zone=fingerprint(self.stage.zone), quest=fingerprint(self.stage.quest),
+                            objective=fingerprint("3/"+self.stage.label),
                             destination=(18., -9., 3.), reach=3, target_health=0, action=8, hover=8,
-                            done=0, total=2, hits=0, named_hits=0)
+                            done=0, total=total, hits=0, named_hits=0, other_objectives_clear=True)
+        self.scope = self.events[0]["scope"] = asdict(Scope.from_frame(self.frame))
         self.save(self.root/"admission.json", dict(scope=self.scope, observed=9.,
-                  desktop=dict(pid=91238, foreground=True), frame=asdict(self.frame)))
+                  desktop=dict(pid=91238, foreground=True, executable_sha256=IA_FACING_BUILD),
+                  frame=asdict(self.frame)))
         self.tick()
         self.tick()
         seq = self.frame.sequence
@@ -147,9 +155,38 @@ class CheckRunTests(unittest.TestCase):
         self.ledger.append(dict(event="stop", monotonicSeconds=self.at+.02, **status))
         self.events.append(dict(event="stop", at=self.at+.03, status=status, released=True))
         self.result.update(actions=1, casts=0, interactions=1, observations=dict(samples=3, firstDone=0,
-                           firstTotal=2, lastDone=1, lastTotal=2, playerHits=0, objectiveHits=0,
+                           firstTotal=total, lastDone=1, lastTotal=total, playerHits=0, objectiveHits=0,
                            distinctObjectiveTargets=0))
         self.flush()
+
+    def test_only_a_complete_independent_replay_can_supply_historical_interactions(self):
+        from rift_taxi.ia.audit import verified_uses
+        self.assertEqual(verified_uses(self.root), ())  # kills
+        self.interaction(1)
+        use, = verified_uses(self.root)
+        self.assertEqual(use.destination, (18., -9., 3.))
+        self.assertTrue(use.interaction_ready)
+        self.assertEqual(use.done, 0)
+        from rift_taxi.ia.catalog import Catalog
+        with Catalog(self.root.parent/"sample.sqlite") as db:
+            area = (18., -9., 3., 40)
+            with self.assertRaises(ValueError):
+                db.verified(self.stage, area, self.root, "1182")
+            self.assertEqual(db.verified(self.stage, area, self.root, "1185"), 1)
+            hint, = db.rank(self.stage, use.position, build="1185", area=area)
+            self.assertEqual(hint.note.point, use.destination)
+            self.assertEqual(hint.note.origin.confidence, "step-correlated")
+            self.assertEqual(db.counts()["interaction"], 1)
+        self.ledger[2]["action"] = "reserve"
+        self.flush()
+        with self.assertRaises(ValueError):
+            verified_uses(self.root)
+
+    def test_single_use_reports_only_the_counter_step_it_preceded(self):
+        """A real release plus the group event cannot account for a skipped use."""
+        from rift_taxi.ia.audit import verified_uses
+        self.interaction(2)
+        self.assertEqual(verified_uses(self.root), ())
         code, out, err = self.check("--json")
         self.assertEqual(code, 0, (out, err))
         reviewed = json.loads(out)["verification"]

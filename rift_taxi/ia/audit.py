@@ -249,7 +249,8 @@ def _travel(path: Path, proof: dict, deadline: float) -> float:
     return round(observed-start, 3)
 
 
-def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
+def _replay(proof, result, events, ledger, *, path: Path | None = None,
+            uses_out: list[Frame] | None = None) -> dict:
     """Legacy field-only streams need no folder. A trip requires both ledgers."""
     start, ready = next(events), next(ledger)
     t0, deadline = _time(start["at"]), _time(start["deadline"])
@@ -474,6 +475,11 @@ def _replay(proof, result, events, ledger, *, path: Path | None = None) -> dict:
                  "local sight decisions")
     else:
         _require("sight" not in result, "local sight mode")
+    # Keep local observation export after every replay check. A single
+    # released use or group counter is insufficient. Never add private
+    # frames or positions to the user-facing verification report.
+    if uses_out is not None and uses and stats["allInteractionStepsMatched"]:
+        uses_out.extend(uses.locations)
     return dict(seconds=round(logged-t0, 3), releasedInputs=count, combatAtCompletion=finish.combat,
                 forwardPresses=presses, forwardSeconds=round(forward, 3), runningTurns=turns,
                 recoveries=pilot.nav.recoveries, observedTravel=travel, missed=pilot.missed,
@@ -560,6 +566,22 @@ def review_sight(path: Path) -> dict:
 
 def verify(path: Path) -> dict:
     """Cross-check only successful, uninterrupted runs. Never upgrade their exit."""
+    return _verify(path, None)
+
+
+def verified_uses(path: Path) -> tuple[Frame, ...]:
+    """Expose historical frames only for fully correlated, zero-start uses.
+
+    An incomplete correlation returns no locations. Invalid ledgers raise.
+    Travel, when present, must pass the normal separate departure check.
+    Evidence of a field interaction alone can never certify a transfer.
+    """
+    frames: list[Frame] = []
+    _verify(path, frames)
+    return tuple(frames)
+
+
+def _verify(path: Path, uses_out: list[Frame] | None) -> dict:
     try:
         _require(path and runs.read_run(path).success, "a successful in-run completion")
         if (path/"launch.json").exists():
@@ -571,7 +593,7 @@ def verify(path: Path) -> dict:
                  "an uninterrupted run")
         with closing(runs.records(trial/"events.jsonl")) as events, \
              closing(runs.records(trial/"release.jsonl")) as ledger:
-            return _replay(proof, result, events, ledger, path=path)
+            return _replay(proof, result, events, ledger, path=path, uses_out=uses_out)
     except _Mismatch:
         raise
     except (KeyError, TypeError, AttributeError, ValueError, OSError, StopIteration,

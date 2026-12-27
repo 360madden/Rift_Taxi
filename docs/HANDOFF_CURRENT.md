@@ -8,6 +8,8 @@ The 0.7.11 source adds passive [discovery diagnostics and offline range checks](
 
 The [offline investigation](IA_DISCOVERY.md) recovered the field variants and a nine-tile Cape Jule ground patch. The area exceeds the current height allowance even at the lowest cell corner. The saved attacker was a Voracious Terrormaw. There is still no verified automaton position. Preserve the active map and movement limits. Finish the bounded observer and comparative measurements before any further field validation. Dungeon development is deferred.
 
+The [private history tool](../scripts/ia_field/README.md#private-history) retained five direct stage matches, 45 distinct sightings and four failed searches. It excluded two history-only variants. The Anima lookup yielded one attacker site, no objective sites and no verified use. Only full, zero-start replay can contribute validated interaction locations. The local SQLite study has no effect on the launcher or add-on.
+
 ## Earlier status, 26 December 2026 UTC
 
 **The 0.7.10 add-on is installed and reloaded. A fresh autonomous IA clear is still unverified.** Continue on [PR #9](https://github.com/360madden/Rift_Taxi/pull/9), branch `research/journey-automation-reporting`. No run is active. The last check showed full health at the Sanctum starting position, out of the group, with the IA link off.

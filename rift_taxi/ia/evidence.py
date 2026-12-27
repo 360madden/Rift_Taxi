@@ -23,8 +23,14 @@ class InteractionSteps:
         self._pending: Frame | None = None
         self._tried: set[int] = set()
         self._targets: set[int] = set()
-        self.matched = 0
+        # Private replay data only. Preserve the exact pre-release target
+        # location, never a later marker, character position or current ID.
+        self.locations: list[Frame] = []
         self.valid = True
+
+    @property
+    def matched(self) -> int:
+        return len(self.locations)
 
     def released(self, frame: Frame) -> None:
         # A count received during the hold precedes the proven release.
@@ -42,7 +48,7 @@ class InteractionSteps:
             self._pending = None
         if done != self._done:
             if self._pending and done == self._done+1 and not frame.target and not frame.target_health:
-                self.matched += 1
+                self.locations.append(self._pending)
             self._pending, self._done = None, done
 
     def record(self, frame: Frame) -> None:

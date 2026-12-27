@@ -15,8 +15,9 @@ import json
 import math
 from pathlib import Path
 
+from rift_taxi.ia import audit, runs
 from rift_taxi.ia.discovery import Stage
-from rift_taxi.ia.link import Frame, Source, fingerprint
+from rift_taxi.ia.link import Source, fingerprint
 from scripts.ia_field.book import _literal, MAX_BYTES
 
 
@@ -46,6 +47,11 @@ _REASONS = {"objective": Source.OBJECTIVE, "attacker": Source.ATTACKER, "assist"
 
 
 def compare(frames, journals):
+    """Public summary omits locations. Join retains them for private study."""
+    return join(frames, journals)[0]
+
+
+def join(frames, journals):
     """Compare the opening stage only. Withhold ambiguous names or moving circles.
 
     Require identity, stage and independent marker agreement before considering
@@ -95,9 +101,9 @@ def compare(frames, journals):
     if not stages:
         if len(history) == 1:
             out.update(status="history", quest=next(iter(history)))
-        return out
+        return out, []
     if len(stages) != 1:
-        return dict(out, status="ambiguous")
+        return dict(out, status="ambiguous"), []
     stage, rows = next(iter(stages.items()))
     names = defaultdict(set)
     for row in rows:
@@ -109,21 +115,27 @@ def compare(frames, journals):
         found = sources.get(key)
         if found and len(found) == 1 and _near(row, found[0].position):
             names[(reason, key)].add(name)
-    counts, labels = Counter(), defaultdict(set)
-    for (reason, _), alternatives in names.items():
+    counts, labels, witnesses = Counter(), defaultdict(set), []
+    for (reason, key), alternatives in names.items():
         if len(alternatives) == 1:
             counts[reason] += 1
             labels[reason].update(alternatives)
+            # Link sources 3 through 5 carry the selected unit's coordinates.
+            # Do not substitute the player, an area marker or a saved name
+            # with no unique matching frame. Never retain transient unit IDs.
+            point = sources[key][0].destination
+            if point is not None:
+                witnesses.append((reason, next(iter(alternatives)), tuple(point)))
     return dict(out, **asdict(stage), public_id=stage.public_id, status="journal",
-                matches=dict(counts), names={k: sorted(v) for k, v in labels.items()})
+                matches=dict(counts), names={k: sorted(v) for k, v in labels.items()}), witnesses
 
 
 def field_frames(field: Path):
     """Read only retained frames. A selected destination is never a journal marker."""
-    admission = json.loads((field / "admission.json").read_bytes())
-    with (field / "trial" / "events.jsonl").open(encoding="utf-8") as log:
-        frames = [Frame(**r["frame"]) for r in map(json.loads, log) if r["event"] == "frame"]
-    return [Frame(**admission["frame"]), *frames]
+    admission = runs.record(field / "admission.json")
+    log = runs.records(field / "trial" / "events.jsonl")
+    return [audit._frame(admission["frame"]), *(audit._frame(r["frame"]) for r in log
+                                              if r["event"] == "frame")]
 
 
 def main():
