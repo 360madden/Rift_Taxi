@@ -346,17 +346,28 @@ local function surveyCommand(verb)
     -- Repeating "on" cannot renew a running window, even when a stalled
     -- display has yet to observe that its budget is exhausted.
     local wasRunning=survey~=nil
+    local started
     if survey then inWindow() end
     if verb=="survey off" then stopStudy() end
-    if verb=="survey on" and not wasRunning then
+    if (verb=="survey on" or verb=="survey check") and not wasRunning then
         if card:GetVisible() or taxi.linkEpoch then
             print("RIFT Taxi   Turn off IA link and use /rifttaxi hide first.")
             return
         end
         local s,current=fresh()
-        if not s or Inspect.Time.Frame()-s.at>=.35 or current.combat or s.player.combat
-            or Inspect.System.Secure()~=false then
+        if not s or current.combat then
             print("RIFT Taxi   Wait for a fresh player outside combat.")
+            return
+        end
+        -- Check again on every start. A preview is never a cached grant.
+        -- A marker alone needs no unit budget and is still recorded in the
+        -- ordinary journal. Leave an existing study intact on refusal.
+        local plan=taxi.surveyPlan(s,Inspect.Time.Frame())
+        if not plan then
+            print("RIFT Taxi   Wait for a fresh open IA outside combat.")
+            return
+        elseif not plan.subject then
+            print("RIFT Taxi   No searchable unit ("..plan.mode.."). Timer off.")
             return
         end
         local start=studyClock()
@@ -364,11 +375,16 @@ local function surveyCommand(verb)
             print("RIFT Taxi   Survey unavailable without a real-time clock.")
             return
         end
+        if verb=="survey check" then
+            print("RIFT Taxi   survey ready   "..plan.mode.."   "..plain(plan.subject))
+            return
+        end
         local events=Event.Unit and Event.Unit.Availability or {}
         listen("full",events.Full)
         listen("partial",events.Partial)
         listen("none",events.None)
         survey=taxi.newSurvey(8)
+        started=plan.subject
         survey.startedReal,survey.lastReal,survey.stopReal=start,start,start+studySeconds
         study,studyOwner=survey.book,taxi.current.player
         study.stats.elapsed,study.stats.windowSeconds=0,studySeconds
@@ -383,6 +399,7 @@ local function surveyCommand(verb)
         info=info..string.format("   %.1f / %d s",stats.elapsed,stats.windowSeconds)
         if study.stop then info=info.."   "..study.stop end
     end
+    if started then info=info.."   "..fit(plain(started),64) end
     print("RIFT Taxi   survey "..state..info)
 end
 
@@ -465,8 +482,8 @@ local function slash(_,args)
     if verb=="help" then
         print("/rifttaxi   Toggle panel   |   show   hide   status   next   auto")
         print("next cycles watched quests. auto restores automatic selection.")
-        print("survey   survey on   survey off    60 s hidden panel IA observations only.")
-    elseif verb=="survey" or verb=="survey on" or verb=="survey off" then
+        print("survey   survey check   survey on   survey off    60 s hidden panel IA observations only.")
+    elseif verb=="survey" or verb=="survey check" or verb=="survey on" or verb=="survey off" then
         surveyCommand(verb)
     elseif verb=="status" then
         if not fresh() or not details then

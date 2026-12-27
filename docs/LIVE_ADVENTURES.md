@@ -15,8 +15,9 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 | Command | Result |
 | --- | --- |
 | `/rifttaxi status` | Show the current character, full quest and objective, marker coordinates when available, contribution and next hint. |
-| `/rifttaxi survey` | Report the optional [passive study](IA_DISCOVERY.md#opt-in-survey-in-the-0711-source), including rows, lists, errors and overflows. |
-| `/rifttaxi survey on` | Start one passive window of up to 60 real seconds with the panel hidden, link off, a working clock and a fresh player outside combat. Repeating the command during the window cannot extend it. Each load starts disabled. |
+| `/rifttaxi survey` | Report the optional [passive study](IA_DISCOVERY.md#passive-ia-survey), including rows, lists, errors and overflows. |
+| `/rifttaxi survey check` | With the link off and panel hidden, preview the current unit search and its mode. This reads the player and current objective without listing nearby units or starting a timer. During a study it reports status. |
+| `/rifttaxi survey on` | Check the current IA again and show the starting search name. A fresh player outside combat, working clock, hidden panel, link off and searchable objective allow a window of up to 60 real seconds. An unavailable search leaves the previous study intact. Repeating the command during the window cannot extend it. Each load starts disabled. |
 | `/rifttaxi survey off` | Stop the survey and discard transient IDs. Keep this character's bounded local evidence for the next journal save. Showing the panel also ends the survey. |
 | `/rifttaxi next` | Cycle to the next watched personal quest on the panel. |
 | `/rifttaxi auto` | Resume automatic selection. |
@@ -67,7 +68,7 @@ On build 1185 the native question layout reported loaded on an empty screen. Tax
 
 ## One-adventure trial on Windows
 
-Use the **0.7.10 add-on** and the companion from the same package. Update all ten add-on files, including `link.lua`, and reload the UI before enabling the link. Companions from before 0.7.8 cannot read this grid. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
+Use the add-on and companion from the **same package**. Update the complete add-on folder, including `link.lua`, and reload the UI before enabling the link. Companions from before 0.7.8 cannot read this grid. The add-on alone does not move the character. The separate Windows command can send real input. [Gamigo's rules](https://support.gamigo.com/en/support/solutions/articles/201000105505-code-of-conduct-overview) prohibit gameplay automation and the account can be penalized.
 
 For a supervised trial, join one adventure through the game. Either accept the initial travel and check the destination or use the travel option below. Use an unobstructed foreground client, default W forward and A/D turn bindings, a clear walkable area and no chat or unrelated modal window. Keep the cursor and other windows clear of the grid. **Hold F12** or create a file called **STOP** in the preview directory to interrupt. Moving the pointer manually, losing focus or switching characters also stops the run. A brief keystroke can be missed. The red link button turns off the grid. Disabling it cannot cancel an ability already accepted by the game.
 

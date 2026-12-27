@@ -193,6 +193,31 @@ local function finite(x)
     return type(x)=="number" and x>-math.huge and x<math.huge
 end
 
+-- The console and the scheduler must agree on what can be sampled.
+-- Checking a prospective search never allocates a survey, inspects a bag
+-- or seeds the unit queues. Recompute from the fresh sample on scene entry.
+local function eligible(s,now)
+    local p=s and s.player
+    if not p or taxi.linkEpoch or p.combat or taxi.hold(s) or not p.id or not p.zone
+        or not s.quest or s.quest.domain~="instant" or not s.quest.id or s.quest.complete or s.quest.failed
+        or s.ambiguous or not s.objective or s.index==nil
+        or type(s.objective.description)~="string" or #s.objective.description>1024
+        or not s.contribution or not taxi.objectiveOpen(s.objective)
+        or now<s.at or now-s.at>=.35 or not finite(p.coordX) or not finite(p.coordY)
+        or not finite(p.coordZ) or Inspect.System.Secure()~=false then return false end
+    return true
+end
+
+local function resolve(s)
+    local lens={player=s.player,quest=s.quest,objective=s.objective,index=s.index,contribution=s.contribution}
+    lens.task=taxi.planTask(lens,true)
+    return taxi.discoveryPlan(lens),lens
+end
+
+function taxi.surveyPlan(s,now)
+    if eligible(s,now) then return (resolve(s)) end
+end
+
 -- Preserve the journal's original casing, sparse index and total for
 -- external comparison. Changing progress alone does not imply a new task.
 -- A different run, actor, phase, role, zone, discontinuous clock or large
@@ -206,11 +231,10 @@ local function bind(self,s,now)
         or g.label~=label or g.total~=o.count or g.index~=s.index
         or (p.coordX-g.x)^2+(p.coordY-g.y)^2+(p.coordZ-g.z)^2>24^2 then
         self.stats.resets=self.stats.resets+1
-        local lens={player=p,quest=s.quest,objective=o,index=s.index,contribution=s.contribution}
-        lens.task=taxi.planTask(lens,true)
+        local plan,lens=resolve(s)
         g={actor=p.id,shard=p.shard,name=p.name,zone=p.zone,role=p.role,
             run=s.contribution,quest=s.quest.id,label=label,total=o.count,index=s.index,
-            lens=lens,plan=taxi.discoveryPlan(lens),pending={},normal={size=0},
+            lens=lens,plan=plan,pending={},normal={size=0},
             urgent={size=0},refresh=now,farIDs={}}
         self.scene=g
         -- Most counts describe samples. Distinct IDs are scoped to this
@@ -247,6 +271,7 @@ local function record(self,g,item,now,t,reason,kind,distance)
     counts[reason]=(counts[reason] or 0)+1
     local stage=g.summary
     stage.rows=stage.rows+1
+    if reason=="name_variant" then stage.variants=(stage.variants or 0)+1 end
     if reason=="candidate" or reason=="distant" or reason=="partial" then
         stage[reason]=stage[reason]+1
     end
@@ -287,6 +312,16 @@ local function record(self,g,item,now,t,reason,kind,distance)
     if reason=="player" or reason=="unrelated" or reason=="missing"
         or reason=="partial" or reason=="zone" or reason=="no_subject" then return end
     if type(t.name)~="string" or #t.name>256 or #g.label>1024 then return end
+    -- Count all variants above. Save one example of each name per scene,
+    -- at most eight in the whole study, and never evict a prior row.
+    if reason=="name_variant" then
+        if (self.examples or 0)>=8 or #self.book.rows>=64 then return end
+        g.names=g.names or {}
+        local key=t.name:lower()
+        if g.names[key] then return end
+        g.names[key]=true
+        self.examples=(self.examples or 0)+1
+    end
     local row={quest=g.quest,zone=g.zone,slot=g.index,label=g.label,total=g.total,
         reason=reason,kind=kind,name=t.name,mode=g.plan.mode}
     if type(t.type)=="string" and #t.type==17 and t.type:match("^t%x+$") then row.template=t.type end
@@ -358,12 +393,11 @@ local function inspect(self,g,now)
     for i=1,n do
         local item=batch[i]
         local t=results[item.id]
-        record(self,g,item,now,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec))
+        record(self,g,item,now,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec,g.marker))
     end
 end
 
 function Survey:update(s,now,start)
-    local p=s and s.player
     -- Check clock discontinuities even on ticks with no fresh player.
     -- Preserve rate limits across stage changes. A clock reset invalidates
     -- deadlines in the old time base as well as the old scene.
@@ -372,13 +406,7 @@ function Survey:update(s,now,start)
         if now<self.last then self.due,self.allowList=now,now end
     end
     self.last=now
-    if not p or taxi.linkEpoch or p.combat or taxi.hold(s) or not p.id or not p.zone
-        or not s.quest or s.quest.domain~="instant" or not s.quest.id or s.quest.complete or s.quest.failed
-        or s.ambiguous or not s.objective or s.index==nil
-        or type(s.objective.description)~="string" or #s.objective.description>1024
-        or not s.contribution or not taxi.objectiveOpen(s.objective)
-        or now<s.at or now-s.at>=.35 or not finite(p.coordX) or not finite(p.coordY)
-        or not finite(p.coordZ) or Inspect.System.Secure()~=false then
+    if not eligible(s,now) then
         self.scene=nil
         return
     end

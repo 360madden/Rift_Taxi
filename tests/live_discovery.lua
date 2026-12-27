@@ -165,6 +165,112 @@ end
 assert(taxi.newSurvey,"missing bounded observer")
 
 do
+    -- Public maps can suggest a species followed by a role. Only save
+    -- a local, live hostile in the current circle for later review. The
+    -- player can be outside the area. A shared noun is never kill credit.
+    local s=roster(8)
+    s.objective.description="Kill Sandcrawlers"
+    for i=1,8 do
+        local id="unit"..i
+        units[id]=unit(id,"Sandcrawler Warden",210)
+        units[id].relation="hostile"
+    end
+    units.unit2.coordX=155
+    units.unit3.name="Sandcrawler Warden Guard"
+    units.unit4.name="Sandcrawlerling Warden"
+    units.unit5.relation="friendly"
+    units.unit6.health=0
+    units.unit7.owner="another"
+    units.unit8.player=true
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local stage=q.book.stages[1]
+    assert(q.book.counts.name_variant==1 and stage.variants==1,"lost in-area species and role")
+    assert(stage.candidate==0 and stage.distant==0 and not q.scene.follow)
+    local row=q.book.rows[1]
+    assert(#q.book.rows==1 and row.reason=="name_variant" and row.name=="Sandcrawler Warden")
+    assert(row.x==210 and row.mx==211.81 and row.radius==50 and not row.id)
+    assert(not taxi.targetReason(s,units.unit1) and not s.target and not s.nearby)
+    -- Identical names cannot cache a previous location or ownership.
+    s.objective.indicator=nil
+    q:notify("full",{unit1=false},.1)
+    pulse(q,s,.2)
+    assert(q.stats.rows==9 and #q.book.rows==1 and stage.changedMarker)
+    s.objective.indicator={{x=0/0,z=0,radius=50}}
+    q:notify("full",{unit1=false},.25)
+    pulse(q,s,.4)
+    assert(#q.book.rows==1,"invalid center admitted a name variant")
+end
+
+do
+    -- Repeated names must not crowd actual matches out of the 64-row
+    -- evidence ring. Count every sample but keep one example per spelling
+    -- and at most one batch of speculative locations across the window.
+    local s=roster(0)
+    s.objective.description="Kill Sandcrawlers"
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local function arrival(i,name)
+        local t=unit("visitor",name,210)
+        t.relation="hostile"
+        units.visitor=t
+        q:notify("full",{visitor=false},i/5)
+        pulse(q,s,i/5)
+    end
+    arrival(1,"Sandcrawler Warden")
+    arrival(2,"Sandcrawler Warden")
+    assert(#q.book.rows==1 and q.book.stages[1].variants==2)
+    for i=3,15 do arrival(i,"Sandcrawler Guard"..string.char(65+i)) end
+    assert(#q.book.rows==8 and q.book.stages[1].variants==15)
+    arrival(16,"Sandcrawler Pup")
+    assert(q.book.rows[9].reason=="distant" and q.book.stages[1].distant==1)
+end
+
+do
+    -- A purpose clause used to become part of the target name. Long
+    -- instructions silently produced no scan, short ones missed every
+    -- real noun. Exercise the observer, including the active-call boundary.
+    local s=roster(4)
+    s.objective.description="Light the Harbor Lamps so North Coast Lookouts can guide returning ships through fog 2/5"
+    s.objective.countDone=2
+    units.unit1=unit("unit1","Harbor Lamp",150)
+    units.unit2=unit("unit2","North Coast Lookout")
+    units.unit3=unit("unit3","Harbor Lamp Keeper")
+    units.unit4=unit("unit4","Lamp")
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    assert(lists==1 and q.stats.rows==4,"purpose clause suppressed the unit survey")
+    assert(q.book.counts.distant==1 and q.book.counts.unrelated==3)
+    assert(#q.book.rows==1 and q.book.rows[1].name=="Harbor Lamp")
+    assert(q.book.stages[1].label=="Light the Harbor Lamps so North Coast Lookouts can guide returning ships through fog #/#")
+    assert(not taxi.planTask(s) and not taxi.interactTarget(s,units.unit1))
+    assert(not s.task and not s.nearby and not s.target and not s.contribution.attempts)
+    s.objective.description="Repair Harbor Lamps so guards can see 2/5"
+    pulse(q,s,6)
+    assert(q.book.stages[2].distant==1,"short clause leaked into the search name")
+end
+
+do
+    -- A tool, multiple goals or an incomplete clause supplies no single
+    -- safe name. Never drop the tool or shorten an oversized object name.
+    for _,description in ipairs({
+        "Light lamps with a torch so guards can see",
+        "Light lamps so guards can see using a torch",
+        "Light lamps and candles so guards can see",
+        "Light lamps so guards can see and open the gate",
+        "Light lamps so", "Light lamps so guards can", "Light lamps so guards escape",
+        "Light lamps so guards can see so scouts can return",
+        "Light "..string.rep("x",65).." so guards can see"
+    }) do
+        local s=roster(1)
+        s.objective.description=description
+        local q=taxi.newSurvey(8)
+        pulse(q,s,0)
+        assert(lists==0 and q.stats.rows==0 and q.book.stages[1].marker,description)
+    end
+end
+
+do
     local s=roster(0)
     s.contribution.pendingPickup={name="leave this alone"}
     local q=taxi.newSurvey(8)
@@ -561,6 +667,12 @@ do
     pulse(q,s,0)
     pulse(q,s,.2)
     assert(q.book.stages[1].namedFar3D==2 and q.book.stages[1].distinctFarIDs==1)
+    -- Include a separate speculative name in the inert importer check.
+    -- It must never be ranked as a sighting, use or failed site.
+    s.objective.description="Kill Sandcrawlers"
+    t.name,t.relation="Sandcrawler Ranger","hostile"
+    pulse(q,s,6)
+    assert(q.book.stages[2].variants==1)
     local function literal(value)
         if type(value)=="string" then return string.format("%q",value) end
         if type(value)~="table" then return tostring(value) end

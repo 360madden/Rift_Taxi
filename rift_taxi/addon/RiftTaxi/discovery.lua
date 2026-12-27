@@ -27,7 +27,14 @@ function taxi.discoveryPlan(s)
     -- of the shared matcher and secure button search name.
     local hint=subject=="storm legion automata" and "storm legion automaton" or nil
     local hunt=mode=="hunt" or mode=="destructible"
-    return {mode=mode,subject=subject,hint=hint,label=taxi.label(o),index=s.index,quest=s.quest.id,
+    -- Some maps name a species followed by a role. Only derive a pattern
+    -- from a single plural noun. Do not add this rule to the live matcher.
+    local variant
+    if mode=="hunt" and subject and #subject<=64 and subject:match("^%a+s$") then
+        local root=taxi.searchName(subject)
+        if #root>=5 and root~=subject then variant="^"..root.." %a%a%a+$" end
+    end
+    return {mode=mode,subject=subject,hint=hint,variant=variant,label=taxi.label(o),index=s.index,quest=s.quest.id,
         hunt=hunt,leaders=hunt and taxi.leaderGroup(subject),family=hunt and taxi.creatureFamily(subject)}
 end
 
@@ -42,11 +49,14 @@ end
 -- health can establish eligibility, even for two identical names.
 local function possible(plan,name)
     if type(name)~="string" or name==plan.miss then return false end
-    if plan.hint and taxi.words(name)==plan.hint then return true,true end
+    if plan.hint and taxi.words(name)==plan.hint then return true,"spelling" end
     local subject=plan.subject
     if plan.hunt then
         if taxi.matches(subject,name) or (plan.leaders and taxi.leaderName(subject,name))
             or (plan.family and taxi.familyName(subject,name)) then return true end
+        if plan.variant and #name<=64 and name:lower():match(plan.variant) then
+            return true,"name_variant"
+        end
     elseif taxi.exactSubject(subject,name) then return true end
     if #name<=256 then plan.miss=name end
     return false
@@ -55,7 +65,7 @@ end
 -- Return reason, semantic class and (when measured) 3D world distance.
 -- Resolve a specifier only after cheap filters. False specifiers can still
 -- describe a visible unit. As in client.lua they prove no owner or binding.
-function taxi.reviewUnit(plan,s,t,id,spec)
+function taxi.reviewUnit(plan,s,t,id,spec,marker)
     if type(t)~="table" or not id or t.id~=id then return "missing" end
     if t.player or id==s.player.id then return "player" end
     if t.availability~="full" then return "partial" end
@@ -63,7 +73,18 @@ function taxi.reviewUnit(plan,s,t,id,spec)
     if not plan or not plan.subject then return "no_subject" end
     local match,hint=possible(plan,t.name)
     if not match then return "unrelated" end
-    local objective=taxi.targetReason(s,t)=="objective"
+    -- Use the current journal circle already resolved for this sample.
+    -- A name variant is only a rejection for offline study, even nearby.
+    -- Reject cheap mismatches before any owner lookup or distance work.
+    if hint=="name_variant" and (not marker or not finite(marker.x)
+        or not finite(marker.z) or not finite(marker.radius)
+        or marker.radius<=0 or marker.radius>=255 or t.relation~="hostile"
+        or t.owner or not finite(t.health) or t.health<=0
+        or not finite(t.coordX) or not finite(t.coordZ)
+        or (t.coordX-marker.x)^2+(t.coordZ-marker.z)^2>marker.radius^2) then
+        return "unrelated"
+    end
+    local objective=not hint and taxi.targetReason(s,t)=="objective"
     if plan.hunt and not hint and not objective and not taxi.exactSubject(plan.subject,t.name) then
         return "unrelated"
     end
@@ -73,7 +94,7 @@ function taxi.reviewUnit(plan,s,t,id,spec)
     if not finite(t.coordX) or not finite(t.coordY) or not finite(t.coordZ) then return "no_position" end
     local distance=taxi.distance(s.player,t)
     if not finite(distance) then return "no_position" end
-    if hint then return "spelling",plan.mode,distance end
+    if hint then return hint,plan.mode,distance end
     local kind,reason=taxi.interactTarget(s,t,true)
     if not kind and objective then kind=plan.mode=="destructible" and "destructible" or "hunt" end
     if not kind and plan.mode=="escort" and type(spec)=="string" and taxi.escortTarget(s,t) then

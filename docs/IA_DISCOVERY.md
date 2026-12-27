@@ -117,7 +117,15 @@ Rank by coarse distance limits and overlap with the indicator, then evidence str
 
 Of the seven runs, five supplied exact stages. Leave the two history-only proposals out of the catalog. Their original files remain unchanged. The 95 joined selected observations collapsed to 40 distinct positions by stage, role and name. Of these, 18 belonged to Gustriders and 19 to Snow Furies. The remaining three were attacker sites. Including five markers gives 45 sightings. Four incomplete field trials supplied failure rows. No historical rejection stream was available. **No retained trial supplied a verified interaction.** The private file measured 96 KiB and stayed byte-identical on reimport. The exact Anima objective lookup returned no candidates. Selecting the attacker role found one Terrormaw site.
 
-## Opt-in survey in the 0.7.11 source
+## Passive IA survey
+
+**Build 1185, add-on 0.7.12.** One passive observation stopped at 60.0 seconds. Event hooks attached and the marker was retained. The observer requested zero unit lists and zero detail rows. The full journal instruction included a purpose clause. Replaying it through the installed version produced a 72-byte proposed name, over the 64-byte limit. The observer kept the marker and skipped the unit search. This window gives no evidence about visibility, range, frame cost or absence of units.
+
+**Source 0.7.13.** With an open adventure, link off and panel hidden, `/rifttaxi survey check` previews the subject without starting the timer or replacing the previous study. `/rifttaxi survey on` repeats the check automatically. A stage with no usable subject cannot start a window. If a running survey moves to such a stage, the normal timer continues and the marker can still be recorded. A search name alone cannot establish that RIFT exposes a corresponding unit.
+
+The passive task parser can separate a named operation from a complete purpose clause such as “Light Harbor Lamps so guards can see”. Tool requirements take precedence. The full text still identifies the stage and the active task parser is unchanged. The observer checks names and distances on the usual schedule.
+
+A single plural hunt noun may also appear as a singular followed by a role. A living hostile with that name inside the current indicator can be recorded as a rejected `name_variant`. This comparison uses the existing nearest marker and horizontal radius. Height, reachability and credit remain separate questions. The observer counts repeated samples, keeps one example per name per scene, and saves at most eight examples per study without displacing any existing row. These examples do not generate candidates, follow-up requests, ranked sites or controls.
 
 The [survey commands](LIVE_ADVENTURES.md) require explicit opt-in. A session lasts at most 60 seconds from the start command. Loading, combat and a paused display consume time in that window. Before scheduling new work, both event and update handlers check the real clock. A missing or reversed clock prevents further sampling. No code can interrupt a public API call already in progress. A repeated start during the window does not extend it. The simulator can run the underlying scheduler longer to test queue stability.
 
@@ -129,7 +137,7 @@ The [observer](../rift_taxi/addon/RiftTaxi/survey.lua) is dormant by default. It
 - A scene owns all temporary IDs. Rebuild on a clock discontinuity, different actor, shard, zone, role, run, slot, stage, required total, or a position jump above 24 between samples. Retain no queue across unavailable samples. A changing fraction within the same stage does not trigger a new list. [Frame time](https://www.seebs.net/rift/pts/inspect_time_frame.html) schedules work. [Real time](https://www.seebs.net/rift/pts/inspect_time_real.html) measures elapsed time within individual calls. Never compare those clocks to one another.
 - The journal records 16 recent scene summaries and 64 recent relevant unit observations. Counts measure samples. It records the marker separately from the unit, horizontal and 3D range, vertical change, reason, and a template only when the expected type namespace is present. It omits player and unrelated unit names. A scene with no usable subject does no unit scan. Broad scenery, an inventory-dependent task and ground-only goals may remain unresolved. If an engine call fails, lost data cannot be interpreted as a negative sighting.
 
-These are offline-tested behaviors. The public reference describes signals and arguments. It does not verify this client's actual event completeness, visibility distance, data types, prop coverage, timer cost or throughput. No installation or live test of 0.7.11 has taken place.
+The public reference describes signals and arguments. The 0.7.12 observation verifies the real timer and journal save. Event completeness, visibility distance, prop coverage, API cost and throughput still need live evidence. The 0.7.13 changes have only been tested offline.
 
 ### What an unlinked survey can measure
 

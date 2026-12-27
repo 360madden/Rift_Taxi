@@ -187,6 +187,30 @@ class CatalogTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_survey(db, bad, "1185")
 
+    def test_elapsed_window_without_a_subject_is_not_an_empty_search(self):
+        from scripts.ia_field.history import load_survey
+        # Even working event hooks and 60 elapsed seconds do not mean the
+        # observer ever requested a single unit. Keep the marker usable.
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,events=true,
+            stop="time_limit",stats={elapsed=60,windowSeconds=60,lists=0,rows=0,
+            errors=0,overflows=0},rows={},stages={{zone="z0000000800000003",
+            quest="qFFFFFFFE00000002",slot=3,label="Go to camp",mode="marker",
+            rows=0,sweeps=0,candidate=0,distant=0,marker={
+            x=20,y=4,z=5,radius=30,distance=22,elevation=2}}}}}'''
+        with Catalog(self.path) as db:
+            report = load_survey(db, raw, "1185")
+            scene, = report["coverage"]
+            self.assertEqual(scene["search"], "no_subject")
+            self.assertEqual(scene["indicator"]["horizontal"], 22)
+            self.assertIsNone(report["slice_targets"])
+            # An unsupported mode is private input. No reason to expose it
+            # or guess why it had no samples. Legacy studies can lack mode.
+            for new in (b'mode="private",', b'mode="operate",', b''):
+                other = load_survey(db, raw.replace(b'mode="marker",', new), "1185")
+                self.assertEqual(other["coverage"][0]["search"], "no_rows")
+                self.assertNotIn("private", str(other))
+            self.assertFalse(any(db.counts().values()))
+
     def test_empty_search_keeps_marker_and_measured_window_but_never_promotes_it(self):
         from scripts.ia_field.history import load_survey
         # Simulate an IA where the subject was never even listed. Preserve
@@ -205,11 +229,20 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(report["cost"]["comparisons"], 8)
             self.assertEqual(report["cost"]["elapsed"], 60)
             self.assertEqual(report["slice_targets"], {"p95": True, "p99": True})
+            self.assertEqual(report["coverage"][0]["search"], "no_candidate")
             marker = report["coverage"][0]["indicator"]
             self.assertEqual(marker, dict(horizontal=22, dy=2, radius=10, changed=False))
             self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
             self.assertEqual(db.rank(STAGE, HERE, area=AREA, build="1185"), [])
             self.assertEqual(db.counts()["sighting"], 0)
+            # The bounded row ring may have wrapped. A remaining stage
+            # count still prevents treating plausible names as a blank site.
+            variant = raw.replace(b"rows=8", b"rows=8,variants=2")
+            scene, = load_survey(db, variant, "1185")["coverage"]
+            self.assertEqual(scene["search"], "name_variant")
+            for value in (b"9", b"0.5", b"true", b"-1"):
+                with self.assertRaises(ValueError):
+                    load_survey(db, variant.replace(b"variants=2", b"variants=" + value), "1185")
             for old, new in [(b"elapsed=60", b"elapsed=61"), (b'stop="time_limit"', b'stop="stray"'),
                              (b"over500=1", b"over500=9"), (b"elevation=2", b"elevation=true"),
                              (b"distance=22", b"distance=-1"), (b"events=false", b"events=1")]:
@@ -218,6 +251,7 @@ class CatalogTests(unittest.TestCase):
             partial = raw.replace(b"sweeps=1", b"sweeps=0").replace(b"over250=5", b"over250=6")
             partial = partial.replace(b"y=4,", b"").replace(b",elevation=2", b"")
             result = load_survey(db, partial, "1185")
+            self.assertEqual(result["coverage"][0]["search"], "inconclusive")
             self.assertIsNone(result["coverage"][0]["indicator"]["dy"])
             self.assertFalse(result["slice_targets"]["p95"])
             self.assertEqual(db.counts()["failure"], 1)

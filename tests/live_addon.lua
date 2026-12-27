@@ -676,7 +676,35 @@ do
     assert(slash("survey on"):find("hide",1,true),"survey should require hidden panel")
     slash("hide")
     tick()
-    assert(slash("survey on"):find("survey on",1,true))
+    -- Inspect the same passive name the observer would use. Checking it
+    -- must cost no list, detail batch, event subscription or study window.
+    local original,readCount,listing=q.objective[3].description,reads,Inspect.Unit.List
+    local listCalls=0
+    Inspect.Unit.List=function() listCalls=listCalls+1 return listing() end
+    q.objective[3].description="Light Lamps so Harbor Keepers can guide returning ships through the eastern channel 2/3"
+    tick()
+    local ready=slash("survey check")
+    assert(ready:find("ready",1,true) and ready:find("lamps",1,true) and not ready:find("keepers",1,true),ready)
+    tick()
+    assert(not RiftTaxiJournal.discovery and not handlers.full and slash("survey"):find("survey off",1,true))
+    -- A change after the check must be re-evaluated at start. A travel
+    -- instruction can still be journaled but cannot seed a unit scan.
+    q.objective[3].description="Go to camp"
+    tick()
+    assert(slash("survey on"):find("marker",1,true))
+    q.objective[3].description="Use the bell on Scouts"
+    tick()
+    assert(slash("survey check"):find("need_tool",1,true))
+    assert(slash("survey on"):find("need_tool",1,true))
+    journal={}
+    tick()
+    assert(slash("survey on"):find("open IA",1,true))
+    tick()
+    assert(not handlers.full and not RiftTaxiJournal.discovery and reads==readCount and listCalls==0)
+    q.objective[3].description,journal,Inspect.Unit.List=original,{q1=true},listing
+    tick()
+    local started=slash("survey on")
+    assert(started:find("survey on",1,true) and started:find("scouts",1,true),started)
     tick()
     local log=RiftTaxiJournal.discovery
     assert(log and log.version==1 and log.stats.rows==6 and log.counts.candidate==2)
@@ -702,6 +730,13 @@ do
     tick()
     assert(n==reads and RiftTaxiJournal.discovery==log)
     assert(log.stop=="error","optional failure needs a distinct receipt")
+    -- A refused replacement must not erase the previous study.
+    q.objective[3].description="Go to camp"
+    tick()
+    assert(slash("survey on"):find("marker",1,true))
+    q.objective[3].description=original
+    tick()
+    assert(RiftTaxiJournal.discovery==log and reads==n and slash("survey"):find("survey off",1,true))
 
     -- The approved observation interval is defined by elapsed real time,
     -- including periods with no updates. An event can arrive before the

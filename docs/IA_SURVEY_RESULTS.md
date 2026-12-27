@@ -6,6 +6,20 @@
 
 This is a synthetic comparison. No RIFT process, field input, user data or network participated. The measurements include Lua, local API doubles and the Python/Lua call boundary. They exclude the actual game engine, its event delivery, rendering, the rest of the add-on, the OS input path and any future communication bridge. **No live FPS, useful detection distance or gameplay success follows.** The 20.283 ms historical native position acquisition is a different operation on an older build.
 
+## Follow-up with 0.7.13 source
+
+After the 0.7.12 marker-only observation, the 0.7.13 source passed a shorter offline repeat. Each of three passes ran the full 11-case benchmark with six methods, `--repeat 3 --seconds 60`, for 594 synthetic trials in total. These figures cover modeled list or batch slices. The deployed 0.7.12 window produced no such slices.
+
+| Method | p95 range, ms | p99 range, ms | Worst, ms | Workloads within both by pass |
+| --- | ---: | ---: | ---: | --- |
+| Existing active scan | 1.697–1.706 | 1.964–2.048 | 2.839 | 1 / 1 / 1 |
+| Passive, 8 at 48/s | 0.076–0.079 | 0.158–0.168 | 0.621 | 11 / 11 / 11 |
+| Passive, 16 at 48/s | 0.150–0.180 | 0.262–0.312 | 0.592 | 11 / 11 / 9 |
+| Passive, 24 at 48/s | 0.225–0.228 | 0.369–0.388 | 0.686 | 9 / 9 / 9 |
+| Passive, 8 plus map | 0.075–0.084 | 0.210–0.241 | 4.168 | 9 / 10 / 9 |
+
+The eight-row observer stayed within 48 rows per rolling modeled second. In the 1,920-unit crowd its latest first detection was still 39.83 seconds. Keep the current budget and evaluate real client costs separately. Differences between benchmark sessions can reflect host conditions and trial counts. The longer comparison below predates these changes.
+
 ## Time spent per slice
 
 A slice here is a modeled frame containing a unit list or batch detail request. Per-method percentiles pool only those slices. The current scanner's many single-winner rechecks would obscure the cost of full searches. The last column of the detailed first-pass table separately includes every measured tick, including event delivery, snapshot iteration, rechecks and idle calls, averaged over the modeled time. A shorter slice can come with more calls.

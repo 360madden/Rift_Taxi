@@ -52,6 +52,23 @@ local function noun(phrase)
     if #n>=3 and #n<=64 and not n:match("players?$") then return n end
 end
 
+-- A purpose describes the beneficiary, not part of the object's name.
+-- Parse only a complete "so [that] ... can ..." after the tool checks.
+-- A second step or alternative makes the proposed shortcut ambiguous.
+-- The survey still uses noun's normal length, location and player rules.
+local function surveyObject(tail)
+    if tail:match(" so$") then return end
+    local object,purpose=tail:match("^(.-) so (.+)$")
+    if not object then return tail end
+    local actor,action=purpose:match("^(.-) can (%a.+)$")
+    if not actor or actor=="that" or not actor:match("%a") then return end
+    if action:find(" can ",1,true) or (" "..purpose.." "):find(" so ",1,true) then return end
+    for word in tail:gmatch("%S+") do
+        if word=="and" or word=="or" then return end
+    end
+    return object
+end
+
 local function sameItem(a,b)
     return taxi.exactSubject(a,b) or taxi.exactSubject(b,a)
 end
@@ -310,7 +327,10 @@ function taxi.planTask(s,observeOnly)
     end
     if operations[verb] or (not taxi.interactSubject(o)
         and (verb=="release" or verb=="activate" or verb=="rescue" or verb=="free")) then
-        local subject=noun(tail)
+        -- Do not change active resolution or shorten the saved label.
+        local name=tail
+        if observeOnly then name=surveyObject(tail) end
+        local subject=noun(name)
         if subject then return {mode="operate",subject=subject} end
     end
     return acquisition(o,verb,tail,observeOnly)

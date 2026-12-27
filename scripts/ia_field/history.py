@@ -224,7 +224,7 @@ def load_survey(db, raw, build):
     origin = Origin("survey", build, hashlib.sha256(raw).hexdigest(), "local only")
     rows = _ring(report, "rows", 64)
     stages = _ring(report, "stages", 16)
-    rejected = {"spelling", "relation", "owned", "rebound", "unproved_prop", "ineligible",
+    rejected = {"spelling", "name_variant", "relation", "owned", "rebound", "unproved_prop", "ineligible",
                 "spent", "excluded", "combat", "no_position", "loot_owner"}
     last = report.get("last", 0)
     if (type(last) is not int or (len(rows) < 64 and last != len(rows))
@@ -272,8 +272,14 @@ def load_survey(db, raw, build):
         if any(type(summary.get(k)) is not int or summary[k] < 0
                for k in ("rows", "candidate", "distant", "sweeps")):
             raise ValueError("invalid survey summary")
+        # Older studies lack the optional variant count. A single sample
+        # cannot be both a plausible name and an actual subject match.
+        variants = summary.get("variants", 0)
+        if (type(variants) is not int or variants < 0
+                or variants + summary["candidate"] + summary["distant"] > summary["rows"]):
+            raise ValueError("invalid survey match counts")
         values = _counters(summary, "rows partial named positioned unknownHeight namedFarXZ namedFar3D "
-                           "maxNamed3D distinctFarIDs farXZ far3D candidate distant sweeps pairs rechecks expired")
+                           "maxNamed3D distinctFarIDs farXZ far3D candidate distant variants sweeps pairs rechecks expired")
         for sub, total in (("namedFarXZ", "farXZ"), ("namedFar3D", "far3D"), ("pairs", "distant"),
                            ("distinctFarIDs", "farXZ"), ("distant", "far3D")):
             if values.get(sub, 0) > values.get(total, values["rows"]):
@@ -284,11 +290,24 @@ def load_survey(db, raw, build):
         values["public_id"] = _stage(summary).public_id
         marker, area = _indicator(summary)
         values["indicator"] = marker
-        coverage.append(values)
-        if (intact and not (marker and marker["changed"]) and summary["sweeps"]
-                and summary["rows"] and not (summary["candidate"] or summary["distant"])):
+        # A timed window can spend its entire budget recording a marker.
+        # Keep this distinct from a completed search. Only expose fixed
+        # classifications, never copy arbitrary mode or instruction text.
+        if not summary["rows"]:
+            no_subject = (not summary["sweeps"] and summary.get("mode") in
+                          ("marker", "ground", "defense", "need_tool"))
+            values["search"] = "no_subject" if no_subject else "no_rows"
+        elif summary["candidate"] or summary["distant"]:
+            values["search"] = "observed_match"
+        elif variants:
+            values["search"] = "name_variant"
+        elif intact and not (marker and marker["changed"]) and summary["sweeps"]:
+            values["search"] = "no_candidate"
             note = Note(_stage(summary), origin, "unknown", None, "", area)
             pending.append((db.failure, (note, "survey_no_candidate")))
+        else:
+            values["search"] = "inconclusive"
+        coverage.append(values)
     for action, args in pending:
         action(*args)
     return dict(observations=len(rows), repeat_sightings=pairs, coverage=coverage,
