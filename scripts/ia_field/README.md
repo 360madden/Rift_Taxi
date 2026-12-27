@@ -119,13 +119,25 @@ Example query for this fictional study. The result is an unknown-height referenc
 
 ### Retained observation study
 
-For an existing saved study, run `python -B -m scripts.ia_field.history $db survey $journal --build 1185` only if a separate record of that session identifies 1185. This is a declared build. The add-on cannot authenticate it. The importer uses the same bounded data-only parser as the practice tool. An independent exact stage is still required for lookup. A completed sweep with observations and no candidate is stored as a survey failure. It says nothing about unloaded or unexposed objects.
+For an existing saved study, run `python -B -m scripts.ia_field.history $db survey $journal --build 1185` only if a separate record of that session identifies 1185. This is a declared build. The add-on cannot authenticate it. The importer uses the same bounded data-only parser as the practice tool. An independent exact stage is still required for lookup. When reviewing a previous import, use a fresh catalog and preserve the original. Reimporting does not delete earlier failure records.
 
-Check `coverage[].search` before interpreting a timed window. `no_subject` means the stage had no usable unit subject. `no_rows` means no detail rows were counted. `observed_match` includes distant results. A `name_variant` is a rejected species and role hypothesis and prevents a negative site even if the example has rolled out of the history. Only `no_candidate` records a failed search. `inconclusive` covers incomplete or unreliable negative results. Check the separate counters, end reason and marker change flag for context. Missing timing estimates are unknown.
+Check `coverage[].search` for each scene before interpreting a timed window.
+
+| Result | Evidence |
+| --- | --- |
+| `no_subject` | The stage had no usable name to search for. |
+| `no_rows` | The observer counted no detail rows. |
+| `no_named_units` | The observer counted rows but explicitly recorded zero usable names. A player-only sweep is one example. |
+| `observed_match` | The observer found a near or distant match. |
+| `name_variant` | A rejected species and role hypothesis prevents a negative site even after its example rolls out of history. |
+| `no_candidate` | A completed sweep in an intact scene with evidence of names found no candidate. Only this result stores a survey failure. |
+| `inconclusive` | The evidence cannot support a negative result. For older records without a name count, a positive far-name counter can establish name exposure. |
+
+Even a recorded failure says nothing about unloaded objects. Counts refer to samples and can include the same unit more than once.
 
 The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.
 
-The 60-second panel window records elapsed real seconds and a stop reason. Check `events_supported`, `stop`, `cost`, `coverage` and `slice_targets` in the import summary. The threshold checks use the fraction of timed list or batch slices over budget. No timed sample means unknown. `diffNew` counts new IDs found by membership comparison before queue admission. The marker range and elevation in `indicator` refer to the first observed indicator in that scene. A changed marker, observer error, overflow, clock fault or missing end to the timed window excludes a negative site. Inspect coverage even after a normal timeout, as the baseline can still be incomplete.
+The 60-second panel window records elapsed real seconds and a stop reason. Check `events_supported`, `stop`, `cost`, `coverage` and `slice_targets` in the import summary. The threshold checks use the fraction of timed list or batch slices over budget. They remain unknown without timed samples or a positive slice measurement. A recorded threshold crossing supplies that evidence for older exports lacking the peak. Neither the wall timer nor an event callback can resolve slice timing. `diffNew` counts new IDs found by membership comparison before queue admission. The marker range and elevation in `indicator` refer to the first observed indicator in that scene. A changed marker, observer error, overflow, clock fault or missing end to the timed window excludes a negative site. Inspect coverage even after a normal timeout, as the baseline can still be incomplete.
 
 ### Check historical approach geometry
 

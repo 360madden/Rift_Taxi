@@ -156,6 +156,7 @@ def _window(report):
     Nearest-rank p95 is at most 250 us if at most 5% of timed slices
     exceeded 250. Analogously for p99. These are pass/fail estimates for
     observed list/batch slices only, never frame timings or live FPS.
+    A clock that never advanced within a slice gives no timing verdict.
     Earlier offline fixtures lack the panel clock and stop metadata.
     """
     cost = _counters(report.get("stats", {}),
@@ -173,7 +174,14 @@ def _window(report):
     n, upper, tail = (cost.get(k, 0) for k in ("timed", "over250", "over500"))
     if any(type(v) is not int for v in (n, upper, tail)) or not tail <= upper <= n:
         raise ValueError("invalid timing counts")
-    limits = dict(p95=20*upper <= n, p99=100*tail <= n) if n else None
+    peak = cost.get("maxSliceUs")
+    if peak is not None and ((peak > 250) != bool(upper) or (peak > 500) != bool(tail)):
+        raise ValueError("survey timing peak disagrees with threshold counts")
+    # The panel counts timed attempts even if both calls to the real
+    # clock returned the same value. A positive peak (or a threshold
+    # crossing in an older export without the peak) shows some resolution.
+    # Neither the 60 s wall timer nor a callback peak establishes that.
+    limits = dict(p95=20*upper <= n, p99=100*tail <= n) if n and (peak or upper) else None
     return dict(cost=cost, events_supported=events, stop=stop, slice_targets=limits)
 
 
@@ -267,8 +275,8 @@ def load_survey(db, raw, build):
               and ("windowSeconds" not in cost or window["stop"] is not None))
     coverage = []
     for summary in stages.values():
-        # A full iteration that saw no candidates is a search outcome.
-        # An interrupted, empty or unsupported survey is inconclusive.
+        # A sweep drains a list of IDs. Only some IDs expose a name for
+        # matching. Evaluate that evidence separately for each scene.
         if any(type(summary.get(k)) is not int or summary[k] < 0
                for k in ("rows", "candidate", "distant", "sweeps")):
             raise ValueError("invalid survey summary")
@@ -280,6 +288,17 @@ def load_survey(db, raw, build):
             raise ValueError("invalid survey match counts")
         values = _counters(summary, "rows partial named positioned unknownHeight namedFarXZ namedFar3D "
                            "maxNamed3D distinctFarIDs farXZ far3D candidate distant variants sweeps pairs rechecks expired")
+        # These buckets can now establish coverage. Fractional counts
+        # and names attributed to partial rows cannot support a search.
+        if any(type(values.get(k, 0)) is not int for k in ("named", "namedFarXZ", "namedFar3D", "partial")):
+            raise ValueError("invalid survey exposure count")
+        named = values.get("named")
+        # Both far buckets can include the same unit. Their maximum is
+        # a lower bound for legacy exports that lack the overall count.
+        far_names = max(values.get("namedFarXZ", 0), values.get("namedFar3D", 0))
+        seen_names = named if named is not None else far_names
+        if far_names > seen_names or seen_names + values.get("partial", 0) > values["rows"]:
+            raise ValueError("inconsistent survey name counts")
         for sub, total in (("namedFarXZ", "farXZ"), ("namedFar3D", "far3D"), ("pairs", "distant"),
                            ("distinctFarIDs", "farXZ"), ("distant", "far3D")):
             if values.get(sub, 0) > values.get(total, values["rows"]):
@@ -301,7 +320,11 @@ def load_survey(db, raw, build):
             values["search"] = "observed_match"
         elif variants:
             values["search"] = "name_variant"
-        elif intact and not (marker and marker["changed"]) and summary["sweeps"]:
+        elif named == 0:
+            # survey.lua excludes players, missing, partial and cross-zone
+            # details from named. None of them tests the objective name.
+            values["search"] = "no_named_units"
+        elif seen_names and intact and not (marker and marker["changed"]) and summary["sweeps"]:
             values["search"] = "no_candidate"
             note = Note(_stage(summary), origin, "unknown", None, "", area)
             pending.append((db.failure, (note, "survey_no_candidate")))

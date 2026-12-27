@@ -211,6 +211,80 @@ class CatalogTests(unittest.TestCase):
                 self.assertNotIn("private", str(other))
             self.assertFalse(any(db.counts().values()))
 
+    def test_unresolved_slice_timing_cannot_pass_the_thresholds(self):
+        from scripts.ia_field.history import load_survey
+        # The wall clock advances for the minute even when a slice starts
+        # and ends on the same tick. Event callbacks use a separate clock
+        # sample and cannot supply missing list or batch measurements.
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,events=true,
+            stop="time_limit",stats={elapsed=60,windowSeconds=60,lists=7,
+            timed=7,maxSliceUs=0,maxEventUs=12.5},rows={},stages={}}}'''
+        with Catalog(self.path) as db:
+            for sample in (raw, raw.replace(b"maxSliceUs=0,", b"")):
+                report = load_survey(db, sample, "1185")
+                self.assertEqual(report["cost"]["timed"], 7)
+                self.assertEqual(report["cost"]["elapsed"], 60)
+                self.assertIsNone(report["slice_targets"])
+            # The full distribution is not available. Test the observed
+            # count thresholds at both boundaries with real nonzero peaks.
+            for peak, expected in [(b"250", (True, True)),
+                                   (b"500,over250=1", (False, True)),
+                                   (b"501,over250=1,over500=1", (False, False))]:
+                sample = raw.replace(b"maxSliceUs=0", b"maxSliceUs="+peak)
+                self.assertEqual(load_survey(db, sample, "1185")["slice_targets"],
+                                 {"p95": expected[0], "p99": expected[1]})
+            for bad in (b"0,over250=1", b"251", b"501,over250=1", b"500,over250=1,over500=1"):
+                with self.assertRaises(ValueError):
+                    load_survey(db, raw.replace(b"maxSliceUs=0", b"maxSliceUs="+bad), "1185")
+
+    def test_completed_list_without_nonplayer_names_does_not_mark_a_failed_site(self):
+        from scripts.ia_field.history import load_survey
+        # A list can drain entirely while the only detail requests are
+        # players. Positions, partial rows and sweeps do not supply a name
+        # to compare. Keep the indicator without penalizing that location.
+        raw = b'''RiftTaxiJournal={version=2, discovery={version=1,events=true,
+            stop="time_limit",stats={elapsed=60,windowSeconds=60,errors=0,overflows=0},
+            counts={player=3},rows={},stages={{zone="z0000000800000003",
+            quest="qFFFFFFFE00000002",slot=3,label="Kill beetles #/#",mode="hunt",
+            total=4,rows=3,sweeps=2,candidate=0,distant=0,named=0,positioned=0,
+            marker={x=20,y=4,z=5,radius=10,distance=22,elevation=2}}}}}'''
+        with Catalog(self.path) as db:
+            partial = raw.replace(b"player=3", b"partial=3").replace(b"named=0", b"named=0,partial=3")
+            unnamed = raw.replace(b"player=3", b"unrelated=3").replace(b"positioned=0", b"positioned=3")
+            for case, sample in (("player", raw), ("partial", partial), ("unnamed", unnamed)):
+                with self.subTest(case=case):
+                    scene, = load_survey(db, sample, "1185")["coverage"]
+                    self.assertEqual(scene["search"], "no_named_units")
+                    self.assertEqual(scene["indicator"]["horizontal"], 22)
+                    self.assertEqual(scene["sweeps"], 2)
+                    self.assertEqual(scene["rows"], 3)
+            # Unknown exposure cannot justify a negative site either.
+            legacy = load_survey(db, raw.replace(b"named=0,", b""), "1185")
+            self.assertEqual(legacy["coverage"][0]["search"], "inconclusive")
+            self.assertFalse(any(db.counts().values()))
+
+    def test_only_the_scene_with_measurable_name_coverage_creates_a_failure(self):
+        from scripts.ia_field.history import load_survey
+        # One window can cross stages. A name seen in the next stage
+        # cannot retroactively supply coverage for a player-only list.
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},
+            counts={player=2,unrelated=1},stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=4,
+            label="Kill wasps",rows=1,named=1,sweeps=1,candidate=0,distant=0},{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=5,
+            label="Kill beetles",rows=2,named=0,sweeps=2,candidate=0,distant=0}}}}'''
+        with Catalog(self.path) as db:
+            # Do not turn an inconsistent counter into evidence or write
+            # the valid scene before validating the rest of the report.
+            for invalid in (b"named=0.5", b"named=0,namedFarXZ=1", b"named=1,partial=2"):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    load_survey(db, raw.replace(b"named=0", invalid), "1185")
+            self.assertFalse(any(db.counts().values()))
+            result = load_survey(db, raw, "1185")
+            self.assertEqual([v["search"] for v in result["coverage"]],
+                             ["no_candidate", "no_named_units"])
+            self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
+
     def test_empty_search_keeps_marker_and_measured_window_but_never_promotes_it(self):
         from scripts.ia_field.history import load_survey
         # Simulate an IA where the subject was never even listed. Preserve
@@ -219,7 +293,7 @@ class CatalogTests(unittest.TestCase):
             stop="time_limit", stats={elapsed=60,windowSeconds=60,comparisons=8,diffNew=1,
             errors=0,overflows=0,timed=100,over250=5,over500=1},rows={},stages={{
             zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
-            total=6,rows=8,sweeps=1,candidate=0,distant=0,marker={
+            total=6,rows=8,named=8,sweeps=1,candidate=0,distant=0,marker={
             x=20,y=4,z=5,radius=10,distance=22,elevation=2}}}}}'''
         with Catalog(self.path) as db:
             report = load_survey(db, raw, "1185")

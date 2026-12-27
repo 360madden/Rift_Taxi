@@ -2,7 +2,31 @@
 
 27 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
 
-**Recommendation** · Keep active decisions unchanged. Use the opt-in eight-row observer for a separately authorized passive study. At 48 rows per second this configuration met both provisional timing percentiles in 10 workloads on all three passes. The eleventh, a sparse scene, passed once in three tries. It can obtain a second reading of a distant candidate within 350 ms. It also has an important weakness. An unknown unit late in a large initial list can miss a 30-second search window.
+**Recommendation** · Keep active decisions unchanged. Retain eight rows per batch and 48 rows per second for the opt-in observer. Look for named units at a verified safe viewpoint before drawing conclusions about detection distance. A longer stationary wait cannot guarantee new information.
+
+## Live observation on 0.7.13
+
+On build 1185 the observer declined a stage with no searchable subject during setup. After a transfer to Vengeful Sky it accepted the hunt term on [Deregulation](https://rift.magelo.com/en/quest/-93123605/Deregulation). A single stationary window ran for 60.0 seconds and ended automatically. The counter stayed at 0/6. No movement, targeting, combat or interaction was directed during the window.
+
+| Recorded signal | Interpretation |
+| --- | --- |
+| Two sweeps and eight membership comparisons | Ten unit lists with zero new IDs from comparisons |
+| Two detail batches, one player row each | No named unit exposure, no eligible near or far sample and no site failure |
+| Zero errors and overflows | No observed queue loss in this sparse scene |
+| Eleven timed list or batch slices, maximum zero microseconds | The clock did not resolve a cost. Both percentile checks remain unknown. |
+| Marker center 247.10 horizontally away, radius 150 | The closest edge was 97.10 away. Neither distance identifies an NPC. |
+
+The [Steppes of Infinity index](https://rift.magelo.com/en/zone/798793247/Steppes-of-Infinity) suggests several Stormgrafted names. Of the four mapped names compared, only [Stormgrafted Keeper](https://rift.magelo.com/en/npc/730623284/Stormgrafted-Keeper) had historical positions inside this indicator. The closest such pair was 207.75 horizontally from the landing. The quest page supplied no direct NPC link. A synthetic replay of the same stage classified the bare subject as a match and all five tested role names as unrelated. The live observer received no NPC to test. Keep role names as hypotheses until independently verified.
+
+The local render mesh agreed with the landing height. At the indicator center it was roughly 64 lower than the marker. None of 25 sampled approaches passed the existing terrain checks. Elevated structures, alternate paths and actual credit remain unresolved. Distances here use client coordinates, with XZ horizontal and Y vertical.
+
+### How much fits in a minute
+
+In a separate 48-case simulation with a fixed roster and the test subject last, at 60 frames per second a 1,920-ID list yielded the first sighting at 39.83 seconds and a repeat at 40.00. Eight seconds of simulated combat split the scene and left 192 of those IDs unseen. A steady 2,880-ID list yielded one sighting and no repeat. A steady 3,600-ID list never finished. These checks exercise scheduling with a deliberately visible subject. For a field decision, record completion of each sweep, names exposed, first and repeat matches, interruptions and changes of position or stage.
+
+## Synthetic performance comparison
+
+At 48 rows per second the eight-row configuration met both provisional timing percentiles in 10 workloads on all three passes of the original comparison. The eleventh, a sparse scene, passed once in three tries. It can obtain a second reading of a distant candidate within 350 ms. An unknown unit late in a large initial list can miss a 30-second search window.
 
 This is a synthetic comparison. No RIFT process, field input, user data or network participated. The measurements include Lua, local API doubles and the Python/Lua call boundary. They exclude the actual game engine, its event delivery, rendering, the rest of the add-on, the OS input path and any future communication bridge. **No live FPS, useful detection distance or gameplay success follows.** The 20.283 ms historical native position acquisition is a different operation on an older build.
 
