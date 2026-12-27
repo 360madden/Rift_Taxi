@@ -114,3 +114,9 @@ Example query for this fictional study. The result is an unknown-height referenc
   "area": [30, 10, 20, 12], "build": "example", "here": [2, 4, 5]
 }
 ```
+
+### Retained observation study
+
+For an existing saved study, run `python -B -m scripts.ia_field.history $db survey $journal --build 1185` only if a separate record of that session identifies 1185. This is a declared build. The add-on cannot authenticate it. The importer uses the same bounded data-only parser as the practice tool. An independent exact stage is still required for lookup. A completed sweep with observations and no candidate is stored as a survey failure. It says nothing about unloaded or unexposed objects.
+
+The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.

@@ -15,6 +15,9 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 | Command | Result |
 | --- | --- |
 | `/rifttaxi status` | Show the current character, full quest and objective, marker coordinates when available, contribution and next hint. |
+| `/rifttaxi survey` | Report the optional [passive study](IA_DISCOVERY.md#opt-in-survey-in-the-0711-source), including rows, lists, errors and overflows. |
+| `/rifttaxi survey on` | Start a new local survey only with the panel already hidden, IA link off and a fresh player outside combat. The survey starts disabled after every load. |
+| `/rifttaxi survey off` | Stop the survey and discard transient IDs. Keep this character's bounded local evidence for the next journal save. Showing the panel also ends the survey. |
 | `/rifttaxi next` | Cycle to the next watched personal quest on the panel. |
 | `/rifttaxi auto` | Resume automatic selection. |
 | `/rifttaxi show`, `/rifttaxi hide` | Set panel visibility outside combat. With no argument, toggle it. Turn off **IA link** before hiding. |

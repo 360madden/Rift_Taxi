@@ -7,7 +7,7 @@ local taxi = {}
 local samplesForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,discovery.lua,actions.lua,link.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
@@ -322,6 +322,7 @@ local question = {GetLoaded=function() return true end}
 local interactions={}
 UI = {CreateFrame=make, CreateContext=make, Native={Question=question}}
 Event = {UI={Input={Mouse={Left={Click="click"},Cursor={In="enter",Out="leave"}}}},
+    Unit={Availability={Full="full",Partial="partial",None="none"}},
     Addon={SavedVariables={Load={End="saved"}}},
     System={Update={End="tick"}}, Quest={Complete="complete"}, Combat={Damage="damage"}}
 local slashEvent={}
@@ -348,7 +349,7 @@ local journal = {q1=true}
 Inspect = {
     Shard=function() return {name=who.shard} end,
     System={Secure=function() return locked end},
-    Time={Frame=function() return now end},
+    Time={Frame=function() return now end,Real=function() return now+100 end},
     Unit={Lookup=function(key) return ids[key] end,
         Detail=function(id) if id == who.id then return who elseif id == "mob" then return mob end end,
         Castbar=function() return nil end},
@@ -358,6 +359,7 @@ Inspect = {
 }
 loadModule("client")
 loadModule("discovery")
+loadModule("survey")
 loadModule("actions")
 Inspect.Interaction=function() return interactions end
 loadModule("link")
@@ -564,6 +566,44 @@ assert(not pick(taxi.current) and not taxi.current.target)
 local scans=reads
 tick()
 assert(scans==reads, "guard against scanning the whole client on every frame")
+-- Exercise the actual opt-in boundary. This study must never double the
+-- active scan, arm a binding or discard the critical observation on error.
+do
+    assert(not RiftTaxiJournal.discovery)
+    assert(slash("survey on"):find("hide",1,true),"survey should require hidden panel")
+    slash("hide")
+    tick()
+    assert(slash("survey on"):find("survey on",1,true))
+    tick()
+    local log=RiftTaxiJournal.discovery
+    assert(log and log.version==1 and log.stats.rows==6 and log.counts.candidate==2)
+    assert(not taxi.linkEpoch and not taxi.current.nearby and not taxi.current.bound)
+    handlers.full(nil,{far=false,near=false})
+    handlers.partial(nil,{near=false})
+    tick()
+    assert(log.stats.rows==7 and log.stats.batches==2,"availability event lost")
+    handlers.full(nil,{near=false})
+    handlers.none(nil,{near=false})
+    tick()
+    assert(log.stats.rows==7)
+    assert(slash("survey"):find("7 rows",1,true))
+    local old=taxi.reviewUnit
+    taxi.reviewUnit=function() error("optional observer failed") end
+    handlers.full(nil,{far=false})
+    tick()
+    assert(taxi.current and taxi.current.player.id==who.id and not taxi.linkEpoch)
+    assert(slash("survey"):find("survey off",1,true))
+    taxi.reviewUnit=old
+    local n=reads
+    handlers.full(nil,{far=false})
+    tick()
+    assert(n==reads and RiftTaxiJournal.discovery==log)
+    assert(slash("survey on"):find("survey on",1,true))
+    slash("show")
+    tick()
+    assert(slash("survey"):find("survey off",1,true))
+    assert(RiftTaxiJournal.player.id==who.id)
+end
 seen.near.health=0
 now=now+1
 tick()

@@ -150,3 +150,29 @@ class CatalogTests(unittest.TestCase):
                               SOURCE.sha256, failed)
             self.assertEqual(rejected["status"], "unknown")
             self.assertEqual(db.counts()["sighting"], 2)
+
+    def test_saved_survey_ingests_rejections_without_confusing_spelling_or_map_coverage(self):
+        from scripts.ia_field.history import load_survey
+        raw = b'''RiftTaxiJournal={version=2, discovery={version=1, last=2,
+            counts={distant=1,spelling=1}, stats={errors=0}, stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
+            total=6,rows=8,sweeps=1,candidate=0,distant=0}},rows={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
+            total=6,reason="spelling",name="Device",x=1,y=2,z=3,mx=20,my=4,mz=5,radius=10},{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
+            total=6,reason="distant",name="Devices",x=145,y=2,z=3,mx=20,my=4,mz=5,radius=10,
+            horizontal=144,dy=0,spatial=144,template="t0000000ABCDEF123"}}}}'''
+        with Catalog(self.path) as db:
+            for _ in range(2):
+                report = load_survey(db, raw, "1185")
+                self.assertEqual(report["observations"], 2)
+            self.assertEqual(db.reasons(), {"spelling": 1, "survey_no_candidate": 1})
+            hit, = db.rank(STAGE, HERE, area=AREA, build="1185")
+            self.assertEqual(hit.spatial, 144)
+            self.assertEqual(hit.note.origin.confidence, "observed")
+            self.assertEqual(hit.note.template, "t0000000ABCDEF123")
+            self.assertEqual(db.counts()["interaction"], 0)
+            for bad in [raw+b' invoke()', raw.replace(b"spelling", b"verified"),
+                        raw.replace(b"x=145", b"x=true"), raw.replace(b"spatial=144", b"spatial=50")]:
+                with self.assertRaises(ValueError):
+                    load_survey(db, bad, "1185")

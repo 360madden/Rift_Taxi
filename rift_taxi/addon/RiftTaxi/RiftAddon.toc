@@ -6,4 +6,4 @@ Email = "rift-taxi@localhost"
 Version = "0.7.11"
 Environment = "4.4"
 SavedVariables = { RiftTaxiJournal = "character" }
-RunOnStartup = { "objectives.lua", "tasks.lua", "model.lua", "combat.lua", "utility.lua", "client.lua", "discovery.lua", "actions.lua", "link.lua", "panel.lua" }
+RunOnStartup = { "objectives.lua", "tasks.lua", "model.lua", "combat.lua", "utility.lua", "client.lua", "discovery.lua", "survey.lua", "actions.lua", "link.lua", "panel.lua" }

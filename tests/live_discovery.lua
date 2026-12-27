@@ -123,3 +123,241 @@ do
     local travel=scene("Go to camp")
     assert(taxi.discoveryPlan(travel).mode=="marker")
 end
+
+-- The survey operates only in the absence of the visible panel and link.
+-- Generate entirely synthetic unit events. It may never change a frame,
+-- rewrite a pending pickup or call through to quest bags to infer a task.
+taxi.linkEpoch=nil
+local requests,lists,seen,clock
+local function roster(n)
+    requests,lists,seen,clock={},0,{},0
+    list,units,owners={},{},{}
+    for i=1,n do
+        local id="unit"..i
+        list[id],units[id]=false,unit(id,"Bystander")
+    end
+    Inspect.Time={Frame=function() return clock end,Real=function() return clock end}
+    Inspect.Unit.List=function()
+        lists=lists+1
+        -- Standard API snapshot. Mutations to the roster between ticks
+        -- do not retroactively mutate what the original List returned.
+        local out={}
+        for k,v in pairs(list) do out[k]=v end
+        return out
+    end
+    Inspect.Unit.Detail=function(ids)
+        local data,n={},0
+        for id in pairs(ids) do
+            seen[id]=(seen[id] or 0)+1
+            data[id],n=units[id],n+1
+        end
+        requests[#requests+1]={at=clock,n=n}
+        return data
+    end
+    local s=scene()
+    s.at,s.task=0,nil
+    return s
+end
+local function pulse(observer,s,t)
+    clock,s.at=t,t
+    observer:update(s,t)
+end
+assert(taxi.newSurvey,"missing bounded observer")
+
+do
+    local s=roster(0)
+    s.contribution.pendingPickup={name="leave this alone"}
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    assert(lists==1 and #requests==0)
+    units.a,units.b=unit("a",nil,198),unit("b","Storm Legion Automaton")
+    units.c=unit("c")
+    units.c.relation="hostile"
+    units.d=unit("d")
+    units.d.player=true
+    for i=1,200 do q:notify("full",{a=false,b=false,c=false,d=false},.01) end
+    pulse(q,s,.2)
+    assert(#requests==1 and requests[1].n==4 and seen.a==1)
+    local counts=q.book.counts
+    assert(counts.distant==1 and counts.spelling==1 and counts.relation==1 and counts.player==1)
+    assert(#q.book.rows==3 and q.stats.duplicates>0)
+    for _,row in pairs(q.book.rows) do
+        assert(not row.id and not row.player and not row.actor and not row.spec)
+        assert(row.quest=="qa" and row.slot==3 and row.zone=="z1" and row.radius==50)
+        if row.reason=="distant" then
+            assert(row.x==198 and row.horizontal==198 and row.spatial==198 and row.dy==0)
+        end
+    end
+    assert(not s.task and not s.nearby and not s.target and not s.contribution.attempts)
+    assert(s.contribution.pendingPickup.name=="leave this alone")
+    q:notify("full",{a=false,b=false},.21)
+    q:notify("partial",{a=false},.22)
+    q:notify("none",{b=false},.23)
+    pulse(q,s,.45)
+    assert(seen.a==1 and seen.b==1 and #requests==1)
+    -- The API can reuse a key with a new owner. It must be re-read.
+    owners.focus,owners["focus.owner"]="a","owner"
+    q:notify("full",{a="focus"},.46)
+    pulse(q,s,.65)
+    assert(seen.a==2 and counts.owned==1)
+end
+
+for _,batch in ipairs({8,16,24}) do
+    local s=roster(480)
+    local q=taxi.newSurvey(batch)
+    pulse(q,s,0)
+    -- None can precede the incremental visit to a row in an older
+    -- snapshot. Suppress an old ID even if it has not been queued yet.
+    local removed=next(list)
+    while seen[removed] do removed=next(list,removed) end
+    list[removed]=nil
+    q:notify("none",{[removed]=false},.001)
+    local urgent=0
+    for frame=1,24*60 do
+        local t=frame/60
+        if frame%4==1 then
+            urgent=urgent+1
+            local id="arrival"..urgent
+            units[id]=unit(id,nil,urgent)
+            q:notify("full",{[id]=false},t)
+        end
+        pulse(q,s,t)
+    end
+    assert(not seen[removed] and seen.arrival1,"lost urgent work or revived a removal")
+    for id in pairs(list) do assert(seen[id],"normal queue starved") end
+    assert(lists==1 and #q.book.rows<=64 and q.stats.peak<=384)
+    -- More than 48 new rows in a rolling second or a token windfall
+    -- after 12 seconds of missed frames would cause a visible hitch.
+    local left,sum=1,0
+    for _,r in ipairs(requests) do
+        while requests[left].at<=r.at-1+1e-8 do sum=sum-requests[left].n left=left+1 end
+        sum=sum+r.n
+        assert(sum<=48 and r.n<=batch,"excess survey rate")
+    end
+    local before=#requests
+    pulse(q,s,36)
+    pulse(q,s,36.001)
+    assert(#requests<=before+1 and lists==2)
+end
+
+do
+    local s=roster(0)
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    list.missed,units.missed=false,unit("missed")
+    for i=1,301 do pulse(q,s,i/10) end
+    assert(seen.missed==1 and lists==2,"missed event never recovered")
+    for _,case in ipairs({"actor","role","zone","shard","contribution","stage","counter",
+                           "clock","gap","missing","link","secure","combat"}) do
+        local old=scene()
+        old.at,old.task=0,nil
+        local trial=taxi.newSurvey(8)
+        pulse(trial,old,1)
+        trial:notify("full",{ghost=false},1.01)
+        local now=1.2
+        if case=="actor" then old.player.id="other"
+        elseif case=="role" then old.player.role=2
+        elseif case=="zone" then old.player.zone="other"
+        elseif case=="shard" then old.player.shard="other"
+        elseif case=="contribution" then old.contribution={}
+        elseif case=="stage" then old.index=4
+        elseif case=="counter" then old.objective.count=6
+        elseif case=="clock" then now=.9
+        elseif case=="gap" then now=1.5
+        elseif case=="missing" then trial:update(nil,1.02)
+        elseif case=="link" then taxi.linkEpoch=8
+        elseif case=="secure" then Inspect.System.Secure=function() return true end
+        elseif case=="combat" then old.player.combat=true end
+        pulse(trial,old,now)
+        assert(not seen.ghost,"survived "..case)
+        taxi.linkEpoch=nil
+        Inspect.System.Secure=function() return false end
+    end
+end
+
+do
+    local s=roster(0)
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local huge={}
+    for i=1,2000 do huge["event"..i]=false end
+    q:notify("full",huge,.02)
+    assert(q.stats.overflows>0 and q.stats.peak<=384)
+    for i=1,40 do q:notify("full",{["urgent"..i]=false},.1) end
+    q:notify("none",huge,.15)
+    -- An oversized invalidation has an unknown tail. Drop the whole
+    -- transient generation instead of risking a stale candidate.
+    pulse(q,s,.2)
+    assert(not seen.urgent1)
+    Inspect.Unit.List=function() error("not ready") end
+    pulse(q,s,31)
+    assert(q.stats.errors>0)
+    assert(not pcall(taxi.newSurvey,48))
+end
+
+do
+    -- A far nonmatching body proves only that the API returned a point.
+    -- Separate known names, partial rows, vertical distance and the actual
+    -- objective result. The ring must never imply unobserved unit counts.
+    local s=roster(6)
+    units.unit1=unit("unit1","Something else",160)
+    units.unit2=unit("unit2",nil,120)
+    units.unit2.coordY=11
+    units.unit3=unit("unit3",nil,170)
+    units.unit3.availability="partial"
+    units.unit4.name=nil
+    units.unit5.coordY=nil
+    units.unit6.player=true
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local summary=q.book.stages[1]
+    assert(summary.rows==6 and summary.candidate==0 and summary.distant==1)
+    assert(summary.positioned==3 and summary.farXZ==1 and summary.far3D==2)
+    assert(summary.named==3 and summary.unknownHeight==1 and summary.partial==1)
+    assert(summary.sweeps==1 and summary.label=="Disable Storm Legion Automata")
+    assert(q.book.rows[1].dy==1 and q.book.rows[1].spatial>120)
+    pulse(q,s,.2)
+    assert(summary.sweeps==1)
+    s.at=.2
+    q:notify("full",{stale=false},.21)
+    q:update(s,.55)
+    assert(not q.scene and not seen.stale,"350 ms observation expiry")
+    for i=1,50 do
+        s.index=i
+        pulse(q,s,.56+i*.2)
+    end
+    assert(#q.book.stages<=16)
+end
+
+do
+    -- Player protection remains independent of optional discovery. Do
+    -- not seed a list while low, casting, ambiguous or completing an IA.
+    for _,state in ipairs({"health","casting","ambiguous","complete","dead","personal","marker"}) do
+        local s=roster(12)
+        local q=taxi.newSurvey(8)
+        if state=="casting" then s.casting=true
+        elseif state=="health" then s.player.health=32
+        elseif state=="ambiguous" then s.ambiguous=true
+        elseif state=="dead" then s.player.health=0
+        elseif state=="complete" then s.quest.complete=true
+        elseif state=="personal" then s.quest.domain=nil
+        elseif state=="marker" then s.objective.description="Travel to the camp" end
+        pulse(q,s,0)
+        assert(lists==0 and #requests==0,state)
+    end
+    local s=roster(10)
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    q:notify("full",{stale=false},.02)
+    s.player.coordX=340
+    pulse(q,s,.2)
+    assert(not seen.stale and not q.scene.urgent.first)
+    s.objective.description="Disable Storm Legion Automata 1/5"
+    s.objective.countDone=1
+    pulse(q,s,.4)
+    local reset=q.stats.resets
+    s.objective.description="Disable Storm Legion Automata 2/5"
+    s.objective.countDone=2
+    pulse(q,s,.6)
+    assert(q.stats.resets==reset)
+end

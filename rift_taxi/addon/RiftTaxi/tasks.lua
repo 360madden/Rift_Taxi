@@ -255,11 +255,14 @@ function taxi.awaitPickup(s)
     end
 end
 
-function taxi.planTask(s)
+-- Unlinked survey uses only the instruction and the existing source-only
+-- parser. Never consume a pending pickup, inspect inventory or resolve a
+-- grant for a passive survey. All ordinary callers omit this argument.
+function taxi.planTask(s,observeOnly)
     if not s.quest or s.quest.domain~="instant" or not s.objective then return end
     local o=s.objective
     local pending=s.contribution and s.contribution.pendingPickup
-    if pending then
+    if pending and not observeOnly then
         if s.beforeQuest and pending.role==s.player.role and pending.index==s.index
             and pending.label==taxi.label(o) and pending.done==o.countDone and pending.count==o.count then
             return {mode="collect",subject=pending.name,pickupAt=pending.point}
@@ -279,12 +282,16 @@ function taxi.planTask(s)
     -- require the named recipient and verified personal bag counts.
     if verb=="deliver" or verb=="use" then
         tool,unit=tail:match("^(.+) to thaw out (.+)$")
-        if tool then return toolTask(s,noun(tool),unit,"thaw") end
+        if tool then
+            if observeOnly then return {mode="need_tool"} end
+            return toolTask(s,noun(tool),unit,"thaw")
+        end
     end
     if pickups[verb] or taxi.killSubject(o) then
         local first,use=tail:match("^(.+) and use it (.+)$")
         if use then
             local source=acquisition(o,verb,first,true)
+            if observeOnly then return source or {mode="need_tool"} end
             unit=use:match("^on (.+)$")
             if not unit then action,unit=use:match("^to (%a+) (.+)$") end
             return toolTask(s,source and source.item,unit,action or "use",source)
@@ -297,13 +304,16 @@ function taxi.planTask(s)
         unit,tool=tail:match("^(.+) using (.+)$")
         if not tool then unit,tool=tail:match("^(.+) with (.+)$") end
     end
-    if tool then return toolTask(s,noun(tool),unit,action or verb) end
+    if tool then
+        if observeOnly then return {mode="need_tool"} end
+        return toolTask(s,noun(tool),unit,action or verb)
+    end
     if operations[verb] or (not taxi.interactSubject(o)
         and (verb=="release" or verb=="activate" or verb=="rescue" or verb=="free")) then
         local subject=noun(tail)
         if subject then return {mode="operate",subject=subject} end
     end
-    return acquisition(o,verb,tail)
+    return acquisition(o,verb,tail,observeOnly)
 end
 
 -- A sparse journal can list a hand-in or tool use before its source.

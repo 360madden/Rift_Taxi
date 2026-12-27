@@ -11,6 +11,7 @@ import argparse
 from dataclasses import asdict
 import hashlib
 import json
+import math
 from pathlib import Path
 
 from rift_taxi.ability_facing import IA_FACING_BUILD
@@ -18,7 +19,7 @@ from rift_taxi.ia import runs
 from rift_taxi.ia.catalog import Catalog, Note, Origin
 from rift_taxi.ia.discovery import Stage
 from rift_taxi.ia.link import Source
-from scripts.ia_field.book import MAX_BYTES
+from scripts.ia_field.book import MAX_BYTES, _literal
 from scripts.ia_field.variants import field_frames, join
 
 
@@ -123,6 +124,78 @@ def load_points(db, raw):
     return {"reference_points": len(rows)}
 
 
+def _stage(row):
+    """The observer normalizes fractions only. Keep sparse key types."""
+    return Stage(row.get("zone"), row.get("quest"), row.get("slot"), row.get("label"),
+                 row.get("total"))
+
+
+def _ring(report, key, size):
+    """SavedVariables writes a contiguous sequence, including after wrap."""
+    table = report.get(key)
+    if (not isinstance(table, dict) or len(table) > size
+            or set(table) != set(range(1, len(table)+1))
+            or any(not isinstance(r, dict) for r in table.values())):
+        raise ValueError("invalid survey ring")
+    return table
+
+
+def load_survey(db, raw, build):
+    """Read the character-local survey only as data. Build is declared.
+
+    Overwritten entries cannot be reconstructed. Neither a distant match
+    nor an aggregate count qualifies as an interaction. Suppress names
+    and any extraneous identifiers in the command summary.
+    """
+    document = _literal(raw)
+    report = document.get("discovery")
+    if (document.get("version") != 2 or not isinstance(report, dict)
+            or report.get("version") != 1):
+        raise ValueError("missing discovery study")
+    origin = Origin("survey", build, hashlib.sha256(raw).hexdigest(), "local only")
+    rows = _ring(report, "rows", 64)
+    stages = _ring(report, "stages", 16)
+    rejected = {"spelling", "relation", "owned", "rebound", "unproved_prop", "ineligible",
+                "spent", "excluded", "combat", "no_position", "loot_owner"}
+    last = report.get("last", 0)
+    if (type(last) is not int or (len(rows) < 64 and last != len(rows))
+            or len(rows) == 64 and not 1 <= last <= 64):
+        raise ValueError("invalid survey cursor")
+    pending = []
+    for i in range(len(rows)):
+        row = rows[1+(last+i) % len(rows)]
+        reason = row.get("reason")
+        point = None if "x" not in row else tuple(row.get(k) for k in "xyz")
+        area = (None if "mx" not in row else
+                (row["mx"], row.get("my"), row.get("mz"), row.get("radius", 0)))
+        note = Note(_stage(row), origin, "objective", point, row.get("name"), area,
+                    template=row.get("template"))
+        if reason in ("candidate", "distant"):
+            xz, dy, d = (row.get(k) for k in ("horizontal", "dy", "spatial"))
+            if (not point or point[1] is None or not note.name or
+                    any(type(v) not in (int, float) or not -1e6 <= v <= 1e6 for v in (xz, dy, d))
+                    or xz < 0 or d < 0 or not math.isclose(math.hypot(xz, dy), d, abs_tol=.001)
+                    or (d > 120) != (reason == "distant")):
+                raise ValueError("inconsistent survey distances")
+            pending.append((db.sighting, (note,)))
+        elif reason in rejected:
+            pending.append((db.reject, (note, reason)))
+        else:
+            raise ValueError("unknown survey reason")
+    for summary in stages.values():
+        # A full iteration that saw no candidates is a search outcome.
+        # An interrupted, empty or unsupported survey is inconclusive.
+        if any(type(summary.get(k)) is not int or summary[k] < 0
+               for k in ("rows", "candidate", "distant", "sweeps")):
+            raise ValueError("invalid survey summary")
+        if summary["sweeps"] and summary["rows"] and not (summary["candidate"] or summary["distant"]):
+            note = Note(_stage(summary), origin, "unknown", None, "")
+            pending.append((db.failure, (note, "survey_no_candidate")))
+    for action, args in pending:
+        action(*args)
+    return dict(observations=len(rows), stage_summaries=len(stages), declared_build=build)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
@@ -130,6 +203,9 @@ def main():
     field = sub.add_parser("field", help="retain independently joined evidence")
     field.add_argument("field", type=Path)
     field.add_argument("journals", nargs="+", type=Path)
+    survey = sub.add_parser("survey", help="import one private saved study")
+    survey.add_argument("journal", type=Path)
+    survey.add_argument("--build", required=True, help="observed client build from the same session")
     sub.add_parser("points", help="import local reviewed points").add_argument("file", type=Path)
     sub.add_parser("query", help="rank hints for one exact stage").add_argument("file", type=Path)
     sub.add_parser("stats", help="count observations and stop reasons")
@@ -140,6 +216,8 @@ def main():
     with Catalog(args.database) as db:
         if args.action == "field":
             result = load_field(db, args.field, args.journals)
+        elif args.action == "survey":
+            result = load_survey(db, _bytes(args.journal), args.build)
         elif args.action == "points":
             result = load_points(db, _bytes(args.file))
         elif args.action == "query":

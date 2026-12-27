@@ -257,6 +257,93 @@ local function draw(s)
     details={identity,profile,title..mark,goal,live,hint}
 end
 
+-- The optional study runs only where the existing display already skips
+-- findNearby. Save the bounded history for this character. Keep all live
+-- unit IDs, the schedule and the opt-in out of SavedVariables.
+local survey,study,studyOwner
+local function sameStudyOwner(p)
+    return studyOwner and p and p.id==studyOwner.id and p.name==studyOwner.name
+        and p.shard==studyOwner.shard and p.calling==studyOwner.calling
+end
+
+local function stopStudy()
+    if survey then survey.scene=nil end
+    survey=nil
+end
+
+-- Compare Real only with Real, never with the frame clock. Record the
+-- worst measured slice and threshold crossings including engine calls.
+-- Event callbacks and active slices have separate distributions.
+local function measure(stats,start,event)
+    if not start then return end
+    local elapsed=math.max(0,(Inspect.Time.Real()-start)*1000000)
+    if event then
+        stats.maxEventUs=math.max(stats.maxEventUs or 0,elapsed)
+    else
+        stats.timed=(stats.timed or 0)+1
+        stats.maxSliceUs=math.max(stats.maxSliceUs or 0,elapsed)
+        if elapsed>250 then stats.over250=(stats.over250 or 0)+1 end
+        if elapsed>500 then stats.over500=(stats.over500 or 0)+1 end
+    end
+end
+
+local function studyTick()
+    if card:GetVisible() or taxi.linkEpoch then stopStudy() return end
+    local s=taxi.current
+    if s and not sameStudyOwner(s.player) then stopStudy() return end
+    local start=Inspect.Time.Real and Inspect.Time.Real()
+    local stats=study.stats
+    local before=stats.lists+stats.batches
+    survey:update(s,Inspect.Time.Frame())
+    if before~=stats.lists+stats.batches then measure(stats,start,false) end
+end
+
+local function studyEvent(kind,units)
+    local start=Inspect.Time.Real and Inspect.Time.Real()
+    survey:notify(kind,units,Inspect.Time.Frame())
+    measure(study.stats,start,true)
+end
+
+local attached={}
+local function listen(kind,event)
+    if not event or attached[kind] then return end
+    attached[kind]=pcall(Command.Event.Attach,event,function(_,units)
+        if survey and not pcall(studyEvent,kind,units) then
+            study.stats.errors=study.stats.errors+1
+            stopStudy()
+        end
+    end,"RiftTaxi survey "..kind)
+end
+
+local function surveyCommand(verb)
+    if verb=="survey off" then stopStudy() end
+    if verb=="survey on" and not survey then
+        if card:GetVisible() or taxi.linkEpoch then
+            print("RIFT Taxi   Turn off IA link and use /rifttaxi hide first.")
+            return
+        end
+        local s,current=fresh()
+        if not s or Inspect.Time.Frame()-s.at>=.35 or current.combat or s.player.combat
+            or Inspect.System.Secure()~=false then
+            print("RIFT Taxi   Wait for a fresh player outside combat.")
+            return
+        end
+        local events=Event.Unit and Event.Unit.Availability or {}
+        listen("full",events.Full)
+        listen("partial",events.Partial)
+        listen("none",events.None)
+        survey=taxi.newSurvey(8)
+        study,studyOwner=survey.book,taxi.current.player
+        study.events=not not (attached.full and attached.partial and attached.none)
+    end
+    local stats=study and study.stats
+    local state=survey and "on" or "off"
+    local info=stats and string.format("   %d rows   %d lists   %d errors   %d overflows",
+        stats.rows,stats.lists,stats.errors,stats.overflows) or ""
+    if study and not study.events then info=info.."   incomplete event support" end
+    print("RIFT Taxi   survey "..state..info)
+end
+
 local function update()
     local now = Inspect.Time.Frame()
     if now >= last and now - last < (taxi.linkEpoch and .10 or .20) then return end
@@ -271,10 +358,14 @@ local function update()
     taxi.syncUtilities(s,card:GetVisible())
     draw(s)
     taxi.showLink(card:GetVisible() and s or nil,seq)
+    if study and not sameStudyOwner(s.player) then
+        stopStudy()
+        study,studyOwner=nil,nil
+    end
     if saved then
         RiftTaxiJournal = {version=2, at=now, seq=seq, player=s.player, abilities=s.abilities,
             learned=s.learned, quests=s.quests, completions=s.log, changes=s.changes, turnIns=s.turnIns,
-            slots=s.slots, interrupt=s.interrupt, bound=s.bound}
+            slots=s.slots, interrupt=s.interrupt, bound=s.bound, discovery=study}
     end
 end
 
@@ -301,6 +392,12 @@ end, "RiftTaxi own damage")
 Command.Event.Attach(Event.System.Update.End, function()
     local ok, err = pcall(update)
     if not ok then waiting(err) end
+    -- Failure here must never invoke waiting(), erase the player sample
+    -- or prevent the normal target/release controls from updating.
+    if survey and not pcall(studyTick) then
+        study.stats.errors=study.stats.errors+1
+        stopStudy()
+    end
 end, "RiftTaxi live display")
 -- A local console command cannot enable the grid, arm a trial, send
 -- chat, alter RIFT tracking or invoke a secure action. Keep exact verbs
@@ -310,6 +407,9 @@ local function slash(_,args)
     if verb=="help" then
         print("/rifttaxi   Toggle panel   |   show   hide   status   next   auto")
         print("next cycles watched quests. auto restores automatic selection.")
+        print("survey   survey on   survey off    Hidden panel IA observations only.")
+    elseif verb=="survey" or verb=="survey on" or verb=="survey off" then
+        surveyCommand(verb)
     elseif verb=="status" then
         if not fresh() or not details then
             print("RIFT Taxi   Waiting for a fresh character sample.")
@@ -326,6 +426,7 @@ local function slash(_,args)
         elseif not visible and taxi.linkEpoch then
             print("RIFT Taxi   Turn off IA link before hiding the panel.")
         else
+            if visible then stopStudy() end
             card:SetVisible(visible)
         end
     else
