@@ -403,6 +403,8 @@ The single 360-second allowance ended at +46.35 s. The cross-shard Cape Jule tri
 
 Among 354 field frames there were 59 attacker publications and 295 markers. The marker was 211.81 away in XZ, 105.66 above the player with radius 50. No terrain-backed entry qualified. A marker or shared counter cannot identify the object. See [discovery evidence](IA_DISCOVERY.md). Replay the original with `python -B taxi.py ia last --folder artifacts/live-ia-20261227-0419/field --sight --json` and separately with `--verify`.
 
+Later offline analysis tied five attacker frames to a Voracious Terrormaw. The exact quest key agrees with [Anima Deconstructed −87313993](https://rift.magelo.com/en/quest/-87313993/Anima-Deconstructed). There was no recorded automaton. Sampling every ground cell touching the circle puts even the lowest corner 51.59 above the landing. The 24-unit travel guard still rules out area entry with the recovered terrain.
+
 ### Frostpaw Threat, 26 December UTC
 
 **Automatic outbound teleport verified. Group completion only.** The 0.7.8 add-on and companion revision `aaeaf62` started at 0/9 with the other journal rows clear. Sight and stationary facing were enabled. Taxi recognized the outbound question, rechecked the illuminated button, clicked once and confirmed arrival within 4.55 seconds of starting. The trial had a six-minute limit and ended at about 110 seconds on the matching completion event.

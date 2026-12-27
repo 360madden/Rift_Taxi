@@ -131,9 +131,25 @@ def _grid(origin, vertices, faces, degenerate):
 
 
 def _tile(origin, *, reader, install, manifest, table, scratch, dotnet):
-    """Run two bounded, read-only static commands for one named terrain ID."""
+    """Select the original mainland logical name and reviewed stream profile."""
     x, z = origin
     name = f"world_terrain_{x}_{z}.nif"
+    # Farhall, Scarwood Lift Summit and Moonrise Hollow use the same
+    # cloning=0 descriptor as the original Ember Isle tiles. Select only
+    # reviewed origins. Do not retry failed decoding with another profile.
+    alternate = (12288 <= x <= 13312 and 2816 <= z <= 4096) or origin in (
+        (13312, 2560), (4096, 4096), (7168, 7424))
+    return _read_grid(origin, name, alternate, reader=reader, install=install, manifest=manifest,
+                      table=table, scratch=scratch, dotnet=dotnet)
+
+
+def _read_grid(origin, name, alternate, *, reader, install, manifest, table, scratch, dotnet):
+    """Run the two bounded static commands for one author-selected tile.
+
+    The world prefix and stream profile belong to the pinned survey. The
+    same XZ values on a different map must never silently select this mesh.
+    """
+    x, z = origin
     row = reader.asset.find_manifest_entry(name, table)
     # The extraction and header probe have independent source selectors.
     # RiftWorld validates both against the manifest and actual payload bytes.
@@ -148,11 +164,6 @@ def _tile(origin, *, reader, install, manifest, table, scratch, dotnet):
         payload, source = reader.asset.read_retained_asset(
             name, manifest, table, work / "raw/extract-report.json")
         probe, _ = reader.asset.read_bound_nif_probe(probe_path, source)
-    # Farhall, Scarwood Lift Summit and Moonrise Hollow use the same
-    # cloning=0 descriptor as the original Ember Isle tiles. Select only
-    # reviewed origins. Do not retry failed decoding with another profile.
-    alternate = (12288 <= x <= 13312 and 2816 <= z <= 4096) or origin in (
-        (13312, 2560), (4096, 4096), (7168, 7424))
     decode = reader.ember if alternate else reader.mainland
     local, triangles, decoded = decode(payload, probe, x, z)
     vertices, faces = reader.crop(local, triangles, x, z, x, z, 256)

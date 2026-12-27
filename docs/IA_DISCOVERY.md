@@ -48,3 +48,50 @@ The passive review in `discovery.lua` preserves these distinctions without chang
 | Marker only | Search area with no demonstrated unit or interactable scenery |
 
 The phrase “Disable Storm Legion Automata” parses as an operation. The singular “Storm Legion Automaton” is only a diagnostic hypothesis. The tests require identical packets before and after that observation. A hostile with the plural spelling, a partial unit, an owned unit and a neutral healthless unit under the broad marker all fail to establish a usable interaction. No archived row identifies the object that awarded the shared tick.
+
+## Variant reconciliation on LEGION
+
+Run `python -B -m scripts.ia_field.variants FIELD JOURNAL [JOURNAL ...]` with the private field directory and the character's retained Taxi journals. It reuses the bounded literal importer and never evaluates Lua. It compares the admitted actor, character, zone, full quest ID, sparse index, description with only the progress fraction normalized, required total and an independently published marker with matching radius and at most half a grid step of error on each axis. The short link tags are correlation checks. Ambiguous alternatives cannot identify a selection. A matching title is insufficient.
+
+The table counts trial frames only, excluding admission and two empty objective frames. The 27 December audit of 4,023 stage frames includes 1,568 published markers. In every row the recorded tag agreed with slot 1 and the first public objective with the displayed count suffix normalized. Two rows are hypotheses based on completion history plus the observed zone, public label and grid. They lack the original per-stage change record. History can refer to a different transfer or a group completion.
+
+| Field suffix | Public variant | Stage evidence | Total | Marker frames | nkQuestBase |
+| --- | --- | --- | ---: | ---: | --- |
+| 25-1152 | [Goblin War Council](https://rift.magelo.com/en/quest/963440410/Goblin-War-Council) | Journal | 2 | 60 | Zone agrees |
+| 25-1249 | [Winterguard Assassins](https://rift.magelo.com/en/quest/-18781542/Winterguard-Assassins) | Journal | 8 | 96 | Absent |
+| 25-1347 | [Rimetaloned Gustriders](https://rift.magelo.com/en/quest/1309051824/Winters-Chill-Rimetaloned-Gustriders) | Journal | 6 | 35 | Zone conflicts |
+| 25-1547 | [Snow Furies](https://rift.magelo.com/en/quest/354385230/Winters-Chill-Snow-Furies) | Journal | 8 | 57 | Absent |
+| 26-0012 | [Frostpaw Threat](https://rift.magelo.com/en/quest/1458202380/Winters-Chill-Frostpaw-Threat) | History and label | 9 | 1,015 | Absent |
+| 26-0044 | [Storm Legion](https://rift.magelo.com/en/quest/1156762499/Winters-Chill-Storm-Legion) | History and label | 6 | 10 | Zone conflicts |
+| 27-0419 | [Anima Deconstructed](https://rift.magelo.com/en/quest/-87313993/Anima-Deconstructed) | Journal | 5 | 295 | Zone agrees |
+
+Each selected NPC observation additionally needs a unique match on frame clock, player position, counters, hit counts, target tag presence and source type. The joins supplied 26 Rimetaloned Gustrider and 40 Snow Fury objective samples. They identified one Goblin Flameweaver, 23 Frostpaw Wildcat and **five Voracious Terrormaw attacker samples**. Repeated samples do not count as distinct spawns. The Anima journal contained six attacker records, one before the first trial frame. No automated disable occurred.
+
+[Iron Pine Peak](https://rift.magelo.com/en/zone/22/Iron-Pine-Peak) and the retained field frames agree on zone 22. The two conflicting older catalog keys were indexed under 19. The two variants also share a radius-175 circle with each other. Never promote by location alone. For [Cape Jule](https://rift.magelo.com/en/zone/1770829751/Cape-Jule) the signed first four bytes agreed across all 200 compared quest keys. Five public IDs share the Anima title and instruction. None of the five pages identified an NPC or listed spawn points. The saved full key and stage identify the variant, not its object.
+
+### Other sources and reuse
+
+- [nkQuestBase 2.0.2](https://www.curseforge.com/rift/addons/nkquestbase) was checked as text under its stated CC BY-NC-ND 3.0 license. Archive SHA-256 starts with `a58ce9e544b5`. Of 14,416 unique quest keys, 6,529 had the IA label. Only 14 IA keys listed a giver, 1,372 a scene. In Cape Jule those counts were 1 and 3 for 132 IA keys. These fields support leads, not a turn-in, hostility or spawn assertion.
+- Among 25 requested native template keys, 23 had at least one name. Three matched an English name and key prefix in the classic NPC table. Five agreed on both ID and name in the [Silverwood roster](https://rift.magelo.com/en/zone/12/Silverwood), none in Iron Pine Peak or Cape Jule. The same guard name appeared with two template keys. The earlier RiftWorld Watch study documented two of these templates, on other sessions. The original Watch catalog was absent on this host. A new page hit cannot amend an earlier source receipt.
+- The [Gustrider quest](https://rift.magelo.com/en/quest/1309051824/Winters-Chill-Rimetaloned-Gustriders) links to a named NPC. That page supplied no usable spawn points in this check. Historical [Terrormaw](https://rift.magelo.com/en/npc/-98632332/Voracious-Terrormaw) locations were at least 109 from the marker center. The closest [Empyrean Automaton](https://rift.magelo.com/en/npc/-69404713/Empyrean-Automaton) point was about 826 away. The nearby weapon component in [CADRIFT's Kelrath walkthrough](https://www.cadrift.net/quests/storm-legion/cape-jule/) belongs to another task. Keep each out of the disable candidates.
+- Public pages and prior catalogs are cross-checks only. No redistribution rights assumed. No third-party database, map tiles or web client in the runtime. Preserve the build or release, source, digest, role, uncertainty and reuse terms with private imports.
+
+## Why Cape Jule stopped
+
+The installed build-1182 survey covers 199 tiles anchored to 14 zones. Neither the Cape Jule tile coordinates nor the zone are included. The source place inventory lacks the region. Retagging an unrelated tile would be wrong. The retained data for three Cape Jule transfer locations in dataset 4479 identifies **world2**. The older mainland logical names missed every requested tile. Both manifests supplied the nine corresponding world2 terrain and placement records with matching ID prefixes and sizes.
+
+These commands produce and review a separate owner-local survey. Use the RiftWorld authoring checkout and the directory containing the installed 1185 static manifest. Pick a fresh output path in ignored storage. No installation step or game process is required.
+
+```powershell
+python -B -m scripts.ia_field.terrain_study export $world $install $output
+python -B -m scripts.ia_field.terrain_study check $output artifacts/live-ia-20261227-0419/field
+```
+
+The export independently checks manifest, source selections and numerical grid digests with the existing staged readers. The nine complete meshes produced a 1,331,735-byte ground pack with SHA-256 `2cf6e568c651b96353cb4a96fe2c26dcc46a71dfd4ce5085ca1c8c57b3b282f1`. It cannot supply collision, a water level, a bridge deck or production movement clearance.
+
+- Ground matched the landing within 0.07. The journal center was 211.81 away in XZ and 105.66 higher. Direct ground at the center was about 78.48 higher. The nearest edge of the radius-50 circle was 161.81 away and its ground about 74.5 higher.
+- All 2,064 two-unit cells touching the disk were present. Even including outside corners of boundary cells, the lowest render vertex was **51.59 above the landing**. Linear triangles cannot dip below that lower bound. All 21 near-side headings failed height. No terrain-only detour can bring this disk inside the existing 24-unit vertical allowance. The 210 horizontal and 320 path limits remain unchanged.
+- The stock placement reader rejected signed references. Independent replay of complete supported records gave 328 manifest joins among 777 placements, with no fully supported origin inside the disk. A separate private comparison of signed references against template and transform IDs, literal name suffixes and the older 1182 database yielded 574 exploratory matches in total. Of 12 origins in the disk, seven had candidate bodies. Three tents and two barricades remained ambiguous because their named resources each selected two different payloads. No placement establishes a live automaton.
+- In a bounded, hypothetical survey with an 18-unit vertical reserve band, 20 viewpoints had a usable rim estimate. Bare terrain put 16 within 120 in 3D of the nearest rim ground. Adding the exploratory bodies reduced this to 14. The closest distance with these bodies was 102.95. All 20 were beyond the sight model's 96-unit limit. The calculation concerns ground, not an observed unit. The original 354 recorded player positions did not move.
+
+The offline report measures a real coverage gap and a separate movement limit. A larger search radius, a new spelling and the new ground alone would not have produced a qualified interaction on the recorded evidence.

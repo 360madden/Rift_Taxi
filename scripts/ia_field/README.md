@@ -2,6 +2,12 @@
 
 Use `python taxi.py ia practice` for the bundled practice encounter. For development, this field check runs Taxi's Python driver and Lua add-on together on existing local numerical terrain. It needs no RIFT session, desktop control, account login, service or AI. All key, pointer, clock, cooldown, damage and quest events are simulated. The driver gets the sampled add-on cells and observations of its own controls. Only `--stationary-facing` provides orientation samples with all inputs released. The next spawn stays private to the simulation.
 
+## Reproduce discovery checks
+
+See [IA discovery](../../docs/IA_DISCOVERY.md) for retained evidence, scope and limitations. From the checkout, run `python -B -m scripts.ia_field.variants FIELD JOURNAL [JOURNAL ...]` for the saved quest and objective join. Include the original admission frame when using the CLI. Treat journal text as private data. The tool never executes the saved add-on code.
+
+Use `python -B -m scripts.ia_field.terrain_study export --help` to select specific world grids with the offline authoring tools. Then use `check --help` with the new private output. Keep the grid and exploratory obstacles separate from deployed maps. Missing heights cannot establish a traversable approach.
+
 ## Run locally
 
 Use Python 3.11 or newer, a trusted installation of Lupa 2.9 for that interpreter, and the reviewed local Watch artifacts. Set `$watch` and `$lupa` to the artifacts root and the directory **containing** the `lupa` package. Run from the Taxi checkout.
