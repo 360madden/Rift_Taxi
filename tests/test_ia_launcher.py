@@ -80,6 +80,13 @@ class LauncherTests(unittest.TestCase):
         self.start.call_args.kwargs["stderr"].write(b"RIFT Taxi: cancelled before foreground check\n")
         message = self.session.poll()
         self.assertIn("cancelled", message.detail)
+        # Compare future runs by the actual policy bundle seen before
+        # launch. This metadata belongs outside the input/worker process.
+        meta = json.loads((first/"exit.json").read_text())["development"]
+        self.assertEqual(meta["addonOnDisk"], launcher.installation.version())
+        self.assertRegex(meta["policySHA256"], "^[0-9a-f]{64}$")
+        self.assertEqual(meta["freshRequested"], False)
+        self.assertNotIn("character", meta)
         self.assertFalse(message.success)
         self.assertIsNone(self.session.poll())
         self.start.assert_called_once()

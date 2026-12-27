@@ -424,7 +424,9 @@ local serverReads=0
 Inspect.Time.Server=function() serverReads=serverReads+1 return 1782215000 end
 handlers.complete(nil,{other=true})
 assert(serverReads==0)
+taxi.linkEpoch=765432
 handlers.complete(nil,{q1=true})
+taxi.linkEpoch=nil
 journal = {}
 tick()
 assert(RiftTaxiJournal.completions[1].source=="Event.Quest.Complete")
@@ -432,6 +434,7 @@ do
     local c=RiftTaxiJournal.completions[1]
     assert(serverReads==1 and c.serverTime==1782215000 and c.addonVersion==Version,
         "missing archive time or add-on version")
+    assert(c.linkEpoch==765432, "event must retain the link session at confirmation")
     assert(c.firstStage.done==0 and c.lastStage.done==1 and c.lastStage.total==3,
         "do not fill the last sample with group credit")
     assert(c.lastStage.label=="Kill the scouts 1/3" and c.lastStage.index==3)
@@ -462,6 +465,7 @@ local restored = reload(saved)
 assert(#restored.completions==1 and restored.completions[1].name==q.name)
 assert(restored.completions[1].lastStage.done==1 and restored.completions[1].firstStage.done==0)
 assert(restored.completions[1].serverTime==1782215000 and restored.completions[1].addonVersion==Version)
+assert(restored.completions[1].linkEpoch==765432 and not taxi.linkEpoch)
 assert(restored.completions[1].lastStage~=saved.completions[1].lastStage)
 assert(taxi.current.finished==0 and not taxi.current.quest)
 assert(frames.RiftTaxiLine5.text:find("Previous",1,true))

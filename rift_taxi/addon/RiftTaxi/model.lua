@@ -86,6 +86,9 @@ local function restore(saved, p)
             if number(row.serverTime) and row.serverTime>0 and row.serverTime<253402300800 then
                 entry.serverTime=row.serverTime
             end
+            if number(row.linkEpoch) and row.linkEpoch%1==0 and row.linkEpoch<16777216 then
+                entry.linkEpoch=row.linkEpoch
+            end
             if label(row.addonVersion) and #row.addonVersion<=32
                 and row.addonVersion:match("^%d+%.%d+%.%d+$") then entry.addonVersion=row.addonVersion end
             if number(row.learnedHits) and row.learnedHits<=row.hits and row.learnedHits%1==0

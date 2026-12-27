@@ -424,6 +424,9 @@ Command.Event.Attach(Event.Quest.Complete, function(_, ids)
             -- only. The event is already settled by the normal frame clock.
             local entry=s.log[#s.log]
             entry.addonVersion=version
+            -- Zero means link off. Leave old journals without this field
+            -- distinguishable from an explicit off-link group completion.
+            entry.linkEpoch=taxi.linkEpoch or 0
             local ok,stamp=pcall(Inspect.Time.Server)
             if ok and type(stamp)=="number" and stamp>0 and stamp<253402300800 then
                 entry.serverTime=stamp

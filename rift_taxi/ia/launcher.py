@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 from contextlib import suppress
@@ -88,6 +89,27 @@ def new_session() -> Session:
     return Session(Path(__file__).resolve().parents[2], python, directory=installation.run_directory())
 
 
+def _development(fresh, teleport, facing, sight):
+    """Fingerprint selected policy sources once, before launching the child.
+
+    Record the companion that matched on disk and the requested modes.
+    Neither fact proves what a running client loaded. No git command,
+    active game query, private path or per-frame work is involved.
+    Missing optional metadata must never affect the launch decision.
+    """
+    result = dict(freshRequested=bool(fresh or teleport), teleportRequested=bool(teleport),
+                  facingRequested=bool(facing), sightRequested=bool(sight))
+    with suppress(ValueError, OSError):
+        result["addonOnDisk"] = installation.version()
+        digest = hashlib.sha256()
+        for name in ("cover", "driver", "evidence", "facing", "guard", "link",
+                     "navigation", "policy", "teleport", "trial"):
+            body = Path(__file__).with_name(name+".py").read_bytes()
+            digest.update(name.encode()+b"\0"+hashlib.sha256(body).digest())
+        result["policySHA256"] = digest.hexdigest()
+    return result
+
+
 class Session:
     """Own one foreground-character request. Poll never relaunches a run."""
 
@@ -117,6 +139,7 @@ class Session:
             raise ValueError("Check the installed add-on. "+setup.detail)
         if not self.interpreter.is_file():
             raise ValueError("Cannot find python.exe beside the launcher interpreter.")
+        self._development = _development(fresh, teleport, facing, sight)
         # The CLI insists on creating its own empty directory. Avoid a
         # timestamp-only collision across launches and concurrent windows.
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -182,7 +205,8 @@ class Session:
             if self.path.resolve().parent != self.directory.resolve():
                 return runs.uncertain()
             with (self.path/"exit.json").open("x", encoding="utf-8") as output:
-                json.dump({"code": code, "reason": runs.clean(detail)}, output)
+                json.dump({"code": code, "reason": runs.clean(detail), "development": self._development},
+                          output)
         except (OSError, RuntimeError):
             # The child's own release evidence is still the first concern.
             # Never conceal an unsuccessful exit behind stale history.

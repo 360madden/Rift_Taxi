@@ -298,6 +298,8 @@ RIFT saves the last observed book and journal, the latest 192 changes and up to 
 
 ### Completion evidence for later development
 
+Use [IA development history](IA_DEVELOPMENT_HISTORY.md) to index saved events and finished launcher receipts offline. `python -B taxi.py ia research --sync` reads settled local sessions. Add an existing saved journal with `--journal`. Include failed approaches and transfer stops when comparing changes. An event records the link epoch or an explicit link-off state when known.
+
 Starting with 0.7.12, an IA confirmation can retain the first and last observed objective slot, instruction, actual counter, player position, marker and selected combat target position with its role. The separate finish position comes from the player at the event. A disappearing target or an objective already removed from the journal can leave the last useful observation earlier than the event. Keep unknown heights unknown. A marker records an area and can move. An attacker's position cannot identify an interaction. An observation alone gives no route or personal credit.
 
 These fields reuse the normal change records without another scan or frame subscription. The [completion event](https://www.seebs.net/rift/pts/event_quest_complete.html) is settled before the optional [server time](https://www.seebs.net/rift/pts/inspect_time_server.html) is read in Unix seconds. The frame clock still measures the observed interval. Time spent waiting for a transfer can be present and joining partway through can shorten the interval. Older entries may have only the frame times and totals. The buffer previously held 32 IA confirmations. Personal turn-ins retain their separate 32-entry limit.

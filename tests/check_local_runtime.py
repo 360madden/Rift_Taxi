@@ -101,6 +101,10 @@ def exercise(runtime: Path):
     assert movement["modelCompleted"] and not movement["gameInputSent"] and movement["released"]
     assert movement["forwardPresses"] == 1 and movement["runningTurns"] >= 3
     assert not json.loads(run("ia", "history", "--json"))["runs"]
+    # Archive queries must work outside the checkout without the offline
+    # development scripts, a game, optional libraries or a writable home.
+    history = json.loads(run("ia", "research", "--json"))
+    assert history["totals"]["attempts"] == history["totals"]["journalEvents"] == 0
     assert not installation.run_directory().exists()
     for name, module in tuple(sys.modules.items()):
         if name == "rift_taxi" or name.startswith("rift_taxi."):

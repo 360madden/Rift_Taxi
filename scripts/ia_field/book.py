@@ -10,13 +10,10 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 import hashlib
-import json
 import math
-import re
 
-MAX_BYTES = 2_000_000
-_TOKEN = re.compile(r'\s*("(?:[^"\\\r\n]|\\.)*"|[a-zA-Z_][a-zA-Z0-9_]*|'
-                    r'-?[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?|[{},=])')
+from rift_taxi.ia.journal import MAX_BYTES, literal as _literal
+
 _RESOURCES = {"rogue": "energy", "warrior": "power", "mage": "mana",
               "cleric": "mana", "primalist": "energy"}
 
@@ -27,64 +24,6 @@ class Book:
     resource: str
     sha256: str
     abilities: dict
-
-
-def _literal(data: bytes):
-    """Parse the assignment, including nested sequences. Reject all expressions."""
-    if len(data) > MAX_BYTES:
-        raise ValueError("oversized journal")
-    text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\\\n", "\\n").strip()
-    parts = []
-    pos = 0
-    while pos < len(text):
-        m = _TOKEN.match(text, pos)
-        if not m or len(parts) >= 150_000:
-            raise ValueError("unexpected journal token")
-        parts.append(m[1])
-        pos = m.end()
-    if parts[:2] != ["RiftTaxiJournal", "="]:
-        raise ValueError("not a Taxi journal")
-    i = 2
-
-    def value(depth):
-        nonlocal i
-        if depth > 16:
-            raise ValueError("too many nested tables")
-        token = parts[i]
-        i += 1
-        if token != "{":
-            if token not in ("true", "false") and token[0].isalpha():
-                raise ValueError("unexpected name in literal")
-            item = json.loads(token)
-            if isinstance(item, float) and not math.isfinite(item):
-                raise ValueError("nonfinite journal number")
-            return item
-        row, number = {}, 1
-        while parts[i] != "}":
-            if parts[i+1] == "=":
-                key = parts[i]
-                if not key.isidentifier():
-                    raise ValueError("invalid key in table")
-                i += 2
-            else:
-                key, number = number, number+1
-            if key in row:
-                raise ValueError("duplicate key in table")
-            row[key] = value(depth+1)
-            if parts[i] == ",":
-                i += 1
-            elif parts[i] != "}":
-                raise ValueError("missing table separator")
-        i += 1
-        return row
-
-    try:
-        result = value(0)
-    except IndexError as exc:
-        raise ValueError("truncated journal") from exc
-    if i != len(parts) or not isinstance(result, dict):
-        raise ValueError("expected a single journal table")
-    return result
 
 
 def _attributes(entry):

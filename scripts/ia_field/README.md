@@ -80,6 +80,8 @@ Here `$installed` is an isolated wheel installation outside the source package. 
 
 ## Private history
 
+Start with [IA development history](../../docs/IA_DEVELOPMENT_HISTORY.md) for all attempts, locations, incomplete transfers and private comparisons against original receipts. The optional catalog below is narrower. It stores curated observations and validated uses for specific objective stages.
+
 Run from the Taxi checkout using an ignored local study directory and Python 3.11 or later. A new file is created only for import. Store no personal files or evidence databases in Git. Example PowerShell with existing private paths:
 
 ```powershell

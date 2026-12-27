@@ -3,7 +3,8 @@
 Only 'ia start' creates the same supervised child as the optional window.
 Practice feeds synthetic data to the local policy. Preview reads the
 visible grid and cannot start a trial. Status, history
-and last read local files. Install-addon writes only local add-on files
+and last read local files. Research can index private receipts offline.
+Install-addon writes only local add-on files
 and any backup. Stop writes a marker, never a game input.
 Human output is the default. --json produces one bounded document after
 the command ends. Native details, private IDs and raw packets stay local.
@@ -82,6 +83,8 @@ def options(argv: list[str]) -> argparse.Namespace:
                      "Uses the local adventure policy. No game, desktop or network access."),
         "last": "Review the newest attempt or one exact ID from ia history. No game access.",
         "history": "Show recent attempts in UTC, newest first. No game access.",
+        "research": ("Review IA cases and completion evidence offline. Only explicit imports "
+                     "write the local index. Contains private coordinates."),
         "stop": "Request a stop. Hold F12 in RIFT for an immediate stop. Review release separately.",
         "preview": "Enable IA link in RIFT first. Read the current objective and health without input.",
         "start": ("Start one Windows Instant Adventure with real input. Join first. Accept travel "
@@ -142,6 +145,17 @@ def options(argv: list[str]) -> argparse.Namespace:
                                 help="also require each kill counter from zero with hits on every step")
     if command == "history":
         parser.add_argument("--limit", type=int, default=5, help="show 1 to 50 runs (default 5)")
+    if command == "research":
+        parser.add_argument("--journal", type=Path, action="append", default=[],
+                            help="index a saved character journal without running Lua (repeatable)")
+        parser.add_argument("--folder", type=Path, action="append", default=[],
+                            help="index one original field or transfer folder (repeatable)")
+        parser.add_argument("--sync", action="store_true", help="index finished launcher attempts")
+        parser.add_argument("--check", action="store_true",
+                            help="compare original receipts and replay with the index, read only")
+        parser.add_argument("--case", type=int, metavar="ID", help="show one route, targets and actions")
+        parser.add_argument("--limit", type=int, default=20, help="1 to 128 items per list (default 20)")
+        parser.add_argument("--offset", type=int, default=0, help="skip items in each list")
     args = parser.parse_args(rest)
     if command == "last" and args.verify_hunt:
         args.verify = True
@@ -592,6 +606,9 @@ def run(argv: list[str]) -> int:
             if (args.command == "last" and args.verify_hunt
                     and data["verification"]["allKillStepsMatched"] is not True):
                 code = 1
+        elif args.command == "research":
+            from .research import review
+            data = review(args, term)
         elif args.command == "install-addon":
             from .installer import install
             data = install(args.addon or installation.addon_directory(), update=args.update)

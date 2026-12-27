@@ -1,0 +1,313 @@
+"""Offline IA development history for 'ia research'.
+
+Read or transactionally extend a private SQLite archive next to ia-runs.
+No command here opens RIFT, installs anything, records input, executes Lua
+or changes original receipts. Keep the archive out of ordinary gameplay
+and out of the live scanner. A join is supporting evidence, never a grant
+to act or a substitute for the independent replay in audit.py.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+
+from . import installation, journal, runs, study
+
+_APPLICATION = 0x49415231  # IAR1, distinct from the discovery catalog.
+_VERSION = 1
+_TABLES = (
+    "CREATE TABLE snapshots (digest TEXT PRIMARY KEY)",
+    """CREATE TABLE events (
+        id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL, scope TEXT NOT NULL,
+        tick INTEGER NOT NULL, session TEXT, quest TEXT NOT NULL, zone TEXT NOT NULL, utc REAL,
+        body TEXT NOT NULL)""",
+    "CREATE INDEX by_event ON events(scope, tick)",
+    """CREATE TABLE descriptions (
+        token TEXT PRIMARY KEY, scope TEXT NOT NULL, stage INTEGER NOT NULL, body TEXT NOT NULL)""",
+    "CREATE INDEX by_stage ON descriptions(scope, stage)",
+    """CREATE TABLE attempts (
+        id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, scope TEXT NOT NULL,
+        session TEXT NOT NULL, tick INTEGER, span INTEGER, utc REAL, review TEXT NOT NULL, reason TEXT NOT NULL,
+        body TEXT NOT NULL, trace TEXT NOT NULL)""",
+    "CREATE INDEX by_attempt ON attempts(scope, tick)",
+)
+# Use the client's modular clock only inside the short completion interval.
+# If both wall clocks are known also require the same possible run window.
+# Even a valid time residue can recur after a reload or 46.6 hours.
+# Suppress *both* directions of any ambiguous match, including ones that
+# become ambiguous only when another snapshot arrives later.
+_LINKS = """
+WITH candidates AS (
+    SELECT a.id AS run, e.id AS event,
+           count(*) OVER (PARTITION BY a.id) AS runs,
+           count(*) OVER (PARTITION BY e.id) AS events
+    FROM attempts a JOIN events e ON e.scope=a.scope
+    WHERE a.tick IS NOT NULL AND (a.tick-e.tick+16777216)%16777216 <= a.span
+    AND (e.session IS NULL OR e.session=a.session)
+    AND (a.utc IS NULL OR e.utc IS NULL OR e.utc BETWEEN a.utc-5 AND a.utc+720)
+)
+SELECT run, event FROM candidates WHERE runs=1 AND events=1
+"""
+
+
+def _json(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _require(ok, message="Conflicting IA history. Check the original receipts."):
+    if not ok:
+        raise ValueError(message)
+
+
+@contextmanager
+def _archive(path: Path, write: bool):
+    """Hold one all-or-nothing transaction. Do not create a file for queries.
+
+    Open an existing database only after checking the path and application
+    identity. New private files use exclusive creation. A failed first
+    transaction leaves no partially imported baseline.
+    """
+    if write:
+        path.parent.mkdir(exist_ok=True, parents=True)
+    if path.parent.exists():
+        _require(runs._plain(path.parent, folder=True), "Unsafe IA archive directory.")
+    created, memory = False, False
+    try:
+        _require(runs._plain(path) and path.stat().st_nlink == 1, "Unsafe IA archive.")
+    except FileNotFoundError:
+        if write:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            created = True
+        else:
+            memory = True
+    db = None
+    try:
+        uri = ":memory:" if memory else path.absolute().as_uri()+("?mode=rw" if write else "?mode=ro")
+        db = sqlite3.connect(uri, uri=True, isolation_level=None)
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        if created or memory:
+            for statement in _TABLES:
+                db.execute(statement)
+            db.execute(f"PRAGMA application_id={_APPLICATION}")
+            db.execute(f"PRAGMA user_version={_VERSION}")
+        else:
+            expected = (db.execute("PRAGMA application_id").fetchone()[0],
+                        db.execute("PRAGMA user_version").fetchone()[0])
+            _require(expected == (_APPLICATION, _VERSION), "Unexpected IA archive or version.")
+        yield db
+        db.commit()
+        created = False
+    finally:
+        if db:
+            db.close()
+        if created and path.exists() and path.stat().st_size == 0:
+            path.unlink()
+
+
+def _merge(old, new):
+    """Fill gaps from older complete snapshots. Never change a measured fact."""
+    if old is None:
+        return new
+    if isinstance(old, dict) and isinstance(new, dict):
+        return {k: _merge(v, new.get(k)) for k, v in old.items()}
+    _require(new is None or old == new)
+    return old
+
+
+def _journal(db, file, check):
+    """Read at most one bounded inert snapshot. No player fields enter SQLite."""
+    _require(runs._plain(file), "Expected a regular character journal.")
+    with file.open("rb") as stream:
+        payload = stream.read(journal.MAX_BYTES+1)
+    digest = hashlib.sha256(payload).hexdigest()
+    known = db.execute("SELECT 1 FROM snapshots WHERE digest=?", (digest,)).fetchone()
+    if check:
+        _require(known, "Journal source missing or changed. Original baseline preserved.")
+    elif known:
+        return
+    else:
+        db.execute("INSERT INTO snapshots VALUES(?)", (digest,))
+    events, descriptions = journal.evidence(payload)
+    for key, scope, tick, session, item in events:
+        old = db.execute("SELECT body FROM events WHERE token=?", (key,)).fetchone()
+        if old:
+            richer = _json(_merge(json.loads(old[0]), item))
+            if richer != old[0]:
+                _require(not check)
+                db.execute("UPDATE events SET body=? WHERE token=?", (richer, key))
+        else:
+            _require(not check)
+            db.execute("""INSERT INTO events(token,scope,tick,session,quest,zone,utc,body)
+                          VALUES(?,?,?,?,?,?,?,?)""",
+                       (key, scope, tick, session, item["quest"], item["zone"], item["serverTime"], _json(item)))
+    for scope, tag, quest, zone, name, label, total, marker in descriptions:
+        body = _json(dict(quest=quest, zone=zone, name=name, label=label, total=total, marker=marker))
+        key = journal.identity(scope, tag, body)
+        if check:
+            _require(db.execute("SELECT 1 FROM descriptions WHERE token=? AND body=?",
+                                (key, body)).fetchone())
+        else:
+            db.execute("INSERT OR IGNORE INTO descriptions VALUES(?,?,?,?)", (key, scope, tag, body))
+
+
+def _attempt(db, folder, check):
+    """Preserve the initial replay as the baseline across policy revisions.
+
+    A routine sync compares the source digest without replaying old cases.
+    Explicit --check always runs current code and compares the entire case,
+    including locations, action order, counter changes and replay verdict.
+    """
+    token, digest = study.fingerprint_files(folder)
+    old = db.execute("SELECT id,digest FROM attempts WHERE token=?", (token,)).fetchone()
+    if old:
+        _require(old[1] == digest, "IA source changed since import. Original baseline preserved.")
+        if not check:
+            return old[0]
+    else:
+        _require(not check, "IA case missing from the archive.")
+    key, proof, scope, session, tick, span, data = study.extract(folder)
+    _require((key, proof) == (token, digest))
+    trace = {k: data.pop(k) for k in ("locations", "actions", "progress", "hitChanges")}
+    values = (token, digest, scope, session, tick, span, data["utc"], data["review"], data["reason"],
+              _json(data), _json(trace))
+    columns = "token,digest,scope,session,tick,span,utc,review,reason,body,trace"
+    if check:
+        baseline = db.execute(f"SELECT {columns} FROM attempts WHERE id=?", (old[0],)).fetchone()
+        _require(baseline == values, f"IA case {old[0]} changed on replay. Original baseline preserved.")
+        return old[0]
+    return db.execute(f"INSERT INTO attempts({columns}) VALUES(?,?,?,?,?,?,?,?,?,?,?)", values).lastrowid
+
+
+def _description(db, scope, stage):
+    """Match variant, stage, count and known area, never just a title.
+
+    The grid rounds coordinates to 1/64. A half-step is the largest
+    possible difference from a known marker component. Missing marker Y
+    remains unknown. Ambiguous names or variants stay unlabelled.
+    """
+    choices = set()
+    records = db.execute("SELECT body FROM descriptions WHERE scope=? AND stage=?", (scope, stage["tag"]))
+    observed = stage.get("firstMarker")
+    for raw, in records:
+        desc = json.loads(raw)
+        marker = desc["marker"]
+        if stage["total"] != desc["total"]:
+            continue
+        if observed and marker:
+            if any(a is not None and b is not None and abs(a-b) > 1/128+1e-7
+                   for a, b in zip(marker, observed["xyz"])):
+                continue
+            if marker[3] is not None and min(255, int(marker[3])) != observed["radius"]:
+                continue
+        choices.add((desc["quest"], desc["zone"], desc["name"], desc["label"]))
+    return choices.pop() if len(choices) == 1 else None
+
+
+def _case(db, row, links):
+    id_, scope, summary, details = row
+    item = json.loads(summary)
+    if details:
+        item.update(json.loads(details))
+    event = links.get(id_)
+    item.update(id=id_, journalEvent=event, quest=None, zone=None, name=None)
+    if event is not None:
+        saved = json.loads(db.execute("SELECT body FROM events WHERE id=?", (event,)).fetchone()[0])
+        item.update(quest=saved["quest"], zone=saved["zone"], name=saved["name"])
+    names = set()
+    for stage in item["stages"]:
+        desc = _description(db, scope, stage)
+        if desc and (not item["quest"] or (item["quest"], item["zone"]) == desc[:2]):
+            stage["label"] = desc[-1]
+            names.add(desc[:3])
+    if len(names) == 1 and not event:
+        item["quest"], item["zone"], item["name"] = names.pop()
+    return item
+
+
+def _report(db, args):
+    """Page summaries by stable local ID. Client frame time cannot sort visits."""
+    links = dict(db.execute(_LINKS))
+    by_event = {v:k for k,v in links.items()}
+    reviews = dict(db.execute("SELECT review,count(*) FROM attempts GROUP BY review"))
+    journals = db.execute("SELECT count(*) FROM events").fetchone()[0]
+    variants = db.execute("SELECT count(*) FROM (SELECT DISTINCT quest,zone FROM events)").fetchone()[0]
+    totals = dict(journalEvents=journals, variants=variants, attempts=sum(reviews.values()),
+                  linkedEvents=len(links), matchedTrips=reviews.get("matched_trip", 0), byReview=reviews)
+    page = args.limit, args.offset
+    recent = db.execute("SELECT id,scope,body,NULL FROM attempts ORDER BY id DESC LIMIT ? OFFSET ?", page)
+    result = dict(totals=totals, runs=[_case(db, row, links) for row in recent], events=[])
+    for i, raw in db.execute("SELECT id,body FROM events ORDER BY id DESC LIMIT ? OFFSET ?", page):
+        result["events"].append(dict(json.loads(raw), id=i, attempt=by_event.get(i)))
+    if args.case is not None:
+        row = db.execute("SELECT id,scope,body,trace FROM attempts WHERE id=?", (args.case,)).fetchone()
+        _require(row, "Unknown IA case.")
+        result["case"] = _case(db, row, links)
+    return result
+
+
+def _managed():
+    """Only completed, named launcher receipts. Never inspect an active trial."""
+    for path in runs.recent():
+        if (path/"exit.json").exists() and (path/"launch.json").exists() and (
+                (path/"trial/result.json").exists() or (path/"travel/result.json").exists()):
+            yield path
+
+
+def _show(data, term):
+    totals = data["totals"]
+    term.line(f"IA research   {totals['attempts']} attempts   {totals['journalEvents']} journal events   "
+              f"{totals['linkedEvents']} linked   {totals['matchedTrips']} complete trip replays")
+    if "checked" in data:
+        term.line(f"Compared {data['checked']} original attempts with the baseline.")
+    if "case" in data:
+        item = data["case"]
+        term.line(f"Case {item['id']}   {item['name'] or 'Unknown IA'}   {item['review']}   {item['reason']}")
+        term.line(f"{item['frames']} frames   {len(item['actions'])} released actions   "
+                  f"{len(item['locations'])} location records")
+        for stage in item["stages"]:
+            term.line(f"Stage {stage['index']}   {stage.get('label', 'Unlabelled')}   "
+                      f"{stage['done']} to {stage['last']} of {stage['total']}")
+        for place in item["locations"]:
+            if place["role"] in ("departure", "landing", "admission", "finish", "stop", "verified_use"):
+                term.line(f"{place['role']}   zone {place['zoneTag']}   XYZ {place['xyz']}")
+        term.line("Use --json for the full private route, objective areas, progress and action details.")
+    else:
+        for item in data["runs"]:
+            term.line(f"#{item['id']}   {item['name'] or 'Unknown IA'}   {item['review']}   {item['reason']}")
+        for event in data["events"]:
+            term.line(f"Event {event['id']}   {event['name']}   {event['observedSeconds']} s   "
+                      f"objective hits {event['objectiveHits'] if event['objectiveHits'] is not None else '?'}")
+        term.line("Newest imports first. A journal event can reflect group credit.")
+        term.line("Use --case ID for a route or --sync to index finished launcher receipts.")
+
+
+def review(args, term):
+    """CLI entry point. All inputs stay private, including parser failures."""
+    _require(1 <= args.limit <= 128 and 0 <= args.offset < 2**63
+             and (args.case is None or 0 < args.case < 2**63), "Invalid IA page or case number.")
+    _require(not args.check or args.folder or args.sync or args.journal,
+             "Choose --folder, --journal or --sync to check original evidence.")
+    try:
+        path = installation.run_directory().parent/"ia-research.sqlite3"
+        folders = list(args.folder)
+        if args.sync:
+            folders.extend(reversed(list(_managed())))
+        write = bool(folders or args.journal) and not args.check
+        with _archive(path, write) as db:
+            for file in args.journal:
+                _journal(db, file, args.check)
+            ids = {_attempt(db, folder, args.check) for folder in folders}
+            data = _report(db, args)
+            if args.check:
+                data.update(checked=len(ids), checkedJournals=len(args.journal))
+    except (OSError, sqlite3.Error, TypeError, AttributeError, KeyError, IndexError,
+            ArithmeticError, RecursionError) as exc:
+        raise ValueError("Could not read the private IA evidence. Check the receipts and archive.") from exc
+    if not args.json:
+        _show(data, term)
+    return data

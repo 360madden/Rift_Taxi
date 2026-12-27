@@ -33,6 +33,7 @@ START = {
     "ia stop": "Request a stop for an unfinished run.",
     "ia last": "Review a run. Use --verify to check its logs offline.",
     "ia history": "List recent runs and their IDs.",
+    "ia research": "Review saved IA evidence and locations offline.",
     "ui": "Open the optional Windows launcher.",
 }
 OFFLINE = {
