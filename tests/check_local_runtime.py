@@ -105,6 +105,10 @@ def exercise(runtime: Path):
     # development scripts, a game, optional libraries or a writable home.
     history = json.loads(run("ia", "research", "--json"))
     assert history["totals"]["attempts"] == history["totals"]["journalEvents"] == 0
+    # The self-contained report must use only files bundled in the wheel.
+    report = runtime.parent/"empty.html"
+    run("ia", "research", "--report", str(report))
+    assert 'id="evidence"' in report.read_text(encoding="utf-8")
     assert not installation.run_directory().exists()
     for name, module in tuple(sys.modules.items()):
         if name == "rift_taxi" or name.startswith("rift_taxi."):

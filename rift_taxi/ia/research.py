@@ -178,7 +178,17 @@ def _attempt(db, folder, check):
     columns = "token,digest,scope,session,tick,span,utc,review,reason,body,trace"
     if check:
         baseline = db.execute(f"SELECT {columns} FROM attempts WHERE id=?", (old[0],)).fetchone()
-        _require(baseline == values, f"IA case {old[0]} changed on replay. Original baseline preserved.")
+        if baseline != values:
+            # Report changed sections, never private values. Only the
+            # built-in verdict labels can be shown with an old/new pair.
+            prior, path_data = json.loads(baseline[-2]), json.loads(baseline[-1])
+            changed = [k for k in data if prior.get(k) != data[k]]
+            changed.extend(k for k in trace if path_data.get(k) != trace[k])
+            known = ("matched_trip", "matched_steps", "stopped", "transfer_only", "event_only", "replayed")
+            before = baseline[7]
+            status = f" from {before} to {data['review']}" if before in known and before != data["review"] else ""
+            fields = ", ".join(changed) or "join metadata"
+            raise ValueError(f"IA case {old[0]} changed{status} on replay ({fields}). Original baseline preserved.")
         return old[0]
     return db.execute(f"INSERT INTO attempts({columns}) VALUES(?,?,?,?,?,?,?,?,?,?,?)", values).lastrowid
 
@@ -258,20 +268,64 @@ def _managed():
             yield path
 
 
+def _export(db, data, path):
+    """Include direct links across page boundaries, never unbounded history."""
+    from .report import write
+    events = {row["id"]: row for row in data["events"]}
+    cases = {row["id"]: row for row in data["runs"]}
+    selected = data.get("case", {}).get("id")
+    if selected:
+        cases[selected] = data["case"]
+    links = dict(db.execute(_LINKS))
+    for item in events.values():
+        linked = item["attempt"]
+        if linked and linked not in cases:
+            row = db.execute("SELECT id,scope,body,NULL FROM attempts WHERE id=?", (linked,)).fetchone()
+            cases[linked] = _case(db, row, links)
+    # Fetch the full route only for a requested export. Read lengths
+    # first so many dense attempts cannot exhaust a machine's memory.
+    remaining = 24*1024*1024
+    traces = []
+    for case in cases.values():
+        id_ = case["id"]
+        eid = case["journalEvent"]
+        if eid and eid not in events:
+            raw = db.execute("SELECT body FROM events WHERE id=?", (eid,)).fetchone()[0]
+            events[eid] = dict(json.loads(raw), id=eid, attempt=id_)
+        size, = db.execute("SELECT length(CAST(trace AS BLOB)) FROM attempts WHERE id=?", (id_,)).fetchone()
+        remaining -= size
+        _require(remaining >= 0, "Report too large. Select a smaller page with --limit and --offset.")
+        raw = db.execute("SELECT trace FROM attempts WHERE id=?", (id_,)).fetchone()[0]
+        traces.append(dict(case, **json.loads(raw)))
+    size = write(path, dict(totals=data["totals"], selected=selected, runs=traces, events=list(events.values())))
+    return dict(attempts=len(traces), journalEvents=len(events), bytes=size)
+
+
 def _show(data, term):
     totals = data["totals"]
     term.line(f"IA research   {totals['attempts']} attempts   {totals['journalEvents']} journal events   "
               f"{totals['linkedEvents']} linked   {totals['matchedTrips']} complete trip replays")
     if "checked" in data:
         term.line(f"Compared {data['checked']} original attempts with the baseline.")
+    if "report" in data:
+        term.line("Saved a private offline report. Keep its coordinates local.")
     if "case" in data:
         item = data["case"]
         term.line(f"Case {item['id']}   {item['name'] or 'Unknown IA'}   {item['review']}   {item['reason']}")
         term.line(f"{item['frames']} frames   {len(item['actions'])} released actions   "
                   f"{len(item['locations'])} location records")
+        if item["observed"]:
+            observed = item["observed"]
+            hits, direct = (observed[k] if observed.get(k) is not None else "?"
+                            for k in ("playerHits", "objectiveHits"))
+            term.line(f"{hits} player hits   {direct} objective hits")
         for stage in item["stages"]:
-            term.line(f"Stage {stage['index']}   {stage.get('label', 'Unlabelled')}   "
-                      f"{stage['done']} to {stage['last']} of {stage['total']}")
+            count = (f"{stage['done']} to {stage['last']} of {stage['total']}"
+                     if None not in (stage["done"], stage["last"], stage["total"]) else "count unknown")
+            term.line(f"Stage {stage['index']}   {stage.get('label', 'Unlabelled')}   {count}")
+            if (marker := stage.get("firstMarker")):
+                xyz = " / ".join("?" if value is None else str(value) for value in marker["xyz"])
+                term.line(f"Area XYZ {xyz}   radius {marker['radius']}   XZ distance {marker['horizontal']}")
         for place in item["locations"]:
             if place["role"] in ("departure", "landing", "admission", "finish", "stop", "verified_use"):
                 term.line(f"{place['role']}   zone {place['zoneTag']}   XYZ {place['xyz']}")
@@ -305,6 +359,8 @@ def review(args, term):
             data = _report(db, args)
             if args.check:
                 data.update(checked=len(ids), checkedJournals=len(args.journal))
+            if args.report:
+                data["report"] = _export(db, data, args.report)
     except (OSError, sqlite3.Error, TypeError, AttributeError, KeyError, IndexError,
             ArithmeticError, RecursionError) as exc:
         raise ValueError("Could not read the private IA evidence. Check the receipts and archive.") from exc

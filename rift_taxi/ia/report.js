@@ -1,0 +1,490 @@
+/* Private IA history viewer. All input comes from the bounded JSON block.
+ * Render text literally, never insert HTML from receipts. Coordinates use
+ * X and Z on the map and Y for height. No game commands, storage, file
+ * access, remote fonts, map services or requests of any kind.
+ */
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const data = JSON.parse($("evidence").textContent);
+  const {totals, runs, events} = data;
+  const states = {stopped:"Stopped", transfer_only:"Transfer only", event_only:"Group event",
+    replayed:"Replay passed", matched_steps:"Steps matched", matched_trip:"Trip matched"};
+  const reasons = {completion:"Completion event", no_interaction:"No interaction target",
+    stationary_facing:"Stationary facing", course_feedback:"Unreliable course feedback", grade:"Unsafe grade or fall",
+    speed:"Unexpected speed", hover:"Hover unconfirmed", settling:"Movement did not settle", lost_zero:"Lost zero start",
+    travel_prompt:"Travel prompt missing", travel_changed:"Travel prompt changed", travel_button:"Button unconfirmed",
+    release_unconfirmed:"Release unconfirmed", foreground:"Window lost focus", deadline:"Time limit",
+    target:"Target unavailable", stale:"Stale observation", no_progress:"No progress", other:"Other stop"};
+  const labels = {route:"Player", departure:"Departure", landing:"Landing", admission:"Admission", finish:"Finish",
+    stop:"Stop", objective:"Objective unit", nearby:"Nearby", attacker:"Attacker", assist:"Assist",
+    interaction:"Interaction target", marker:"Area", verified_use:"Matched use", progress:"Counter change",
+    hit:"Hit change", first:"First sample", last:"Last sample", lost:"Lost zero", action:"Before action",
+    none:"No destination"};
+  const colors = {route:"#7ce5cc", marker:"#f4c768", objective:"#81bfef", nearby:"#cccde0", attacker:"#ff887b",
+    assist:"#d3a7fa", interaction:"#c0ea70", verified_use:"#eeff97", progress:"#8eeaff", hit:"#fec9c6"};
+  const yes = v => v == null ? "—" : v ? "Yes" : "No";
+  const fmt = (v,n=2) => v == null ? "—" : Number(v).toFixed(n);
+  const t = v => v == null ? "—" : fmt(v)+" s";
+  const coords = p => p ? p.map(x => fmt(x)).join(" / ") : "—";
+  const counter = (a,b) => a == null || b == null ? "—" : a+" / "+b;
+  const when = sec => sec == null ? "Unknown date" : new Date(sec*1000).toISOString().slice(0,19).replace("T"," ")+" UTC";
+  const words = x => (x || "").replaceAll("_"," ");
+  const label = x => labels[x] || words(x);
+  const title = c => c.name || (c.review==="transfer_only" ? "Transfer attempt" : "Unlabelled adventure");
+  const stop = c => reasons[c.reason] || words(c.reason);
+  const instruction = s => s?.label?.replaceAll("#/#","").trim();
+  const group = r => colors[r] ? r : "route";
+  const item = (tag, text, cn) => {
+    const el = document.createElement(tag);
+    if (text != null) el.textContent = text;
+    if (cn) el.className=cn;
+    return el;
+  };
+  function button(text, handle, cn) {
+    const el = item("button", text, cn);
+    el.type="button"; el.onclick=handle;
+    return el;
+  }
+  function options(el, choices) {
+    el.replaceChildren(...choices.map(([k,v]) => new Option(v,String(k))));
+  }
+  function facts(el, entries) {
+    el.replaceChildren();
+    for (const [k,v] of entries) {
+      const row = item("div");
+      row.append(item("dt",k),item("dd",v ?? "—"));
+      el.append(row);
+    }
+  }
+  function metrics(el, entries, head=false) {
+    el.replaceChildren();
+    for (const [name,value] of entries) {
+      const row = item("div"), parts = [item("span",name), item("b",value ?? "—")];
+      row.append(...(head?parts.reverse():parts));
+      el.append(row);
+    }
+  }
+
+  // IDs refer to local import order. Never conflate two adventures
+  // because their displayed titles happen to match.
+  let isJournal=false, current=null, activeList=[], places=[], zone=null, tab="", page=0;
+  let elapsed=0, focus=null, zoom=false, hidden=new Set(), chosen=null;
+  function chooseMode(journal, id=null) {
+    isJournal=journal;
+    current=null;
+    $("attempts").setAttribute("aria-pressed", !journal);
+    $("journal").setAttribute("aria-pressed", journal);
+    $("search").value="";
+    const choices = journal ? [["","All journal events"],["linked","Linked to a case"],["unlinked","Unlinked events"]]
+      : [["","All outcomes"],...Object.entries(states).filter(([k])=>runs.some(r=>r.review===k))
+        .map(([k,v])=>[k,v+" ("+runs.filter(r=>r.review===k).length+")"]),
+        ...Array.from(new Set(runs.filter(r=>!r.event).map(r=>r.reason))).map(k=>["."+k,
+          (reasons[k] || words(k))+" ("+runs.filter(r=>r.reason===k).length+")"])];
+    options($("filter"),choices);
+    refresh(id);
+  }
+  function refresh(id=null) {
+    const filter=$("filter").value, query=$("search").value.trim().toLowerCase();
+    const list=isJournal ? events : runs;
+    activeList=list.filter(c=>{
+      const fields=[title(c), "#"+c.id, c.quest, c.zone, c.questTag, c.zoneTag, stop(c), c.firstStage?.label,
+                    ...((c.stages || []).map(s=>s.label))];
+      if (query && !fields.join(" ").toLowerCase().includes(query)) return false;
+      if (!filter) return true;
+      if (isJournal) return !!c.attempt===(filter==="linked");
+      return filter.startsWith(".") ? c.reason===filter.slice(1) : c.review===filter;
+    });
+    $("listlabel").textContent=activeList.length+" of "+list.length+" in this copy";
+    const target=activeList.find(c=>c.id===(id ?? current?.id)) || activeList[0];
+    const view=$("visits");
+    view.replaceChildren();
+    for (const c of activeList) {
+      const el=button("",()=>select(c),"visit");
+      el.dataset.id=c.id;
+      const name=item("b");
+      name.append(item("span","#"+c.id,"serial"),document.createTextNode(title(c)));
+      let extra;
+      if (isJournal) extra=(c.attempt ? "Case "+c.attempt : "Unlinked")+" · "+c.hits+" hits";
+      else extra=c.event ? states[c.review]+" · "+(c.observed.objectiveHits ?? "—")+" objective hits" : stop(c);
+      el.append(name,item("span",extra)); view.append(el);
+    }
+    $("case").hidden=!target; $("blank").hidden=!!target;
+    $("blankNote").textContent=list.length ? "Try another filter or clear the search." : "No evidence of this type was included in this copy.";
+    if (target) {
+      select(target);
+      const chosen=view.querySelector('[aria-current="true"]');
+      if (chosen) {
+        view.scrollTop=chosen.offsetTop-view.firstElementChild.offsetTop;
+        view.scrollLeft=chosen.offsetLeft-view.firstElementChild.offsetLeft;
+      }
+    } else current=null;
+  }
+  function related(c) {
+    const box=$("related");
+    box.replaceChildren();
+    const linked=isJournal?c.attempt:c.journalEvent;
+    if (linked) box.append(button((isJournal?"Open case #":"Open event #")+linked,()=>chooseMode(!isJournal,linked)));
+    if (c.quest && c.zone) {
+      const list=(isJournal?events:runs).filter(i=>i.id!==c.id && i.quest===c.quest && i.zone===c.zone);
+      if (list.length) {
+        box.append(item("span","Same quest and zone in this copy"));
+        for(const i of list) box.append(button("#"+i.id+" · "+(isJournal?t(i.observedSeconds):stop(i)),()=>chooseMode(isJournal,i.id)));
+      }
+    }
+  }
+
+  function caseInfo(c) {
+    const {observed:o,stats:s,stages,travel:tr,replay:r,sourceCounts:counts}=c;
+    const first=stages[0], last=stages.at(-1), mark=stages.find(s=>s.firstMarker)?.firstMarker;
+    $("eyebrow").textContent="Case "+c.id+"   ·   "+(c.build?"Build "+c.build:"Build unknown")+
+      (c.utc?"   ·   "+when(c.utc):"");
+    $("name").textContent=title(c);
+    $("review").textContent=states[c.review];
+    $("review").className=c.review.startsWith("matched")?"good":c.event?"":"warn";
+    $("subtitle").textContent=stages.map(instruction).filter(Boolean).join("  /  ") ||
+      (stages.length ? "Objective wording unavailable" : "No field observations");
+    if (c.review==="transfer_only") {
+      metrics($("stats"),[["Departure",counter(tr.departureDone,tr.departureTotal)],["Clicked",yes(tr.clicked)],
+        ["Arrival",yes(tr.arrived)],["Landing",counter(tr.landingDone,tr.landingTotal)],["Field frames",0]]);
+    } else {
+      metrics($("stats"),[["Last observed",counter(last?.last,last?.total)],["Player hits",o.playerHits],
+        ["Objective hits",o.objectiveHits],["Interactions",s.interactions],["Field time",t(c.seconds)]]);
+    }
+    $("finding").textContent=stop(c);
+    const findings=[];
+    if (c.review==="transfer_only") {
+      findings.push("Travel ended before the field trial began.");
+      if (!tr.arrived) findings.push("No landing was confirmed.");
+      if (tr.lostZero) findings.push("The first recorded loss of zero was "+counter(tr.lostZero.done,tr.lostZero.total)+".");
+    } else if (c.event) {
+      if (c.review==="event_only") findings.push("The group quest ended. Full replay did not pass.");
+      else if (c.review==="replayed") findings.push("Replay passed. The saved evidence does not establish all steps from a fresh start.");
+      else if (c.review==="matched_steps") findings.push("All counted steps matched on replay. Full transfer evidence is absent.");
+      else findings.push("The trip and all counted steps matched on replay. Physical play still needs independent evidence.");
+      if (o.objectiveHits===0 && s.interactions===0) findings.push("No objective hits were observed.");
+    } else {
+      if (c.reason==="no_interaction" && !counts.interaction)
+        findings.push("No interaction target appeared in "+c.frames+" frames.");
+      if (last?.last>first?.done && first?.done!=null && first===last && o.objectiveHits===0 && s.interactions===0)
+        findings.push("The group counter advanced without a recorded objective hit or interaction.");
+      if (s.lateQuestEvent) findings.push("A later group event was excluded.");
+      if (!findings.length) findings.push("The trial stopped before an in-run completion was confirmed.");
+    }
+    if (s.actions!=null && s.actions!==c.actions.length) findings.push("The saved action total differs from the release trace.");
+    if (["playerHits","objectiveHits"].some(k=>s[k]!=null && o[k]!=null && s[k]!==o[k]))
+      findings.push("The saved hit summary differs from the frame counters.");
+    $("summary").textContent=findings.join(" ");
+    const lines=[];
+    if (first) lines.push(["Opening count",counter(first.done,first.total)]);
+    if (tr) lines.push(["Travel release",tr.attempted?yes(tr.released):"No attempt"]);
+    if (tr?.arrived) lines.push(["Landing count",counter(tr.landingDone,tr.landingTotal)]);
+    if (c.frames) {
+      lines.push(["Field release",yes(s.released)],["Observed travel",fmt(s.observedTravel)]);
+      if (mark) lines.push(["Area XZ distance",fmt(mark.horizontal)],["Height change",mark.vertical==null?"—":(mark.vertical>0?"+":"")+fmt(mark.vertical)],["Area radius",mark.radius]);
+      if (counts.marker) lines.push(["Area frames",counts.marker]);
+      if (counts.attacker) lines.push(["Attacker frames",counts.attacker]);
+      if (counts.objective) lines.push(["Objective units",o.distinctObjectiveTargets]);
+      if (r.killStepsWithHits!=null) lines.push(["Kill steps on replay",counter(r.killStepsWithHits,r.firstTotal)]);
+      if (r.interactionStepsMatched!=null) lines.push(["Use steps on replay",counter(r.interactionStepsMatched,r.interactionStepTotal)]);
+    }
+    facts($("facts"),lines);
+    const info=[["Quest",c.quest],["Zone",c.zone],["Quest tag",c.questTag],["Zone tag",c.zoneTag],
+      ["Logged frames",c.frames],["Reported actions",s.actions],["Released actions in trace",c.actions.length],
+      ["Minimum health",c.minimumHealth==null?"—":c.minimumHealth+"%"],["First objective unit",t(c.firstSeen.objective)],
+      ["First interaction target",t(c.firstSeen.interaction)],["On-disk add-on",c.development.addonOnDisk],
+      ["Requested fresh start",yes(c.development.freshRequested)],["Policy digest",c.development.policySHA256]];
+    if (s.playerHits!=null) info.push(["Player hits in original summary",s.playerHits],["Objective hits in original summary",s.objectiveHits]);
+    for(const stage of stages) info.push(["Stage "+stage.index+" · "+(instruction(stage)||"Tag "+stage.tag),
+        counter(stage.done,stage.total)+" → "+counter(stage.last,stage.total)]);
+    facts($("meta"),info);
+    places=c.locations.slice();
+    if (tr?.lostZero) places.push({...tr.lostZero,role:"lost"});
+    for (const p of c.progress) places.push({...p,role:"progress",xyz:p.feet,zoneTag:c.zoneTag});
+    for (const h of c.hitChanges) places.push({...h,role:"hit",xyz:h.feet,zoneTag:c.zoneTag});
+  }
+
+  function journalInfo(c) {
+    $("eyebrow").textContent="Journal event "+c.id+"   ·   "+when(c.serverTime);
+    $("name").textContent=title(c);
+    $("review").textContent="Journal confirmation"; $("review").className="";
+    $("subtitle").textContent=c.lastStage?.label || c.firstStage?.label || "No objective stage saved";
+    metrics($("stats"),[["Observed time",t(c.observedSeconds)],["Player hits",c.hits],["Objective hits",c.objectiveHits],
+      ["Damage",c.damage],["Objective damage",c.objectiveDamage]]);
+    $("finding").textContent=c.attempt?"Linked to case "+c.attempt:"No field link";
+    $("summary").textContent="RIFT confirmed the group event. A journal entry alone cannot prove personal completion.";
+    facts($("facts"),[["First count",counter(c.firstStage?.done,c.firstStage?.total)],
+      ["Last count",counter(c.lastStage?.done,c.lastStage?.total)],["Event position",c.finishFeet?"Saved":"Unknown"],
+      ["Add-on",c.addonVersion]]);
+    facts($("meta"),[["Quest",c.quest],["Zone",c.zone],["First instruction",c.firstStage?.label],
+      ["Last instruction",c.lastStage?.label],["UTC",when(c.serverTime)]]);
+    places=[];
+    for (const [role,s] of [["first",c.firstStage],["last",c.lastStage]]) {
+      if (!s) continue;
+      function add(k,xyz,radius=null) { if (xyz) places.push({role:k,xyz,stage:role,zoneTag:c.zone,radius}); }
+      add(role,s.feet); add("marker",s.marker?.slice(0,3),s.marker?.[3]);
+      if (s.unit) add(s.unit.role,s.unit.xyz);
+    }
+    if (c.finishFeet) places.push({role:"finish",xyz:c.finishFeet,zoneTag:c.zone});
+  }
+
+  // A single map always belongs to one zone. Never draw the teleport
+  // leg, connect a NPC to the player route or infer unknown height.
+  function select(c) {
+    current=c; elapsed=c.seconds || 0; zoom=false; focus=null; chosen=null;
+    for (const node of $("visits").children) node.setAttribute("aria-current",Number(node.dataset.id)===c.id);
+    if (isJournal) journalInfo(c); else caseInfo(c);
+    related(c);
+    const ids=Array.from(new Set(places.map(p=>p.zoneTag)));
+    zone=ids.includes(c.zoneTag) ? c.zoneTag : ids[0];
+    options($("zone"),ids.map(z=>[z,z===c.zoneTag?"Field zone":places.some(p=>p.zoneTag===z&&p.role==="departure")?"Departure zone":"Other zone"]));
+    $("zone").hidden=ids.length<2;
+    $("timebox").hidden=isJournal || !c.seconds;
+    $("seek").max=String(elapsed); $("seek").value=String(elapsed);
+    hidden=new Set(["hit"]);
+    const keys=isJournal?["positions"]:["positions","actions","progress","hits"];
+    const counts=[places.length,c.actions?.length,c.progress?.length,c.hitChanges?.length];
+    $("tabs").replaceChildren(...keys.map((k,i)=>button(
+      ["Positions","Actions","Progress","Hits"][i]+"  "+counts[i],()=>chooseTab(k))));
+    chooseTab("positions"); layers();
+  }
+
+  function layers() {
+    $("zone").value=String(zone);
+    const keys=Array.from(new Set(places.filter(p=>p.zoneTag===zone).map(p=>group(p.role))));
+    $("layers").replaceChildren();
+    for (const key of keys) {
+      const control=item("input");
+      control.type="checkbox"; control.checked=!hidden.has(key);
+      control.style.accentColor={route:"#006857",marker:"#a2660c",attacker:"#b74535",progress:"#087b94",
+        objective:"#175eac",interaction:"#668b1b",hit:"#a43a5e"}[key] || "#567282";
+      control.onchange=()=>{
+        if (control.checked) hidden.delete(key); else hidden.add(key);
+        if (focus && hidden.has(group(focus.role))) focus=null;
+        draw();
+      };
+      const option=item("label");
+      option.append(control,document.createTextNode(label(key)));
+      $("layers").append(option);
+    }
+    $("fit").hidden=keys.length<2 || !keys.includes("route");
+    $("fit").textContent=zoom?"Fit area":isJournal?"Focus player":"Focus route";
+    draw();
+  }
+  function describe(p) {
+    const role=label(p.role)+(p.subject!=null?" "+p.subject:"");
+    const extra=[p.t!=null?t(p.t):"",p.radius!=null?"r "+p.radius:"",p.samples>1?p.samples+" frames":""].filter(Boolean);
+    $("location").textContent=[role,"XYZ  "+coords(p.xyz),...extra].join("   ·   ");
+  }
+  const svgNS="http://www.w3.org/2000/svg";
+  function shape(root,kind,attrs,txt) {
+    const el=document.createElementNS(svgNS,kind);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,String(v));
+    if (txt!=null) el.textContent=txt;
+    root.append(el); return el;
+  }
+  function nice(v) {
+    const mag=10**Math.floor(Math.log10(v));
+    return [1,2,5,10].find(n=>n*mag>=v)*mag;
+  }
+  function clock() {
+    if (isJournal || !current?.seconds) return;
+    $("seek").value=elapsed;
+    $("time").textContent=t(elapsed);
+    const last=current.actions.filter(a=>a.t<=elapsed).at(-1);
+    const step=current.stages.filter(s=>s.start<=elapsed).at(-1);
+    const counterAt=current.progress.filter(p=>p.stage===step?.index && p.t<=elapsed).at(-1);
+    const parts=["Field clock",counter(counterAt?counterAt.done:step?.done,step?.total)];
+    if (last) parts.push("Last release "+words(last.action)+" at "+t(last.t));
+    $("instant").textContent=parts.join("   ·   ");
+    $("previous").disabled=!current.actions.some(a=>a.t<elapsed);
+    $("next").disabled=!current.actions.some(a=>a.t>elapsed);
+    $("end").disabled=elapsed>=current.seconds;
+  }
+  function draw() {
+    if (!current || $("case").hidden) return;
+    clock();
+    const svg=$("map"), w=svg.clientWidth, h=svg.clientHeight;
+    if (!w || !h) return;
+    svg.replaceChildren();
+    svg.setAttribute("viewBox","0 0 "+w+" "+h);
+    const all=places.filter(p=>p.zoneTag===zone && !hidden.has(group(p.role)));
+    const shown=all.filter(p=>p.role==="verified_use" ? elapsed>=current.seconds : p.t==null || p.t<=elapsed);
+    if (focus && focus.zoneTag===zone && !shown.includes(focus)) shown.push(focus);
+    $("emptyMap").hidden=shown.length>0;
+    if (!shown.length) {
+      $("emptyMap").textContent=places.length?"No visible points at this time":"No coordinates saved for this event";
+      $("location").textContent="No position inferred"; return;
+    }
+    // Keep the bounds stable as the field clock changes. Focus shows a
+    // local view around the player's route, even on a stationary attempt.
+    const fit=zoom ? all.filter(p=>group(p.role)==="route" && p.role!=="departure") : all;
+    let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
+    for (const p of fit.length?fit:shown) {
+      const [x,,z]=p.xyz, r=p.role==="marker"?(p.radius||0):0;
+      x0=Math.min(x0,x-r); x1=Math.max(x1,x+r); z0=Math.min(z0,z-r); z1=Math.max(z1,z+r);
+    }
+    const mx=(x0+x1)/2, mz=(z0+z1)/2;
+    const scale=Math.min((Math.max(120,w)-88)/Math.max(12,x1-x0),(h-72)/Math.max(12,z1-z0));
+    const X=x=>w/2+(x-mx)*scale, Z=z=>h/2+(z-mz)*scale;
+    const at=p=>[X(p.xyz[0]),Z(p.xyz[2])], step=nice(80/scale);
+    const minX=mx-w/2/scale, minZ=mz-h/2/scale;
+    const grid=shape(svg,"g",{stroke:"#2d4951","stroke-width":1});
+    for (let i=0;i<Math.ceil(w/(step*scale))+1;i++) {
+      const x=(Math.ceil(minX/step)+i)*step, a=X(x);
+      shape(grid,"line",{x1:a,y1:0,x2:a,y2:h});
+      if (a>33 && a<w-22) shape(svg,"text",{x:a,y:15,"text-anchor":"middle"},x.toFixed(0));
+    }
+    for (let i=0;i<Math.ceil(h/(step*scale))+1;i++) {
+      const z=(Math.ceil(minZ/step)+i)*step, b=Z(z);
+      shape(grid,"line",{x1:0,y1:b,x2:w,y2:b});
+      if (b>26 && b<h-18) shape(svg,"text",{x:6,y:b-4},z.toFixed(0));
+    }
+    shape(svg,"text",{x:7,y:15},"X →");
+    shape(svg,"text",{x:7,y:h-9},"Z ↓");
+    const span=step*scale;
+    shape(svg,"path",{d:"M"+(w-14-span)+" "+(h-15)+"v5h"+span+"v-5",stroke:"#bcdad8",fill:"none"});
+    shape(svg,"text",{x:w-14-span/2,y:h-20,"text-anchor":"middle"},step+" XZ");
+    // Use a single circle per marker area, even after a temporary
+    // defender replaced the same marker for several publications.
+    const rings=new Set();
+    for (const p of shown) if (p.role==="marker" && p.radius) {
+      const [x,y]=at(p), k=[x,y,p.radius].join(",");
+      if (rings.has(k)) continue;
+      shape(svg,"circle",{cx:x,cy:y,r:p.radius*scale,fill:"#f2bf50","fill-opacity":.09,
+        stroke:colors.marker,"stroke-width":1.5,"stroke-dasharray":"6 4"});
+      rings.add(k);
+    }
+    const route=shown.filter(p=>["admission","route","finish","stop"].includes(p.role));
+    if (route.length>1) {
+      const points=route.map(p=>at(p).join(",")).join(" ");
+      for (const [width,stroke] of [[6,"#103038"],[3,colors.route]])
+        shape(svg,"polyline",{points,fill:"none",stroke,"stroke-width":width,"stroke-linejoin":"round","stroke-linecap":"round"});
+    }
+    const latest=route.at(-1)||shown.filter(p=>group(p.role)==="route").at(-1)||shown.at(-1);
+    const include=(a,b)=>a>=0 && a<=w && b>=0 && b<=h;
+    const rendered=new Set(), dots=shape(svg,"g",{});
+    for (const p of [...shown].reverse()) {
+      const [x,y]=at(p), g=group(p.role), key=g+","+Math.round(x)+","+Math.round(y);
+      if (!include(x,y) || rendered.has(key)) continue;
+      rendered.add(key);
+      const r=g==="route"&&p.role==="route"?2:g==="marker"?6:g==="progress"?5:4;
+      const fill=colors[g] || colors.route;
+      const attrs={fill,stroke:"#162f36","stroke-width":r>2?1.3:0,"data-hit":1};
+      const d=g==="marker"||g==="progress"
+        ? shape(dots,"rect",{x:x-r,y:y-r,width:r*2,height:r*2,transform:"rotate(45 "+x+" "+y+")",...attrs})
+        : shape(dots,"circle",{cx:x,cy:y,r,...attrs});
+      const hit=shape(dots,"circle",{cx:x,cy:y,r:Math.max(r,5),fill:"transparent","data-hit":1});
+      for (const el of [d,hit]) {
+        el.onpointerenter=()=>describe(p);
+        el.onclick=()=>{ focus=p; draw(); };
+      }
+    }
+    const highlight=focus||latest;
+    const [px,py]=at(highlight);
+    shape(svg,"circle",{cx:px,cy:py,r:9,fill:"none",stroke:"white","stroke-width":1.7,"pointer-events":"none"});
+    const titles=[];
+    function caption(p, text) {
+      if (!p) return;
+      const [x,y]=at(p);
+      if (!include(x,y) || titles.some(([a,b])=>Math.abs(x-a)<97 && Math.abs(y-b)<36)) return;
+      titles.push([x,y]);
+      const left=x>w-103;
+      shape(svg,"text",{x:x+(left?-10:10),y:y+(y>36?-12:22),class:"tag","text-anchor":left?"end":"start"},text);
+    }
+    caption(highlight,label(highlight.role));
+    if (route.length>1) caption(route[0],"Start");
+    caption(shown.find(p=>p.role==="marker"),"Area center");
+    for (const k of ["interaction","objective","attacker","verified_use"]) caption(shown.find(p=>p.role===k),label(k));
+    describe(highlight);
+    svg.onpointerleave=()=>describe(highlight);
+  }
+
+  // The table remains a complete local trace while the clock changes.
+  // A row button seeks to its observation, preserving a role even when
+  // several events occurred at precisely the same coordinate.
+  function chooseTab(kind) {
+    tab=kind; page=0; chosen=null;
+    const names=["positions","actions","progress","hits"];
+    [...$("tabs").children].forEach((el,i)=>el.setAttribute("aria-pressed",kind===names[i]));
+    const roles=Array.from(new Set(rows().map(r=>r.role)));
+    options($("role"),[["","All roles"],...roles.map(k=>[k,label(k)])]);
+    $("role").hidden=roles.length<2;
+    table();
+  }
+  function rows() {
+    return {positions:places,actions:current.actions,progress:current.progress,hits:current.hitChanges}[tab];
+  }
+  function inspect(row) {
+    chosen=row;
+    if (row.t!=null) elapsed=row.t;
+    // The player may have moved by the time an action was released.
+    // Mark the proposal separately without modifying the walking line.
+    focus=tab==="positions" ? row : {...row,xyz:row.feet,zoneTag:current.zoneTag,
+      role:tab==="actions"?"action":tab==="hits"?"hit":"progress"};
+    zone=focus.zoneTag; zoom=false; hidden.delete(group(focus.role));
+    layers(); table(true);
+    $("location").scrollIntoView({block:"nearest"});
+  }
+  function table(keep=false) {
+    const filter=$("role").value, all=rows().filter(r=>!filter || r.role===filter);
+    const perPage=60, first=page*perPage, body=item("tbody"), head=item("thead"), headings=item("tr");
+    const cols={positions:["Location","Role","X","Y","Z","Radius","Samples","Last seen"],
+      actions:["Release","Action","Source","Player X / Y / Z","Destination X / Y / Z","Held"],
+      progress:["Observed","Source","Before","After","Player X / Y / Z"],
+      hits:["Observed","Source","Hits added","Objective hits added","Player X / Y / Z"]};
+    for(const text of cols[tab]) headings.append(item("th",text));
+    head.append(headings);
+    const last=Math.min(all.length,first+perPage);
+    for (const row of all.slice(first,last)) {
+      const tr=item("tr"), td=item("td");
+      if (row===chosen) tr.className="highlight";
+      const name=row.t==null ? label(typeof row.stage==="string"?row.stage:row.role) : t(row.t);
+      const pick=button(name,()=>inspect(row),"pick");
+      pick.title="Find on map"; td.append(pick); tr.append(td);
+      const role=label(row.role)+(row.subject?" "+row.subject:"");
+      let cells;
+      if (tab==="positions") cells=[role,...row.xyz.map(x=>fmt(x,3)),row.radius,row.samples,t(row.last)];
+      else if (tab==="actions") cells=[words(row.action)+(row.running?" while moving":""),role,coords(row.feet),coords(row.point),t(row.duration)];
+      else if (tab==="progress") cells=[role,counter(row.before,row.total),counter(row.done,row.total),coords(row.feet)];
+      else cells=[role,row.hits,row.objectiveHits,coords(row.feet)];
+      cells.forEach(v=>tr.append(item("td",v ?? "—")));
+      body.append(tr);
+    }
+    const box=$("table");
+    box.replaceChildren(head,body);
+    if (!keep) box.parentElement.scrollTop=0;
+    const nav=$("page");
+    nav.replaceChildren(item("span",all.length ? (first+1)+"–"+last+" of "+all.length+" · Select a row time to locate it." : "No matching observations."));
+    if (all.length>perPage) {
+      const back=button("Previous",()=>{page--;table();}), next=button("Next",()=>{page++;table();});
+      back.disabled=page===0; next.disabled=last>=all.length;
+      nav.append(back,next);
+    }
+  }
+  function seek(to) {
+    if (to==null || isJournal || !current.seconds) return;
+    elapsed=to; focus=null;
+    if (zone!==current.zoneTag) { zone=current.zoneTag; layers(); }
+    else draw();
+    if (chosen) {chosen=null;table(true);}
+  }
+  $("search").oninput=()=>refresh();
+  $("filter").onchange=()=>refresh();
+  $("attempts").onclick=()=>chooseMode(false);
+  $("journal").onclick=()=>chooseMode(true);
+  $("fit").onclick=()=>{zoom=!zoom;focus=null;layers();};
+  $("zone").onchange=()=>{
+    zone=places.find(p=>String(p.zoneTag)===$("zone").value).zoneTag;
+    focus=null;zoom=false;layers();
+  };
+  $("previous").onclick=()=>seek(current.actions.filter(a=>a.t<elapsed).at(-1)?.t);
+  $("next").onclick=()=>seek(current.actions.find(a=>a.t>elapsed)?.t);
+  $("seek").oninput=e=>seek(Number(e.target.value));
+  $("end").onclick=()=>seek(current.seconds);
+  $("role").onchange=()=>{page=0;table();};
+  metrics($("metrics"),[["Attempts",totals.attempts],["Events",totals.journalEvents],
+    ["Linked",totals.linkedEvents],["Matched trips",totals.matchedTrips]],true);
+  chooseMode(!runs.length && events.length>0,data.selected);
+  new ResizeObserver(()=>draw()).observe($("chart"));
+})();

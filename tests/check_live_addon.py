@@ -54,9 +54,25 @@ def main() -> None:
     fixtures = "\n".join(harness.with_name(name).read_text(encoding="utf-8") for name in
                          ("live_addon.lua", "live_rotation.lua", "live_tasks.lua", "live_supplies.lua",
                           "live_fieldwork.lua"))
-    supplies, fieldwork, samples, frames, start = lua.execute(
+    archived, supplies, fieldwork, samples, frames, start = lua.execute(
         fixtures + "\nlocal function encounters()\n" + scenario.read_text(encoding="utf-8")
-        + "\nend\nreturn beginSupplies, beginFieldwork, encounters()")
+        + "\nend\nreturn historyForPython, beginSupplies, beginFieldwork, encounters()")
+    # Exercise both retention limits through the actual packaged model
+    # and the inert Python reader. Reloading must retain keys and places.
+    from rift_taxi.ia.journal import evidence, literal
+    assert archived is not None, "no completion journal from Lua"
+    initial, restored = (archived[i].encode("utf-8") for i in (1, 2))
+    assert len(literal(initial)["changes"]) == 192
+    visits, descriptions = evidence(initial)
+    assert len(visits) == len(set(v[0] for v in visits)) == 128
+    assert len(descriptions) == 192 and evidence(restored)[0] == visits
+    for i, visit in enumerate(visits, 4):
+        entry = visit[-1]
+        assert entry["quest"] == f"q{i:016x}"
+        assert entry["firstStage"]["feet"] == [i, 0, 2]
+        assert entry["lastStage"]["marker"] == [i+10, None, 6, 2]
+        assert entry["finishFeet"] == [i+1, 0, 2]
+    print("Packaged IA journal preserved 128 visits through reload and inert import")
     expected = {"search": 7, "interact": 8, "decorate": 8, "decorateStarted": 8,
                 "attack": 1, "defend": 1,
                 "recovery": 9, "hurtDefense": 9, "tool": 10, "travel": "W", "escort": "W",

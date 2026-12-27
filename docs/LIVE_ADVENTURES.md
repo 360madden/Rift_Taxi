@@ -298,6 +298,8 @@ RIFT saves the last observed book and journal, the latest 192 changes and up to 
 
 ### Completion evidence for later development
 
+Save an [offline map and timeline](IA_DEVELOPMENT_HISTORY.md#review-positions-offline) with `python -B taxi.py ia research --report NEW.html`. Treat it as a private copy of the recorded observations.
+
 Use [IA development history](IA_DEVELOPMENT_HISTORY.md) to index saved events and finished launcher receipts offline. `python -B taxi.py ia research --sync` reads settled local sessions. Add an existing saved journal with `--journal`. Include failed approaches and transfer stops when comparing changes. An event records the link epoch or an explicit link-off state when known.
 
 Starting with 0.7.12, an IA confirmation can retain the first and last observed objective slot, instruction, actual counter, player position, marker and selected combat target position with its role. The separate finish position comes from the player at the event. A disappearing target or an objective already removed from the journal can leave the last useful observation earlier than the event. Keep unknown heights unknown. A marker records an area and can move. An attacker's position cannot identify an interaction. An observation alone gives no route or personal credit.

@@ -2,6 +2,8 @@
 
 ## Current status, 27 December 2026 UTC
 
+**Private review.** Use `ia research --report NEW.html` to inspect the indexed page, including linked journal events, independent zone views, action times, progress changes and route locations. Keep exports local. [Review controls and interpretation](IA_DEVELOPMENT_HISTORY.md#review-positions-offline). The paired wheel check now round-trips the full rolling event and change buffers through Lua 5.1 and the installed inert importer.
+
 **Offline archive.** [IA development history](IA_DEVELOPMENT_HISTORY.md) adds `ia research` for finished launcher receipts, historical folders and saved character journals. Use `--sync` after play and `--check` to compare the original evidence with current replay. Preserve the raw sources and the private database. Never add group and field counts together. Launcher provenance is recorded before the child starts and saved on exit. No archive work runs in the scanner. No new deployment or gameplay.
 
 **Development history, source 0.7.12.** IA [completion evidence](LIVE_ADVENTURES.md#completion-evidence-for-later-development) now retains up to 128 events per character. Distinguish the player's location at the event from the last observed objective, journal marker and selected combat unit. Older entries and uncertain heights can be missing details. The new fields use existing observations and have no control authority. 0.7.10 remains installed. No add-on update, reload, passive survey or play authorized.

@@ -27,6 +27,9 @@ python -B taxi.py ia research --journal $journal --folder $field
 python -B taxi.py ia research --case 3
 python -B taxi.py ia research --case 3 --json
 
+# Export a private snapshot of this page to a new local file.
+python -B taxi.py ia research --report .\visit-review.html
+
 # Compare a new build with the frozen evidence without updating the index.
 python -B taxi.py ia research --check --folder $field --journal $journal
 python -B taxi.py ia research --check --sync
@@ -35,6 +38,15 @@ python -B taxi.py ia research --check --sync
 Use any number of journal or folder arguments. Pages contain the latest 20 imports in each list. Use `--limit 1` through `--limit 128` and `--offset N` for older rows. IDs are local to this archive. A journal event and a field finish can describe the **same** visit. Follow `journalEvent` and `attempt` on the two records. Never add their counts. Server time, when present, is in Unix seconds. A frame clock measures the observed interval, which can start after the adventure began or include waiting for a transfer.
 
 The development database is `artifacts/ia-research.sqlite3` in a checkout or `~/.rift-taxi/ia-research.sqlite3` for the installed runtime. Keep the database, saved journals, JSON output, raw folders and their backups private. No character name, shard, actor ID, process identity, file path, unit ID, raw input or arbitrary error message is needed in the archive. Quest names, instructions, positions, timing and anonymous associations can still be sensitive. No automatic deletion occurs. Preserve the original files for replay. Use an existing backup before replacing an archive or moving between installations.
+
+## Review positions offline
+
+Open the new HTML file in a browser. It contains the selected page, any explicit case and directly linked records. The totals in the header refer to the archive at export. A later import cannot change an earlier copy. Use a new filename to export again. A large archive can be split across files with `--limit` and `--offset`. The export limits the combined raw trace size to 24 MiB. Use an ignored private folder outside published source.
+
+* Filter for a stop reason, search for a title or quest key, or use the direct links between a journal entry and a case. Same-variant shortcuts require the full quest and zone keys. Compare the objective stage, floor and known area before drawing conclusions.
+* Switch zones to inspect a departure separately from the landing. The chart uses X horizontally and Z vertically. The point readout includes Y. The fit button switches between the area and a closer view of the player. Toggle layers to isolate a marker, hostile or interaction.
+* The field clock starts after travel. Move it to inspect observed positions through that time. Arrows seek individual releases. In the table, use a row button to locate the matching observation. An action highlights the pre-action position, even when the player moved before release. Progress and hit overlays occur at player positions.
+* The report is self-contained. It loads no external maps, runs no saved scripts, sends no requests and does not update the archive. Anyone with the file can read its embedded evidence, including hidden layers.
 
 ## Read a case
 
@@ -66,6 +78,6 @@ A possible field match needs the same character, actor, quest and zone tags. Its
 
 The first import stores immutable source hashes and the derived case. Copies and overlapping snapshots do not increase counts. A richer original snapshot can supply missing facts but cannot replace measured totals. The same opening with changed sources fails the batch. Unsupported or malformed data rolls back the transaction. An ordinary sync hashes the settled receipts and skips unchanged attempts.
 
-Use `--check` against the same original sources after a policy, parser or map change. It requires exact journal bytes and re-derives each selected case, including the entire location and action trace. It reruns the existing completion verifier for in-run finishes. An interrupted run is a historical observation, not a counterfactual simulation of where new inputs would have gone. A changed verdict or trace fails the check and leaves the baseline intact. Inspect the original case and the [existing verifier](LIVE_ADVENTURES.md) before deciding whether an intentional change needs a separate baseline. A missing original cannot be reconstructed from the summaries.
+Use `--check` against the same original sources after a policy, parser or map change. It requires exact journal bytes and re-derives each selected case, including the entire location and action trace. It reruns the existing completion verifier for in-run finishes. An interrupted run shows what happened under the original policy. Evaluating what new inputs would have done still requires a controlled model or separately authorized trial. A changed verdict or trace fails the check, lists the affected fields and leaves the baseline intact. Inspect the original case and the [existing verifier](LIVE_ADVENTURES.md) before deciding whether an intentional change needs a separate baseline. A missing original cannot be reconstructed from the summaries.
 
 The index does not promote any place into the live scanner. Validate proposed objective sites on independent visits to the same exact variant, stage, area, build and floor. Assess approaches against terrain and current observations separately. Dungeon validation remains deferred.

@@ -5,6 +5,7 @@ local taxi = {}
 -- Optional values returned to the installed-wheel Python harness at
 -- the end of this chunk. Standalone Lua still runs every assertion.
 local samplesForPython = {}
+local historyForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
 assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
@@ -500,15 +501,38 @@ do
         assert(loadfile("rift_taxi/addon/RiftTaxi/"..file..".lua"))({},model)
     end
     local who=player("retained")
+    who.zone="z0000000000000001"
     local state
     for i=1,131 do
-        local key="task"..i
-        state=model.observe(sample(i,who,{quest(key,0,3)}))
-        assert(model.finish(key,who,i+.1))
+        local key=string.format("q%016x",i)
+        local task=quest(key,0,3)
+        task.objective[3].indicator={{x=i+10,z=6,radius=2}}
+        who.coordX=i
+        state=model.observe(sample(i,who,{task}))
+        local arrived=player(who.id)
+        arrived.zone,arrived.coordX=who.zone,i+1
+        assert(model.finish(key,arrived,i+.1))
     end
-    assert(#state.log==128 and state.log[1].id=="task4" and state.log[128].id=="task131")
+    assert(#state.log==128 and state.log[1].id=="q0000000000000004" and state.log[128].id=="q0000000000000083")
     local many=reload({version=2,player=saved.player,completions=state.log})
-    assert(#many.completions==128 and many.completions[1].id=="task4" and taxi.current.finished==0)
+    assert(#many.completions==128 and many.completions[1].id==state.log[1].id and taxi.current.finished==0)
+    -- Model only the saved table syntax here. The wheel check must
+    -- parse the result without evaluating any of it as Lua code.
+    local function literal(value)
+        if type(value)=="string" then return string.format("%q",value) end
+        if type(value)~="table" then return tostring(value) end
+        local parts={}
+        for i,v in ipairs(value) do parts[i]=literal(v) end
+        for k,v in pairs(value) do
+            if type(k)=="string" then parts[#parts+1]=k.."="..literal(v) end
+        end
+        return "{"..table.concat(parts,",").."}"
+    end
+    historyForPython[1]="RiftTaxiJournal="..literal({version=2,player=who,
+        completions=state.log,changes=state.changes})
+    historyForPython[2]="RiftTaxiJournal="..literal({version=2,player=who,
+        completions=many.completions,changes={}})
+    who.coordX=2
     -- A target can disappear before the finish. Retain the place it was
     -- seen with its actual role. No unit ID is needed after the session.
     local frame=sample(200,who,{quest("objective",0,2)})
@@ -522,7 +546,7 @@ do
     local gone=sample(200.4,who,{quest("objective",2,2)})
     model.observe(gone)
     local eventPlayer=player("retained")
-    eventPlayer.coordX=42
+    eventPlayer.coordX,eventPlayer.zone=42,who.zone
     assert(model.finish("objective",eventPlayer,200.5))
     local entry=closing.log[#closing.log]
     assert(entry.firstStage.unit.x==17 and entry.firstStage.unit.z==-9 and not entry.firstStage.unit.id)

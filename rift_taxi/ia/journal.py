@@ -122,8 +122,12 @@ def _stage(row, *, change=False):
         index = _text(index, 64)
     else:
         index = _number(index, 0, 65534, integer=True)
-    total = _number(row["total"], 1, 65534, integer=True) if "total" in row else None
-    done = _number(row["done"], 0, total or 65534, integer=True) if "done" in row else None
+    total = _number(row["total"], 0 if change else 1, 65534, integer=True) if "total" in row else None
+    done = _number(row["done"], 0, total if total is not None else 65534, integer=True) if "done" in row else None
+    if total == 0:
+        # No counted step is available. Preserve the stage and location
+        # without turning a 0/0 sentinel into proof of a zero start.
+        total = done = None
     feet = (row if all(k in row for k in "xyz") else None) if change else row.get("feet")
     out = dict(index=index, label=_text(row.get("label"), 1024), total=total, done=done,
                marker=_point(row.get("marker"), marker=True), feet=_point(feet), unit=None)

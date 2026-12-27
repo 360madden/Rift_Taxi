@@ -153,18 +153,9 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_completed_use_keeps_target_marker_and_player_separate(self):
-        trial = self.fixture()
-        trial.interaction(1)
         # Rebind the synthetic actor so it is present in both independent
         # data sources. No simulation can qualify a physical live run.
-        actor = fingerprint("secretID")
-        trial.scope["actor"] = actor
-        for frame in trial.frames:
-            frame["actor"] = actor
-        admission = json.loads((trial.root/"admission.json").read_text())
-        admission["scope"]["actor"] = admission["frame"]["actor"] = actor
-        trial.save(trial.root/"admission.json", admission)
-        trial.flush()
+        trial = self.bound()
         original = {p:p.read_bytes() for p in trial.root.rglob("*") if p.is_file()}
         data = self.cli("--folder", trial.root, "--journal", self.journal)
         self.assertEqual(data["totals"]["attempts"], 1)
@@ -364,7 +355,9 @@ class StudyTests(unittest.TestCase):
         # An exact-source check detects even edits that preserve meaning.
         self.cli("--journal", self.journal, "--check", error=True)
         with patch("rift_taxi.ia.audit.verify", return_value={}):
-            self.cli("--folder", trial.root, "--check", error=True)
+            error = self.cli("--folder", trial.root, "--check", error=True)
+            self.assertIn("matched_steps to event_only", error["error"])
+            self.assertIn("replay", error["error"])
         self.assertEqual(before, self.db.read_bytes())
 
     def test_report_stages_use_exact_scope_area_and_keep_group_progress(self):
@@ -434,3 +427,65 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(data["development"]["addonOnDisk"], "0.7.12")
         self.assertTrue(data["development"]["freshRequested"])
         self.assertNotIn("character", data["development"])
+
+
+    def test_portable_report_is_inert_private_paginated_and_exclusive(self):
+        # Names are data even when they resemble closing HTML or JavaScript.
+        title = 'Camp </script><script>alert(99)</script>&'
+        self.journal.write_text(BASE.replace("Camp", title), encoding="utf8")
+        trial = self.bound()
+        self.cli("--folder", trial.root, "--journal", self.journal)
+        archive = self.db.read_bytes()
+        dest = self.root/"review.html"
+        result = self.cli("--report", dest)
+        self.assertEqual(result["report"]["attempts"], 1)
+        self.assertEqual(result["report"]["journalEvents"], 1)
+        html = dest.read_text(encoding="utf8")
+        self.assertTrue(html.startswith("<!doctype html>"))
+        self.assertIn("Content-Security-Policy", html)
+        self.assertIn("connect-src 'none'", html)
+        self.assertNotIn(title, html)
+        self.assertNotIn("<script>alert", html)
+        self.assertNotIn("secretID", html)
+        self.assertNotIn("private-unit", html)
+        self.assertNotIn("91238", html)
+        self.assertNotIn("Demo", html)
+        self.assertNotIn(str(self.root), html)
+        payload = json.loads(html.split('<script id="evidence" type="application/json">', 1)[1].split("</script>",1)[0])
+        self.assertEqual(payload["events"][0]["name"], title)
+        self.assertEqual(payload["runs"][0]["locations"][-1]["role"], "finish")
+        self.assertTrue(payload["runs"][0]["actions"])
+        self.cli("--report", dest, error=True)
+        self.cli("--report", self.root/"review.exe", error=True)
+        self.assertEqual(dest.read_text(encoding="utf8"), html)
+        self.assertEqual(self.db.read_bytes(), archive)
+        # A selected attempt is included once even outside the current page.
+        out = self.cli("--report", self.root/"case.html", "--case", 1, "--offset", 100)
+        self.assertEqual(out["report"]["attempts"], 1)
+        self.assertEqual(out["report"]["journalEvents"], 1)
+
+    def test_empty_report_declares_absence_and_does_not_create_an_archive(self):
+        dest = self.root/"empty.html"
+        summary = self.cli("--report", dest)["report"]
+        self.assertEqual(summary["attempts"], 0)
+        self.assertEqual(summary["journalEvents"], 0)
+        self.assertFalse(self.db.exists())
+        self.assertTrue(dest.exists())
+
+    def test_private_human_view_includes_target_area_and_observed_contribution(self):
+        trial = self.bound()
+        self.cli("--folder", trial.root)
+        code, out, err = invoke("ia", "research", "--case", "1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Area XYZ", out)
+        self.assertIn("radius 40", out)
+        self.assertIn("objective hits", out)
+        self.assertNotIn("Demo", out)
+
+    def test_unknown_quest_count_cannot_block_a_different_valid_completion(self):
+        # No progress fraction is available for some escort instructions.
+        # The live model stores an explicit zero count on such a change.
+        uncounted = ('{domain="instant",id="'+Q+'",zone="'+Z+'",quest="Escort",'
+                     'index=3,label="Wait for an ally",total=0,done=0}')
+        self.journal.write_text(BASE.replace("changes={}", "changes={"+uncounted+"}"), encoding="utf8")
+        self.assertEqual(self.cli("--journal", self.journal)["totals"]["journalEvents"], 1)

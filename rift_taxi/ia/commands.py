@@ -154,6 +154,8 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--check", action="store_true",
                             help="compare original receipts and replay with the index, read only")
         parser.add_argument("--case", type=int, metavar="ID", help="show one route, targets and actions")
+        parser.add_argument("--report", type=Path, metavar="NEW.html",
+                            help="save a private offline map and timeline for this page and linked records")
         parser.add_argument("--limit", type=int, default=20, help="1 to 128 items per list (default 20)")
         parser.add_argument("--offset", type=int, default=0, help="skip items in each list")
     args = parser.parse_args(rest)
