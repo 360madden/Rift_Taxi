@@ -7,7 +7,7 @@ local taxi = {}
 local samplesForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,actions.lua,link.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,discovery.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
@@ -357,6 +357,7 @@ Inspect = {
         Detail=function(id) if type(id)=="table" then return details end return details[id] end}},
 }
 loadModule("client")
+loadModule("discovery")
 loadModule("actions")
 Inspect.Interaction=function() return interactions end
 loadModule("link")

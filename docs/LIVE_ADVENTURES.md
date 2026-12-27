@@ -397,6 +397,12 @@ With 0.7.8 loaded, the first offer arrived at 4/5. The group advanced while the 
 
 Offline Windows replay checked six saved dialogs at six offsets, including the return dialog. All 36 classifications matched. All 130 hover comparisons passed. Half combined Kingsward titles with earlier illuminated controls, so these checks do not establish a live teleport.
 
+### Anima Deconstructed, 27 December UTC
+
+The single 360-second allowance ended at +46.35 s. The cross-shard Cape Jule trial on `faad730` and 0.7.10 reached 0/5 at +9.33 s. Two turns and two defensive casts yielded eight player hits, zero objective hits, no selections, no interaction and no forward movement. Shared progress reached 1/5. Both ledgers ended empty. Strict completion verification failed.
+
+Among 354 field frames there were 59 attacker publications and 295 markers. The marker was 211.81 away in XZ, 105.66 above the player with radius 50. No terrain-backed entry qualified. A marker or shared counter cannot identify the object. See [discovery evidence](IA_DISCOVERY.md). Replay the original with `python -B taxi.py ia last --folder artifacts/live-ia-20261227-0419/field --sight --json` and separately with `--verify`.
+
 ### Frostpaw Threat, 26 December UTC
 
 **Automatic outbound teleport verified. Group completion only.** The 0.7.8 add-on and companion revision `aaeaf62` started at 0/9 with the other journal rows clear. Sight and stationary facing were enabled. Taxi recognized the outbound question, rechecked the illuminated button, clicked once and confirmed arrival within 4.55 seconds of starting. The trial had a six-minute limit and ended at about 110 seconds on the matching completion event.

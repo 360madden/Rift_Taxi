@@ -34,6 +34,10 @@ def main() -> None:
 
     assert Path(rift_taxi.__file__).resolve().parent.parent == installed
     os.chdir(installed)
+    # A separate VM keeps synthetic availability events and ID reuse out of
+    # the paired controller harness. Both read precisely the installed Lua.
+    discovery = LuaRuntime(register_eval=False, register_builtins=False)
+    discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
     # Execute the same entry points the game loads. Preserve the original
     # packets including header, flags, byte order and checksum.
     scenario = harness.with_name("live_encounter.lua")

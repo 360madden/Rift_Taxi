@@ -202,11 +202,14 @@ local function acquisition(o,verb,tail,sourceOnly)
     end
 end
 
-local function attempts(s)
+local function attempts(s,readOnly)
     local c=s.contribution
     if not c then return end
-    c.attempts=c.attempts or {}
     local key=tostring(s.index).."/"..taxi.label(s.objective)
+    -- Passive classification can see a spent ID but must not create
+    -- history, even when a speculative prop later fails qualification.
+    if readOnly then return c.attempts and c.attempts[key] end
+    c.attempts=c.attempts or {}
     c.attempts[key]=c.attempts[key] or {}
     return c.attempts[key]
 end
@@ -379,7 +382,7 @@ end
 -- in targetReason. A dead source requires the current character's actual
 -- loot ID. A friendly recipient may not be an enemy, player or owned unit.
 -- The returned mode is also used to validate the interaction on the link.
-function taxi.interactTarget(s,t)
+function taxi.interactTarget(s,t,readOnly)
     local p=s.player
     if not s.quest or not s.objective or not t or not t.id or t.id==p.id or t.player
         or t.owner or t.pvp or t.offline or t.blocked or t.combat or p.combat
@@ -400,8 +403,11 @@ function taxi.interactTarget(s,t)
     if site and not (type(t.coordX)=="number" and type(t.coordY)=="number"
         and type(t.coordZ)=="number"
         and (t.coordX-site.x)^2+(t.coordY-site.y)^2+(t.coordZ-site.z)^2<=9) then return end
-    local used=attempts(s)
-    if used and used[t.id] then return end
+    local used=attempts(s,readOnly)
+    if used and used[t.id] then
+        if readOnly then return nil,"spent" end
+        return
+    end
     if (mode=="drop" or (job and job.corpse)) and t.health==0 and t.loot==p.id
         and (not t.relation or t.relation=="hostile") then return "loot" end
     if mode=="drop" then

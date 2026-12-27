@@ -1,6 +1,12 @@
 # Current RIFT Taxi handoff
 
-## Current status, 26 December 2026 UTC
+## Current status, 27 December 2026 UTC
+
+**Offline work only. The one authorized run has ended.** On LEGION, PR #9 at `faad730` used the installed 0.7.10 add-on with build 1185. [Anima Deconstructed](LIVE_ADVENTURES.md#anima-deconstructed-27-december-utc) stopped after 46.35 seconds with no usable interaction, zero objective hits and clean release. The last retained return observation shows the original Sanctum position, out of the group with the link off. No fresh personal IA clear has been demonstrated.
+
+The 0.7.11 source adds passive [discovery diagnostics and offline range checks](IA_DISCOVERY.md). It has not been installed or loaded in RIFT. The launcher requires matching companion bytes. No additional run, deployment, reload or live input has been authorized. Keep all original evidence in `artifacts/live-ia-20261227-0419/` and the private research outputs in `artifacts/ia-astra-20261227/`. The native loaded-unit path is unsupported on this build. Finish the offline catalog, terrain and observer checks before any further field validation. Dungeon development is deferred.
+
+## Earlier status, 26 December 2026 UTC
 
 **The 0.7.10 add-on is installed and reloaded. A fresh autonomous IA clear is still unverified.** Continue on [PR #9](https://github.com/360madden/Rift_Taxi/pull/9), branch `research/journey-automation-reporting`. No run is active. The last check showed full health at the Sanctum starting position, out of the group, with the IA link off.
 
