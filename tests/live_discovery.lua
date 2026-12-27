@@ -247,6 +247,7 @@ do
     list.missed,units.missed=false,unit("missed")
     for i=1,301 do pulse(q,s,i/10) end
     assert(seen.missed and requests[1].at<8,"slow recovery on missing availability event")
+    assert(q.stats.diffNew==1 and q.stats.comparisons==1,"missing recovery diagnostics")
     assert(lists<=3,"unnecessary repeated membership checks after a match")
     for _,case in ipairs({"actor","role","zone","shard","contribution","stage","counter",
                            "clock","gap","missing","link","secure","combat"}) do
@@ -488,6 +489,45 @@ do
     for i=1,30 do pulse(z,second,i/10) end
     assert(z.stats.urgentRows==32 and z.stats.normalRows>32)
     assert(z.stats.urgentWait<=1.61 and z.stats.oldest>z.stats.urgentWait)
+end
+
+do
+    -- Never schedule another detail request after a List consumes the
+    -- final fraction of the real-time window, even if under 150 us.
+    local s=roster(24)
+    local q=taxi.newSurvey(8)
+    q.stopReal=1000
+    Inspect.Time.Real=function() return 1000 end
+    q:update(s,0,999.99995)
+    assert(lists==1 and #requests==0,"detail started after deadline")
+end
+
+do
+    -- The marker is essential even when the search turns up no unit. Do
+    -- not manufacture a unit location, retain a pointer to mutable marker
+    -- data or count a moving character as a change to the marker.
+    local s=roster(3)
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local summary=q.book.stages[1]
+    assert(summary.marker and not q.book.rows[1] and summary.sweeps==1)
+    assert(summary.marker.x==211.81 and summary.marker.radius==50)
+    assert(summary.marker.distance==211.81 and summary.marker.elevation==105.66)
+    s.player.coordX=10
+    pulse(q,s,.2)
+    assert(not summary.changedMarker and summary.marker.distance==211.81)
+    s.objective.indicator[1].y=nil
+    pulse(q,s,.4)
+    assert(summary.changedMarker and summary.marker.y==115.66)
+    s.index=4
+    pulse(q,s,.6)
+    assert(not q.book.stages[2].marker.y and not q.book.stages[2].marker.elevation)
+    s.index,s.objective.indicator=5,nil
+    pulse(q,s,.8)
+    assert(not q.book.stages[3].marker)
+    s.objective.indicator={{x=10,z=200}}
+    pulse(q,s,1)
+    assert(q.book.stages[3].changedMarker and q.book.stages[3].marker.z==200)
 end
 
 do

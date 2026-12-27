@@ -121,6 +121,8 @@ For an existing saved study, run `python -B -m scripts.ia_field.history $db surv
 
 The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.
 
+The 60-second panel window records elapsed real seconds and a stop reason. Check `events_supported`, `stop`, `cost`, `coverage` and `slice_targets` in the import summary. The threshold checks use the fraction of timed list or batch slices over budget. No timed sample means unknown. `diffNew` counts new IDs found by membership comparison before queue admission. The marker range and elevation in `indicator` refer to the first observed indicator in that scene. A changed marker, observer error, overflow, clock fault or missing end to the timed window excludes a negative site. Inspect coverage even after a normal timeout, as the baseline can still be incomplete.
+
 ### Check historical approach geometry
 
 Run `python -B -m scripts.ia_field.site_review $db $field $journal $backup` with an existing private catalog and the normal, pinned local sight layer. The tool reports geometry evidence at admission and does not issue movement. For a prospective comparison, start with a fresh catalog and query each field **before** importing its events. For a retrospective comparison use the completed catalog. Do not treat the latter as a prediction.
@@ -133,5 +135,7 @@ Use the repository root, a trusted directory containing Lupa 2.9 for the local i
 python -B -m scripts.ia_field.bench_discovery --lupa $lupa --repeat 9 --out $mainReport
 python -B -m scripts.ia_field.bench_discovery --lupa $lupa --seconds 360 --case overload --case churn --case none --case far --out $stressReport
 ```
+
+For a stability check repeat both invocations twice with new files, preserving the first pair as the primary comparison. Compare match times and API counts independently of machine timings.
 
 See the [measured comparison](../../docs/IA_SURVEY_RESULTS.md) for interpretation. The report includes input hashes, full per-trial API counters and nearest-rank percentiles. `work_us` measures active slices, `api_us` includes even single rechecks, and `bulk_us` isolates frames with a list or batch request. `age_s` measures the oldest queued item per batch. Keep wall-clock assertions out of CI. The Lua contract uses the installed wheel and checks correctness under synthetic load.

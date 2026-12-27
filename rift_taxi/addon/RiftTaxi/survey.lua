@@ -59,7 +59,7 @@ function taxi.newSurvey(batch,rate)
     assert(rate==48 or (rate==96 and batch==8),"unsupported survey budget")
     local stats={lists=0,batches=0,rows=0,duplicates=0,peak=0,overflows=0,errors=0,
         resets=0,age=0,invalidations=0,events=0,oldest=0,deferred=0,cancelled=0,
-        urgentRows=0,normalRows=0,urgentWait=0}
+        urgentRows=0,normalRows=0,urgentWait=0,comparisons=0,diffNew=0}
     return setmetatable({batch=batch,period=batch/rate,due=0,allowList=0,stats=stats,
         book={version=1,counts={},rows={},stages={},stats=stats},slot=0,stageSlot=0},Survey)
 end
@@ -157,6 +157,7 @@ local function seed(self,g,now)
             g.sweeping=true
             g.refresh=now+recovery
         else
+            self.stats.comparisons=self.stats.comparisons+1
             g.diff={list=list,skip={},count=0,stamp=now}
         end
         g.compareAt=now+compareEvery
@@ -168,6 +169,9 @@ local function seed(self,g,now)
         if id==nil then g.diff=nil break end
         d.cursor,budget=id,budget-1
         if g.base[id]==nil and not g.extra[id] and not d.skip[id] then
+            -- New to this comparison, before queue admission. This
+            -- cannot establish which event (if any) the engine sent.
+            self.stats.diffNew=self.stats.diffNew+1
             remember(self,g,id,now)
             insert(self,g,id,spec,d.stamp,true)
         end
@@ -220,6 +224,18 @@ local function bind(self,s,now)
     end
     g.sample,g.sampleTime,g.x,g.y,g.z=s,s.at,p.coordX,p.coordY,p.coordZ
     g.lens.player,g.lens.objective,g.lens.quest=p,o,s.quest
+    -- Save the first marker even for an empty search. A sample can have
+    -- several indicators, or none. Keep the original range and elevation
+    -- and flag changes of identity separately from ordinary player travel.
+    -- Resolve once per fresh journal sample and reuse for any unit rows.
+    local m=taxi.nearest(g.lens)
+    local old=g.marker
+    if g.sampledMarker and ((old==nil)~=(m==nil) or (old and m and
+        (old.x~=m.x or old.y~=m.y or old.z~=m.z or old.radius~=m.radius))) then
+        g.summary.changedMarker=true
+    end
+    if m and not g.summary.marker then g.summary.marker=m end
+    g.marker,g.sampledMarker=m,true
     return g
 end
 
@@ -279,7 +295,7 @@ local function record(self,g,item,now,t,reason,kind,distance)
         row.horizontal=math.sqrt((g.x-row.x)^2+(g.z-row.z)^2)
         row.dy,row.spatial=row.y-g.y,distance or taxi.distance(g.lens.player,t)
     end
-    local m=taxi.nearest(g.lens)
+    local m=g.marker
     if m then row.mx,row.my,row.mz,row.radius=m.x,m.y,m.z,m.radius end
     -- A second sample can test short-term persistence of a distant
     -- result. Charge it to the same batch. Never chase all matches or
@@ -379,7 +395,10 @@ function Survey:update(s,now,start)
         -- List is indivisible. If it already used most of the provisional
         -- 250 us target, defer Detail to the next frame. Lists are spaced
         -- by at least five seconds, so this cannot indefinitely defer IDs.
-        if before~=self.stats.lists and start and Inspect.Time.Real()-start>=.00015 then
+        local currentReal=start and Inspect.Time.Real()
+        if self.stopReal and (not finite(currentReal) or currentReal<start or currentReal>=self.stopReal) then
+            return
+        elseif before~=self.stats.lists and start and currentReal-start>=.00015 then
             self.stats.deferred=self.stats.deferred+1
         else inspect(self,g,now) end
     end

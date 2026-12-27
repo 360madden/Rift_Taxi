@@ -154,7 +154,7 @@ class CatalogTests(unittest.TestCase):
     def test_saved_survey_ingests_rejections_without_confusing_spelling_or_map_coverage(self):
         from scripts.ia_field.history import load_survey
         raw = b'''RiftTaxiJournal={version=2, discovery={version=1, last=2,
-            counts={distant=1,spelling=1}, stats={errors=0,overflows=2,hidden="private"}, stages={{
+            counts={distant=1,spelling=1}, stats={errors=0,overflows=0,hidden="private"}, stages={{
             zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
             total=6,rows=8,sweeps=1,candidate=0,distant=0,farXZ=4,namedFarXZ=3,
             distinctFarIDs=2,limitedIDs=false}},rows={{
@@ -169,7 +169,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual(report["observations"], 2)
                 self.assertEqual(report["coverage"][0]["namedFarXZ"], 3)
                 self.assertEqual(report["coverage"][0]["distinctFarIDs"], 2)
-                self.assertEqual(report["cost"]["overflows"], 2)
+                self.assertEqual(report["cost"]["overflows"], 0)
                 self.assertNotIn("private", str(report))
                 self.assertNotIn("Device", str(report))
             self.assertEqual(db.reasons(), {"spelling": 1, "survey_no_candidate": 1})
@@ -186,6 +186,50 @@ class CatalogTests(unittest.TestCase):
                         raw.replace(b"x=145", b"x=true"), raw.replace(b"spatial=144", b"spatial=50")]:
                 with self.assertRaises(ValueError):
                     load_survey(db, bad, "1185")
+
+    def test_empty_search_keeps_marker_and_measured_window_but_never_promotes_it(self):
+        from scripts.ia_field.history import load_survey
+        # Simulate an IA where the subject was never even listed. Preserve
+        # evidence about recovery and height separately from the NPC ring.
+        raw = b'''RiftTaxiJournal={version=2, discovery={version=1, events=false,
+            stop="time_limit", stats={elapsed=60,windowSeconds=60,comparisons=8,diffNew=1,
+            errors=0,overflows=0,timed=100,over250=5,over500=1},rows={},stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Disable devices #/#",
+            total=6,rows=8,sweeps=1,candidate=0,distant=0,marker={
+            x=20,y=4,z=5,radius=10,distance=22,elevation=2}}}}}'''
+        with Catalog(self.path) as db:
+            report = load_survey(db, raw, "1185")
+            self.assertEqual(report["stop"], "time_limit")
+            self.assertIs(report["events_supported"], False)
+            self.assertEqual(report["cost"]["diffNew"], 1)
+            self.assertEqual(report["cost"]["comparisons"], 8)
+            self.assertEqual(report["cost"]["elapsed"], 60)
+            self.assertEqual(report["slice_targets"], {"p95": True, "p99": True})
+            marker = report["coverage"][0]["indicator"]
+            self.assertEqual(marker, dict(horizontal=22, dy=2, radius=10, changed=False))
+            self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
+            self.assertEqual(db.rank(STAGE, HERE, area=AREA, build="1185"), [])
+            self.assertEqual(db.counts()["sighting"], 0)
+            for old, new in [(b"elapsed=60", b"elapsed=61"), (b'stop="time_limit"', b'stop="stray"'),
+                             (b"over500=1", b"over500=9"), (b"elevation=2", b"elevation=true"),
+                             (b"distance=22", b"distance=-1"), (b"events=false", b"events=1")]:
+                with self.assertRaises(ValueError):
+                    load_survey(db, raw.replace(old, new), "1185")
+            partial = raw.replace(b"sweeps=1", b"sweeps=0").replace(b"over250=5", b"over250=6")
+            partial = partial.replace(b"y=4,", b"").replace(b",elevation=2", b"")
+            result = load_survey(db, partial, "1185")
+            self.assertIsNone(result["coverage"][0]["indicator"]["dy"])
+            self.assertFalse(result["slice_targets"]["p95"])
+            self.assertEqual(db.counts()["failure"], 1)
+            changed = raw.replace(b"marker={", b"changedMarker=true,marker={")
+            self.assertTrue(load_survey(db, changed, "1185")["coverage"][0]["indicator"]["changed"])
+            interrupted = raw.replace(b"errors=0", b"errors=1").replace(b"time_limit", b"error")
+            self.assertEqual(load_survey(db, interrupted, "1185")["stop"], "error")
+            overflow = raw.replace(b"overflows=0", b"overflows=2")
+            self.assertEqual(load_survey(db, overflow, "1185")["cost"]["overflows"], 2)
+            # Never attribute a failed search to a moving marker or a
+            # failed collection. No extra negative site should be created.
+            self.assertEqual(db.counts()["failure"], 1)
 
     def test_prepared_stage_reuses_only_history_and_recomputes_current_range(self):
         from unittest.mock import patch

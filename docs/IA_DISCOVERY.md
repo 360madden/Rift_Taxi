@@ -119,6 +119,8 @@ Of the seven runs, five supplied exact stages. Leave the two history-only propos
 
 ## Opt-in survey in the 0.7.11 source
 
+The [survey commands](LIVE_ADVENTURES.md) require explicit opt-in. A session lasts at most 60 seconds from the start command. Loading, combat and a paused display consume time in that window. Before scheduling new work, both event and update handlers check the real clock. A missing or reversed clock prevents further sampling. No code can interrupt a public API call already in progress. A repeated start during the window does not extend it. The simulator can run the underlying scheduler longer to test queue stability.
+
 The [observer](../rift_taxi/addon/RiftTaxi/survey.lua) is dormant by default. It relies on public add-on functions only. The panel must already be hidden with the link off. This boundary uses the existing display rule that suppresses the legacy nearby scan. No two scanners run together. Showing the panel or changing characters ends the session. Missing player data, combat, a secure state, a stale sample, spellcasting, low health or an ambiguous IA invalidate pending work. The observer runs after player, journal, target, binding and link updates. It writes no selected unit, control, grid byte or movement request. The existing scanner, 350 ms expiry and controller decisions are unchanged.
 
 - [Full](https://www.seebs.net/rift/pts/event_unit_availability_full.html) queues an urgent refresh. [Partial](https://www.seebs.net/rift/pts/event_unit_availability_partial.html) and [None](https://www.seebs.net/rift/pts/event_unit_availability_none.html) cancel a pending ID even when an earlier snapshot has yet to visit it. False specifiers are retained. A resolvable string must agree with current lookup and owner checks. Missing event hooks are flagged. No coordinate stream subscription is required.
@@ -130,6 +132,10 @@ The [observer](../rift_taxi/addon/RiftTaxi/survey.lua) is dormant by default. It
 These are offline-tested behaviors. The public reference describes signals and arguments. It does not verify this client's actual event completeness, visibility distance, data types, prop coverage, timer cost or throughput. No installation or live test of 0.7.11 has taken place.
 
 ### What an unlinked survey can measure
+
+The first observed journal indicator survives even when no unit matches. Preserve the initial horizontal range, vertical difference if known and radius. A change of indicator or its disappearance is recorded separately from movement by the player. The survey counts new IDs first seen during a membership comparison. That count cannot say why the observer lacked an event. A queue overflow, API error, changed marker or unfinished timed study prevents the importer from recording a negative site. A complete sweep with no match measures a search outcome only.
+
+The saved study reports event hook availability, end reason, elapsed seconds and the number of measured list or batch slices over 250 and 500 microseconds. The offline importer checks each nearest-rank threshold using those counts. A missing measurement is unknown. This cannot recover exact percentile values or measure the cost of rendering. Event callback maxima remain separate.
 
 In the original 4,025 trial frames the 1,622 selected objective samples represented seven session-local target tags. The farthest selected objective measured 74.04 in XZ and 74.22 in 3D. Three session-local attacker tags supplied 833 samples, at most 4.21 away. No selected sample exceeded 120. The short tags can collide. No field recorded the unselected population. The [variant tool](../scripts/ia_field/variants.py) now reports these distances under `trial_targets`, excluding admission and markers.
 

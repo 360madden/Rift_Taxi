@@ -266,9 +266,34 @@ local function sameStudyOwner(p)
         and p.shard==studyOwner.shard and p.calling==studyOwner.calling
 end
 
-local function stopStudy()
-    if survey then survey.scene=nil end
+local function stopStudy(reason)
+    if not survey then return end
+    survey.scene=nil
+    study.stop=reason or "off"
     survey=nil
+end
+
+-- One explicit observation window. Real can advance during a loading
+-- gap even if the last rendered frame did not change. Check every entry
+-- point including availability callbacks. An unusable clock ends the
+-- session. Do not save absolute clock or deadline values in the journal.
+local studySeconds=60
+local function studyClock()
+    local ok,t=pcall(Inspect.Time.Real)
+    if ok and type(t)=="number" and t>=0 and t<math.huge then return t end
+end
+
+local function inWindow()
+    local now=studyClock()
+    if not now or now<survey.lastReal then stopStudy("clock") return end
+    survey.lastReal=now
+    if now>=survey.stopReal then
+        study.stats.elapsed=studySeconds
+        stopStudy("time_limit")
+        return
+    end
+    study.stats.elapsed=now-survey.startedReal
+    return now
 end
 
 -- Compare Real only with Real, never with the frame clock. Record the
@@ -288,10 +313,11 @@ local function measure(stats,start,event)
 end
 
 local function studyTick()
-    if card:GetVisible() or taxi.linkEpoch then stopStudy() return end
+    local start=inWindow()
+    if not start then return end
+    if card:GetVisible() or taxi.linkEpoch then stopStudy("display") return end
     local s=taxi.current
-    if s and not sameStudyOwner(s.player) then stopStudy() return end
-    local start=Inspect.Time.Real and Inspect.Time.Real()
+    if s and not sameStudyOwner(s.player) then stopStudy("identity") return end
     local stats=study.stats
     local before=stats.lists+stats.batches
     survey:update(s,Inspect.Time.Frame(),start)
@@ -299,7 +325,8 @@ local function studyTick()
 end
 
 local function studyEvent(kind,units)
-    local start=Inspect.Time.Real and Inspect.Time.Real()
+    local start=inWindow()
+    if not start then return end
     survey:notify(kind,units,Inspect.Time.Frame())
     measure(study.stats,start,true)
 end
@@ -310,14 +337,18 @@ local function listen(kind,event)
     attached[kind]=pcall(Command.Event.Attach,event,function(_,units)
         if survey and not pcall(studyEvent,kind,units) then
             study.stats.errors=study.stats.errors+1
-            stopStudy()
+            stopStudy("error")
         end
     end,"RiftTaxi survey "..kind)
 end
 
 local function surveyCommand(verb)
+    -- Repeating "on" cannot renew a running window, even when a stalled
+    -- display has yet to observe that its budget is exhausted.
+    local wasRunning=survey~=nil
+    if survey then inWindow() end
     if verb=="survey off" then stopStudy() end
-    if verb=="survey on" and not survey then
+    if verb=="survey on" and not wasRunning then
         if card:GetVisible() or taxi.linkEpoch then
             print("RIFT Taxi   Turn off IA link and use /rifttaxi hide first.")
             return
@@ -328,12 +359,19 @@ local function surveyCommand(verb)
             print("RIFT Taxi   Wait for a fresh player outside combat.")
             return
         end
+        local start=studyClock()
+        if not start then
+            print("RIFT Taxi   Survey unavailable without a real-time clock.")
+            return
+        end
         local events=Event.Unit and Event.Unit.Availability or {}
         listen("full",events.Full)
         listen("partial",events.Partial)
         listen("none",events.None)
         survey=taxi.newSurvey(8)
+        survey.startedReal,survey.lastReal,survey.stopReal=start,start,start+studySeconds
         study,studyOwner=survey.book,taxi.current.player
+        study.stats.elapsed,study.stats.windowSeconds=0,studySeconds
         study.events=not not (attached.full and attached.partial and attached.none)
     end
     local stats=study and study.stats
@@ -341,6 +379,10 @@ local function surveyCommand(verb)
     local info=stats and string.format("   %d rows   %d lists   %d errors   %d overflows",
         stats.rows,stats.lists,stats.errors,stats.overflows) or ""
     if study and not study.events then info=info.."   incomplete event support" end
+    if study then
+        info=info..string.format("   %.1f / %d s",stats.elapsed,stats.windowSeconds)
+        if study.stop then info=info.."   "..study.stop end
+    end
     print("RIFT Taxi   survey "..state..info)
 end
 
@@ -359,7 +401,7 @@ local function update()
     draw(s)
     taxi.showLink(card:GetVisible() and s or nil,seq)
     if study and not sameStudyOwner(s.player) then
-        stopStudy()
+        stopStudy("identity")
         study,studyOwner=nil,nil
     end
     if saved then
@@ -396,7 +438,7 @@ Command.Event.Attach(Event.System.Update.End, function()
     -- or prevent the normal target/release controls from updating.
     if survey and not pcall(studyTick) then
         study.stats.errors=study.stats.errors+1
-        stopStudy()
+        stopStudy("error")
     end
 end, "RiftTaxi live display")
 -- A local console command cannot enable the grid, arm a trial, send
@@ -407,7 +449,7 @@ local function slash(_,args)
     if verb=="help" then
         print("/rifttaxi   Toggle panel   |   show   hide   status   next   auto")
         print("next cycles watched quests. auto restores automatic selection.")
-        print("survey   survey on   survey off    Hidden panel IA observations only.")
+        print("survey   survey on   survey off    60 s hidden panel IA observations only.")
     elseif verb=="survey" or verb=="survey on" or verb=="survey off" then
         surveyCommand(verb)
     elseif verb=="status" then
@@ -426,7 +468,7 @@ local function slash(_,args)
         elseif not visible and taxi.linkEpoch then
             print("RIFT Taxi   Turn off IA link before hiding the panel.")
         else
-            if visible then stopStudy() end
+            if visible then stopStudy("display") end
             card:SetVisible(visible)
         end
     else

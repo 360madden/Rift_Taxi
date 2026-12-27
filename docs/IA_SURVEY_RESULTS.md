@@ -2,25 +2,38 @@
 
 27 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
 
-**Recommendation** · Keep active decisions unchanged. Use the opt-in eight-row observer for a separately authorized passive study. At 48 rows per second this configuration met both provisional timing percentiles in 10 of 11 workloads. It can obtain a second reading of a distant candidate within 350 ms. It also has an important weakness. An unknown unit late in a large initial list can miss a 30-second search window.
+**Recommendation** · Keep active decisions unchanged. Use the opt-in eight-row observer for a separately authorized passive study. At 48 rows per second this configuration met both provisional timing percentiles in 10 workloads on all three passes. The eleventh, a sparse scene, passed once in three tries. It can obtain a second reading of a distant candidate within 350 ms. It also has an important weakness. An unknown unit late in a large initial list can miss a 30-second search window.
 
 This is a synthetic comparison. No RIFT process, field input, user data or network participated. The measurements include Lua, local API doubles and the Python/Lua call boundary. They exclude the actual game engine, its event delivery, rendering, the rest of the add-on, the OS input path and any future communication bridge. **No live FPS, useful detection distance or gameplay success follows.** The 20.283 ms historical native position acquisition is a different operation on an older build.
 
 ## Time spent per slice
 
-A slice here is a modeled frame containing a unit list or batch detail request. Per-method percentiles pool only those slices. The current scanner's many single-winner rechecks would obscure the cost of full searches. The final column separately includes every measured tick, including event delivery, snapshot iteration, rechecks and idle calls, averaged over the modeled time. A shorter slice can come with more calls.
+A slice here is a modeled frame containing a unit list or batch detail request. Per-method percentiles pool only those slices. The current scanner's many single-winner rechecks would obscure the cost of full searches. The last column of the detailed first-pass table separately includes every measured tick, including event delivery, snapshot iteration, rechecks and idle calls, averaged over the modeled time. A shorter slice can come with more calls.
+
+We ran the full comparison three times on the same source. Each pass included 594 one-minute trials and 72 six-minute trials. The detailed tables show the **first pass**. Match times, peak queue size, rolling row counts, API requests and urgent service counts agreed across all three passes. Wall time varied. Below are the pooled one-minute list or batch timings across the three passes.
+
+| Method | p95 range, ms | p99 range, ms | Worst, ms | Workloads within both by pass |
+| --- | ---: | ---: | ---: | --- |
+| Current | 2.454–2.505 | 2.702–3.486 | 4.879 | 1, 0, 0 |
+| 8 | 0.117–0.128 | 0.238–0.240 | 1.435 | 11, 10, 10 |
+| 16 | 0.234–0.316 | 0.411–0.427 | 1.193 | 8, 8, 8 |
+| 24 | 0.333–0.371 | 0.556–0.585 | 2.257 | 7, 6, 7 |
+| 8 + map | 0.119–0.120 | 0.292–0.315 | 2.353 | 9, 9, 9 |
+| 8 at 96/s | 0.107–0.110 | 0.168–0.220 | 1.520 | 11, 11, 11 |
+
+### First pass in detail
 
 | Method | Slices | p50 ms | p95 ms | p99 ms | Worst ms | Within both / 11 | ms / modeled s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Current | 5832 | 0.660 | 2.478 | 2.750 | 3.964 | 1 | 1.344 |
-| 8 | 18060 | 0.024 | 0.129 | 0.236 | 1.008 | 10 | 0.352 |
-| 16 | 9087 | 0.043 | 0.248 | 0.420 | 1.127 | 8 | 0.349 |
-| 24 | 6066 | 0.061 | 0.327 | 0.546 | 1.204 | 8 | 0.339 |
-| 8 + map | 18060 | 0.024 | 0.159 | 0.292 | 1.702 | 9 | 0.370 |
-| 8 at 96/s | 25896 | 0.023 | 0.109 | 0.184 | 1.353 | 11 | 0.382 |
+| Current | 5832 | 0.663 | 2.454 | 2.702 | 4.879 | 1 | 1.339 |
+| 8 | 18060 | 0.024 | 0.117 | 0.238 | 1.435 | 11 | 0.361 |
+| 16 | 9087 | 0.042 | 0.234 | 0.411 | 1.193 | 8 | 0.355 |
+| 24 | 6066 | 0.061 | 0.333 | 0.556 | 1.293 | 7 | 0.350 |
+| 8 + map | 18060 | 0.024 | 0.120 | 0.292 | 2.196 | 9 | 0.372 |
+| 8 at 96/s | 25896 | 0.023 | 0.107 | 0.168 | 1.520 | 11 | 0.389 |
 
-- The provisional limits are **0.250 ms p95 and 0.500 ms p99**. The eight-row sparse case missed p95 at 0.259 ms across 54 slices. Its p99 was 0.362 ms. The 16- and 24-row settings missed one or both limits in sparse, crowd and hunt tests. Mapped preparation missed in sparse and loading cases. Worst stalls are reported even when the pooled percentiles pass.
-- Across all frames with optional work, including event handling and cursor advances, eight-row p95 and p99 were 0.097 and 0.144 ms. For the current scanner including its single rechecks and assist lookups, the corresponding figures were 0.725 and 2.434 ms. Each method has its own mix of work. No idle tick contributes to those percentiles.
+- The provisional limits are **0.250 ms p95 and 0.500 ms p99**. The eight-row sparse p95 was 233.9, 253.5 and 271.3 microseconds across 54 slices per pass. Its p99 stayed below 0.371 ms. The 16- and 24-row settings missed one or both limits in sparse, crowd and hunt tests. The 24-row setting also missed in burst and once in loading. Mapped preparation missed in sparse and loading cases. Worst stalls are reported even when the pooled percentiles pass.
+- Across all frames with optional work, including event handling and cursor advances, eight-row p95 and p99 were 0.097 and 0.126 ms. For the current scanner including its single rechecks and assist lookups, the corresponding figures were 0.731 and 2.414 ms. Each method has its own mix of work. No idle tick contributes to those percentiles.
 - The real add-on checks elapsed time within a list slice and defers a pending batch to the next frame after 0.150 ms. A separate deterministic test injects a slow list and verifies the deferral. The timing harness omits this early exit to charge both calls together and preserve identical decisions between repetitions.
 - Nine 60-second trials per method and workload used three different target ID positions, repeated three times with rotated method order. The separate 96-row rate is a sensitivity check with batches of eight. No panel command enables it. It doubles potential traffic. In the crowd test it requested 3,840 rows in 480 batches compared with 2,880 rows in 360 batches at 48/s. The better pooled percentiles include more small calls. They do not establish enough headroom on the real client.
 
@@ -45,7 +58,7 @@ Seconds from the target entering the synthetic population. Values are medians, w
 - The basic membership sweep has a hard arithmetic limit. At 48 rows/s, 1,920 unknown IDs need 40 s to inspect even with no other work. Changing batch size alone does little. The observer's iteration order was worse than the sorted current order for these crowd IDs. Loading and combat also penalized it. Three deterministic ID placements do not estimate a live probability.
 - In the missed-event test the old 30-second recovery alone first saw the middle-ID target at 37.67 s, 33.67 s after arrival. The new membership comparison found it 2.33 s after arrival. It cost one extra batch row for that run. An ID absent from every list and event remains undiscoverable.
 - The distant fixture placed an exact subject 180 world units away. Eight-row median time to a distant result was 3.17 s. Eight- and sixteen-row observers each recorded 18 qualifying repeat pairs over nine trials. The 24-row observer recorded none because a half-second between slices exceeds 350 ms. No method promoted that unit to a nearby match.
-- The mapped experiment made a real SQLite stage query, then checked fresh positions and templates against reviewed hints. It never injected an ID into the queue. The identical first-match times are expected. Across 108 preparations, the cold median was 0.562 ms and p95 was 0.772 ms. Preparing one exact stage and recomputing distances on a repeat query took 0.040 and 0.061 ms respectively. The absent scene deliberately returned stale map hints and zero validated matches. Do the cold preparation outside the frame loop.
+- The mapped experiment made a real SQLite stage query, then checked fresh positions and templates against reviewed hints. It never injected an ID into the queue. The identical first-match times are expected. Across 108 preparations, the cold median was 0.558 ms and p95 was 0.737 ms. Preparing one exact stage and recomputing distances on a repeat query took 0.039 and 0.054 ms respectively. Across all three passes the cold p95 ranged from 0.737 to 0.804 ms and the prepared p95 from 0.054 to 0.063 ms. The absent scene deliberately returned stale map hints and zero validated matches. Do the cold preparation outside the frame loop.
 
 ## Calls, memory and fairness
 
@@ -69,17 +82,17 @@ Queue age is measured from a snapshot or event to service, using the oldest item
 
 | Workload | Peak IDs | Queue p95 s | Max s | Max urgent s | Retained KiB | Peak KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sparse | 24 | 0.33 | 0.33 | — | 2 / 21 | 457 / 278 |
-| Crowd | 128 | 37.00 | 39.83 | — | 2 / 151 | 2845 / 2545 |
-| Burst | 320 | 13.17 | 13.83 | 7.83 | 180 / 204 | 1490 / 1099 |
-| Churn | 133 | 15.67 | 17.17 | 0.17 | 89 / 113 | 1370 / 1499 |
-| Missed event | 129 | 9.33 | 9.83 | 0.33 | 2 / 26 | 1031 / 810 |
-| Loading | 128 | 9.33 | 9.83 | — | 2 / 27 | 1033 / 937 |
-| Combat | 128 | 9.33 | 9.83 | — | 2 / 27 | 1031 / 937 |
-| Absent | 128 | 9.33 | 9.83 | — | 1 / 41 | 1029 / 929 |
-| Distant | 128 | 9.50 | 10.00 | — | 1 / 27 | 1028 / 774 |
-| Hunt | 128 | 9.33 | 9.83 | — | 1 / 22 | 1073 / 857 |
-| Overload | 257 | 56.83 | 59.83 | 1.17 | 96 / 292 | 3394 / 3892 |
+| Sparse | 24 | 0.33 | 0.33 | — | 1 / 22 | 456 / 387 |
+| Crowd | 128 | 37.00 | 39.83 | — | 2 / 153 | 2847 / 2654 |
+| Burst | 320 | 13.17 | 13.83 | 7.83 | 180 / 204 | 1490 / 1058 |
+| Churn | 133 | 15.67 | 17.17 | 0.17 | 89 / 113 | 1382 / 1510 |
+| Missed event | 129 | 9.33 | 9.83 | 0.33 | 3 / 27 | 997 / 919 |
+| Loading | 128 | 9.33 | 9.83 | — | 2 / 28 | 1032 / 1011 |
+| Combat | 128 | 9.33 | 9.83 | — | 2 / 28 | 1032 / 1005 |
+| Absent | 128 | 9.33 | 9.83 | — | 1 / 42 | 1028 / 983 |
+| Distant | 128 | 9.50 | 10.00 | — | 1 / 28 | 1028 / 882 |
+| Hunt | 128 | 9.33 | 9.83 | — | 1 / 22 | 1073 / 966 |
+| Overload | 257 | 56.83 | 59.83 | 1.17 | 96 / 292 | 3393 / 3883 |
 
 ### Six-minute stress runs
 
@@ -87,12 +100,12 @@ Each of four workloads ran three times for each method. The table shows the eigh
 
 | Workload | Urgent | Baseline | Cancelled | Pairs | Max urgent s | Max age s | Retained KiB | Peak KiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Overload | 8637 | 8643 | 34434 | 0 | 1.17 | 79.98 | 322.0 | 4049.3 |
-| Churn | 7197 | 5804 | 214 | 0 | 0.17 | 17.33 | 184.4 | 1817.8 |
-| Absent | 0 | 5760 | 0 | 0 | — | 9.83 | 94.9 | 1622.1 |
-| Distant | 0 | 5760 | 0 | 12 | — | 10.00 | 96.2 | 1620.1 |
+| Overload | 8637 | 8643 | 34434 | 0 | 1.17 | 79.98 | 322.9 | 4061.8 |
+| Churn | 7197 | 5804 | 214 | 0 | 0.17 | 17.33 | 185.3 | 1855.6 |
+| Absent | 0 | 5760 | 0 | 0 | — | 9.83 | 95.7 | 1530.9 |
+| Distant | 0 | 5760 | 0 | 12 | — | 10.00 | 97.7 | 1553.9 |
 
-Both queues made progress under overload. In the 360-second runs the largest eight-row list or batch stall was 1.303 ms. The simulated rolling row cap held across gaps. The Lua tests also inject oversized callbacks, repeated changes within one frame, removals during both kinds of snapshot, interrupted player samples and dropped events. Across all **594 short and 72 long** trials there were no false nearby matches or detail calls during simulated loading or combat. This is evidence for the tested cases only.
+Both queues made progress under overload. The longest eight-row list or batch stalls in the three 360-second passes were 1.238, 1.278 and 1.797 ms. The simulator drives the underlying scheduler directly. The actual opt-in panel has a 60-second limit. The simulated rolling row cap held across gaps. The Lua tests also inject oversized callbacks, repeated changes within one frame, removals during both kinds of snapshot, interrupted player samples and dropped events. Across all **1,782 short and 216 long** trials there were no false nearby matches or detail calls during simulated loading or combat. This is evidence for the tested cases only.
 
 ## Experiment details
 

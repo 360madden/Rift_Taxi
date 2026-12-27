@@ -132,6 +132,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp, Catalog(Path(tmp)/"study.sqlite") as db:
         review = load_survey(db, saved_study.encode("utf-8"), "synthetic")
         assert review["repeat_sightings"] == 1 and review["coverage"][0]["namedFar3D"] == 2
+        assert review["coverage"][0]["indicator"] == dict(
+            horizontal=211.81, dy=105.66, radius=50, changed=False)
         assert db.counts()["sighting"] == 1 and not db.counts()["interaction"]
         print("Bounded survey, API comparisons and inert history import passed")
     from paired_adventure import check_field

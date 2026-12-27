@@ -12,6 +12,8 @@ The [private history tool](../scripts/ia_field/README.md#private-history) retain
 
 **Next permission boundary** · The live installation remains 0.7.10. No more gameplay is authorized. The minimum next measurement would be an authorized 0.7.11 update and UI reload, then 60 seconds of passive observation during a user-entered IA with the link off and panel hidden. Check the version and code match first. Record event availability, named near and far rows, paired distant subjects, errors, timings, missed events and the active marker. Preserve the saved journal privately at its next normal flush. Do not queue, teleport, target, move, arm Taxi or infer personal credit. A later gameplay trial needs separate approval and independent release.
 
+The survey now stops automatically at 60 real seconds, including transfers and combat pauses. A stopped session retains its first marker even without a unit match. Inspect the end reason, event availability, newly listed IDs, sweep count and timing thresholds. A time limit does not imply a complete search.
+
 ## Earlier status, 26 December 2026 UTC
 
 **The 0.7.10 add-on is installed and reloaded. A fresh autonomous IA clear is still unverified.** Continue on [PR #9](https://github.com/360madden/Rift_Taxi/pull/9), branch `research/journey-automation-reporting`. No run is active. The last check showed full health at the Sanctum starting position, out of the group, with the IA link off.

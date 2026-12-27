@@ -150,6 +150,65 @@ def _counters(table, names):
     return values
 
 
+def _window(report):
+    """Return time and event evidence without copying arbitrary journal text.
+
+    Nearest-rank p95 is at most 250 us if at most 5% of timed slices
+    exceeded 250. Analogously for p99. These are pass/fail estimates for
+    observed list/batch slices only, never frame timings or live FPS.
+    Earlier offline fixtures lack the panel clock and stop metadata.
+    """
+    cost = _counters(report.get("stats", {}),
+                     "lists batches rows duplicates peak overflows errors resets invalidations "
+                     "events oldest deferred cancelled urgentRows normalRows urgentWait timed "
+                     "maxEventUs maxSliceUs over250 over500 windowSeconds elapsed comparisons diffNew")
+    events, stop = report.get("events"), report.get("stop")
+    if ((events is not None and type(events) is not bool)
+            or stop not in (None, "off", "time_limit", "error", "clock", "display", "identity")):
+        raise ValueError("bad survey termination")
+    if "windowSeconds" in cost or "elapsed" in cost or stop is not None:
+        if (cost.get("windowSeconds") != 60 or not 0 <= cost.get("elapsed", -1) <= 60
+                or stop == "time_limit" and cost["elapsed"] != 60):
+            raise ValueError("invalid survey interval")
+    n, upper, tail = (cost.get(k, 0) for k in ("timed", "over250", "over500"))
+    if any(type(v) is not int for v in (n, upper, tail)) or not tail <= upper <= n:
+        raise ValueError("invalid timing counts")
+    limits = dict(p95=20*upper <= n, p99=100*tail <= n) if n else None
+    return dict(cost=cost, events_supported=events, stop=stop, slice_targets=limits)
+
+
+def _indicator(summary):
+    """Keep marker context when no NPC matched. Withhold raw XYZ from stdout.
+
+    First-observed distance remains distinct from a unit's observed range.
+    Unknown height has no elevation. A changed or disappearing marker
+    should never acquire an area-specific negative entry.
+    """
+    m, changed = summary.get("marker"), summary.get("changedMarker", False)
+    if type(changed) is not bool or m is not None and not isinstance(m, dict):
+        raise ValueError("invalid survey marker")
+    if m is None:
+        if changed:
+            raise ValueError("missing initial marker")
+        return None, None
+
+    def number(key, *, optional=False, nonnegative=False):
+        value = m.get(key)
+        if optional and value is None:
+            return None
+        if type(value) not in (int, float) or not -1e6 <= value <= 1e6 or nonnegative and value < 0:
+            raise ValueError("invalid marker number")
+        return value
+
+    radius = number("radius", optional=True, nonnegative=True)
+    area = number("x"), number("y", optional=True), number("z"), radius or 0
+    dy = number("elevation", optional=True)
+    if (area[1] is None) != (dy is None):
+        raise ValueError("missing marker height or elevation")
+    return dict(horizontal=number("distance", nonnegative=True), dy=dy, radius=radius,
+                changed=changed), area
+
+
 def load_survey(db, raw, build):
     """Read the character-local survey only as data. Build is declared.
 
@@ -199,10 +258,13 @@ def load_survey(db, raw, build):
             pending.append((db.reject, (note, reason)))
         else:
             raise ValueError("unknown survey reason")
-    cost = _counters(report.get("stats", {}),
-                     "lists batches rows duplicates peak overflows errors resets invalidations "
-                     "events oldest deferred cancelled urgentRows normalRows urgentWait timed "
-                     "maxEventUs maxSliceUs over250 over500")
+    window = _window(report)
+    cost = window["cost"]
+    # Lost data or an incomplete window cannot support a negative search.
+    # Still retain separately observed positives and explicit rejections.
+    intact = (not cost.get("errors") and not cost.get("overflows")
+              and window["stop"] not in ("clock", "error")
+              and ("windowSeconds" not in cost or window["stop"] is not None))
     coverage = []
     for summary in stages.values():
         # A full iteration that saw no candidates is a search outcome.
@@ -220,14 +282,17 @@ def load_survey(db, raw, build):
             raise ValueError("survey counts exceed samples")
         values["limitedIDs"] = summary.get("limitedIDs") is True
         values["public_id"] = _stage(summary).public_id
+        marker, area = _indicator(summary)
+        values["indicator"] = marker
         coverage.append(values)
-        if summary["sweeps"] and summary["rows"] and not (summary["candidate"] or summary["distant"]):
-            note = Note(_stage(summary), origin, "unknown", None, "")
+        if (intact and not (marker and marker["changed"]) and summary["sweeps"]
+                and summary["rows"] and not (summary["candidate"] or summary["distant"])):
+            note = Note(_stage(summary), origin, "unknown", None, "", area)
             pending.append((db.failure, (note, "survey_no_candidate")))
     for action, args in pending:
         action(*args)
-    return dict(observations=len(rows), repeat_sightings=pairs, coverage=coverage, cost=cost,
-                declared_build=build)
+    return dict(observations=len(rows), repeat_sightings=pairs, coverage=coverage,
+                declared_build=build, **window)
 
 
 def main():

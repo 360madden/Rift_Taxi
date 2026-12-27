@@ -598,6 +598,40 @@ do
     handlers.full(nil,{far=false})
     tick()
     assert(n==reads and RiftTaxiJournal.discovery==log)
+    assert(log.stop=="error","optional failure needs a distinct receipt")
+
+    -- The approved observation interval is defined by elapsed real time,
+    -- including periods with no updates. An event can arrive before the
+    -- first frame after a pause. It must not reopen or extend the window.
+    local real=Inspect.Time.Real
+    local wall=9100
+    Inspect.Time.Real=function() return wall end
+    assert(slash("survey on"):find("survey on",1,true))
+    tick()
+    local timed=RiftTaxiJournal.discovery
+    assert(timed.events and timed.stats.windowSeconds==60)
+    wall=9159.99
+    assert(slash("survey on"):find("survey on",1,true))
+    handlers.full(nil,{far=false})
+    tick()
+    local before,events=reads,timed.stats.events
+    wall=9160
+    handlers.full(nil,{near=false})
+    tick()
+    assert(slash("survey"):find("survey off",1,true),"60-second survey remained active")
+    assert(reads==before and timed.stats.events==events)
+    assert(timed.stop=="time_limit" and timed.stats.elapsed==60)
+    assert(RiftTaxiJournal.discovery==timed and not taxi.current.bound and not taxi.linkEpoch)
+    assert(slash("survey on"):find("survey on",1,true))
+    tick()
+    local interrupted=RiftTaxiJournal.discovery
+    before=reads
+    wall=9159.99
+    tick()
+    assert(interrupted.stop=="clock" and before==reads and taxi.current)
+    Inspect.Time.Real=nil
+    assert(slash("survey on"):find("clock",1,true),"missing clock is not a bounded session")
+    Inspect.Time.Real=real
     assert(slash("survey on"):find("survey on",1,true))
     slash("show")
     tick()
