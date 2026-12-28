@@ -49,14 +49,6 @@ def _coordinates(row, keys):
     return [journal._number(row[k], -1e6, 1e6) for k in keys]
 
 
-def _sample_marker(row):
-    """The catalog uses a zero sentinel. Keep an absent raw radius unknown."""
-    values = {k[1:]: row[k] for k in ("mx", "my", "mz") if k in row}
-    if "radius" in row:
-        values["radius"] = row["radius"]
-    return journal._point(values, marker=True) if values else None
-
-
 def _example(row, role, key):
     """A diagnostic clue can lack a unit zone, a height, or all coordinates.
 
@@ -76,7 +68,7 @@ def _example(row, role, key):
         raise ValueError("Missing survey hint observer.")
     selected = role == "selected"
     return dict(role=role, name=journal._text(row.get("name"), 64), reason=row["reason"],
-                observer=observer, xyz=xyz, marker=_sample_marker(row), listed=row["listed"] if selected else None,
+                observer=observer, xyz=xyz, marker=survey.sample_marker(row), listed=row["listed"] if selected else None,
                 zone=key.zone if selected and row["zoneKnown"] else None)
 
 
@@ -185,7 +177,7 @@ def _sample(row, note):
     """
     reason = row["reason"]
     show = reason in ("candidate", "distant", "spelling", "name_variant")
-    return dict(_identity(note.stage), reason=reason, xyz=note.point, marker=_sample_marker(row),
+    return dict(_identity(note.stage), reason=reason, xyz=note.point, marker=survey.sample_marker(row),
                 name=note.name if show else None, template=note.template if show else None,
                 paired=row.get("paired", False), elapsed=row.get("elapsed") if row.get("paired") else None,
                 motion=row.get("motion") if row.get("paired") else None,
@@ -202,7 +194,8 @@ def extract(doc, digest):
     if "discovery" not in doc:
         return None
     book = doc["discovery"]
-    result, pending = survey.inspect_survey(doc, Origin("survey", "unknown", digest, "local only"))
+    result, pending = survey.inspect_survey(doc, Origin("survey", "unknown", digest, "local only"),
+                                             positions=True)
     owner = tuple(doc["player"][k] for k in ("id", "name", "shard"))
     token = journal.identity(owner, _typed_tree(book))
     result.pop("declared_build")
@@ -244,7 +237,7 @@ def extract(doc, digest):
         readings.append(dict(label, **coverage, marker=marker, examples=examples, context=context))
         summaries.append(dict(label, search=coverage["search"], rows=coverage["rows"],
                               named=coverage.get("named"), sweeps=coverage["sweeps"],
-                              name=context["name"] if context else None))
+                              name=coverage.get("questName") or (context["name"] if context else None)))
     summary = dict(stop=result["stop"], elapsed=result["cost"].get("elapsed"), stages=summaries)
     detail = dict(result, stages=readings, samples=samples,
                   savedAt=journal._number(doc["at"]) if "at" in doc else None)

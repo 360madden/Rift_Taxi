@@ -420,10 +420,22 @@ def _show(data, term):
         item = data["survey"]
         term.line(f"Survey save {item['id']}   record {item['study']}   {item['stop'] or 'legacy'}   "
                   f"{item['cost'].get('elapsed', '?')} s")
+        if item.get("addonVersion"):
+            term.line(f"Survey add-on {item['addonVersion']}")
         for stage in item["stages"]:
             context = stage["context"]
-            term.line(f"{context['name'] if context else stage['quest']}   {stage['label']}   {stage['search']}")
+            name = stage.get("questName") or (context["name"] if context else stage["quest"])
+            term.line(f"{name}   {stage['label']}   {stage['search']}")
             term.line(f"{stage['sweeps']} sweeps   {stage['rows']} rows   {stage.get('named', '?')} zoned names")
+            if observer := stage.get("observer"):
+                for label in ("first", "last"):
+                    if point := observer[label]:
+                        term.line(f"{label.title()} observer XYZ {point['xyz']}   {point['elapsedMs']} ms   "
+                                  f"age {point['ageMs']} ms   {point['place'] or ''}")
+                if stage["areasLimited"]:
+                    term.line("The entry marker set is incomplete.")
+                for index, area in enumerate(stage["entryAreas"], 1):
+                    term.line(f"Entry area {index} XYZ {area[:3]}   radius {area[3]}")
             if context:
                 term.line(f"Saved observer XYZ {context['observer']['xyz']}   {len(context['history'])} earlier samples")
                 for index, area in enumerate(context["areas"], 1):

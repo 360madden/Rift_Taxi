@@ -122,3 +122,104 @@ class LocationTests(unittest.TestCase):
             before = self.db.read_bytes()
             self.cli("--journal", self.journal, "--check", error=True)
             self.assertEqual(before, self.db.read_bytes())
+
+
+# Unlike a later character save, each observer position is copied from
+# a fresh in-window sample. The entry areas are independent of the later
+# active quest, and the marker can disappear before the last observation.
+WINDOW = history.SURVEY.replace("version=1,stop=", 'version=1,addonVersion="0.7.18",stop=').replace(
+    'mode="hunt"', '''mode="hunt",questName="Initial quest",region="Initial region",
+    changedMarker=true,areas={{key=1,x=400,z=500,radius=20},{key="ridge",x=10,y=5,z=20,radius=60}},
+    observer={samples=3,first={x=4,y=0,z=12,mx=10,my=5,mz=20,radius=60,ageMs=125,elapsedMs=0,
+    done=1,health=300,healthMax=500,place="East bank"},
+    last={x=6,y=2,z=18,ageMs=0,elapsedMs=57951,done=2,health=422,healthMax=500}}''')
+
+
+class ObserverTests(unittest.TestCase):
+    setUp = history.StudyTests.setUp
+    cli = history.StudyTests.cli
+
+    def test_window_and_save_are_independent_even_when_the_quest_disappears(self):
+        self.journal.write_text(WINDOW, encoding="utf8")
+        record = self.cli("--journal", self.journal, "--survey", 1)["survey"]
+        self.assertEqual(record["addonVersion"], "0.7.18")
+        s, = record["stages"]
+        self.assertEqual(s["observer"]["samples"], 3)
+        start, end = s["observer"]["first"], s["observer"]["last"]
+        self.assertEqual(start["xyz"], [4, 0, 12])
+        self.assertEqual(start["marker"], [10, 5, 20, 60])
+        self.assertEqual(start["place"], "East bank")
+        self.assertEqual((start["elapsedMs"], start["ageMs"], start["done"]), (0, 125, 1))
+        self.assertEqual(end["xyz"], [6, 2, 18])
+        self.assertIsNone(end["marker"])
+        self.assertEqual((end["elapsedMs"], end["health"]), (57951, 422))
+        self.assertEqual(s["context"]["observer"]["health"], 0)
+        self.assertEqual(s["context"]["observer"]["xyz"], [8, 3, 19])
+        # Losing current quest information or zoning before saving does
+        # not lose either observer sample or require a guessed NPC zone.
+        self.journal.write_text(WINDOW.replace("quests=", "unavailable=", 1), encoding="utf8")
+        data = self.cli("--journal", self.journal, "--survey", 2)
+        self.assertEqual(data["totals"]["surveyRecords"], 1)
+        entry = data["survey"]["stages"][0]
+        self.assertEqual(entry["observer"], s["observer"])
+        self.assertIsNone(entry["context"])
+        self.assertEqual(entry["questName"], "Initial quest")
+        self.assertEqual(entry["region"], "Initial region")
+        self.assertEqual(entry["entryAreas"], [[400, None, 500, 20], [10, 5, 20, 60]])
+        self.assertEqual(entry["entryKeys"], [1, "ridge"])
+        self.assertFalse(entry["areasLimited"])
+        self.assertEqual(data["surveys"][0]["stages"][0]["name"], "Initial quest")
+        self.assertIsNone(entry["examples"][0]["zone"])
+        code, out, _ = invoke("ia", "research", "--survey", "2")
+        self.assertEqual(code, 0)
+        for term in ("0.7.18", "Initial quest", "East bank", "First observer XYZ [4, 0, 12]",
+                     "Last observer XYZ [6, 2, 18]", "57951 ms"):
+            self.assertIn(term, out)
+
+    def test_endpoints_reject_malformed_timing_counts_and_geometry_before_writes(self):
+        self.journal.write_text(history.BASE, encoding="utf8")
+        self.cli("--journal", self.journal)
+        before = self.db.read_bytes()
+        for old,new in [('addonVersion="0.7.18"', 'addonVersion="private-unit"'),
+                        ("ageMs=125", "ageMs=350"), ("ageMs=125", "ageMs=1.2"),
+                        ("elapsedMs=57951", "elapsedMs=60000"), ("elapsedMs=0", "elapsedMs=58000"),
+                        ("samples=3", "samples=1"), ("samples=3", "samples=false"),
+                        ("changedMarker=true", "changedMarker=false"),
+                        ("x=4,y=0,z=12,mx=10", "x=7,y=0,z=12,mx=10"),
+                        ("x=4,y=0,z=12,mx=10", "x=4,y=2,z=12,mx=10"),
+                        ("x=4,y=0,z=12,mx=10", "x=4,y=0,z=12,mx=16"),
+                        ('key="ridge"', "key=1"), ("areas={{", "areasLimited=1,areas={{"),
+                        ("key=1,x=400", "key=1,x=false"), ("done=1,health=300", "done=12,health=300"),
+                        ("health=422", "health=0"), ("health=422", "health=99"),
+                        ("healthMax=500,place", "other=500,place"), ("x=6,y=2,z=18", "x=6,z=18"),
+                        ("elapsed=60,windowSeconds", "elapsed=45,windowSeconds")]:
+            with self.subTest(old=old, new=new):
+                self.journal.write_text(WINDOW.replace(old, new, 1), encoding="utf8")
+                self.cli("--journal", self.journal, error=True)
+                self.assertEqual(before, self.db.read_bytes())
+
+    def test_timed_stop_cannot_precede_an_observer_and_single_sample_is_not_copied(self):
+        text = WINDOW.replace('stop="time_limit"', 'stop="off"').replace('elapsed=60,', 'elapsed=12,')
+        self.journal.write_text(text, encoding="utf8")
+        self.cli("--journal", self.journal, error=True)
+        # A single accepted sample is not a time series.
+        head, tail = text.split(",\n    last={")
+        single = head.replace("samples=3", "samples=1").replace("changedMarker=true,", "") + "}," + tail.split("}},", 1)[1]
+        self.journal.write_text(single, encoding="utf8")
+        record = self.cli("--journal", self.journal, "--survey", 1)["survey"]
+        self.assertEqual(record["stages"][0]["observer"]["samples"], 1)
+        self.assertIsNone(record["stages"][0]["observer"]["last"])
+        self.assertEqual(record["cost"]["elapsed"], 12)
+
+    def test_summary_shares_validation_and_omits_location_names_and_points(self):
+        from scripts.ia_field.history import load_survey
+        from rift_taxi.ia.catalog import Catalog
+        with Catalog(self.root/"private.db") as db:
+            info = load_survey(db, WINDOW.encode(), "synthetic")
+            observer = info["coverage"][0]["observer"]
+            self.assertEqual(observer, dict(samples=3, firstMs=0, lastMs=57951, areas=2, limited=False))
+            for private in ("East bank", "Initial region", "Initial quest", "Cliffs", "Guard", "secretID"):
+                self.assertNotIn(private, str(info))
+            with self.assertRaises(ValueError):
+                load_survey(db, WINDOW.replace("ageMs=125", "ageMs=350").encode(), "synthetic")
+            self.assertFalse(any(db.counts().values()))

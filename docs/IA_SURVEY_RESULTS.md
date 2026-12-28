@@ -4,6 +4,29 @@
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
 
+## Observer positions on 0.7.18
+
+**Offline only.** The passive survey records the player at the first and last distinct fresh samples in each retained scene. The two positions can differ from the location at save. The new data also survives a transfer, a disappearing quest or a search with zero rows. The recorder adds no requests to the unit API. The six archived studies predate this measurement and retain their original outcomes.
+
+On LEGION, 24 alternating pairs per case across 11 synthetic membership cases gave 950,400 simulated frames per version. API calls, list membership counts, classifications, work schedules and results agreed throughout. These are the highest work-tick percentiles across the cases in microseconds. Each percentile can come from a different case.
+
+| Packaged add-on | p95 | p99 | Slowest tick |
+| --- | ---: | ---: | ---: |
+| 0.7.17 | 163.4 | 381.6 | 1,220.5 |
+| 0.7.18 | 172.9 | 408.7 | 1,428.7 |
+
+The largest increase in a case's median retained Lua memory was 2.56 KiB. A separate churn test replaced the scene up to 3,600 times per simulated minute with 40 indicators. The ring held at most 16 scenes, 32 observer positions and 128 entry indicators. The nearest marker was retained even outside those eight indicators per scene. Journal size depends on the actual text and unit records.
+
+Three passes of the scanner comparison each exercised 594 one-minute trials and 72 six-minute stress trials. The test clock keeps exercising the recorder during stress. The actual passive timer remains 60 seconds. All 1,998 trials preserved the earlier decisions, work limits and queue measurements, with zero false matches, unsafe reads or errors. Pooled bulk work in the one-minute tests varied across passes.
+
+| Rows per batch | p95 range in µs | p99 range in µs | Every scenario under 250 µs p95 and 500 µs p99 in all passes |
+| --- | ---: | ---: | --- |
+| 8 | 88.9–111.6 | 219.9–222.7 | Yes |
+| 16 | 173.0–239.0 | 341.2–369.8 | No |
+| 24 | 262.9–350.2 | 443.7–488.4 | No |
+
+Keep eight per batch and 48 per second. Under sustained saturation the oldest queued entry could still be about 80 seconds old. The synthetic 180 m case supplied a distant unit to the matcher, which kept it out of nearby results. This says nothing about the live client's publication range or frame rate.
+
 ## Halcyon Gates
 
 On build 1185, installed 0.7.16 ran one stationary 60.0 s observation of **Clearing the Road** in Kingsward. The live recovery readout confirmed full health in Sanctum both before and after. The character defended against a Regal Cloudstalker on the approach. Manual play brought the character to camp with an Awakened Devotee selected. The 29 defensive hits gave zero objective hits. The character was back at full health before the start. No directed inputs, changes of objective progress or observed damage occurred in the timed window. The party was left after saving. The return offer led back to Sanctum. No graveyard sequence was needed.

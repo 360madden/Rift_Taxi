@@ -405,6 +405,8 @@ local function surveyCommand(verb)
         survey.startedReal,survey.lastReal,survey.stopReal=start,start,start+studySeconds
         study,studyOwner=survey.book,taxi.current.player
         study.stats.elapsed,study.stats.windowSeconds=0,studySeconds
+        -- Bind provenance to the book that started, never a later save.
+        if version:match("^%d+%.%d+%.%d+$") then study.addonVersion=version end
         study.events=not not (attached.full and attached.partial and attached.none)
         -- Even a first-tick interruption before the next complete sample
         -- must leave its stop and elapsed time in this character's journal.

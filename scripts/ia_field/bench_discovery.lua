@@ -168,6 +168,11 @@ local function newTrial(case,mode,quantile,rate)
             local prior=observer.scene
             local cursor=prior and prior.cursor
             local inDiff=prior and prior.diff
+            -- The normal minute includes the panel's elapsed field. In
+            -- longer queue stress tests keep the bounded recorder on its
+            -- final in-window timestamp. Only the synthetic frame clock
+            -- continues, and no resulting book is a real survey receipt.
+            observer.stats.elapsed=math.min(now,59.999)
             observer:update(not load and s or nil,now)
             work=#events>0 or prior~=observer.scene or inDiff~=nil or prior and prior.cursor~=cursor
             if r.batches>batches then age=observer.stats.age end
@@ -197,6 +202,16 @@ local function newTrial(case,mode,quantile,rate)
             r.urgentRows,r.normalRows=observer.stats.urgentRows,observer.stats.normalRows
             r.urgentWait,r.cancelled=observer.stats.urgentWait,observer.stats.cancelled
             r.saved=#observer.book.rows
+            -- Outside the measured slice, verify that even an empty
+            -- roster exercised the timed observer capture path.
+            r.observerSamples,r.observerEndpoints=0,0
+            for _,stage in ipairs(observer.book.stages) do
+                local w=stage.observer
+                if w then
+                    r.observerSamples=r.observerSamples+w.samples
+                    r.observerEndpoints=r.observerEndpoints+(w.last and 2 or 1)
+                end
+            end
         end
         return r
     end

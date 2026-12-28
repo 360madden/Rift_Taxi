@@ -997,6 +997,78 @@ do
 end
 
 -- Return a minimal, entirely fictional SavedVariables value to the
+-- Preserve fresh observer endpoints even if no NPC is returned. The
+-- zero-row case cannot be reconstructed from a later journal save.
+do
+    local s=roster(0)
+    s.quest.name,s.quest.categoryName="Test site","Test region"
+    s.player.locationName="West bank"
+    local areas={{x=25,y=11,z=5,radius=6,id="privateID"},{x=2,z=0,radius=2}}
+    s.objective.indicator=areas
+    local q=taxi.newSurvey(8)
+    q.stats.windowSeconds,q.stats.elapsed=60,0
+    s.at=2
+    q:update(s,2.125)
+    local a=q.book.stages[1]
+    local w=assert(a.observer,"no in-window observer snapshot")
+    local first=w.first
+    assert(w.samples==1 and first.x==0 and first.y==10 and first.z==0 and not w.last)
+    assert(first.ageMs==125 and first.elapsedMs==0 and first.done==0)
+    assert(first.health==100 and first.healthMax==100 and first.place=="West bank")
+    assert(first.mx==2 and not first.my and first.mz==0 and first.radius==2)
+    assert(a.questName=="Test site" and a.region=="Test region")
+    assert(#a.areas==2 and a.areas[1].x==25 and a.areas[1].key==1 and not a.areas[1].id)
+    assert(not a.areasLimited and not first.id and not first.name and not first.shard)
+    assert(q.stats.rows==0 and #q.book.rows==0 and lists==1)
+    -- A repeated or older cached sample cannot move the last position.
+    q.stats.elapsed=.1
+    q:update(s,2.2)
+    assert(w.samples==1)
+    s.player.coordX,s.player.locationName,s.player.health=19,"East bank",55
+    s.objective.countDone=1
+    q.stats.elapsed=.25
+    pulse(q,s,2.25)
+    local last=assert(w.last)
+    assert(w.samples==2 and last.x==19 and last.done==1 and last.health==55 and last.mx==25)
+    assert(last.ageMs==0 and last.elapsedMs==250 and last.place=="East bank")
+    assert(first.x==0 and first.health==100 and first.mx==2 and a.changedMarker)
+    s.at,s.player.coordX=2.23,18
+    q:update(s,2.3)
+    assert(w.samples==2 and last.x==19)
+    -- Reuse only the latest table. A missing detail clears its previous
+    -- value. The entry and initial indicators must stay immutable.
+    areas[1].x=999
+    s.objective.indicator,s.player.health,s.player.locationName=nil,63,nil
+    q.stats.elapsed=.5
+    pulse(q,s,2.5)
+    assert(w.last==last and w.samples==3 and last.health==63 and last.healthMax==100 and not last.place)
+    assert(not last.mx and not last.my and not last.mz and not last.radius and a.areas[1].x==25)
+    -- Missing health fails the same hold as before. The last accepted
+    -- observer stays intact, as it does when a frame expires.
+    s.player.health,s.player.coordX=nil,99
+    q:update(s,2.65)
+    assert(not q.scene and w.samples==3 and last.x==18 and last.health==63)
+    s.player.health=100
+    q:update(s,2.9)
+    assert(not q.scene and w.samples==3 and last.x==18)
+    s.player.zone,s.player.coordX="z2",200
+    q.stats.elapsed=1
+    pulse(q,s,3)
+    assert(q.book.stages[2].observer.first.x==200 and last.x==18)
+    -- A single scene with many independent markers cannot grow storage
+    -- without bound. Its true nearest center remains independently known.
+    s.index,s.objective.indicator=42,{}
+    for i=1,40 do s.objective.indicator[i]={x=240-i,z=0,radius=8} end
+    q.stats.elapsed=1.25
+    pulse(q,s,3.25)
+    local other=q.book.stages[3]
+    assert(#other.areas==8 and other.areasLimited and other.observer.first.mx==200)
+    assert(other.marker.x==200 and not other.observer.last)
+    s.player.combat=true
+    pulse(q,s,3.4)
+    assert(not q.scene and other.observer.samples==1 and lists==1)
+end
+
 -- Python integration check. No Lua is run by the ordinary importer.
 do
     local s=roster(0)
@@ -1005,13 +1077,19 @@ do
     t.zone,t.type=s.player.zone,"t0000000000000001"
     units.privateID,list.privateID=t,false
     local q=taxi.newSurvey(8)
+    -- Bind a synthetic wall timer as panel.lua would. Preserve the
+    -- short stopped interval instead of inventing a completed minute.
+    q.book.addonVersion=Version
+    q.stats.windowSeconds,q.stats.elapsed=60,0
     pulse(q,s,0)
+    q.stats.elapsed=.2
     pulse(q,s,.2)
     assert(q.book.stages[1].namedFar3D==2 and q.book.stages[1].distinctFarIDs==1)
     -- Include a separate speculative name in the inert importer check.
     -- It must never be ranked as a sighting, use or failed site.
     s.objective.description="Kill Sandcrawlers"
     t.name,t.relation="Sandcrawler Ranger","hostile"
+    q.stats.elapsed=6
     pulse(q,s,6)
     assert(q.book.stages[2].variants==1)
     -- A subsequent zone omission has no place in the evidence ring,
@@ -1021,7 +1099,9 @@ do
     -- Include an existing selection at the List and Detail boundaries
     -- so the inert importer can check both independently of the ring.
     s.target=t
+    q.stats.elapsed=12
     pulse(q,s,12)
+    q.book.stop="off"
     assert(q.book.stages[3].unzoned.hints==1 and not t.zone)
     local function literal(value)
         if type(value)=="string" then return string.format("%q",value) end
@@ -1033,5 +1113,6 @@ do
         end
         return "{"..table.concat(parts,",").."}"
     end
-    return "RiftTaxiJournal="..literal({version=2,discovery=q.book})
+    return "RiftTaxiJournal="..literal({version=2,discovery=q.book,
+        player={id="syntheticOwner",name="Demo",shard="Example"}})
 end

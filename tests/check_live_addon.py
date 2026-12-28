@@ -147,6 +147,23 @@ def main() -> None:
     from rift_taxi.ia.catalog import Catalog
     with tempfile.TemporaryDirectory() as tmp, Catalog(Path(tmp)/"study.sqlite") as db:
         review = load_survey(db, saved_study.encode("utf-8"), "synthetic")
+        # Both offline consumers must agree on the same actual Lua book.
+        # The command summary is aggregate-only. The private projection
+        # retains observed feet even with no active quest at save time.
+        from rift_taxi.ia import survey_record
+        import hashlib
+        raw = saved_study.encode("utf-8")
+        _, _, private = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())
+        assert private["addonVersion"] == review["addonVersion"]
+        assert private["stop"] == "off" and private["cost"]["elapsed"] == 12
+        assert review["coverage"][0]["observer"] == dict(samples=2, firstMs=0, lastMs=200,
+                                                         areas=1, limited=False)
+        assert all(s["context"] is None for s in private["stages"])
+        assert private["stages"][0]["observer"]["last"]["xyz"] == [0, 10, 0]
+        assert private["stages"][0]["entryAreas"] == [[211.81, 115.66, 0, 50]]
+        assert private["stages"][2]["observer"]["first"]["elapsedMs"] == 12000
+        assert private["stages"][2]["observer"]["last"] is None
+        assert "syntheticOwner" not in str(private) and "privateID" not in str(private)
         assert review["repeat_sightings"] == 1 and review["coverage"][0]["namedFar3D"] == 2
         assert review["coverage"][0]["search"] == "observed_match"
         for stage in review["coverage"][:2]:

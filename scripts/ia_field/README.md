@@ -186,6 +186,16 @@ The journal holds one complete selection example per scene, separate from the fo
 
 For same-zone role guesses with a string specifier, `uncheckedVariants` counts skipped reference checks. This covers repeated spellings already retained in the scene and exhaustion of the eight-attempt study allowance. The field is separate from checked `variants`. Both rule out empty-site evidence. Ordinary confirmed matches still take precedence.
 
+### Timed observer positions
+
+From 0.7.18, `coverage[].observer` reports the number of distinct fresh player samples consumed in a scene, first and optional last elapsed milliseconds, the number of retained entry areas and a flag for an incomplete set. An absent section means no timed location evidence. This summary alone cannot supply a position or change site eligibility.
+
+To see the private measurements, import the saved journal with `ia research --journal PATH`, then use `ia research --survey ID` or `--report NEW.html`. Compare first, last and save separately. Check the endpoint's age, height, marker and progress. An endpoint can sit inside two circles. A later save can follow travel or a quest change. A scene with one accepted sample has no independent last observation.
+
+* The panel uses elapsed real time in the half-open 60 s window. Frame age comes separately from the existing freshness check under 350 ms. A cached first reading can predate the start slightly. Neither value is an absolute time.
+* The existing 16-scene ring retains up to 32 observer points and 128 entry indicators. The nearest marker stays with its own endpoint even if the entry list was truncated. The independent 64-row detail ring is unchanged.
+* A low-health stop, selected hostile, marker and observed player have distinct evidence. A position supplies no extra list membership, NPC sighting, completed action or movement instruction.
+
 ### Check historical approach geometry
 
 Run `python -B -m scripts.ia_field.site_review $db $field $journal $backup` with an existing private catalog and the normal, pinned local sight layer. The tool reports geometry evidence at admission and does not issue movement. For a prospective comparison, start with a fresh catalog and query each field **before** importing its events. For a retrospective comparison use the completed catalog. Do not treat the latter as a prediction.

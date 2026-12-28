@@ -16,6 +16,8 @@ for _,mode in ipairs({0,8,16,24}) do
         if mode~=0 then
             assert(r.peakBatch<=mode and r.rows<=36*48)
             assert(r.peakQueue<=384)
+            assert(r.observerSamples>0 and r.observerEndpoints>=1 and r.observerEndpoints<=32,
+                "the synthetic workload must exercise bounded location capture")
         end
         if case=="none" or case=="far" then
             assert(not r.first)

@@ -785,6 +785,9 @@ do
     tick()
     local timed=RiftTaxiJournal.discovery
     assert(timed.events and timed.stats.windowSeconds==60)
+    assert(timed.addonVersion==Version and timed.stages[1].observer.first.elapsedMs==0)
+    local opening=timed.stages[1].observer.first
+    assert(opening.x==who.coordX and opening.y==who.coordY and opening.z==who.coordZ)
     wall=9159.99
     assert(slash("survey on"):find("survey on",1,true))
     handlers.full(nil,{far=false})
@@ -796,6 +799,10 @@ do
     assert(slash("survey"):find("survey off",1,true),"60-second survey remained active")
     assert(reads==before and timed.stats.events==events)
     assert(timed.stop=="time_limit" and timed.stats.elapsed==60)
+    local ending=timed.stages[#timed.stages].observer
+    local final=ending.last or ending.first
+    assert(final.elapsedMs>=59989 and final.elapsedMs<60000)
+    assert(opening.elapsedMs==0 and final~=opening)
     assert(RiftTaxiJournal.discovery==timed and not taxi.current.bound and not taxi.linkEpoch)
     assert(slash("survey on"):find("survey on",1,true))
     tick()

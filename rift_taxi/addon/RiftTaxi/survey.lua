@@ -272,6 +272,72 @@ function taxi.surveyPlan(s,now)
     if eligible(s,now) then return (resolve(s)) end
 end
 
+-- Keep text from the quest and location only. Never retain a player
+-- table or its owner fields. Limit both strings and marker copying at
+-- scene entry. A ninth marker sets a flag. The ordinary nearest check
+-- still examines the original indicator set, including omitted entries.
+local function placeText(value)
+    if type(value)=="string" and #value>0 and #value<=256 then return value end
+end
+
+local function entryAreas(a,indicators)
+    a.areas={}
+    if type(indicators)~="table" then return end
+    local visits=0
+    for key,m in pairs(indicators) do
+        if visits==8 then a.areasLimited=true break end
+        visits=visits+1
+        if type(m)=="table" and finite(m.x) and finite(m.z) then
+            local item={x=m.x,z=m.z}
+            if finite(m.y) then item.y=m.y end
+            if finite(m.radius) and m.radius>=0 then item.radius=m.radius end
+            if finite(key) and key%1==0 and math.abs(key)<65535 then item.key=key
+            elseif type(key)=="string" and #key>0 and #key<=64 then item.key=key end
+            a.areas[#a.areas+1]=item
+        else a.areasLimited=true end
+    end
+end
+
+-- Save the observer even when the roster is empty. Frame age and
+-- elapsed wall time come from different clocks. Store relative values
+-- only. A later journal save may contain an entirely different player
+-- position. Update one reusable endpoint per fresh sample, never
+-- poll another unit, store an absolute clock, or append a movement log.
+local function observe(g,s,now,elapsed,m)
+    if not finite(elapsed) or elapsed<0 or elapsed>=60
+        or (g.observedAt and s.at<=g.observedAt) then return end
+    g.observedAt=s.at
+    local a,p,o=g.summary,s.player,s.objective
+    local w=a.observer
+    local point
+    if not w then
+        a.questName,a.region=placeText(s.quest.name),placeText(s.quest.categoryName)
+        entryAreas(a,o.indicator)
+        w={samples=0,first={}}
+        a.observer,point=w,w.first
+    else
+        if not w.last then w.last={} end
+        point=w.last
+    end
+    w.samples=w.samples+1
+    point.x,point.y,point.z=p.coordX,p.coordY,p.coordZ
+    point.elapsedMs=math.floor(elapsed*1000)
+    point.ageMs=math.floor((now-s.at)*1000)
+    point.place=placeText(p.locationName)
+    point.done=nil
+    if finite(o.count) and o.count>0 and finite(o.countDone)
+        and o.countDone>=0 and o.countDone<=o.count and o.countDone%1==0 then
+        point.done=o.countDone
+    end
+    if finite(p.health) and p.health>=0 and finite(p.healthMax) and p.healthMax>0 then
+        point.health,point.healthMax=p.health,p.healthMax
+    else point.health,point.healthMax=nil,nil end
+    -- A different height, absent radius or entirely missing marker
+    -- clears the old fields. No coordinate comes from another tick.
+    if m then point.mx,point.my,point.mz,point.radius=m.x,m.y,m.z,m.radius
+    else point.mx,point.my,point.mz,point.radius=nil,nil,nil,nil end
+end
+
 -- Preserve the journal's original casing, sparse index and total for
 -- external comparison. Changing progress alone does not imply a new task.
 -- A different run, actor, phase, role, zone, discontinuous clock or large
@@ -316,6 +382,7 @@ local function bind(self,s,now)
     end
     if m and not g.summary.marker then g.summary.marker=m end
     g.marker,g.sampledMarker=m,true
+    observe(g,s,now,self.stats.elapsed,m)
     return g
 end
 

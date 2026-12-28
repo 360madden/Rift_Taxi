@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 
+from . import journal
 from .catalog import Note, Origin
 from .discovery import Stage
 from .journal import literal
@@ -237,6 +239,95 @@ def _indicator(summary):
                 changed=changed), area
 
 
+def sample_marker(row):
+    """Keep XYZ and optional radius distinct from the catalog's zero sentinel."""
+    values = {k[1:]: row[k] for k in ("mx", "my", "mz") if k in row}
+    if "radius" in row:
+        values["radius"] = row["radius"]
+    return journal._point(values, marker=True) if values else None
+
+
+def _observer(table, key, cost, marker, private):
+    """Validate first and last fresh scene samples independently of the save.
+
+    Frame age is measured on the update clock. Only elapsedMs is relative
+    to the real survey timer. A fresh cached sample may predate the first
+    update by up to 349 whole milliseconds. Do not subtract these clocks
+    or use the final journal's position to supply a missing measurement.
+    """
+    window = table.get("observer")
+    points = _ring(table, "areas", 8)
+    limited = table.get("areasLimited", False)
+    if (not isinstance(window, dict) or type(limited) is not bool
+            or cost.get("windowSeconds") != 60 or "elapsed" not in cost):
+        raise ValueError("Invalid timed observer record.")
+    n = journal._number(window.get("samples"), 1, integer=True)
+    if ("last" in window) != (n > 1):
+        raise ValueError("Inconsistent observer endpoint count.")
+    areas, keys = [], []
+    for i in range(1, len(points)+1):
+        area = points[i]
+        index = area.get("key")
+        if isinstance(index, str):
+            journal._text(index, 64)
+        elif index is not None:
+            journal._number(index, -65534, 65534, integer=True)
+        if index is not None and index in keys:
+            raise ValueError("Duplicate indicator key.")
+        keys.append(index)
+        areas.append(journal._point(area, marker=True))
+
+    def endpoint(row):
+        if not isinstance(row, dict):
+            raise ValueError("Missing observer endpoint.")
+        elapsed = journal._number(row.get("elapsedMs"), 0, 59999, integer=True)
+        age = journal._number(row.get("ageMs"), 0, 349, integer=True)
+        hp = journal._number(row.get("health"))
+        maximum = journal._number(row.get("healthMax"))
+        # The add-on never samples a held, down or low-health observer.
+        # Combat and down events have their own independent stop record.
+        if elapsed > cost["elapsed"]*1000+1e-6 or not maximum or hp/maximum < .35:
+            raise ValueError("Invalid observer timing or health.")
+        done = None
+        if "done" in row:
+            if key.total is None:
+                raise ValueError("Unexpected observer count.")
+            done = journal._number(row["done"], 0, key.total, integer=True)
+        return dict(xyz=journal._point(row), marker=sample_marker(row), elapsedMs=elapsed, ageMs=age,
+                    done=done, health=hp, healthMax=maximum,
+                    place=journal._text(row["place"]) if "place" in row else None)
+
+    first = endpoint(window.get("first"))
+    last = endpoint(window["last"]) if n > 1 else None
+    current = first["marker"]
+    changed = table.get("changedMarker", False)
+    if last and (last["elapsedMs"] < first["elapsedMs"]
+                 or last["marker"] != current and not changed):
+        raise ValueError("Inconsistent last observer sample.")
+    # A marker can first appear after the opening sample, or a ninth
+    # indicator can be nearest. Keep the independently resolved marker.
+    if not limited and ((current is not None) != bool(areas) or areas and current not in areas):
+        raise ValueError("Observer marker disagrees with initial indicators.")
+    if current is None:
+        if marker is not None and not changed:
+            raise ValueError("Missing opening marker.")
+    else:
+        x, y, z = first["xyz"]
+        distance = math.hypot(current[0]-x, current[2]-z)
+        if (not marker or current != journal._point(table["marker"], marker=True)
+                or not math.isclose(distance, marker["horizontal"], abs_tol=.001)
+                or current[1] is not None and not math.isclose(current[1]-y, marker["dy"], abs_tol=.001)
+                or any(math.hypot(a[0]-x, a[2]-z)+.001 < distance for a in areas)):
+            raise ValueError("Inconsistent observer marker geometry.")
+    name = journal._text(table["questName"]) if "questName" in table else None
+    region = journal._text(table["region"]) if "region" in table else None
+    if private:
+        return dict(observer=dict(samples=n, first=first, last=last), entryAreas=areas, entryKeys=keys,
+                    areasLimited=limited, questName=name, region=region)
+    return dict(observer=dict(samples=n, firstMs=first["elapsedMs"], lastMs=last["elapsedMs"] if last else None,
+                              areas=len(areas), limited=limited))
+
+
 def load_survey(db, raw, build):
     """Read the character-local survey only as data. Build is declared.
 
@@ -253,7 +344,7 @@ def load_survey(db, raw, build):
     return result
 
 
-def inspect_survey(document, origin):
+def inspect_survey(document, origin, *, positions=False):
     """Classify a validated book, including interrupted and untimed legacy studies."""
     report = document.get("discovery")
     if (document.get("version") != 2 or not isinstance(report, dict)
@@ -297,6 +388,11 @@ def inspect_survey(document, origin):
             raise ValueError("unknown survey reason")
     window = _window(report)
     cost = window["cost"]
+    if "addonVersion" in report:
+        version = journal._text(report["addonVersion"], 32)
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            raise ValueError("Invalid survey add-on version.")
+        window["addonVersion"] = version
     # Lost data or an incomplete window cannot support a negative search.
     # Still retain separately observed positives and explicit rejections.
     intact = (not cost.get("errors") and not cost.get("overflows")
@@ -360,6 +456,8 @@ def inspect_survey(document, origin):
         values["public_id"] = _stage(summary).public_id
         marker, area = _indicator(summary)
         values["indicator"] = marker
+        if any(k in summary for k in ("observer", "areas", "areasLimited", "questName", "region")):
+            values.update(_observer(summary, _stage(summary), cost, marker, positions))
         # A timed window can spend its entire budget recording a marker.
         # Keep this distinct from a completed search. Only expose fixed
         # classifications, never copy arbitrary mode or instruction text.

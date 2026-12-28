@@ -78,7 +78,7 @@ h2 {font-size:16px;font-weight:650;letter-spacing:-.02em}
 #layers input {margin:0;width:14px;height:14px}
 #stageNote {overflow-wrap:anywhere}
 #comparison {border-top:1px solid var(--line)}
-#comparison h3 {font-size:13px;padding:10px 15px;margin:0}
+#comparison h3 {font-size:13px;margin:0}
 #comparison .scroll {max-height:190px}
 #areas th,#areas td {font-size:12px;padding:6px 12px}
 #areas .inside {color:var(--teal);font-weight:600}

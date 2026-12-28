@@ -22,10 +22,11 @@
     interaction:"Interaction target", marker:"Area", verified_use:"Matched use", progress:"Counter change",
     hit:"Hit change", first:"First sample", last:"Last sample", lost:"Lost zero", action:"Before action",
     none:"No destination", history:"Earlier observer", saved:"At save", interruption:"Emergency stop",
-    observed:"Observer", confirmed:"At group event", observer:"Sample observer", selected:"Selected hint", missing_zone:"Missing zone", sample:"Scan sample"};
+    observed:"Observer", confirmed:"At group event", startObserver:"First survey sample", endObserver:"Last survey sample",
+    observer:"Hint observer", selected:"Selected hint", missing_zone:"Missing zone", sample:"Scan sample"};
   const colors = {route:"#7ce5cc", marker:"#f4c768", objective:"#81bfef", nearby:"#cccde0", attacker:"#ff887b",
     observed:"#7ce5cc", confirmed:"#f0a4de", history:"#80bde8", saved:"#7ce5cc", interruption:"#ff887b", selected:"#edb6ff", missing_zone:"#ffb26c",
-    observer:"#8eeaff", sample:"#dbd5ff", assist:"#d3a7fa", interaction:"#c0ea70", verified_use:"#eeff97", progress:"#8eeaff", hit:"#fec9c6"};
+    startObserver:"#b4ea7a", endObserver:"#f2aeec", observer:"#8eeaff", sample:"#dbd5ff", assist:"#d3a7fa", interaction:"#c0ea70", verified_use:"#eeff97", progress:"#8eeaff", hit:"#fec9c6"};
   const yes = v => v == null ? "—" : v ? "Yes" : "No";
   const fmt = (v,n=2) => v == null ? "—" : Number(v).toFixed(n);
   const t = v => v == null ? "—" : fmt(v)+" s";
@@ -124,10 +125,10 @@
       const name=item("b");
       const scene=isSurvey ? c.stages.find(s=>matchesScene(c,s)) : null;
       name.append(item("span","#"+c.id,"serial"),document.createTextNode(isSurvey
-        ? scene?.context?.name || instruction(scene) || "No saved stage" : title(c)));
+        ? (scene?sceneName(scene):"No saved stage") : title(c)));
       let extra;
       if (isStage) extra=c.samples+" sample"+(c.samples===1?"":"s")+" · "+c.zone;
-      else if (isSurvey) extra=[scene?.context?.region, outcomes[scene?.search] || words(c.stop),
+      else if (isSurvey) extra=[scene?.region || scene?.context?.region, outcomes[scene?.search] || words(c.stop),
         c.copies>1?"Record "+c.study:""].filter(Boolean).join(" · ");
       else if (isJournal) extra=(c.attempt ? "Case "+c.attempt : "Unlinked")+" · "+c.hits+" hits";
       else extra=c.event ? states[c.review]+" · "+(c.observed.objectiveHits ?? "—")+" objective hits" : stop(c);
@@ -280,14 +281,24 @@
     unverified_zone:"Zone unverified",selection_hint:"Selected hint",no_named_units:"No usable names",
     no_candidate:"No match in sample",inconclusive:"Inconclusive"};
   const meters=v=>v==null?"—":fmt(v)+" m";
-  const sceneName=s=>s.context?.name || instruction(s) || s.quest;
+  const sceneName=s=>s.questName || s.context?.name || instruction(s) || s.quest;
+  // Preserve the saved indicator order used by earlier change rows.
+  // Keep additional entry, late and hint markers even after a transfer.
+  function circles(s) {
+    const result=[...(s?.context?.areas || [])];
+    for (const a of [...(s?.entryAreas || []),s?.marker,s?.observer?.last?.marker,
+      ...(s?.examples || []).map(e=>e.marker)]) {
+      if (a && !result.some(v=>v.every((x,i)=>x===a[i]))) result.push(a);
+    }
+    return result;
+  }
   function matchesScene(c,s) {
     const filter=$("filter").value, query=$("search").value.trim().toLowerCase(), ctx=s.context;
     const health=!!c.interruption || ctx?.observer.health===0;
-    const by={missing:s.detail?.namedNoZone>0,multi:ctx?.areas.length>1,selected:s.selection?.hints>0,health};
+    const by={missing:s.detail?.namedNoZone>0,multi:circles(s).length>1,selected:s.selection?.hints>0,health};
     if (filter && !(by[filter] || filter===s.search)) return false;
     return !query || ["#"+c.id,s.quest,s.zone,s.public_id,s.label,ctx?.name,ctx?.region,
-      ctx?.observer.location,s.search,outcomes[s.search],c.stop,...s.examples.map(p=>p.name),
+      ctx?.observer.location,s.region,s.questName,s.observer?.first.place,s.observer?.last?.place,s.search,outcomes[s.search],c.stop,...s.examples.map(p=>p.name),
       ...c.samples.map(p=>p.name)].join(" ").toLowerCase().includes(query);
   }
   function areaOrder(c) {
@@ -296,7 +307,7 @@
     // Otherwise give centers local labels without implying list order.
     const orders=[];
     for (const r of surveys) for (const scene of r.stages) {
-      if (scene.context && sameSource(c,r,scene)) orders.push(scene.context.areas);
+      if ((scene.context || scene.entryAreas) && sameSource(c,r,scene)) orders.push(circles(scene));
     }
     if (!orders.length || orders.some(v=>JSON.stringify(v)!==JSON.stringify(orders[0]))) return [];
     return orders[0].map(v=>JSON.stringify(v));
@@ -362,7 +373,8 @@
     const s=scenes[i], ctx=s?.context, saved=ctx?.observer, info=s?.indicator;
     options($("scene"),choices);
     $("scene").value=String(i); $("scene").hidden=choices.length<2;
-    $("eyebrow").textContent=["Survey save "+c.id,"Record "+c.study,ctx?.region,saved?.location]
+    $("eyebrow").textContent=["Survey save "+c.id,"Record "+c.study,s?.region||ctx?.region,
+      s?.observer?.first.place || saved?.location]
       .filter(Boolean).join("   ·   ");
     $("name").textContent=s?sceneName(s):ring.length?"Retained scan samples":"No stage recorded";
     $("review").textContent=outcomes[s?.search] || words(c.stop) || "Legacy study";
@@ -383,14 +395,20 @@
           (s.unzoned.distinctIDs===1?" distinct ID.":" distinct IDs."):""));
     }
     if (s?.selection?.hints) notes.push("Selected hints are separate from unit list results.");
+    if (s?.areasLimited) notes.push("The entry marker list is incomplete. The nearest center was recorded separately.");
     if (info?.changed) notes.push("The nearest marker changed during this scene.");
     if (s?.search==="observed_match") notes.push("A sampled name matched. Interaction and objective credit remain unverified.");
     else if (s) notes.push("The scan cannot establish that this area was empty.");
     else notes.push("Rows are retained separately from scenes. The two lists can wrap at different times.");
     $("summary").textContent=notes.join(" ");
-    const areas=ctx?.areas || (s?.marker ? [s.marker] : []);
-    const areaNo=areas.findIndex(a=>a.every((v,j)=>v===s.marker[j]))+1;
+    const areas=circles(s);
+    const number=m=>m?areas.findIndex(a=>a.every((v,j)=>v===m[j]))+1||null:null;
+    const areaNo=number(s?.marker);
     const lines=[["Stop",words(c.stop) || "Legacy"],["Saved count",counter(ctx?.done,s?.total)]];
+    if (s?.observer) {
+      const {first,last,samples}=s.observer;
+      lines.push(["Observer samples",samples],["First / last",t(first.elapsedMs/1000)+" / "+(last?t(last.elapsedMs/1000):"—")]);
+    }
     if (s) lines.push(["First marker",areaNo ? "Area "+areaNo+" of "+areas.length : null],
       ["Horizontal distance",meters(info?.horizontal)],["Height difference",meters(info?.dy)]);
     if (s?.unzoned) lines.push(["Projected inside",s.unzoned.inside],["Name hints",s.unzoned.hints]);
@@ -400,7 +418,7 @@
     if (c.interruption) lines.push(["Health at stop",counter(c.interruption.health,c.interruption.healthMax)]);
     facts($("facts"),lines);
     const timing=c.slice_targets?"p95 "+yes(c.slice_targets.p95)+" · p99 "+yes(c.slice_targets.p99):"Unresolved";
-    facts($("meta"),[["Quest",s?.quest],["Public prefix",s?.public_id],["Zone",s?.zone],
+    facts($("meta"),[["Add-on",c.addonVersion],["Quest",s?.quest],["Public prefix",s?.public_id],["Zone",s?.zone],
       ["Objective slot",s?JSON.stringify(s.slot):null],["Search",s?.search],["Same book",c.copies+" save(s)"],
       ["Detail batches",k.batches],["Timed slices",k.timed],["Slice targets",timing],["Events supported",yes(c.events_supported)],
       ["Errors",k.errors],["Overflows",k.overflows],["Saved clock",t(c.savedAt)],["Journal SHA-256",c.sourceSHA256]]);
@@ -415,7 +433,11 @@
       areas.forEach((a,i)=>point("marker",a.slice(0,3),String(i+1),{radius:a[3],area:i+1}));
       for (const p of ctx?.history || [])
         point("history",p.xyz,null,{area:p.area,done:p.done,total:s.total,hits:p.hits,direct:p.objectiveHits});
-      point("saved",saved?.xyz,null,{done:ctx?.done,total:s.total});
+      if (s.observer) for (const [role,p] of [["startObserver",s.observer.first],["endObserver",s.observer.last]]) {
+        if (p) point(role,p.xyz,p.place,{area:number(p.marker),elapsedMs:p.elapsedMs,ageMs:p.ageMs,
+          done:p.done,total:s.total,hp:counter(p.health,p.healthMax)});
+      }
+      point("saved",saved?.xyz,null,{done:ctx?.done,total:s.total,hp:counter(saved?.health,saved?.healthMax)});
       for (const ex of s.examples) {
         point("observer",ex.observer,null);
         const status=ex.zone?"":" · zone unknown";
@@ -428,27 +450,54 @@
       }
     }
     if (c.interruption) point("interruption",c.interruption.xyz,null,{},c.interruption.zone);
-    if (ctx) compareAreas(ctx);
+    if (s && areas.length && (ctx || s.observer)) compareAreas(s,areas);
   }
 
   // The save and the first marker can be minutes apart. Recompute
   // every distance at the same origin, even when two radii overlap.
-  function compareAreas(ctx) {
-    const head=item("thead"), body=item("tbody"), columns=item("tr");
-    for (const h of ["Area","At save","XZ","Height","Radius","Earlier"]) columns.append(item("th",h));
-    head.append(columns);
-    ctx.areaReview.forEach((a,i)=>{
-      const tr=item("tr"), td=item("td"), marker=places[i];
-      const key=ctx.areaKeys[i];
-      const pick=button("#"+(i+1),()=>inspect(marker),"pick");
-      pick.title="Locate indicator "+JSON.stringify(key)+" on the map";
-      td.append(pick);
-      const status=a.inside==null?"—":a.inside?"Inside":"Outside";
-      tr.append(td,item("td",status,status.toLowerCase()),item("td",meters(a.xz)),item("td",meters(a.dy)),
-        item("td",meters(ctx.areas[i][3])),item("td",a.historySamples));
-      body.append(tr);
-    });
-    $("areas").replaceChildren(head,body);
+  function compareAreas(s,areas) {
+    const ctx=s.context, select=$("origin");
+    const origins=[["first","First survey sample",s.observer?.first.xyz],["last","Last survey sample",s.observer?.last?.xyz],
+      ["saved","Saved position",ctx?.observer.xyz]].filter(v=>v[2]);
+    options(select,origins);
+    select.hidden=origins.length<2;
+    $("comparisonTitle").textContent=select.hidden && origins.length ? "Areas from the "+origins[0][1].toLowerCase() : "Area distances";
+    function measure() {
+      const here=origins.find(v=>v[0]===select.value)?.[2];
+      const head=item("thead"), body=item("tbody"), columns=item("tr");
+      for (const h of ["Area","Projection","XZ","Height","Radius","Earlier"]) columns.append(item("th",h));
+      head.append(columns);
+      areas.forEach(([x,y,z,radius],i)=>{
+        const tr=item("tr"), td=item("td"), marker=places[i];
+        const key=ctx?.areaKeys[i] ?? (!ctx?s.entryKeys?.[i]:null);
+        const pick=button("#"+(i+1),()=>inspect(marker),"pick");
+        pick.title=key==null?"Locate area":"Locate indicator "+JSON.stringify(key)+" on the map";
+        td.append(pick);
+        const xz=here?Math.hypot(x-here[0],z-here[2]):null;
+        const deltaY=y!=null && here?y-here[1]:null;
+        const status=xz==null||!radius?"—":xz<=radius?"Inside":"Outside";
+        tr.append(td,item("td",status,status.toLowerCase()),item("td",meters(xz)),item("td",meters(deltaY)),
+          item("td",meters(radius)),item("td",ctx?.areaReview[i]?.historySamples ?? "—"));
+        body.append(tr);
+      });
+      $("areas").replaceChildren(head,body);
+    }
+    // A comparison can share a map with later saves. Highlight the
+    // observer actually used for the measurement, including a return
+    // from another zone. An interruption still takes priority on open.
+    function originPoint() {
+      const role={first:"startObserver",last:"endObserver",saved:"saved"}[select.value];
+      return places.find(p=>p.role===role);
+    }
+    select.onchange=()=>{
+      measure();
+      const p=originPoint();
+      if (!p) return;
+      focus=chosen=p; zone=p.zoneTag; zoom=false;
+      hidden.delete(group(p.role)); layers(); table(true);
+    };
+    if (s.observer && !current.interruption) focus=originPoint() || null;
+    measure();
     $("comparison").hidden=false;
   }
 
@@ -493,13 +542,14 @@
       option.append(control,document.createTextNode(label(key)));
       $("layers").append(option);
     }
-    $("fit").hidden=keys.length<2 || !(isSurvey?keys.includes("saved"):keys.includes("route"));
+    $("fit").hidden=keys.length<2 || !(isSurvey?keys.some(k=>["saved","startObserver"].includes(k)):keys.includes("route"));
     $("fit").textContent=zoom?"Fit area":isSurvey?"Focus observer":isJournal?"Focus player":"Focus route";
     draw();
   }
   function describe(p) {
     const role=label(p.role)+(p.subject!=null?" "+p.subject:"");
     const extra=[p.t!=null?t(p.t):"",p.radius!=null?"r "+p.radius:"",p.samples>1?p.samples+" frames":""].filter(Boolean);
+    if (p.elapsedMs!=null) extra.push(t(p.elapsedMs/1000),"sample age "+p.ageMs+" ms");
     $("location").textContent=[role,"XYZ  "+coords(p.xyz),...extra].join("   ·   ");
   }
   const svgNS="http://www.w3.org/2000/svg";
@@ -544,8 +594,8 @@
     }
     // Keep the bounds stable as the field clock changes. Focus shows a
     // local view around the player's route, even on a stationary attempt.
-    const fit=zoom ? all.filter(p=>isSurvey ? p.role==="saved" || p.role==="observer" || p.role==="selected"
-      || p.role==="missing_zone" : group(p.role)==="route" && p.role!=="departure") : all;
+    const fit=zoom ? all.filter(p=>isSurvey ? ["saved","observer","startObserver","endObserver",
+      "selected","missing_zone"].includes(p.role) : group(p.role)==="route" && p.role!=="departure") : all;
     let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
     for (const p of fit.length?fit:shown) {
       const [x,,z]=p.xyz, r=p.role==="marker"?(p.radius||0):0;
@@ -588,7 +638,7 @@
       for (const [width,stroke] of [[6,"#103038"],[3,colors.route]])
         shape(svg,"polyline",{points,fill:"none",stroke,"stroke-width":width,"stroke-linejoin":"round","stroke-linecap":"round"});
     }
-    const latest=shown.findLast(p=>p.role==="observed"||p.role==="confirmed")||shown.find(p=>p.role==="interruption")||shown.find(p=>p.role==="saved")
+    const latest=shown.findLast(p=>p.role==="observed"||p.role==="confirmed")||shown.find(p=>p.role==="interruption")||shown.find(p=>p.role==="endObserver")||shown.find(p=>p.role==="startObserver")||shown.find(p=>p.role==="saved")
       ||route.at(-1)||shown.filter(p=>group(p.role)==="route").at(-1)||shown.at(-1);
     const include=(a,b)=>a>=0 && a<=w && b>=0 && b<=h;
     const rendered=new Set(), dots=shape(svg,"g",{});
@@ -663,7 +713,8 @@
       progress:["Observed","Source","Before","After","Player X / Y / Z"],
       hits:["Observed","Source","Hits added","Objective hits added","Player X / Y / Z"]};
     if (isStage) cols.positions=["Point","Role","X","Y","Z","Area","Radius","Count","Hits","Objective hits","Target role","Target name"];
-    if (isSurvey) cols.positions=["Point","Role","X","Y","Z","Area","Radius","Count","Hits","Objective hits"];
+    if (isSurvey) cols.positions=["Point","Role","X","Y","Z","Area","Radius","Count","Hits","Objective hits",
+      "Elapsed","Age","Health"];
     for(const text of cols[tab]) headings.append(item("th",text));
     head.append(headings);
     const last=Math.min(all.length,first+perPage);
@@ -679,6 +730,8 @@
       if (isSurvey || isStage) {
         cells=[role,...row.xyz.map(x=>fmt(x,3)),row.area,row.radius,counter(row.done,row.total),row.hits,row.direct];
         if (isStage) cells.push(row.classification?label(row.classification):null,row.target);
+        if (isSurvey) cells.push(row.elapsedMs==null?null:t(row.elapsedMs/1000),
+          row.ageMs==null?null:row.ageMs+" ms",row.hp);
       }
       else if (tab==="positions") cells=[role,...row.xyz.map(x=>fmt(x,3)),row.radius,row.samples,t(row.last)];
       else if (tab==="actions") cells=[words(row.action)+(row.running?" while moving":""),role,coords(row.feet),coords(row.point),t(row.duration)];
