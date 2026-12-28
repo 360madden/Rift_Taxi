@@ -8,6 +8,24 @@ See [IA discovery](../../docs/IA_DISCOVERY.md) for retained evidence, scope and 
 
 Use `python -B -m scripts.ia_field.terrain_study export --help` to select specific world grids with the offline authoring tools. Then use `check --help` with the new private output. Keep the grid and exploratory obstacles separate from deployed maps. Missing heights cannot establish a traversable approach.
 
+### Compare arrivals across zones
+
+From the checkout, set `$books` to an array of private character journal paths. The first command uses only saved markers and player positions. For the second, supply the full departure zone key in `$origin` and the reviewed 1185 numerical file in `$ground`. Save stdout in a fresh private file if needed.
+
+```powershell
+python -B -m scripts.ia_field.arrivals $books
+python -B -m scripts.ia_field.arrivals --from-zone $origin --ground $ground $books
+```
+
+The command reads bounded literal journals. Each pair requires consecutive original changes within one file, increasing frame time, two observed positions, a zone change and the same quest, title, typed slot, instruction and total. Copies of a pair are collapsed within the same owner scope. Reported hashes, positions and frame times remain private. The `gap` can span time away from the game. Even `both_zero` describes only two samples of shared progress.
+
+- `area` measures the marker at the first recorded destination position. A missing Y leaves spatial distance and rise unknown. A capped or missing radius leaves the edge unknown.
+- `savedAreas` projects indicators from a matching later or simultaneous save onto that same position. Require one exact match for the first marker, the same observer zone, stage and title, and a compatible clock. Conflicting saved sets yield `areaConflict` with no saved comparison. Never infer the original arrival set from the later save.
+- `--ground` is optional and accepts only the private file pinned by `GROUND_SHA256`. Changing the file or supplying the separate Cape Jule pack fails the check. There is no implicit lookup. `groundAtPrevious` and `groundAtObserver` test the two positions independently. The summary gives `previousGround`, `observerGround` and `areaGround` counts. A floor can be missing, too far from the player's height or uncertain.
+- A `modeled_lane` in this report passes a bare terrain check. `executionEligible` is always false. Read the [controlled obstacle comparison](../../docs/IA_DISCOVERY.md#ground-at-the-first-destination) before interpreting it. No map files are installed or gameplay decisions made.
+
+Run `python -B -m unittest discover -s tests -p test_ia_arrivals.py` for synthetic fixtures. Neither private journals nor a game installation are needed for the tests.
+
 ## Run locally
 
 Use Python 3.11 or newer, a trusted installation of Lupa 2.9 for that interpreter, and the reviewed local Watch artifacts. Set `$watch` and `$lupa` to the artifacts root and the directory **containing** the `lupa` package. Run from the Taxi checkout.

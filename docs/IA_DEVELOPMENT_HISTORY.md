@@ -67,6 +67,8 @@ The survey context requires a single matching instant quest in the saved zone, t
 
 The survey and catalog use the same [bounded validator](../rift_taxi/ia/survey.py). Only the explicit [catalog import](../scripts/ia_field/README.md#retained-observation-study) applies catalog operations. A timed study stopped early by an operator, display change or identity change cannot supply a negative location. Earlier negative entries in a separate catalog are never silently erased.
 
+**Compare a zone change.** Keep the original saved files. The [arrival review](../scripts/ia_field/README.md#compare-arrivals-across-zones) needs the original order of consecutive changes. Filtering the archive to an objective can hide an intervening change and create a false pair. Compare the last observation in the old zone and the first in the next zone, including their time gap. A later matching save can supply alternative circles for comparison. It cannot establish that the character saw every circle at arrival. The [terrain results](IA_DISCOVERY.md#ground-at-the-first-destination) keep both observer positions separate from NPCs and from ground elevation.
+
 ## Review positions offline
 
 Open the new HTML file in a browser. It contains the selected page, any explicit case, survey or stage, and linked attempts and events. The totals in the header refer to the archive at export. A later import cannot change an earlier copy. Use a new filename to export again. A large archive can be split across files with `--limit` and `--offset`. The export limits the combined raw trace size to 24 MiB. Use an ignored private folder outside published source.

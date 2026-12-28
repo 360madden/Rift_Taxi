@@ -99,7 +99,7 @@ def _history(changes, key, areas):
     return rows
 
 
-def _context(doc, key, marker):
+def saved_context(doc, key, marker):
     """Current quest and saved feet are optional, independent context.
 
     A survey may be saved again after zoning. Require a single matching
@@ -218,7 +218,7 @@ def extract(doc, digest):
     for stage, coverage in zip(book["stages"].values(), result.pop("coverage"), strict=True):
         key = survey._stage(stage)
         marker = journal._point(stage.get("marker"), marker=True)
-        context = _context(doc, key, marker)
+        context = saved_context(doc, key, marker)
         examples = [_example(v, "missing_zone", key)
                     for v in stage.get("unzoned", {}).get("examples", {}).values()]
         if examples:

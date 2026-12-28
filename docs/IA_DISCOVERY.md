@@ -48,6 +48,33 @@ Start with the applicable area, stage and supported terrain. Of ten first positi
 
 The same offline review compared just the passive Lua name plan across 0.7.16, 0.7.17 and 0.7.18. All three agreed on the 121 objective-labelled samples across five names and gave no match on the 143 attacker and two assist samples. The other 237 had no classified name. Enthralled Howler matched 14 rows for Dustwind Howlers and remained an attacker in 37 rows for Drilling for Gems in the same zone. These labels came from related rules. This is a regression check with no independent measurement of unseen NPCs or credit.
 
+## Ground at the first destination
+
+The [arrival comparison](../scripts/ia_field/README.md#compare-arrivals-across-zones) uses a private build 1185 render survey. It covers the selected historical positions. It has no role in the runtime planner. A second decode reproduced 84 of 85 requested tiles. The remaining Iron Pine Peak margin mesh failed the regular grid check both times. The export keeps 2,206 masked cells unknown. World selection used retained zone associations and full zone keys. Coordinates alone are ambiguous between worlds.
+
+| Player sample | Older 1182 sight layer | Selected 1185 ground |
+| --- | ---: | ---: |
+| All 503 changes, floor near recorded feet | 341 | 457 |
+| First outbound destinations, floor near recorded feet | 10 of 22 | 21 of 22 |
+| Changes without a floor reading | 119 | 0 |
+
+The 1185 selection preserved all previous matches. Of 93 distinct zone and XYZ positions, 81 match. The remaining 12 account for 46 changes. The height check allows a narrow floor interval and a small foot offset. A platform, ambiguous slope or different surface can defeat it. For example, the Truffle Beasts observation is about 21 m above the sampled ground. Keep the original player position. These tiles were chosen using the archive itself. Coverage of a new IA remains unknown.
+
+For 21 marked destinations, 17 disks have all terrain cells. All six survey saves have matching feet and all seven saved disks have complete ground coverage. Saves can be later than the first destination sample. The four most distant recorded edges illustrate why center height alone gives poor guidance. Distances and vertical changes are approximate metres relative to the first recorded destination position.
+
+| Task | Center XZ | Near edge XZ | Marker Y change | Ground change at edge | Bare terrain on the near side |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Clearing the Road, area 2 | 222.06 | 132.06 | −36.54 | +1.44 | 13 of 25 pass, 10 uncertain, two outside search height |
+| Care No More | 203.79 | 178.79 | +0.18 | +2.34 | Four of nine pass, five uncertain |
+| Storm Chasers | 221.54 | 141.54 | −8.86 | +9.62 | Three of 25 pass, 21 uncertain, one outside search height. Twelve disk cells missing |
+| Anima Deconstructed | 211.81 | 161.81 | +105.66 | +74.49 | All 21 fail height. The [whole disk](#why-cape-jule-stopped) exceeds the vertical allowance |
+
+These checks use the planner's near-side fan with a one-metre sweep, an 18 m search band and the existing 210 m radius, 24 m vertical and 320 m path limits. The earlier 72-point ring used a different sampling pattern. An unsuccessful fan alone leaves other approaches unresolved.
+
+**Kingsward.** The first recorded area agrees with area 2 at the later save. Projecting the other saved area from the same start puts its edge 139.86 m away, about 18.03 m lower. All 25 inset approaches there failed the search height test. Together with [the mapped Devotees and camp observation](IA_SURVEY_RESULTS.md#halcyon-gates), area 2 is the stronger place to look for this case. Neither circle establishes a safe approach, a named API result or personal progress. The later save cannot establish when the other area first appeared.
+
+**Obstacle control.** For Goblin War Council, all seven sampled approaches passed on bare ground in both builds. Restoring the mapped objects on the very same 1182 ground produced contact on all seven. In the Iron Fall survey, all nine corresponding bare-ground passes also lost clearance when objects were included. Static ground can expose height problems. It cannot certify a path, a bridge, water, live enemies or line of sight. No deployment or movement limits changed.
+
 ## What a published target means
 
 `client.lua` samples the actual target independently. Optional active search inspects up to 48 new client-listed IDs per second plus a previous winner, with intervening winner rechecks. It can be suppressed by a hold, combat, another qualified target, an incomplete journal or the post-use delay. Eligibility still requires the specific task rules and a 3D distance at most 120. A false specifier can represent an unaddressable unit. Losing an addressable specifier or gaining an owner revokes that candidate.

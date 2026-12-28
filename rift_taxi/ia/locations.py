@@ -30,8 +30,10 @@ _TABLES = (
 _CONFLICT = "Journal positions missing or changed. Check the original source and archive."
 
 
-def _rows(document, digest):
-    """Derive stage and sample tokens from a strict allowlist of facts.
+def changes(document, digest):
+    """Yield original ordinal, stage token, stage, point token and point.
+
+    Keep the ordinal so filtered changes cannot create a false adjacency.
 
     Stage identity includes owner scope and the complete typed objective.
     Progress, player, marker and contributor observations vary independently.
@@ -62,7 +64,7 @@ def _rows(document, digest):
         point = dict(kind=row["kind"], at=at, done=stage["done"], feet=stage["feet"], unit=stage["unit"],
                      marker=stage["marker"], role=role, name=name, hits=hits, objectiveHits=objective)
         sample = journal.identity(scope, point, (digest, ordinal) if at is None else None)
-        yield scope, info, sample, point
+        yield ordinal, scope, info, sample, point
 
 
 def _present(db):
@@ -92,7 +94,7 @@ def index(db, doc, digest, check):
     A mismatching projection, swapped stage or extra link fails a check.
     Source and observations commit atomically with the other IA evidence.
     """
-    rows = list(_rows(doc, digest))
+    rows = list(changes(doc, digest))
     if not _present(db):
         if not rows:
             return
@@ -101,7 +103,7 @@ def index(db, doc, digest, check):
         for sql in _TABLES:
             db.execute(sql)
     expected = set()
-    for scope, info, sample, point in rows:
+    for _, scope, info, sample, point in rows:
         stage = _store(db, "journal_stages", scope, info, check)
         number = _store(db, "journal_points", sample, point, check, stage)
         expected.add((number, stage))

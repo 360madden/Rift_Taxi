@@ -142,7 +142,8 @@ def inspect_area(scene: Scene, feet, center, radius: int):
     offline analysis only. A failed fan is not proof against all detours.
     """
     if (type(radius) is not int or not 16 <= radius < 255 or len(feet) != 3 or len(center) != 3
-            or not all(math.isfinite(v) for v in (*feet, *center))):
+            or not all(type(v) in (int, float) and math.isfinite(v) for v in (*feet, *center[::2]))
+            or center[1] is not None and (type(center[1]) not in (int, float) or not math.isfinite(center[1]))):
         raise ValueError("invalid area")
     span = math.dist(feet[::2], center[::2])
     if span <= radius:
@@ -177,7 +178,10 @@ def inspect_area(scene: Scene, feet, center, radius: int):
         status = "modeled_lane"
     else:
         status = "no_tested_lane"
-    return dict(status=status, landing_matches=start_ok, center_matches=scene.matches(center),
+    # The fan uses XZ and sampled ground. It cannot restore the marker's
+    # missing vertical coordinate or justify a 3D distance to that marker.
+    return dict(status=status, landing_matches=start_ok,
+                center_matches=scene.matches(center) if center[1] is not None else None,
                 landing_floor=scene.floor(feet[::2]), center_floor=scene.floor(center[::2]),
                 edge_floor=scene.floor(edge), edge_distance=span-radius, lower_ground=low,
                 upper_ground=high, cells=count, unknown_cells=missing, rays=dict(rays),
