@@ -26,6 +26,24 @@ The command reads bounded literal journals. Each pair requires consecutive origi
 
 Run `python -B -m unittest discover -s tests -p test_ia_arrivals.py` for synthetic fixtures. Neither private journals nor a game installation are needed for the tests.
 
+### Check player heights
+
+For an offline study, supply `$books` and `$ground` as above. Optionally set `$sight` to the existing private sight directory and `$faces` to the reviewed supplemental file. The first command only checks ground. The second adds both object sources. Each object source can be used alone.
+
+```powershell
+python -B -m scripts.ia_field.floors --ground $ground $books
+python -B -m scripts.ia_field.floors --ground $ground --sight $sight --faces $faces $books
+```
+
+The checkout command writes private JSON to stdout. It deduplicates journal changes using the archive's owner and stage scope, then groups observations by exact player zone and XYZ. It checks each distinct position once. `samples` counts positions with repetitions after deduplication. A marker cannot replace missing feet. See `withoutFeet` for the number omitted.
+
+- The ground file must match the arrival study. `status` and `terrainOffset` always describe that file. Positive offsets mean the player is higher.
+- The optional `--sight` path uses the pinned older index and selected bins only. An ambiguous zone tag among the ground keys disables that lookup. `--faces` accepts only the file pinned by `FACES_SHA256`. Its object bins have no terrain or runtime catalog.
+- Only a player with a known but mismatched terrain reading is compared to shallow object triangles at the exact XZ. The signed offset is player Y minus surface Y. `legacy` is the 1182 sight layer. `stock` and `candidate` refer to the standard and experimental 1185 placement studies respectively. Both studies use older templates.
+- `withCandidate` counts samples with one or more close faces. A sample with two matches counts once. `unexplained` includes missing ground. The [historical results](../../docs/IA_DISCOVERY.md#where-the-recorded-feet-were-above-terrain) do not establish which object supported a character. The command cannot alter a journal or approve travel.
+
+Run `python -B -m unittest discover -s tests -p test_ia_floors.py` for synthetic cases.
+
 ## Run locally
 
 Use Python 3.11 or newer, a trusted installation of Lupa 2.9 for that interpreter, and the reviewed local Watch artifacts. Set `$watch` and `$lupa` to the artifacts root and the directory **containing** the `lupa` package. Run from the Taxi checkout.

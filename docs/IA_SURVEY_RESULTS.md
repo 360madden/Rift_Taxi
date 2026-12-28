@@ -83,6 +83,8 @@ One list, two availability events, one invalidation and **zero detail rows**. Th
 
 The operator declined the standard angel confirmation and attempted to reach the body. The user recovered the character. Independent live health and location checks confirmed the original character alive in Sanctum while the last saved journal still showed zero HP. The client also showed a redundant return offer. The exact recovery actions were not observed. See [Guardian recovery](LIVE_ADVENTURES.md#guardian-death-and-return-to-sanctum).
 
+The later reload preserved another player change 19.40 seconds after the zero-health save on the add-on clock. It retained the marker about 368 m away, 0/12, no target and no hits. The position coincides with a mapped respawn pad, with a candidate surface about 0.04 m below the player. The timing agrees with the recorded graveyard sequence. Keep this point as recovery context. It gives no NPC site, personal progress, action, proof of resurrection or negative evidence for the hunt. See [height review](IA_DISCOVERY.md#where-the-recorded-feet-were-above-terrain).
+
 ### Recovery checks in 0.7.16
 
 Measured offline on LEGION using the two staged wheels, a synthetic Lua 5.1 client and the same six visible units. Each version ran 12 repetitions of each 60 s case in alternating order, 60 update callbacks per simulated second, two repeated availability notifications per second. The full update cost below includes only ticks that sampled the player. The timing includes the Lua host boundary and differs from the optional scanner slices below. It cannot predict live FPS.

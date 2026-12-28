@@ -75,6 +75,35 @@ These checks use the planner's near-side fan with a one-metre sweep, an 18 m sea
 
 **Obstacle control.** For Goblin War Council, all seven sampled approaches passed on bare ground in both builds. Restoring the mapped objects on the very same 1182 ground produced contact on all seven. In the Iron Fall survey, all nine corresponding bare-ground passes also lost clearance when objects were included. Static ground can expose height problems. It cannot certify a path, a bridge, water, live enemies or line of sight. No deployment or movement limits changed.
 
+## Where the recorded feet were above terrain
+
+A second [offline height review](../scripts/ia_field/README.md#check-player-heights) examined the 46 mismatches. It kept all 503 recorded XYZ samples and their original terrain classifications. The existing foot-height probe runs from 3 cm above the observed feet to 13 cm below. This review checks for a shallow triangle under the exact XZ. It excludes boxes, trees, steep faces, missing cells and neighboring positions. It makes no judgment about connected support, head clearance, membership in a stage or legal travel.
+
+| Height evidence | Distinct zone and XYZ | Journal changes |
+| --- | ---: | ---: |
+| 1185 terrain agrees | 81 | 457 |
+| Candidate face in the existing 1182 sight layer | 9 | 43 |
+| Candidate face from standard 1185 placement and older template | 1 | 1 |
+| Candidate face requiring experimental reference interpretation | 2 | 2 |
+
+At these 12 positions the nearest qualifying surfaces were 0.025 to 0.111 m below the recorded feet. None of 72 controls at the same XZ, with Y shifted up or down by 0.5, 1 or 2 m, matched an object face. The data was selected to investigate known mismatches. This is a consistency check on those positions. The two Truffle Beasts samples share one XZ and differ in height. Both are close to the same candidate structure about 21 m above terrain. The remaining supplementary match is a [Morban recovery position](IA_SURVEY_RESULTS.md#morban-and-recovery).
+
+### The Kingsward arch
+
+In six Kingsward tiles, 654 build 1185 placements were compared with the pinned 1182 template database. The standard workflow linked 56 placements to shapes. A separate experimental workflow added 268, including signed references cross-checked with the placement text. Reversing tile order reproduced all 324 numerical projections. The data is incomplete and static.
+
+| Area 2 from the same recorded start | Pass | Contact | Uncertain | Outside search height |
+| --- | ---: | ---: | ---: | ---: |
+| Bare terrain | 13 | 0 | 10 | 2 |
+| Standard objects | 5 | 15 | 3 | 2 |
+| Including experimental objects | 0 | 23 | 0 | 2 |
+
+All 23 first contacts in the last row were on a single sloping foundation face. Omitting the foundation from a copy still gave 15 contacts on arch geometry and eight on stairs. Both the first journal position and the independently saved landing gave the same counts. Area 1 failed search height on all 25 approaches in all three models.
+
+At the separately recorded arch position the player was 2.98 m above terrain and about 0.08 m above that candidate face. Along a straight comparison from the landing to the arch, the two surfaces crossed around 9.9 m from the start. The actual path between observations is unknown. At 12 of the 23 sampled foundation edges a shallow arch surface lay about 0.06 m lower while terrain lay more than 3 m below. The model can count a raised floor as contact. Neither deleting the obstacle nor substituting its height gives a qualified route.
+
+The original camp save still projects an open line to the later selected position about 20.15 m away in all three models. This says nothing about earlier API membership or kill credit. The next useful movement evidence would be continuous player heights at a transition between terrain and a raised surface. No movement or scanner decision changed here.
+
 ## What a published target means
 
 `client.lua` samples the actual target independently. Optional active search inspects up to 48 new client-listed IDs per second plus a previous winner, with intervening winner rechecks. It can be suppressed by a hold, combat, another qualified target, an incomplete journal or the post-use delay. Eligibility still requires the specific task rules and a 3D distance at most 120. A false specifier can represent an unaddressable unit. Losing an addressable specifier or gaining an owner revokes that candidate.
