@@ -127,7 +127,8 @@ Check `coverage[].search` for each scene before interpreting a timed window.
 | --- | --- |
 | `no_subject` | The stage had no usable name to search for. |
 | `no_rows` | The observer counted no detail rows. |
-| `no_named_units` | The observer counted rows but explicitly recorded zero usable names. A player-only sweep is one example. |
+| `no_named_units` | The observer counted rows but explicitly recorded zero usable names. This includes a player-only sweep and older studies with no same-zone names. |
+| `unverified_zone` | The new study includes names without unit zones, or a 0.7.14 scene mixed those with usable names. Uncertain coverage cannot establish a failed site. |
 | `observed_match` | The observer found a near or distant match. |
 | `name_variant` | A rejected species and role hypothesis prevents a negative site even after its example rolls out of history. |
 | `no_candidate` | A completed sweep in an intact scene with evidence of names found no candidate. Only this result stores a survey failure. |
@@ -147,6 +148,18 @@ Starting with 0.7.14, each scene also reports `coverage[].detail`. Earlier studi
 | `namedNoZone`, `namedWrongZone` | Subsets of the two zone exclusions with nonempty names |
 
 Sum the first eight counters and the scene's existing `named` and `partial` counts to reproduce the scene's `rows`. The two named zone subsets cannot count toward name coverage. Batch errors are recorded in `cost.errors` and can leave fewer reviewed rows than requests. Scene counts cover only the retained 16 scenes. The observer does no extra lookup or retry for these diagnostics and records no rejected ID or bystander name.
+
+Starting with 0.7.15, inspect `coverage[].unzoned` when present. Its population is the scene's `detail.namedNoZone`. A missing zone differs from a reported foreign zone. Neither supplies a same-zone name. Positive same-zone matches and rejected role names still take precedence in `search`. A mixed scene with only unrelated same-zone names and named replies missing a zone cannot produce a survey failure.
+
+| Count | Meaning |
+| --- | --- |
+| `distinctIDs`, `limitedIDs` | Number of distinct unit keys in this scene, capped at 64. A true flag means more occurred. The keys are discarded. |
+| `xz`, `xyz`, `inside` | Replies with a finite horizontal pair, a full position, or a pair numerically in the current indicator circle. A missing height stays unknown. |
+| `farXZ`, `far3D` | Numerical differences from the observer over 120, horizontal and spatial respectively. Neither establishes physical range across uncertain zones. |
+| `checked`, `hints`, `variants` | Names compared, those that resemble the objective, and the species-plus-role subset. Declared owners, PvP, offline and labels over 64 bytes skip the text check. Divide by `checked` only when positive. |
+| `hintXYZ`, `hintInside` | Name hints with all three coordinates, and name hints inside the horizontal circle. The latter can lack a height. |
+
+The private character journal can retain four distinct hinted labels per scene with an optional template and the observer, indicator and unit coordinates from one reply. A later more complete reply replaces the entire example. No coordinates are joined across replies. The importer returns only counts from this section. It creates no catalog observations, ranked sites, interactions or failures from these examples. Keep the literal private. Never fill a missing unit zone from the observer's zone.
 
 The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.
 

@@ -52,14 +52,27 @@ local function possible(plan,name)
     if plan.hint and taxi.words(name)==plan.hint then return true,"spelling" end
     local subject=plan.subject
     if plan.hunt then
-        if taxi.matches(subject,name) or (plan.leaders and taxi.leaderName(subject,name))
-            or (plan.family and taxi.familyName(subject,name)) then return true end
-        if plan.variant and #name<=64 and name:lower():match(plan.variant) then
-            return true,"name_variant"
+        if taxi.discoveryHuntName(plan,name) then return true end
+        if plan.variant and #name<=64 then
+            -- The general -ies rule yields Faery. Retain the attested
+            -- Faerie spelling for this role pattern only. A broad -ie
+            -- fallback would invent singulars for unrelated objectives.
+            local lower=name:lower()
+            if lower:match(plan.variant) or (subject=="faeries" and lower:match("^faerie %a%a%a+$")) then
+                return true,"name_variant"
+            end
         end
     elseif taxi.exactSubject(subject,name) then return true end
     if #name<=256 then plan.miss=name end
     return false
+end
+
+-- Passive lexical check for uncertain zone responses. No eligibility
+-- review or owner lookup. Reuse the same bounded spelling rules as the
+-- regular survey without manufacturing a unit zone for reviewUnit.
+function taxi.discoveryHint(plan,name)
+    local match,hint=possible(plan,name)
+    if match then return hint or "subject" end
 end
 
 -- Return reason, semantic class and (when measured) 3D world distance.

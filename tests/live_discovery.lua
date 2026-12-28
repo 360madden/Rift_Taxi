@@ -165,6 +165,164 @@ end
 assert(taxi.newSurvey,"missing bounded observer")
 
 do
+    -- The normalizer is shared with live matching and action labels.
+    -- Compare with the previous rule on all bytes, including embedded
+    -- zeros, punctuation at either end, apostrophes and many separators.
+    local function before(text)
+        return text:lower():gsub("[^%w']+", " "):match("^%s*(.-)%s*$")
+    end
+    assert(taxi.words(nil)=="" and taxi.words(false)=="" and taxi.words("")=="")
+    for i=0,255 do
+        local b=string.char(i)
+        for _,v in ipairs({b,b.."A"..b,"Cat's"..b.."  Cradle!!",b..b..b}) do
+            assert(taxi.words(v)==before(v) and select("#",taxi.words(v))==1)
+        end
+    end
+    -- Reusing the resolved group must give the same answers as the
+    -- three individual predicates, including ordinary and age variants.
+    local cases={
+        {"Kill Wild Beast Creatures","Wild-Beast Scout","Wild Beast","Wild Beast Scout Chief"},
+        {"Kill leaders of the Goblin War Council","Leader of the Goblin War Council",
+            "GOBLIN  WAR COUNCIL LEADER!","Goblin War Council Guard"},
+        {"Kill Wolves","WOLF","Wolf Pup","Timber Wolf","Wolf Guard","Cub"},
+        -- A plural can match one extra prefix OR an age suffix. The raw
+        -- separator count also includes exterior punctuation. Reuse this
+        -- plan after a very long miss so neither gets filtered out.
+        {"Kill Oak Wolves","A long label unrelated to the current objective",
+            " / Blighted--Oak  Wolf!! ","<Oak - Wolf Pup>","Oak Wolves","Blighted Oak Wolf Pup"},
+        {"Kill Faeries","Faerie","Faery","Faerie Sentry","Blossom Faerie"},
+    }
+    for _,row in ipairs(cases) do
+        local s=roster(1)
+        s.objective.description=row[1]
+        local plan=taxi.surveyPlan(s,0)
+        assert(plan and plan.subject and plan.hunt)
+        for i=2,#row do
+            local name=row[i]
+            local old=taxi.matches(plan.subject,name) or taxi.leaderName(plan.subject,name)
+                or taxi.familyName(plan.subject,name)
+            assert((taxi.discoveryHuntName(plan,name) or false)==(old or false))
+        end
+    end
+end
+
+do
+    -- The plural admits both spellings. Either role form must remain a
+    -- rejected observation, never an active target or an inferred kill.
+    local s=roster(5)
+    s.objective.description="Kill Faeries"
+    local names={"Faerie Sentry","Faery Sentry","Faerieling Sentry","Faerie Sentry Guard","Faerie Scout"}
+    for i,name in ipairs(names) do
+        local id="unit"..i
+        local u=unit(id,name,i==5 and 150 or 210)
+        u.relation="hostile"
+        units[id]=u
+        assert(not taxi.targetReason(s,u))
+    end
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local stage=q.book.stages[1]
+    assert(q.book.counts.name_variant==2 and stage.variants==2,"lost alternate Faerie spelling")
+    assert(q.book.counts.unrelated==3 and #q.book.rows==2 and stage.named==5)
+    assert(not s.target and not s.nearby and not q.scene.follow and stage.candidate+stage.distant==0)
+end
+
+do
+    -- Zone missing on an otherwise full response is different from a
+    -- reported foreign zone. This mixed roster has one same-zone bystander.
+    -- Neither the player nor partial/foreign rows can supply a place.
+    local s=roster(10)
+    s.objective.description="Kill Faeries"
+    local q=taxi.newSurvey(16)
+    for i=1,10 do
+        local u=units["unit"..i]
+        u.zone,u.name,u.relation=nil,"Faerie","hostile"
+    end
+    local first=units.unit1
+    first.name,first.type,first.coordX="Faerie Sentry","t0000000000000004",180
+    units.unit2.coordX,units.unit2.coordY=120,11
+    units.unit3.name,units.unit3.coordX,units.unit3.coordY="Satyr Sentry",210,nil
+    units.unit4.name,units.unit4.coordX="Bystander",0/0
+    units.unit5.player=true
+    units.unit6.zone="elsewhere"
+    units.unit7.availability="partial"
+    units.unit8.owner="privateOwner"
+    units.unit9.zone,units.unit9.name="z1","Traveller"
+    units.unit10.name,units.unit10.coordZ="Faerie Ranger",nil
+    -- A string specifier must not lead to extra lookups in this branch.
+    list.unit1="focus"
+    local lookup=Inspect.Unit.Lookup
+    Inspect.Unit.Lookup=function() error("unexpected missing-zone lookup") end
+    pulse(q,s,0)
+    local stage=q.book.stages[1]
+    local a=assert(stage.unzoned,"missing diagnostics for names without zones")
+    assert(stage.named==1 and stage.detail.namedNoZone==6 and stage.detail.namedWrongZone==1)
+    assert(a.checked==5 and a.distinctIDs==6 and not a.limitedIDs and a.xz==4 and a.xyz==3)
+    assert(a.farXZ==2 and a.far3D==2 and a.inside==2)
+    assert(a.hints==3 and a.variants==2 and a.hintXYZ==2 and a.hintInside==1)
+    assert(#a.examples==3 and #q.book.rows==0 and not q.scene.follow)
+    local examples={}
+    for _,v in ipairs(a.examples) do
+        examples[v.name]=v
+        assert(not v.id and not v.zone and not v.spec and not v.owner and not v.paired)
+    end
+    local row=assert(examples["Faerie Sentry"])
+    assert(row.reason=="name_variant" and row.template==first.type and row.x==180 and row.y==10 and row.z==0)
+    assert(row.px==0 and row.py==10 and row.pz==0 and row.mx==211.81 and row.radius==50)
+    assert(examples.Faerie.reason=="subject" and not examples["Faerie Ranger"].x)
+    -- A later complete sample replaces the whole example. It may not
+    -- borrow the old observer or combine two incomplete positions.
+    local nextUnit=units.unit10
+    nextUnit.coordX,nextUnit.coordZ,s.player.coordX=200,1,6
+    pulse(q,s,.2)
+    q:notify("full",{unit10=false},.36)
+    pulse(q,s,.37)
+    Inspect.Unit.Lookup=lookup
+    assert(#requests==2 and lists==1 and q.stats.rows==11 and q.stats.errors==0)
+    assert(a.distinctIDs==6 and a.hints==4 and a.hintInside==2 and #a.examples==3)
+    for _,v in ipairs(a.examples) do
+        if v.name=="Faerie Ranger" then assert(v.px==6 and v.x==200 and v.z==1) end
+    end
+    assert(not first.zone and not s.target and not s.nearby and not s.contribution.attempts)
+    assert(stage.named==1 and stage.positioned==1 and stage.far3D==0 and stage.variants==nil)
+    assert(stage.candidate+stage.distant+stage.pairs==0 and not q.book.rows[1])
+    s.player.zone="z2"
+    pulse(q,s,.45)
+    assert(not q.book.stages[2].unzoned and not q.book.rows[1])
+end
+
+do
+    -- Long, distinct strings dominated the synthetic missing-zone path.
+    -- Both labels would normalize to the same subject if inspected.
+    -- Skip text over the role limit, but keep its numeric measurements.
+    local s=roster(2)
+    s.objective.description="Kill Faeries"
+    units.unit1.name,units.unit1.zone="Faerie"..string.rep("!",58),nil
+    units.unit2.name,units.unit2.zone="Faerie"..string.rep("!",59),nil
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local a=q.book.stages[1].unzoned
+    assert(a.xz==2 and a.xyz==2 and a.hints==1,"long labels consumed the text budget")
+    assert(a.checked==1 and #a.examples==1 and #a.examples[1].name==64)
+end
+
+do
+    -- Crowds can send many different role names. One scene retains
+    -- four examples and a bounded lower bound on distinct live IDs.
+    local s=roster(70)
+    s.objective.description="Kill Faeries"
+    for i=1,70 do
+        local u=units["unit"..i]
+        u.name,u.zone,u.relation="Faerie Guard"..string.rep("a",math.min(i,20)),nil,"hostile"
+    end
+    local q=taxi.newSurvey(8)
+    for i=0,10 do pulse(q,s,i/5) end
+    local a=q.book.stages[1].unzoned
+    assert(#a.examples==4 and a.distinctIDs==64 and a.limitedIDs and a.hints==70)
+    assert(#q.book.rows==0 and #requests==9 and lists==1 and q.stats.rows==70)
+end
+
+do
     -- Public maps can suggest a species followed by a role. Only save
     -- a local, live hostile in the current circle for later review. The
     -- player can be outside the area. A shared noun is never kill credit.
@@ -673,6 +831,12 @@ do
     t.name,t.relation="Sandcrawler Ranger","hostile"
     pulse(q,s,6)
     assert(q.book.stages[2].variants==1)
+    -- A subsequent zone omission has no place in the evidence ring,
+    -- even beside two earlier scenes with known zones.
+    s.objective.description="Kill Faeries"
+    t.name,t.zone,t.coordX="Faerie Warden",nil,192
+    pulse(q,s,12)
+    assert(q.book.stages[3].unzoned.hints==1 and not t.zone)
     local function literal(value)
         if type(value)=="string" then return string.format("%q",value) end
         if type(value)~="table" then return tostring(value) end

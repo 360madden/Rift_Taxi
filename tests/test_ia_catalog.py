@@ -281,6 +281,65 @@ class CatalogTests(unittest.TestCase):
             self.assertNotIn("detail", legacy)
             self.assertEqual(legacy["search"], scene["search"])
 
+    def test_missing_zone_evidence_does_not_turn_a_bystander_into_a_failed_site(self):
+        from scripts.ia_field.history import load_survey
+        # An unrelated same-zone unit used to justify a failed search even
+        # when all potential subjects had been dropped at the zone gate.
+        # Only counts may leave this local, unverified part of the journal.
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Kill faeries",
+            rows=4,named=1,partial=0,sweeps=1,candidate=0,distant=0,positioned=1,
+            detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,
+            noZone=3,wrongZone=0,unnamed=0,namedNoZone=3,namedWrongZone=0},
+            unzoned={distinctIDs=2,limitedIDs=false,xz=3,xyz=2,farXZ=2,far3D=1,inside=2,
+              checked=3,hints=2,variants=1,hintXYZ=1,hintInside=2,extra="private",
+              examples={{name="Faerie Keeper",reason="name_variant",x=7123,y=50,z=66,
+              px=6500,py=48,pz=60,template="t0000000000000004"}}}}}}}'''
+        with Catalog(self.path) as db:
+            result = load_survey(db, raw, "1185")
+            scene, = result["coverage"]
+            self.assertEqual(scene["search"], "unverified_zone")
+            self.assertEqual(scene["unzoned"], dict(distinctIDs=2, limitedIDs=False, xz=3, xyz=2,
+                farXZ=2, far3D=1, inside=2, checked=3, hints=2, variants=1, hintXYZ=1, hintInside=2, examples=1))
+            self.assertEqual(result["observations"], 0)
+            for value in ("Keeper", "private", "7123", "t0000000000000004"):
+                self.assertNotIn(value, str(result))
+            # A previous diagnostic export can signal discarded names
+            # without supporting any claim about their positions.
+            old, = load_survey(db, raw.replace(b"unzoned=", b"unused="), "1185")["coverage"]
+            self.assertNotIn("unzoned", old)
+            self.assertEqual(old["search"], "unverified_zone")
+            # Real same-zone evidence must retain precedence.
+            live, = load_survey(db, raw.replace(b"candidate=0", b"candidate=1"), "1185")["coverage"]
+            self.assertEqual(live["search"], "observed_match")
+            self.assertFalse(any(db.counts().values()))
+
+    def test_invalid_missing_zone_evidence_cannot_write_an_earlier_site(self):
+        from scripts.ia_field.history import load_survey
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=2,label="Kill wolves",
+            rows=1,named=1,sweeps=1,candidate=0,distant=0},{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Kill faeries",
+            rows=2,named=0,partial=0,sweeps=1,candidate=0,distant=0,positioned=0,
+            detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,
+            noZone=2,wrongZone=0,unnamed=0,namedNoZone=2,namedWrongZone=0},
+            unzoned={distinctIDs=2,limitedIDs=false,xz=2,xyz=2,farXZ=1,far3D=2,inside=1,
+              checked=2,hints=0,variants=0,hintXYZ=0,hintInside=0,examples={}}}}}}'''
+        with Catalog(self.path) as db:
+            for key, bad in ((b"detail=", b"old="), (b"namedNoZone=2", b"namedNoZone=1"),
+                             (b"distinctIDs=2", b"distinctIDs=0"), (b"limitedIDs=false", b"limitedIDs=true"),
+                             (b"xz=2", b"xz=3"), (b"xyz=2", b"xyz=1"), (b"xyz=2,", b""),
+                             (b"inside=1", b"inside=false"), (b"far3D=2", b"far3D=0"),
+                             (b"variants=0", b"variants=1"), (b"hintInside=0", b"hintInside=1"),
+                             (b"hintXYZ=0", b"hintXYZ=0.0"), (b"hints=0", b"hints=1"),
+                             (b"checked=2", b"checked=3"), (b"examples={}", b"examples={{}}")):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    load_survey(db, raw.replace(key, bad), "1185")
+            self.assertFalse(any(db.counts().values()))
+            stages = load_survey(db, raw, "1185")["coverage"]
+            self.assertEqual([s["search"] for s in stages], ["no_candidate", "unverified_zone"])
+            self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
+
     def test_invalid_detail_partition_cannot_write_an_earlier_scene(self):
         from scripts.ia_field.history import load_survey
         raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stages={{

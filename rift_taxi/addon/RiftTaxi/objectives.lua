@@ -12,9 +12,20 @@ local articles = {the=true, a=true, an=true}
 local young = {calf=true, cub=true, pup=true, hatchling=true, whelp=true}
 local defense = {defend=true, protect=true, escort=true, survive=true, follow=true}
 
+local function normalize(text)
+    if type(text) ~= "string" then return "",0 end
+    -- Each run of separators becomes one ASCII space. Drop at most
+    -- one on each end instead of scanning the entire string again
+    -- with a non-greedy pattern. This preserves apostrophes and digits.
+    local s,gaps=text:lower():gsub("[^%w']+", " ")
+    if s:byte(1)==32 then s,gaps=s:sub(2),gaps-1 end
+    if s:byte(-1)==32 then s,gaps=s:sub(1,-2),gaps-1 end
+    return s,gaps
+end
+-- Keep one return value for existing callers, including table and
+-- multiple-assignment contexts that would retain the separator count.
 local function words(text)
-    if type(text) ~= "string" then return "" end
-    return text:lower():gsub("[^%w']+", " "):match("^%s*(.-)%s*$")
+    return (normalize(text))
 end
 taxi.words=words
 
@@ -158,9 +169,7 @@ function taxi.exactSubject(subject,name)
     return subject and #unit>=3 and (subject==unit or plural(subject,unit)) or false
 end
 
-function taxi.matches(subject, name)
-    if not subject then return false end
-    local unit = words(name)
+local function matches(subject,unit)
     if #unit < 3 then return false end
     if unit == subject or plural(subject, unit) then return true end
     local suffix, age = unit:match("^(.+) (%a+)$")
@@ -169,15 +178,24 @@ function taxi.matches(subject, name)
     return family and #family >= 5 and plural(subject, family) or false
 end
 
+function taxi.matches(subject,name)
+    if not subject then return false end
+    return matches(subject,words(name))
+end
+
 -- "Kill X Y Creatures" describes a group. Require two full words and
 -- one further noun on the actual NPC. Never search by either word alone.
 function taxi.creatureFamily(subject)
     return subject and subject:match("^(%a%a%a+ %a%a%a+) creatures$")
 end
 
+local function familyMember(family,unit)
+    return unit:match("^"..family.." %a%a%a+$")~=nil
+end
+
 function taxi.familyName(subject,name)
     local family=taxi.creatureFamily(subject)
-    return family and words(name):match("^"..family.." %a%a%a+$")~=nil
+    return family and familyMember(family,words(name))
 end
 
 -- A role can refer to several individually named opponents. Never
@@ -187,11 +205,33 @@ function taxi.leaderGroup(subject)
     return subject and subject:match("^leaders of the (%a%a%a+ %a[%a ]+)$")
 end
 
+local function leader(group,unit)
+    return unit=="leader of the "..group or unit==group.." leader"
+end
+
 function taxi.leaderName(subject,name)
     local group=taxi.leaderGroup(subject)
-    if not group then return false end
-    local unit=words(name)
-    return unit=="leader of the "..group or unit==group.." leader"
+    return group and leader(group,words(name)) or false
+end
+
+-- Only the passive survey has a pre-resolved hunt plan. Normalize
+-- each label once even for group objectives, using the same predicates
+-- as direct matching. This function cannot establish eligibility.
+function taxi.discoveryHuntName(plan,name)
+    local unit,gaps=normalize(name)
+    -- Count separators during the existing normalization. Singular
+    -- forms preserve the word count. The longest accepted extension
+    -- adds one prefix or one age suffix. Group and leader forms are
+    -- no longer than the request. Keep this bound in sync with matches.
+    if gaps>1 then
+        if not plan.maxGaps then
+            local _,n=plan.subject:gsub(" ","")
+            plan.maxGaps=n+1
+        end
+        if gaps>plan.maxGaps then return false end
+    end
+    return matches(plan.subject,unit) or (plan.leaders and leader(plan.leaders,unit))
+        or (plan.family and familyMember(plan.family,unit))
 end
 
 local function inObjectiveArea(s,t)

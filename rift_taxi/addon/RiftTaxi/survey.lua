@@ -265,6 +265,75 @@ local function bind(self,s,now)
     return g
 end
 
+-- A full non-player record can lack its own zone. Keep these measurements
+-- under the observer's scene, separate from all eligible rows. XZ/XYZ and
+-- the marker comparison describe the numbers returned by this one call.
+-- They cannot establish co-location or the range of a confirmed NPC.
+local function unzoned(g,t)
+    local a=g.summary.unzoned
+    if not a then
+        a={distinctIDs=0,limitedIDs=false,xz=0,xyz=0,farXZ=0,far3D=0,inside=0,
+            checked=0,hints=0,variants=0,hintXYZ=0,hintInside=0,examples={}}
+        g.summary.unzoned,g.unzonedIDs=a,{}
+    end
+    -- Private runtime IDs live only in the current queue generation.
+    -- After the cap, the count is a lower bound. Samples still count.
+    if not g.unzonedIDs[t.id] then
+        if a.distinctIDs<64 then
+            g.unzonedIDs[t.id]=true
+            a.distinctIDs=a.distinctIDs+1
+        else a.limitedIDs=true end
+    end
+    local x,y,z,m=t.coordX,t.coordY,t.coordZ,g.marker
+    local xz=finite(x) and finite(z)
+    local xyz=xz and finite(y)
+    local inside=xz and m and finite(m.x) and finite(m.z) and finite(m.radius)
+        and m.radius>0 and (x-m.x)^2+(z-m.z)^2<=m.radius^2
+    if xz then
+        local span=(x-g.x)^2+(z-g.z)^2
+        a.xz=a.xz+1
+        if span>120^2 then a.farXZ=a.farXZ+1 end
+        if inside then a.inside=a.inside+1 end
+        if xyz then
+            a.xyz=a.xyz+1
+            if span+(y-g.y)^2>120^2 then a.far3D=a.far3D+1 end
+        end
+    end
+
+    -- A name alone cannot justify a specifier lookup or a new request.
+    -- Skip declared pets and PvP units. Do not retain arbitrary bystanders.
+    -- Use the role pattern's 64-byte ceiling before any normalization.
+    -- Long distinct strings are expensive in Lua 5.1. Count skipped
+    -- labels in namedNoZone but keep them out of the checked denominator.
+    if t.owner or t.pvp or t.offline or #t.name>64 then return end
+    a.checked=a.checked+1
+    local reason=taxi.discoveryHint(g.plan,t.name)
+    if not reason then return end
+    a.hints=a.hints+1
+    if reason=="name_variant" then a.variants=a.variants+1 end
+    if xyz then a.hintXYZ=a.hintXYZ+1 end
+    if inside then a.hintInside=a.hintInside+1 end
+
+    -- Keep four spellings per scene outside the 64-row evidence ring.
+    -- Replace an incomplete example only with a better *whole* sample.
+    -- Different units can share a name. This is never an identity join.
+    local slot=#a.examples+1
+    for i,prior in ipairs(a.examples) do
+        if prior.name==t.name then
+            if not xz or prior.y or (prior.x and not xyz) then return end
+            slot=i
+            break
+        end
+    end
+    if slot>4 then return end
+    local row={reason=reason,name=t.name,px=g.x,py=g.y,pz=g.z}
+    if type(t.type)=="string" and #t.type==17 and t.type:match("^t%x+$") then row.template=t.type end
+    if xz then row.x,row.z=x,z end
+    if xyz then row.y=y end
+    if m then row.mx,row.my,row.mz,row.radius=m.x,m.y,m.z,m.radius end
+    a.examples[slot]=row
+end
+
 -- One bounded ring, no player names, unit IDs, specifiers, owner IDs or
 -- typed automation requests. A saved reason never refreshes the queue.
 -- Persist the nearest journal indicator separately from the observed NPC.
@@ -294,7 +363,10 @@ local function record(self,g,item,now,t,reason,kind,distance)
         if reason=="zone" then
             if t.zone==nil then
                 d.noZone=d.noZone+1
-                if named then d.namedNoZone=d.namedNoZone+1 end
+                if named then
+                    d.namedNoZone=d.namedNoZone+1
+                    unzoned(g,t)
+                end
             else
                 d.wrongZone=d.wrongZone+1
                 if named then d.namedWrongZone=d.namedWrongZone+1 end

@@ -1,8 +1,57 @@
 # IA discovery performance on LEGION
 
-27 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
+28 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
+
+## Restoring Sanity in Wayward Thicket
+
+One stationary 60.0-second observation on build 1185 used installed 0.7.14. The preview recognized `faeries` for [Restoring Sanity](https://rift.magelo.com/en/quest/1968818743/Restoring-Sanity). A Faerie Deviant was visible at the start, midpoint and close. Setup movement and defense ended before the timer started. There was no directed input during the minute. Shared progress changed from 2/10 to 3/10 with zero personal hits. This does not establish which creature advanced the task.
+
+| Signal | What the minute established |
+| --- | --- |
+| Two sweeps, eight list comparisons, seven detail batches | Ten detail samples split evenly between the regular and urgent queues. The observer counted 22 availability notifications. No errors, duplicates or overflows. |
+| Two player samples and eight full named non-player samples | All eight non-player responses had the requested ID and lacked a unit zone. No conflicting zone or incomplete detail was reported. IDs can repeat. |
+| Zero same-zone names and zero measured NPC positions | The zone guard ran before text and distance checks. The saved data cannot link the visible nameplate to any particular reply. The importer records no failed site. |
+| Observer inside the indicator | The center was 79.60 away horizontally and 10.18 higher, with radius 120. These are client coordinates relative to the marker. No distance to a live NPC was measured. |
+| Fifteen timed slices, zero measured peak | The clock did not resolve work cost. The wall timer and stop reason still confirm the observation length. |
+
+The [unit detail reference](https://www.seebs.net/rift/pts/inspect_unit_detail.html) lists the zone separately. The cause of its absence here is unknown. A nearby [Satyr Carouser](https://rift.magelo.com/en/npc/1325694601/Satyr-Carouser) illustrates a second risk. Historical positions for this bystander were inside the indicator and another quest concerned satyrs. A nearby historical point cannot substitute for the active quest and a current identity check.
+
+## Missing unit zones in 0.7.15
+
+The [offline candidate](IA_DISCOVERY.md#passive-ia-survey) distinguishes five synthetic populations that reproduce the same 19 recorded scheduling counters, 15 work slices, detail counts and empty sighting history from 0.7.14. This tests the information retained by each version. None of the synthetic positions or names below identifies a live response.
+
+| Synthetic input for eight replies | Distinct keys | Name hints | Full positions | Beyond 120 in 3D by coordinates |
+| --- | ---: | ---: | ---: | ---: |
+| Faerie with a role, nearby | 7 | 8 | 8 | 0 |
+| Same label, repeated replies | 2 | 8 | 8 | 0 |
+| Bystander without coordinates | 7 | 0 | 0 | 0 |
+| Singular Faerie, farther away | 7 | 8 | 8 | 8 |
+| Nearby unrelated creature | 7 | 0 | 8 | 0 |
+
+All five produced zero eligible sightings and zero follow-ups. Only one of fifteen controls changed when comparing versions. A hostile Faerie Deviant inside the circle with the correct zone went from `unrelated` to a rejected `name_variant`. A missing or different zone still blocked every name. The earlier live rows never reached that spelling check.
+
+The four archived survey imports reproduced their previous results. In a separate synthetic test of all retention limits together, the importer preserved 128 completions, 192 changes and their locations. The 16 scenes held 64 examples without unit zones alongside the ordinary ring of 64 eligible sightings. Only the latter entered the catalog. The compact test literal used 153,535 bytes and 53,071 tokens. This test used a longer scheduler trace to fill each ring, with no change to the 60-second UI limit.
+
+### Cost of the 0.7.15 candidate
+
+On LEGION, three passes compared the two packaged versions on the same 11 scenarios, six methods and three repetitions of 60 modeled seconds. All 594 paired trials agreed on behavior, first-match timing, API calls and queue measurements. There were zero false matches and zero reads in suspended conditions. Times below are measured on the host in milliseconds per modeled update with a list or detail call. The last column counts scenarios within both provisional limits, 0.25 ms p95 and 0.50 ms p99, in each pass.
+
+| Method | p95 | p99 | Slowest | Within both limits |
+| --- | ---: | ---: | ---: | --- |
+| Active scanner with 0.7.15 | 1.253–1.339 | 1.537–1.785 | 2.935 | 1 / 1 / 1 |
+| 0.7.14 passive, 8 at 48/s | 0.077–0.081 | 0.160–0.172 | 0.775 | 11 / 11 / 11 |
+| 0.7.15 passive, 8 at 48/s | 0.061–0.066 | 0.151–0.153 | 0.437 | 11 / 11 / 11 |
+| 0.7.15 passive, 16 at 48/s | 0.121–0.129 | 0.255–0.262 | 0.464 | 11 / 11 / 10 |
+| 0.7.15 passive, 24 at 48/s | 0.177–0.185 | 0.320–0.334 | 0.994 | 9 / 9 / 9 |
+| 0.7.15 passive, 8 plus map | 0.064–0.068 | 0.208–0.221 | 1.292 | 10 / 9 / 10 |
+
+The two eight-row passive versions each issued 420 lists and 17,982 detail batches for 137,241 rows. The highest rolling count was 48. Median retained Lua memory rose from 30.26 to 30.93 KiB. The shared text normalizer now trims at most one collapsed separator per end. The survey reuses the resolved group and compares each hunt label once. The previous and current functions agreed on 81,925 normalization inputs and 17,440 name pairs.
+
+A separate stress test used 1,920 full non-player records without unit zones. Three repetitions with ordinary names, role names, churn or long skipped names gave p95 up to 0.099 ms and p99 up to 0.313 ms. Queue profiles matched the previous version in every case. No extra specifier or owner request was made. A 60-case text stress test varied label shape, length and instruction. All 60 met both percentile targets in this pass, with the slowest single update at 1.954 ms.
+
+**Timing varies across passes.** In a separate boundary test with a different matching 64-byte role label for every unit, p95 was 0.260 ms and p99 was 0.416 ms. That exceeds the p95 target. These measurements include the Lua 5.1 test double and Python call overhead. They do not include the actual game engine. Keep eight rows per batch and measure in the client before considering a larger budget.
 
 ## Visible NPCs in Scarwood Reach
 

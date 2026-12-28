@@ -169,6 +169,39 @@ def _detail_counts(table, stage):
     return detail
 
 
+def _unzoned_counts(table, detail):
+    """Validate the separate missing-zone population and return counts only.
+
+    Each projection is a subset of namedNoZone. An unknown height prevents
+    using XZ to infer the 3D bin. Examples are private diagnostic data in
+    the literal only. They never acquire the observer's zone or a Note.
+    """
+    fields = "distinctIDs xz xyz farXZ far3D inside checked hints variants hintXYZ hintInside"
+    counts = _counters(table, fields)
+    n = detail.get("namedNoZone", 0)
+    limited = table.get("limitedIDs")
+    if (not n or type(limited) is not bool
+            or any(type(counts.get(k)) is not int for k in fields.split())):
+        raise ValueError("invalid missing-zone counts")
+    distinct = counts["distinctIDs"]
+    xz, xyz, inside = counts["xz"], counts["xyz"], counts["inside"]
+    flat, spatial, hints = counts["farXZ"], counts["far3D"], counts["hints"]
+    if (not 1 <= distinct <= min(n, 64) or limited and (distinct < 64 or n <= 64)
+            or not max(xyz, inside, flat) <= xz <= n
+            or not flat - (xz - xyz) <= spatial <= xyz
+            or not counts["variants"] <= hints <= counts["checked"] <= n):
+        raise ValueError("inconsistent missing-zone counts")
+    # Both the hint and the coordinate are drawn from the same n rows.
+    # Bounds still apply when every exposed name has a complete position.
+    for key, total in (("hintXYZ", xyz), ("hintInside", inside)):
+        if not hints + total - n <= counts[key] <= min(hints, total):
+            raise ValueError("inconsistent missing-zone overlap")
+    examples = _ring(table, "examples", 4)
+    if bool(examples) != bool(hints) or len(examples) > hints:
+        raise ValueError("inconsistent missing-zone examples")
+    return dict(counts, limitedIDs=limited, examples=len(examples))
+
+
 def _window(report):
     """Return time and event evidence without copying arbitrary journal text.
 
@@ -328,6 +361,9 @@ def load_survey(db, raw, build):
         # responses. Leave that breakdown unknown rather than invent zeros.
         if "detail" in summary:
             values["detail"] = _detail_counts(summary["detail"], values)
+        detail = values.get("detail", {})
+        if "unzoned" in summary:
+            values["unzoned"] = _unzoned_counts(summary["unzoned"], detail)
         values["limitedIDs"] = summary.get("limitedIDs") is True
         values["public_id"] = _stage(summary).public_id
         marker, area = _indicator(summary)
@@ -343,6 +379,11 @@ def load_survey(db, raw, build):
             values["search"] = "observed_match"
         elif variants:
             values["search"] = "name_variant"
+        elif "unzoned" in values or (seen_names and detail.get("namedNoZone")):
+            # A same-zone bystander cannot turn a discarded name into a
+            # negative site. Keep the old no-name status for older exports
+            # with zero searchable names and no separate measurements.
+            values["search"] = "unverified_zone"
         elif named == 0:
             # survey.lua excludes players, missing, partial and cross-zone
             # details from named. None of them tests the objective name.

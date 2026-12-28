@@ -149,8 +149,17 @@ def main() -> None:
         review = load_survey(db, saved_study.encode("utf-8"), "synthetic")
         assert review["repeat_sightings"] == 1 and review["coverage"][0]["namedFar3D"] == 2
         assert review["coverage"][0]["search"] == "observed_match"
-        for stage in review["coverage"]:
+        for stage in review["coverage"][:2]:
             assert len(stage["detail"]) == 10 and not any(stage["detail"].values())
+        # Keep the zone-less example inside its private source journal.
+        # Neither the command result nor the queryable catalog gets a
+        # location, name or rejection for this last scene.
+        missing = review["coverage"][2]
+        assert missing["search"] == "unverified_zone" and missing["named"] == 0
+        assert missing["unzoned"] == dict(distinctIDs=1, limitedIDs=False, xz=1, xyz=1, farXZ=1,
+                                         far3D=1, inside=1, checked=1, hints=1, variants=1, hintXYZ=1,
+                                         hintInside=1, examples=1)
+        assert "Faerie Warden" in saved_study and "Faerie Warden" not in str(review)
         assert review["coverage"][0]["indicator"] == dict(
             horizontal=211.81, dy=105.66, radius=50, changed=False)
         assert db.counts()["sighting"] == 1 and not db.counts()["interaction"]
