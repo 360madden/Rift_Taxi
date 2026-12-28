@@ -42,7 +42,7 @@ from . import sight_map
 from .cover import SightGuide
 from .driver import Driver
 from .facing import Facing
-from .guard import Guard, Scope, Stop, require_zero
+from .guard import Guard, Scope, Stop, health_stop, require_zero
 from .link import Frame, InvalidFrame, Point, fingerprint
 from .navigation import ApproachStop
 from .policy import COMBAT_TIMING, unsupported_objective
@@ -154,6 +154,10 @@ def _preview(screen: GridReader, pointer: tuple[int, int] | None = None, *,
         except InvalidFrame:
             previous = None
         else:
+            # A launch cannot wait through a death and acquire a later
+            # healthy frame. Read-only preview still reports either state.
+            if pointer is not None and (reason := health_stop(frame)):
+                raise Stop(reason)
             # The first half of the pair may already show progress.
             # Do not replace it with a later zero, even across a torn grid.
             if fresh:

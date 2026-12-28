@@ -4,6 +4,27 @@
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
 
+## Morban and recovery
+
+One 60.0-second passive observation used installed 0.7.15 on build 1185 for **The Meat Drudgery of It All**. The character landed at 0/12 and moved into sight of Meat Drudges in the Forest of Flesh before timing. The player remained stationary, with the panel hidden and IA link off. An approaching patrol reached the observer. The client selected a Meat Drudge with no directed input. Health was 48% at 31.34 s, 13% at 47.12 s and zero by 58.85 s. A separate trace placed the player at the same XYZ on secure entry and exit 47.07 s apart. The group counter remained 0/12. There were no player hits.
+
+One list, two availability events, one invalidation and **zero detail rows**. The survey clock continued through combat and death. There is no test of name or position coverage here. A later unit position came from another source after death and lacked a unit zone. Retain the exposed observation position separately from that target, the marker and the return location. Never use this visit as an empty-site result.
+
+The operator declined the standard angel confirmation and attempted to reach the body. The user recovered the character. Independent live health and location checks confirmed the original character alive in Sanctum while the last saved journal still showed zero HP. The client also showed a redundant return offer. The exact recovery actions were not observed. See [Guardian recovery](LIVE_ADVENTURES.md#guardian-death-and-return-to-sanctum).
+
+### Recovery checks in 0.7.16
+
+Measured offline on LEGION using the two staged wheels, a synthetic Lua 5.1 client and the same six visible units. Each version ran 12 repetitions of each 60 s case in alternating order, 60 update callbacks per simulated second, two repeated availability notifications per second. The full update cost below includes only ticks that sampled the player. The timing includes the Lua host boundary and differs from the optional scanner slices below. It cannot predict live FPS.
+
+| Synthetic case | Detail rows in 0.7.15 → 0.7.16 | 0.7.16 elapsed and stop | p95 in µs, old → new | p99 in µs, old → new |
+| --- | --- | --- | --- | --- |
+| Quiet | 250 → 250 | 60.00 s, time limit | 194.2 → 196.2 | 285.5 → 296.3 |
+| Combat from 10 s until death | 44 → 44 | 10.08 s, combat | 167.6 → 168.4 | 269.6 → 266.1 |
+| Lethal first sample at 10 s | 46 → 46 | 10.08 s, player down | 152.1 → 167.6 | 239.0 → 248.5 |
+| One second of combat at 10 s | 250 → 44 | 10.07 s, combat | 212.6 → 189.0 | 304.3 → 279.1 |
+
+The earlier companion used all 60 seconds in every case. Quiet runs had identical lookup, list, single-unit, batch and row counts. When combat cleared, the candidate skipped two lists, two lookups and 99 batches. It does not resume or command an escape. Detection times are specific to this simulated schedule. The [packaged tests](../tests/live_addon.lua) also cover missing books, death without combat, stale frames, home confirmation, changing actors and an unavailable or differently bound Soul Recall. Live recovery with this candidate remains unverified.
+
 ## Restoring Sanity in Wayward Thicket
 
 One stationary 60.0-second observation on build 1185 used installed 0.7.14. The preview recognized `faeries` for [Restoring Sanity](https://rift.magelo.com/en/quest/1968818743/Restoring-Sanity). A Faerie Deviant was visible at the start, midpoint and close. Setup movement and defense ended before the timer started. There was no directed input during the minute. Shared progress changed from 2/10 to 3/10 with zero personal hits. This does not establish which creature advanced the task.
@@ -20,7 +41,7 @@ The [unit detail reference](https://www.seebs.net/rift/pts/inspect_unit_detail.h
 
 ## Missing unit zones in 0.7.15
 
-The [offline candidate](IA_DISCOVERY.md#passive-ia-survey) distinguishes five synthetic populations that reproduce the same 19 recorded scheduling counters, 15 work slices, detail counts and empty sighting history from 0.7.14. This tests the information retained by each version. None of the synthetic positions or names below identifies a live response.
+The [0.7.15 observer](IA_DISCOVERY.md#passive-ia-survey) distinguishes five synthetic populations that reproduce the same 19 recorded scheduling counters, 15 work slices, detail counts and empty sighting history from 0.7.14. This tests the information retained by each version. None of the synthetic positions or names below identifies a live response.
 
 | Synthetic input for eight replies | Distinct keys | Name hints | Full positions | Beyond 120 in 3D by coordinates |
 | --- | ---: | ---: | ---: | ---: |

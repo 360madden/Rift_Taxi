@@ -205,6 +205,17 @@ class TeleportTests(unittest.TestCase):
                 self.assertFalse(self.p.held or self.p.ledger)
                 self.assertEqual(self.p.events.count(("down", "MOUSE_LEFT")), 1)
 
+    def test_health_loss_after_release_never_repeats_travel(self):
+        self.send()
+        before = list(self.p.events)
+        self.p.read = Mock(return_value=sample(self.p.frame, health=0, zone=656))
+        with self.assertRaisesRegex(Stop, "Graveyard"):
+            self.trip.arrive()
+        self.assertEqual(before, self.p.events)
+        self.assertIsNone(self.trip.landing)
+        with self.assertRaises(Stop):
+            self.trip.arrive()
+
     def test_progress_cannot_hide_a_replacement_or_supply_a_missing_pair(self):
         """Arrival reporting is held to the same identity, health and clock limits."""
         for change in (dict(epoch=5), dict(actor=7), dict(quest=42), dict(objective=17),

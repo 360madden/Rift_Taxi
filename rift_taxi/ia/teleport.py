@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ..release_supervisor import ExternalReleaseSupervisor, active_release_reservation
 from .driver import Controls, release_control
-from .guard import Guard, Scope, Stop, require_zero
+from .guard import Guard, Scope, Stop, health_stop, require_zero
 from .link import Frame, InvalidFrame
 from .prompt import Offer, Word, read_words, recognize
 from .screen import GridReader
@@ -199,7 +199,9 @@ class Crossing:
                 if (frame.character, frame.actor, frame.epoch, frame.finished) != (
                         origin.character, origin.actor, origin.epoch, origin.finished):
                     raise Stop("identity or adventure changed during IA travel")
-                if frame.blocked or not frame.health:
+                if reason := health_stop(frame):
+                    raise Stop(reason)
+                if frame.blocked:
                     raise Stop("player unavailable during IA travel")
                 # Only a known count for this exact row can lose freshness
                 # without ending observation immediately. In particular, a

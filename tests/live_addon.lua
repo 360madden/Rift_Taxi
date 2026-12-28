@@ -8,7 +8,7 @@ local samplesForPython = {}
 local historyForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,recovery.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
@@ -358,6 +358,7 @@ Inspect = {
     Ability={New={List=function() return learned end,
         Detail=function(id) if type(id)=="table" then return details end return details[id] end}},
 }
+loadModule("recovery")
 loadModule("client")
 loadModule("discovery")
 loadModule("survey")
@@ -806,6 +807,171 @@ do
     Inspect.Time.Real=nil
     assert(slash("survey on"):find("clock",1,true),"missing clock is not a bounded session")
     Inspect.Time.Real=real
+    -- A quiet slope is no guarantee the next patrol will miss it. Stop on
+    -- the first observed combat sample. Never queue work while fighting,
+    -- resurrect the minute after combat, or replace a saved stop on death.
+    do
+        local oldHP,oldMax,oldZone,oldLocation,oldX=who.health,who.healthMax,who.zone,who.locationName,who.coordX
+        local oldDetails,oldLearned=details,learned
+        local recall={id="Home",name="Soul Recall",castingTime=8,cooldown=3600,
+            description="Returns you to your recall point in Sanctum. You may speak to a Porticulum Master."}
+        details,learned={A1=bolt,Home=recall},{A1=true,Home=true}
+        who.locationName="Forest"
+        tick()
+        local messages,originalPrint={},print
+        print=function(text) messages[#messages+1]=text end
+        assert(slash("survey on"):find("survey on",1,true))
+        tick()
+        local danger=RiftTaxiJournal.discovery
+        local n=reads
+        who.combat,locked=true,true
+        tick()
+        assert(danger.stop=="combat","survey failed to end at the first patrol")
+        local elapsed=danger.stats.elapsed
+        assert(elapsed>0 and elapsed<60 and reads==n and not taxi.linkEpoch)
+        assert(danger.interruption.health==oldHP and danger.interruption.zone==oldZone)
+        assert(danger.interruption.x==oldX and danger.interruption.y==who.coordY)
+        assert(#messages==1 and messages[1]:find("combat",1,true))
+        handlers.full(nil,{far=false})
+        tick()
+        assert(#messages==1 and reads==n and danger.stats.elapsed==elapsed)
+        who.health=0
+        tick()
+        local record=assert(RiftTaxiJournal.recovery)
+        assert(record.down.x==oldX and record.down.zone==oldZone and record.down.health==0)
+        assert(danger.stop=="combat" and not taxi.current.bound)
+        local guide=slash("recovery")
+        for _,word in ipairs({"Respawn","Return to Graveyard","Messenger of the Vigil","Resurrect me","Resurrect"}) do
+            assert(guide:find(word,1,true),guide)
+        end
+        local announcements=#messages
+        tick()
+        assert(#messages==announcements and announcements>1,"repeated or missing graveyard guidance")
+        local angel=visible("angel","Messenger of the Vigil",oldX)
+        seen.angel,ids["player.target"]=angel,angel.id
+        tick()
+        assert(slash("recovery"):find("Resurrect me",1,true))
+        assert(frames.RiftTaxiLine6.text:find("Resurrect me",1,true),"angel step not recognized")
+        angel.player=true
+        tick()
+        assert(not frames.RiftTaxiLine6.text:find("Resurrect me",1,true))
+        seen.angel,ids["player.target"]=nil,nil
+        assert(not slash("survey on"):find("survey on",1,true))
+        locked,who.combat=false,nil
+        who.zone,who.coordX,who.locationName="grave",30,"Graveyard"
+        tick()
+        assert(record.down.zone==oldZone and not record.alive)
+        -- A live health change between ticks invalidates any old instruction.
+        who.health=35
+        assert(not slash("recovery"):find("Resurrect",1,true))
+        recall.unusable=true
+        tick()
+        assert(record.alive.x==30 and record.alive.zone=="grave")
+        assert(not slash("recovery"):find("Cast Soul Recall",1,true))
+        recall.unusable,recall.currentCooldownRemaining=nil,120
+        tick()
+        assert(not slash("recovery"):find("Cast Soul Recall",1,true))
+        recall.currentCooldownRemaining=nil
+        local good=recall.description
+        recall.description="Returns you to your recall point in Meridian."
+        tick()
+        assert(not slash("recovery"):find("Cast Soul Recall",1,true))
+        recall.description=good
+        tick()
+        assert(slash("recovery"):find("Cast Soul Recall",1,true))
+        who.combat=true
+        tick()
+        assert(not slash("recovery"):find("Cast Soul Recall",1,true))
+        who.combat=nil
+        -- A zone is shared by towns and field sites. A city label, not
+        -- the zone alone or an open return prompt, verifies arrival.
+        who.zone,who.coordX,who.locationName=oldZone,75,"Forest"
+        tick()
+        assert(not record.home and slash("recovery"):find("Cast Soul Recall",1,true))
+        who.locationName="Sanctum of the Vigil"
+        assert(not slash("recovery"):find("Cast Soul Recall",1,true))
+        tick()
+        local home=slash("recovery")
+        assert(home:find("Alive in Sanctum",1,true) and not home:find("Cast Soul Recall",1,true),home)
+        assert(record.home.x==75 and record.down.x==oldX and record.alive.x==30)
+        assert(record.down.at<record.alive.at and record.alive.at<record.home.at)
+        assert(record.down.location=="Forest" and record.home.location=="Sanctum of the Vigil")
+        assert(record.quest==q.id and record.slot==3)
+        assert(record.down.zone==record.home.zone and record.down.x~=record.home.x)
+        assert(danger.stats.elapsed==elapsed and reads==n and RiftTaxiJournal.discovery==danger)
+        assert(not taxi.linkEpoch and not frames.RiftTaxiLive.visible)
+        -- A direct lethal hit can arrive without a preceding combat tick.
+        -- No target, missing maximum or stalled preflight may impersonate death.
+        who.locationName,who.coordX,who.health="Field",oldX,oldHP
+        tick()
+        who.health=0
+        assert(not slash("survey on"):find("survey on",1,true),"start re-used healthy frame")
+        who.health=oldHP
+        tick()
+        assert(slash("survey on"):find("survey on",1,true))
+        who.health,who.healthMax=0,nil
+        tick()
+        assert(RiftTaxiJournal.recovery==record and not slash("recovery"):find("Resurrect",1,true))
+        who.healthMax=oldMax
+        tick()
+        assert(RiftTaxiJournal.discovery.stop=="player_down")
+        assert(RiftTaxiJournal.discovery.interruption.health==0)
+        assert(RiftTaxiJournal.recovery~=record and not RiftTaxiJournal.recovery.home)
+        assert(not slash("survey check"):find("ready",1,true))
+        who.health,who.locationName=oldHP,"Sanctum"
+        tick()
+        assert(slash("recovery"):find("Alive in Sanctum",1,true))
+        -- Damage and combat must not rely on a successful objective or
+        -- ability read. The current player is available before the book.
+        who.locationName="Forest"
+        tick()
+        assert(slash("survey on"):find("survey on",1,true))
+        tick()
+        local gap=RiftTaxiJournal.discovery
+        local book=Inspect.Ability.New.List
+        Inspect.Ability.New.List=function() return nil end
+        who.combat=true
+        tick()
+        assert(gap.stop=="combat","a missing spellbook concealed the patrol")
+        assert(not taxi.current and not taxi.linkEpoch)
+        who.health,who.combat,who.locationName=0,nil,"Graveyard"
+        tick()
+        assert(slash("recovery"):find("Return to Graveyard",1,true))
+        who.health,who.locationName=oldHP,"Sanctum"
+        assert(slash("recovery"):find("Alive in Sanctum",1,true))
+        Inspect.Ability.New.List=book
+        tick()
+        -- Missing HP and mismatched before/after samples cannot produce
+        -- a resurrection or recall instruction by borrowing the last tick.
+        local playerReader=taxi.player
+        local calls=0
+        taxi.player=function()
+            calls=calls+1
+            local p=playerReader()
+            if calls==1 then p.health=0 end
+            return p
+        end
+        tick()
+        assert(not taxi.current,"a torn life transition reached the display")
+        taxi.player=playerReader
+        tick()
+        assert(not taxi.linkEpoch)
+        -- Crash recovery and manual control must not inherit death from
+        -- a different avatar or continue issuing advice after arrival.
+        who.health,who.locationName=0,"Forest"
+        tick()
+        -- Exercise the identity boundary directly. Keep this synthetic
+        -- actor out of the separate quest history used by later tests.
+        local other=sample(now,player("different"),{})
+        assert(not taxi.observeRecovery(other,false) and not other.recoveryGuide)
+        who.health=oldHP
+        tick()
+        assert(not RiftTaxiJournal.recovery and not taxi.current.recoveryGuide)
+        print=originalPrint
+        who.locationName,details,learned=oldLocation,oldDetails,oldLearned
+        tick()
+        print("Passive combat cutoff and live graveyard, resurrection and home checks passed")
+    end
     assert(slash("survey on"):find("survey on",1,true))
     slash("show")
     tick()

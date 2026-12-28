@@ -432,6 +432,25 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(db.counts()["failure"], 1)
             changed = raw.replace(b"marker={", b"changedMarker=true,marker={")
             self.assertTrue(load_survey(db, changed, "1185")["coverage"][0]["indicator"]["changed"])
+            # A patrol can reach a stationary observer before the minute
+            # ends. An incomplete search is not a negative training site.
+            for reason, hp in ((b"combat", b"90"), (b"player_down", b"0")):
+                ended = raw.replace(b"time_limit", reason).replace(b"elapsed=60", b"elapsed=12.5")
+                point = (b'interruption={health='+hp+b',healthMax=100,zone="z1",x=12,y=3,z=14},')
+                ended = ended.replace(b"stats={", point+b"stats={")
+                result = load_survey(db, ended, "1185")
+                self.assertEqual(result["stop"], reason.decode())
+                self.assertEqual(result["cost"]["elapsed"], 12.5)
+                self.assertEqual(result["coverage"][0]["search"], "inconclusive")
+                self.assertEqual(result["interruption"], {"positioned": True, "health": int(hp),
+                                                         "healthMax": 100})
+                self.assertEqual(db.counts()["failure"], 1)
+                for invalid in (ended.replace(point, b""), ended.replace(b"y=3,", b""),
+                                ended.replace(b"healthMax=100", b"healthMax=0"),
+                                ended.replace(b"elapsed=12.5", b"elapsed=60"),
+                                ended.replace(reason, b"time_limit").replace(b"elapsed=12.5", b"elapsed=60")):
+                    with self.assertRaises(ValueError):
+                        load_survey(db, invalid, "1185")
             interrupted = raw.replace(b"errors=0", b"errors=1").replace(b"time_limit", b"error")
             self.assertEqual(load_survey(db, interrupted, "1185")["stop"], "error")
             overflow = raw.replace(b"overflows=0", b"overflows=2")

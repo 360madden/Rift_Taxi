@@ -202,6 +202,32 @@ def _unzoned_counts(table, detail):
     return dict(counts, limitedIDs=limited, examples=len(examples))
 
 
+def _interruption(report, stop):
+    """Validate the observer at an emergency stop. Withhold private XYZ.
+
+    Player HP can be unavailable at combat onset. A zero attributed to
+    the player requires a measured positive maximum. A partial point
+    cannot describe a position. Never turn this observer into a unit.
+    """
+    point = report.get("interruption")
+    if stop not in ("combat", "player_down"):
+        if point is not None:
+            raise ValueError("unexpected survey interruption")
+        return None
+    if (not isinstance(point, dict) or not isinstance(point.get("zone"), str)
+            or not 0 < len(point["zone"]) <= 128):
+        raise ValueError("missing survey interruption")
+    hp = _counters(point, "health healthMax")
+    if (hp and ("health" not in hp or not hp.get("healthMax"))
+            or (hp.get("health") == 0) != (stop == "player_down")):
+        raise ValueError("inconsistent survey health")
+    positioned = any(axis in point for axis in "xyz")
+    if positioned and any(type(point.get(axis)) not in (int, float)
+                          or not -1e6 <= point[axis] <= 1e6 for axis in "xyz"):
+        raise ValueError("invalid survey interruption position")
+    return dict(positioned=positioned, **hp)
+
+
 def _window(report):
     """Return time and event evidence without copying arbitrary journal text.
 
@@ -217,11 +243,13 @@ def _window(report):
                      "maxEventUs maxSliceUs over250 over500 windowSeconds elapsed comparisons diffNew")
     events, stop = report.get("events"), report.get("stop")
     if ((events is not None and type(events) is not bool)
-            or stop not in (None, "off", "time_limit", "error", "clock", "display", "identity")):
+            or stop not in (None, "off", "time_limit", "error", "clock", "display", "identity",
+                            "combat", "player_down")):
         raise ValueError("bad survey termination")
     if "windowSeconds" in cost or "elapsed" in cost or stop is not None:
         if (cost.get("windowSeconds") != 60 or not 0 <= cost.get("elapsed", -1) <= 60
-                or stop == "time_limit" and cost["elapsed"] != 60):
+                or stop == "time_limit" and cost["elapsed"] != 60
+                or stop in ("combat", "player_down") and cost["elapsed"] >= 60):
             raise ValueError("invalid survey interval")
     n, upper, tail = (cost.get(k, 0) for k in ("timed", "over250", "over500"))
     if any(type(v) is not int for v in (n, upper, tail)) or not tail <= upper <= n:
@@ -234,7 +262,10 @@ def _window(report):
     # crossing in an older export without the peak) shows some resolution.
     # Neither the 60 s wall timer nor a callback peak establishes that.
     limits = dict(p95=20*upper <= n, p99=100*tail <= n) if n and (peak or upper) else None
-    return dict(cost=cost, events_supported=events, stop=stop, slice_targets=limits)
+    window = dict(cost=cost, events_supported=events, stop=stop, slice_targets=limits)
+    if interruption := _interruption(report, stop):
+        window["interruption"] = interruption
+    return window
 
 
 def _indicator(summary):
@@ -323,7 +354,7 @@ def load_survey(db, raw, build):
     # Lost data or an incomplete window cannot support a negative search.
     # Still retain separately observed positives and explicit rejections.
     intact = (not cost.get("errors") and not cost.get("overflows")
-              and window["stop"] not in ("clock", "error")
+              and window["stop"] not in ("clock", "error", "combat", "player_down")
               and ("windowSeconds" not in cost or window["stop"] is not None))
     coverage = []
     for summary in stages.values():

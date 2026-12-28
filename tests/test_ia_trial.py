@@ -202,6 +202,20 @@ class TrialTests(unittest.TestCase):
                 self.sender.assert_not_called()
                 self.worker.assert_not_called()
 
+    def test_start_cannot_recover_over_a_zero_hp_opening(self):
+        # A stable healthy pair after death can be inspected. It must not
+        # convert a launch that began on a corpse into permission to act.
+        for flag, message in ((0, "Graveyard"), (64, "health unavailable")):
+            first = replace(self.initial, health=0, flags=flag)
+            stream = iter((first, sample(self.initial), sample(self.initial, 2)))
+            self.client.read = lambda: next(stream)
+            with self.assertRaisesRegex(Stop, message):
+                trial._preview(self.client, self.client.cursor())
+            self.sender.assert_not_called()
+            self.worker.assert_not_called()
+            stream = iter((first, sample(first)))
+            self.assertEqual(trial._preview(self.client).health, 0)
+
     def test_fresh_mode_rechecks_group_progress_before_reserving_input(self):
         self.initial = replace(self.initial, done=0)
         self.observe()

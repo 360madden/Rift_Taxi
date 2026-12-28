@@ -56,6 +56,21 @@ class Scope:
             raise ValueError("invalid adventure count")
 
 
+def health_stop(frame: Frame) -> str | None:
+    """Distinguish unavailable vitals from zero HP on the actual player.
+
+    The optical link rounds positive player health up to at least 1%.
+    Bit 64 also encodes a zero for missing data. Never infer a death
+    from that sentinel, another unit's HP or a historical result.
+    """
+    if frame.flags & 64:
+        return "Player health unavailable"
+    if not frame.health:
+        return ("Player health is zero. Check live status. If down, use Respawn or "
+                "Return to Graveyard and the angel. See /rifttaxi recovery.")
+    return None
+
+
 def require_zero(frame: Frame, opening: Frame) -> None:
     """Require a counted zero and no other progress, including across travel."""
     for sample in (opening, frame):
@@ -148,6 +163,11 @@ class Guard:
             self._stationary = frame.position
         elif math.dist(frame.position, self._stationary) > self.max_idle_displacement:
             self.stop("uncommanded movement while controls were idle")
+        # Group credit may arrive on a death, even after the IA clears.
+        # Check the live actor and motion first. Stop before credit or any
+        # further action, including when the initial zero is still armed.
+        if reason := health_stop(frame):
+            self.stop(reason)
         if self._opening is not None:
             try:
                 require_zero(frame, self._opening)
@@ -160,7 +180,7 @@ class Guard:
             self.stop("adventure count changed without a matching event")
         if frame.quest != s.quest:
             self.stop("adventure changed or disappeared")
-        if frame.blocked or not frame.health:
+        if frame.blocked:
             self.stop("player unavailable or interaction active")
         self.last, self.last_change = frame, now
         confirmed = not self._confirm

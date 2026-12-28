@@ -15,6 +15,7 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 | Command | Result |
 | --- | --- |
 | `/rifttaxi status` | Show the current character, full quest and objective, marker coordinates when available, contribution and next hint. |
+| `/rifttaxi recovery` | Read current HP, location, group and IA state. Show the next recovery step even with the panel hidden. |
 | `/rifttaxi survey` | Report the optional [passive study](IA_DISCOVERY.md#passive-ia-survey), including rows, lists, errors and overflows. |
 | `/rifttaxi survey check` | With the link off and panel hidden, preview the current unit search and its mode. This reads the player and current objective without listing nearby units or starting a timer. During a study it reports status. |
 | `/rifttaxi survey on` | Check the current IA again and show the starting search name. A fresh player outside combat, working clock, hidden panel, link off and searchable objective allow a window of up to 60 real seconds. An unavailable search leaves the previous study intact. Repeating the command during the window cannot extend it. Each load starts disabled. |
@@ -24,6 +25,19 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 | `/rifttaxi show`, `/rifttaxi hide` | Set panel visibility outside combat. With no argument, toggle it. Turn off **IA link** before hiding. |
 
 The distance at the right of the title is horizontal distance to the objective marker. A long name can be shortened on the panel. Use `status` to see the original. A missing objective count stays unknown. An explicit zero is shown. The selector checks for a fresh player, role and quest sample and leaves the game's own watch list alone.
+
+### When a patrol reaches the observer
+
+With 0.7.16, the first observed player combat or measured zero HP stops a passive survey. The add-on reports the stop in the local console. The study stays off even if combat clears. Take control immediately. The add-on cannot fight or move during an observation. A stopped minute is spent. Preserve the elapsed time and the journal before starting anything else.
+
+### Guardian death and return to Sanctum
+
+1. Check the live health bar and actual location first. Use `/rifttaxi recovery` for a fresh reading. A saved journal can still describe a corpse, and a return prompt can outlast the return. If alive in Sanctum, skip the teleport.
+2. At zero HP use **Respawn** if shown. If a spirit is away from the angel, use **Return to Graveyard**. Right-click the **Messenger of the Vigil**. Choose **Resurrect me** and confirm **Resurrect** with the normal penalty for this route. There is no need to run to the body.
+3. Check for positive HP on the same character. Resolve only the group joined for this test. Check the actual location again. When outside Sanctum, safely out of combat, and the current ability book shows **Soul Recall** bound to Sanctum and ready, cast it once. Allow the cast to finish. Verify arrival in Sanctum and positive HP separately. Preserve an existing party.
+4. Leave the controller stopped. A new run requires separate admission. Respect manual takeover at every step.
+
+The link reports only the actual player's health for this stop. A dead target can still be a valid loot target. Missing health is a separate refusal. Even a matching group completion on a zero-HP frame cannot qualify the attempt. The guide uses English client labels and makes no clicks or casts. It cannot identify the contents of a native dialog. A missing ability book blocks Recall guidance while the live player can still supply a health and location check.
 
 ### Choosing a quest
 

@@ -528,7 +528,7 @@ class DriverTests(unittest.TestCase):
             self.assertFalse(any(event[0] == "down" for event in p.events))
 
     def test_focus_cancel_and_identity_loss_mid_step_always_release(self):
-        for event in ("foreground", "stop", "zone", "complete"):
+        for event in ("foreground", "stop", "zone", "complete", "player_down"):
             p = Plant()
             p.frame = search(controls=5)
             p.driver.tick()
@@ -540,6 +540,10 @@ class DriverTests(unittest.TestCase):
                         p.cancelled = True
                     elif event == "complete":
                         p.frame = sample(p.frame, quest=999, finished=1, completed=222)
+                    elif event == "player_down":
+                        # Last-tick shared credit cannot keep W held or count
+                        # as our completion when the character has died.
+                        p.frame = sample(p.frame, health=0, quest=999, finished=1, completed=222)
                     else:
                         p.frame = sample(p.frame, zone=888)
             p.hook = changed

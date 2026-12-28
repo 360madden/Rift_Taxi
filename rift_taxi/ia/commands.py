@@ -22,6 +22,7 @@ from time import sleep as pause
 
 from ..console import Terminal, program
 from . import installation, launcher, runs, trial
+from .guard import health_stop
 from .link import Frame, Kind, Source
 from .navigation import area_distance
 from .policy import Click, permits, unsupported_objective
@@ -389,10 +390,10 @@ def _blocked_reason(frame: Frame) -> str | None:
     """Translate the add-on's unavailable bits, including ambiguous IA state."""
     reasons = [message for bit, message in (
         (4, "Player is AFK"), (8, "PvP is active"), (16, "Multiple Instant Adventures"),
-        (32, "Check open service windows"), (64, "Player health unavailable"),
+        (32, "Check open service windows"),
     ) if frame.flags & bit]
-    if not reasons and not frame.health:
-        return "Player health is zero"
+    if reason := health_stop(frame):
+        reasons.insert(0, reason)
     return " / ".join(reasons) or None
 
 
@@ -403,6 +404,8 @@ def _reported_control(frame: Frame) -> str | None:
     independent policy check so a blocked or stale ability recommendation
     cannot appear as available for an unrelated target.
     """
+    if health_stop(frame):
+        return None
     number = 9 if frame.recovery_ready else frame.action
     if not number or not permits(frame, Click(number, "preview")):
         return None
@@ -454,7 +457,7 @@ def preview_data(args):
             and not frame.combat):
         note = ("Waiting for a verified target. A marker alone cannot be used." if frame.named_interaction
                 else "No named interaction. The marker provides guidance only.")
-    return dict(objective=objective, health=frame.health, blocked=frame.blocked,
+    return dict(objective=objective, health=frame.health, blocked=frame.blocked or not frame.health,
                 otherObjectivesClear=frame.other_objectives_clear,
                 huntInProgress=bool(frame.kind == Kind.KILL and frame.objective and frame.total
                                     and frame.done is not None and frame.done > 0),

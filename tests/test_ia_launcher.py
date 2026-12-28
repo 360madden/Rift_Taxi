@@ -42,7 +42,8 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(launcher.addon_matches(self.game))
         self.assertEqual({path.name for path in launcher.source_files()},
                          {"RiftAddon.toc", "objectives.lua", "tasks.lua", "model.lua", "combat.lua",
-                          "utility.lua", "client.lua", "discovery.lua", "survey.lua", "actions.lua", "link.lua", "panel.lua"})
+                          "utility.lua", "recovery.lua", "client.lua", "discovery.lua", "survey.lua",
+                          "actions.lua", "link.lua", "panel.lua"})
         file = self.game/"tasks.lua"
         file.write_text("changed")
         with self.assertRaisesRegex(ValueError, "add-on"):

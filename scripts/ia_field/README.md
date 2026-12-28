@@ -123,6 +123,10 @@ For an existing saved study, run `python -B -m scripts.ia_field.history $db surv
 
 Check `coverage[].search` for each scene before interpreting a timed window.
 
+Starting with 0.7.16, `stop` can also be `combat` or `player_down`. These observations end before 60 seconds. Use `cost.elapsed` for the actual interval. The importer reports whether the observer was positioned and any measured health pair in `interruption`. The original private study keeps the observer's zone and any full XYZ. Neither stop can add a negative search site, even after a full sweep.
+
+When available, `RiftTaxiJournal.recovery` holds the latest incident in this UI session. Its `down`, `alive` and `home` snapshots keep the player at each observed transition with a frame time, zone, location and complete position when known. The first new alive sample can already be in Sanctum. No resurrection method or cause of travel is inferred. Archive the journal before another UI save. These observations never supply NPC positions or verified interactions.
+
 | Result | Evidence |
 | --- | --- |
 | `no_subject` | The stage had no usable name to search for. |

@@ -17,7 +17,7 @@ import re
 from ..ability_facing import IA_FACING_BUILD
 from . import audit, runs
 from .evidence import Observations
-from .guard import Scope
+from .guard import Scope, health_stop
 from .journal import identity
 from .link import Frame, Source
 
@@ -70,6 +70,9 @@ def _reason(text, *, lost=False):
     if lost:
         return "lost_zero"
     for needle, reason in (
+        # "zero" by itself means shared objective progress at launch.
+        # Preserve an actual zero-HP stop separately, including the site.
+        ("player health is zero", "player_down"),
         ("no usable interaction", "no_interaction"), ("course feedback", "course_feedback"),
         ("stationary facing", "stationary_facing"), ("grade or fall", "grade"),
         ("speed", "speed"), ("hover", "hover"), ("settle", "settling"),
@@ -171,6 +174,14 @@ class _Timeline:
         case["frames"] += 1
         name = frame.source.name.lower()
         self.counts[name] += 1
+        if health_stop(frame):
+            # Retain the final position even if the new quest has already
+            # replaced this one. Do not count its hits or give a missing
+            # health value the weight of a measured minimum.
+            if not frame.flags & 64:
+                case["minimumHealth"] = 0
+            self.terminal = True
+            return
         if frame.finished == (first.finished+1) % 256 and frame.completed == first.quest:
             self.terminal = True
             return
@@ -280,9 +291,14 @@ class _Timeline:
         """Record group, audited, and full fresh evidence at separate levels."""
         case = self.case
         event = result.get("completed") is True and not result.get("lateQuestEvent")
+        reason = result.get("reason")
+        if event and self.last and (unavailable := health_stop(self.last)):
+            # Prior companions could publish shared credit on death. The
+            # original receipt is unchanged, but cannot qualify a trip.
+            event, reason = False, unavailable
         _require(not event or (self.terminal and self.previous))
         case.update(event=event, review="event_only" if event else "stopped",
-                    reason="completion" if event else _reason(result.get("reason")))
+                    reason="completion" if event else _reason(reason))
         tick, span = None, None
         if event:
             # The 24-bit centisecond clock wraps. Only a short interval

@@ -77,6 +77,38 @@ class GuardTests(unittest.TestCase):
         with self.assertRaisesRegex(Stop, "unexpected displacement"):
             guard.accept(sample(self.first, position=(x, y, z+12)), 10.1, step_in_progress=True)
 
+    def test_zero_player_health_precedes_credit_and_never_rearms(self):
+        # A group completion can appear on the very frame the player dies.
+        # A following healthy sample must not revive that input lease.
+        for flags, message in ((0, "Player health is zero"), (129, "Player health is zero"),
+                               (64, "health unavailable")):
+            guard = self.new()
+            guard.accept(self.first, 10)
+            with self.assertRaisesRegex(Stop, message) as stopped:
+                guard.accept(sample(self.first, health=0, flags=flags, finished=1,
+                                    completed=self.first.quest, quest=0), 10.1)
+            self.assertFalse(stopped.exception.completed)
+            self.assertEqual(guard.last, self.first)
+            with self.assertRaises(Stop) as later:
+                guard.accept(sample(self.first, 2), 10.2)
+            self.assertIs(later.exception, stopped.exception)
+
+    def test_only_valid_player_zero_is_recovery_evidence(self):
+        # A lootable corpse and a missing maximum both encode a zero byte.
+        # Neither justifies a player resurrection message.
+        from rift_taxi.ia.commands import _blocked_reason
+        from rift_taxi.ia.study import _reason
+        body = replace(self.first, health=0, flags=0)
+        self.assertIn("Graveyard", _blocked_reason(body))
+        self.assertEqual(_reason(_blocked_reason(body)), "player_down")
+        self.assertIsNone(_blocked_reason(replace(body, health=1, target_health=0)))
+        self.assertEqual(_blocked_reason(replace(body, flags=64)), "Player health unavailable")
+        self.assertNotEqual(_reason("cannot confirm zero at landing"), "player_down")
+        guard = self.new()
+        guard.accept(self.first, 10)
+        with self.assertRaisesRegex(Stop, "player, zone or link changed"):
+            guard.accept(sample(body, actor=1), 10.1)
+
     def test_new_event_settles_only_the_bound_quest(self):
         for completed in (0, 222, 444):
             guard = self.new()

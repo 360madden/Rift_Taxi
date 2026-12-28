@@ -144,7 +144,7 @@ function taxi.linkPacket(s,seq)
         -- Clamping or truncating malformed values can manufacture zero.
         push(type(n)=="number" and n>=0 and n<65535 and n%1==0 and n or 65535,2)
     end
-    local unavailable=not p.health or not p.healthMax or p.healthMax<=0
+    local unavailable=not taxi.life(p)
     local flags=(p.combat and 1 or 0)+(s.casting and 2 or 0)+(p.afk and 4 or 0)
         +(p.pvp and 8 or 0)+(s.ambiguous and 16 or 0)+(interacting() and 32 or 0)
         +(unavailable and 64 or 0)+(Inspect.System.Secure()~=false and 128 or 0)

@@ -50,6 +50,8 @@ Open the new HTML file in a browser. It contains the selected page, any explicit
 
 ## Read a case
 
+A stopped attempt with reason `player_down` preserves the player's last position separately from any objective or target. Zero HP on the last frame rules out a personal clear even when the group counter advanced. Missing vitals can stop the trial but cannot supply a zero for the measured minimum. Preserve preexisting archives and original files when comparing earlier results with the newer replay. A [passive observation interrupted by danger](../scripts/ia_field/README.md#retained-observation-study) remains a separate journal study.
+
 | Review | What the evidence supports |
 | --- | --- |
 | transfer_only | A travel receipt without a field trial. A stopped transfer can have a landing or loss of zero. |

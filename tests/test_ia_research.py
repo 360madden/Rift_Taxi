@@ -220,6 +220,29 @@ class StudyTests(unittest.TestCase):
         self.assertFalse(visit["replay"])
         self.assertEqual(self.cli()["totals"]["matchedTrips"], 0)
 
+    def test_death_on_a_shared_event_preserves_stop_site_without_credit(self):
+        # A legacy result could claim a clear on the frame reporting death.
+        # The final frame can carry another quest and unrelated counters.
+        # Keep the last player point, never the new quest's contribution.
+        for flag, reason in ((0, "player_down"), (64, "health")):
+            with self.subTest(flag=flag):
+                trial = self.fixture()
+                # Distinct admission bytes keep the two synthetic runs
+                # separate in the append-only archive.
+                trial.interaction(2 if flag else 1)
+                final = trial.events[-2]["frame"]
+                final.update(health=0, flags=flag, position=[18., -9., 3.])
+                trial.flush()
+                run = next(row for row in self.cli("--folder", trial.root)["runs"]
+                           if row["reason"] == reason)
+                visit = self.cli("--case", run["id"])["case"]
+                self.assertFalse(visit["event"])
+                self.assertFalse(visit["replay"])
+                self.assertEqual(visit["locations"][-1]["role"], "stop")
+                self.assertEqual(visit["locations"][-1]["xyz"], final["position"])
+                self.assertEqual(visit["minimumHealth"] == 0, not flag)
+                self.assertEqual(visit["review"], "stopped")
+
     def test_travel_only_location_never_becomes_field_admission(self):
         trial = self.root/"skipped"
         (trial/"travel").mkdir(parents=True)

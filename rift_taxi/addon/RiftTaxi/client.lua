@@ -122,9 +122,13 @@ local function fightingMember(key,p,id)
         and (ally.health or 0)>0 and (taxi.distance(p,ally) or math.huge)<=65
 end
 
-function taxi.sample(at)
+function taxi.sample(at,watchPlayer)
     local p = taxi.player()
     if not p then return nil, "Waiting for player and zone" end
+    -- Passive abort only. A missing target, quest or ability book may
+    -- invalidate the full sample but must not hide contact with a patrol.
+    -- Reuse both existing player reads without another unit request.
+    if watchPlayer then watchPlayer(p) end
     local id = Inspect.Unit.Lookup("player.target")
     local raw = id and detail(Inspect.Unit.Detail, id)
     local t = raw and fields(raw, "id name health healthMax coordX coordY coordZ " ..
@@ -134,8 +138,10 @@ function taxi.sample(at)
     local abilities, n, retry = book(p,at)
     if not abilities then return nil, "Refreshing ability book" end
     local after = taxi.player()
+    if after and watchPlayer then watchPlayer(after) end
     if not after or after.id ~= p.id or after.zone ~= p.zone or after.shard ~= p.shard
         or after.name ~= p.name or after.calling ~= p.calling or after.role ~= p.role
+        or taxi.life(after) ~= taxi.life(p) or not not after.combat ~= not not p.combat
         or id ~= Inspect.Unit.Lookup("player.target") or (id and (not t or t.id ~= id)) then
         return nil, "Player or target changed"
     end

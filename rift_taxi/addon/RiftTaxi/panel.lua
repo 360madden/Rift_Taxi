@@ -251,6 +251,9 @@ local function draw(s)
     elseif s.target and s.target.name then
         hint = hint.."    /    "..s.target.name
     end
+    if s.recoveryGuide then
+        hint,urgent=s.recoveryGuide[1],true
+    end
     if urgent then lines[6]:SetFontColor(1,.55,.35)
     else lines[6]:SetFontColor(.42,.91,.73) end
     lines[6]:SetText(fit(hint,60))
@@ -312,6 +315,20 @@ local function measure(stats,start,event)
     end
 end
 
+-- A passive minute ends at the first observed danger. Unlike Secure,
+-- combat and a measured player zero are evidence to stop even when
+-- another part of this observation fails. Keep the first stop and its
+-- own position. The real deadline always wins over a late notification.
+local function watchPlayer(p)
+    if not survey or not sameStudyOwner(p) then return end
+    local down=taxi.life(p)=="down"
+    if not (down or p.combat) or not inWindow() then return end
+    stopStudy(down and "player_down" or "combat")
+    study.interruption=taxi.recoveryPoint(p,Inspect.Time.Frame())
+    if down then print("RIFT Taxi   Survey stopped at zero HP. Check /rifttaxi recovery.")
+    else print("RIFT Taxi   Survey stopped for combat. Take control now.") end
+end
+
 local function studyTick()
     local start=inWindow()
     if not start then return end
@@ -355,7 +372,7 @@ local function surveyCommand(verb)
             return
         end
         local s,current=fresh()
-        if not s or current.combat then
+        if not s or current.combat or taxi.life(current)~="alive" then
             print("RIFT Taxi   Wait for a fresh player outside combat.")
             return
         end
@@ -389,6 +406,11 @@ local function surveyCommand(verb)
         study,studyOwner=survey.book,taxi.current.player
         study.stats.elapsed,study.stats.windowSeconds=0,studySeconds
         study.events=not not (attached.full and attached.partial and attached.none)
+        -- Even a first-tick interruption before the next complete sample
+        -- must leave its stop and elapsed time in this character's journal.
+        if saved and RiftTaxiJournal and sameStudyOwner(RiftTaxiJournal.player) then
+            RiftTaxiJournal.discovery=study
+        end
     end
     local stats=study and study.stats
     local state=survey and "on" or "off"
@@ -407,10 +429,13 @@ local function update()
     local now = Inspect.Time.Frame()
     if now >= last and now - last < (taxi.linkEpoch and .10 or .20) then return end
     last, seq = now, seq + 1
-    local frame, reason = taxi.sample(now)
+    local watching=survey and studyOwner
+    local frame, reason = taxi.sample(now,watching and watchPlayer)
     if not frame then waiting(reason) return end
-    local s = taxi.observe(frame, prior, card:GetVisible() and taxi.findNearby)
+    watching=watching and sameStudyOwner(frame.player)
+    local s = taxi.observe(frame, prior, card:GetVisible() and taxi.life(frame.player)=="alive" and taxi.findNearby)
     prior = nil
+    local incident=taxi.observeRecovery(s,watching)
     s.slots, s.eligible, s.interrupt = taxi.profile(s.abilities)
     s.bound = taxi.sync(s, card:GetVisible())
     taxi.syncTarget(s,card:GetVisible())
@@ -424,7 +449,7 @@ local function update()
     if saved then
         RiftTaxiJournal = {version=2, at=now, seq=seq, player=s.player, abilities=s.abilities,
             learned=s.learned, quests=s.quests, completions=s.log, changes=s.changes, turnIns=s.turnIns,
-            slots=s.slots, interrupt=s.interrupt, bound=s.bound, discovery=study}
+            slots=s.slots, interrupt=s.interrupt, bound=s.bound, discovery=study, recovery=incident}
     end
 end
 
@@ -482,9 +507,32 @@ local function slash(_,args)
     if verb=="help" then
         print("/rifttaxi   Toggle panel   |   show   hide   status   next   auto")
         print("next cycles watched quests. auto restores automatic selection.")
+        print("recovery   Check live HP, location, party and return guidance.")
         print("survey   survey check   survey on   survey off    60 s hidden panel IA observations only.")
     elseif verb=="survey" or verb=="survey check" or verb=="survey on" or verb=="survey off" then
         surveyCommand(verb)
+    elseif verb=="recovery" then
+        -- Re-read the player, even between panel ticks. A previously
+        -- saved death or a leftover teleport question is never current.
+        local current=taxi.player()
+        if not current then
+            print("RIFT Taxi   Waiting for a fresh character sample.")
+            return
+        end
+        local s=taxi.current
+        local age=s and Inspect.Time.Frame()-s.at
+        if not (s and age>=0 and age<.35 and taxi.sameOwner(s.player,current)
+            and s.player.role==current.role) then s=nil end
+        local party=false
+        for i=1,20 do
+            local unit=Inspect.Unit.Lookup(string.format("group%02d",i))
+            if unit and unit~=current.id then party=true break end
+        end
+        print("RIFT Taxi   "..plain(current.locationName or current.zone).."   "
+            ..(taxi.life(current) and current.health.."/"..current.healthMax.." HP" or "HP unknown")
+            ..(party and "   Grouped" or "   No other group member seen")
+            ..(not s and "   IA unknown" or (s.quest or s.ambiguous) and "   IA active" or "   No active IA"))
+        for _,line in ipairs(taxi.recoveryGuide(s,current)) do print("RIFT Taxi   "..line) end
     elseif verb=="status" then
         if not fresh() or not details then
             print("RIFT Taxi   Waiting for a fresh character sample.")
