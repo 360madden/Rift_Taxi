@@ -72,6 +72,105 @@ class LocationTests(unittest.TestCase):
                       ("--before-point", 1), ("--stage", 1, "--before-point", 0)):
             self.cli(*field, error=True)
 
+    def test_shared_marker_requires_a_common_save_and_complete_stage_and_geometry(self):
+        other_zone = "z1000000100000002"
+        across = OTHER.replace(history.Z, other_zone)
+        cases = (
+            across.replace("ridge", "side"),
+            across.replace("Ridge", "Plain"),
+            across.replace("total=8", "total=9"),
+            across.replace("Kill guards", "Aid guards"),
+            across.replace(history.Q, "q0000000300000005"),
+            across.replace("y=5,", ""),
+            across.replace("radius=60", "radius=50"),
+            across.replace("x=10,", "x=11,"),
+        )
+        self.save(with_points(ROW, *cases))
+        # Separate files, and another character reporting the identical pair,
+        # must never establish a transfer correlation for this stage.
+        self.save(with_points(across))
+        self.save(with_points(ROW, across).replace("secretID", "secretID2"))
+        initial = self.cli("--stage", 1)["stage"]
+        self.assertEqual(initial["sharedMarkers"], [])
+        # Add a common file. A second unrelated marker and a copy of the
+        # original observer must preserve both areas and all distinct points.
+        moved = OTHER.replace("radius=60", "radius=45")
+        stage = self.save(with_points(ROW, moved, across), "--stage", 1)["stage"]
+        witness, = stage["sharedMarkers"]
+        self.assertEqual(witness["marker"], [10,5,20,60])
+        self.assertEqual(witness["otherZone"], other_zone)
+        first, second = stage["points"]
+        self.assertEqual(first["id"], initial["points"][0]["id"])
+        self.assertEqual(first["copies"], 2)
+        self.assertEqual(second["marker"][3], 45)
+        peer = self.cli("--stage", witness["otherStage"])["stage"]
+        self.assertEqual(peer["sharedMarkers"][0]["otherStage"], 1)
+        # Warn even when the paired stage falls outside the selected page.
+        before = self.db.read_bytes()
+        code, out, _ = invoke("ia", "research", "--stage", "1", "--limit", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("observer zone", out.lower())
+        self.assertIn(other_zone, out)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_older_marker_witness_identifies_the_exact_point_on_another_page(self):
+        peer = ROW.replace(history.Z, "z1000000100000002")
+        self.save(with_points(ROW, peer))
+        self.save(with_points(*(peer.replace("at=20", "at="+str(i)).replace("x=10,", "x=150,")
+                                for i in range(192))))
+        witness, = self.cli("--stage", 1)["stage"]["sharedMarkers"]
+        page = self.cli("--stage", 2)["stage"]
+        self.assertNotIn(witness["otherPoint"], [r["id"] for r in page["points"]])
+        self.assertEqual(page["sharedMarkers"], [])
+        earlier = self.cli("--stage", 2, "--before-point", page["beforePoint"])["stage"]
+        self.assertEqual(earlier["points"][0]["id"], witness["otherPoint"])
+        self.assertEqual(earlier["sharedMarkers"][0]["otherPoint"], 1)
+
+    def test_full_marker_ring_checks_peer_sources_together(self):
+        from rift_taxi.ia import locations
+        self.save(with_points(*(ROW.replace("x=10,", f"x={100+i},") for i in range(192))))
+        trace = []
+        with closing(sqlite3.connect(self.db.as_uri()+"?mode=ro", uri=True)) as db:
+            db.set_trace_callback(trace.append)
+            stage = locations.detail(db, 1)
+        self.assertEqual(len(stage["points"]), 192)
+        self.assertEqual(stage["sharedMarkers"], [])
+        # No per-indicator joins across every save in a full ring.
+        self.assertLess(len(trace), 10)
+
+    def test_different_markers_in_one_save_cannot_connect_matching_markers_in_two(self):
+        self.save(with_points(ROW))
+        other = ROW.replace(history.Z, "z1000000100000002")
+        # A local row exists in the same save as the other observer zone.
+        # Its geometry differs from the one that matched in the first save.
+        second = OTHER.replace("radius=60", "radius=20")
+        stage = self.save(with_points(second, other), "--stage", 1)["stage"]
+        self.assertEqual(stage["sharedMarkers"], [])
+        self.assertEqual(self.cli("--stage", 2)["stage"]["sharedMarkers"], [])
+        stage = self.save(with_points(ROW, second, other), "--stage", 1)["stage"]
+        self.assertEqual(len(stage["sharedMarkers"]), 1)
+        self.assertEqual(stage["sharedMarkers"][0]["marker"][3], 60)
+
+    def test_survey_links_follow_all_visible_source_memberships(self):
+        # The representative digest of one shared point cannot link both
+        # copies on its own. The third save has no same-zone change.
+        self.save(history.SURVEY)
+        self.save(history.SURVEY + "  ")
+        report = self.root/"linked.html"
+        # Drop every change. A matching active quest is insufficient.
+        no_match = (history.SURVEY.split("changes={")[0] + "changes={},discovery={"
+                    + history.SURVEY.split("discovery={")[1])
+        self.save(no_match, "--stage", 1, "--report", report)
+        payload = json.loads(report.read_text(encoding="utf8").split(
+            '<script id="evidence" type="application/json">')[1].split("</script>")[0])
+        stages = {v["id"]:v for v in payload["stages"]}
+        self.assertEqual(stages[1]["surveySaves"], [1, 2])
+        self.assertEqual(stages[2]["surveySaves"], [])
+        self.assertEqual(stages[3]["surveySaves"], [])
+        self.assertEqual(stages[1]["sharedMarkers"], [
+            dict(marker=[10,5,20,60], otherStage=2, otherPoint=2, otherZone="z1000000100000002")])
+        self.assertEqual(len({r["sourceSHA256"] for r in stages[1]["points"]}), 1)
+
     def test_named_classification_is_distinct_from_actual_unit_coordinates(self):
         one = ROW.replace('reason="objective"', 'reason="attacker"').replace(
             "hits=9", 'unit={role="attacker",x=12,y=17,z=99,id="private-unit"},hits=9')

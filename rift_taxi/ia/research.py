@@ -386,6 +386,7 @@ def _export(db, data, path):
         ids[selected_stage] = None
     for number in ids:
         stage = data["stage"] if selected_stage == number else locations.detail(db, number)
+        stage = locations.for_export(db, stage, surveys)
         remaining -= len(_json(stage))
         _require(remaining >= 0, "Report too large. Select a smaller page with --limit and --offset.")
         stages.append(stage)
@@ -410,6 +411,11 @@ def _show(data, term):
         item = data["stage"]
         term.line(f"Stage {item['id']}   {item['name']}   {item['label']}   {item['zone']}")
         term.line(f"{item['samples']} samples across {item['sources']} journal saves")
+        if any(point["marker"] for point in item["points"]):
+            term.line("The recorded zone is the observer zone. Marker zones are unverified.")
+        for shared in item["sharedMarkers"]:
+            term.line(f"Marker {shared['marker']} also appeared in observer zone {shared['otherZone']} "
+                      f"on stage #{shared['otherStage']} at point #{shared['otherPoint']} in the same save.")
         for point in item["points"]:
             role = point["role"] or "no target role"
             term.line(f"#{point['id']}   observer XYZ {point['feet']}   {role}   {point['name'] or ''}   "

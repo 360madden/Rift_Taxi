@@ -31,6 +31,23 @@ From the Taxi root run `python -B -m scripts.ia_field.range_audit PATH` on the p
 - The historical median position acquisition took 20.283 ms. Same-row position completion to name completion took 327.403 to 1,315.449 ms, median 534.798 ms. 110 of 113 exceeded the 350 ms status window. This comparison measures sequential read latency only. No name authorizes action.
 - No replayable matching RR2 NPC survey wires were found. All seven Taxi trials are later than the retained native sessions. There is no paired recall measurement for the add-on or for build 1185.
 
+## Distance at the first destination sample
+
+The [stage archive](IA_DEVELOPMENT_HISTORY.md#survey-saves-and-stage-positions) supplies 503 distinct journal changes. A 28 December offline review read the original order in each of 36 saved journals. An eligible pair required two adjacent observed positions in different zones with increasing frame time and the same full quest key, title, typed slot, normalized instruction and total. Dedupe both points together. There were 22 pairs out of the Sanctum zone and two in the reverse direction. The latter are excluded below.
+
+| Shared progress at the boundary | Pairs | With marker | Center beyond 120 m XZ | Center beyond 120 m 3D | Nearest edge beyond 120 m XZ | Already inside in XZ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zero on both sides | 14 | 14 | 8 | 8 | 3 | 5 |
+| Positive after transition | 5 | 5 | 1 | 1 | 0 | 4 |
+| No usable counter | 3 | 2 | 1 | 1 | 1 | 1 |
+| Total | 22 | 21 | 10 | 10 | 4 | 10 |
+
+Horizontal edge distance is the greater of zero and center separation minus the reported radius. Distances use approximate metres. With multiple areas this measures only the recorded marker. The observed pairs can bracket a long gap and cannot certify a fresh departure, immediate landing, credit, travel or a visible NPC. No sample in the change set had a separate unit XYZ. The six records with markers while still in the Sanctum zone show why the observer's location must stay separate from the marker.
+
+Start with the applicable area, stage and supported terrain. Of ten first positions with distant centers, six already had the nearer edge within 120 m. Enlarging a local unit query cannot establish a route or make an unpublished entity appear. Three of the four remaining areas had no zone tiles in the pinned 1182 sight layer. In the fourth, Storm Chasers, 29 of 72 evenly spaced points eight metres inside the circle were within the 210 m travel radius. None of those 29 had a floor in that layer. Missing coverage leaves a route unresolved.
+
+The same offline review compared just the passive Lua name plan across 0.7.16, 0.7.17 and 0.7.18. All three agreed on the 121 objective-labelled samples across five names and gave no match on the 143 attacker and two assist samples. The other 237 had no classified name. Enthralled Howler matched 14 rows for Dustwind Howlers and remained an attacker in 37 rows for Drilling for Gems in the same zone. These labels came from related rules. This is a regression check with no independent measurement of unseen NPCs or credit.
+
 ## What a published target means
 
 `client.lua` samples the actual target independently. Optional active search inspects up to 48 new client-listed IDs per second plus a previous winner, with intervening winner rechecks. It can be suppressed by a hold, combat, another qualified target, an incomplete journal or the post-use delay. Eligibility still requires the specific task rules and a 3D distance at most 120. A false specifier can represent an unaddressable unit. Losing an addressable specifier or gaining an owner revokes that candidate.

@@ -131,6 +131,77 @@ def page(db, totals, bounds):
     return [_summary(db, *row) for row in rows]
 
 
+def _placeholders(values):
+    # Bind only IDs on the visible page (at most 192 points or 129 saves).
+    return ",".join("?" for _ in values)
+
+
+def _shared_markers(db, stage):
+    """Find one witness per marker, even outside this page of stages.
+
+    The change records the observer's zone. A marker can be visible before
+    transport. An identical marker on the same objective in two observer
+    zones in a single journal is a warning, never a destination assignment.
+    Require common source bytes, so two owners or independent saves cannot
+    supply each other's evidence. The raw stage remains unchanged.
+    """
+    groups = {}
+    for p in stage["points"]:
+        if p["marker"]:
+            groups.setdefault(tuple(p["marker"]), []).append(p["id"])
+    fields = ("quest", "name", "slot", "label", "total")
+    if not groups:
+        return
+    # Read peer rows once for this entire page, even with 192 distinct
+    # centers and many overlapping journal saves. Membership is indexed in
+    # both directions. The IN subqueries deduplicate before reading bodies.
+    ids = [p["id"] for p in stage["points"] if p["marker"]]
+    sql = f"""SELECT p.id,p.stage,s.body,p.body FROM journal_points p
+        JOIN journal_stages s ON s.id=p.stage
+        WHERE p.stage<>? AND p.id IN (
+            SELECT point FROM point_sources WHERE digest IN (
+                SELECT digest FROM point_sources WHERE point IN ({_placeholders(ids)})))
+        ORDER BY p.id"""
+    for number, other, body, sample in db.execute(sql, (stage["id"], *ids)):
+        marker = json.loads(sample)["marker"]
+        points = groups.get(tuple(marker or ()))
+        if not points:
+            continue
+        peer = json.loads(body)
+        if peer["zone"] == stage["zone"] or any(peer[k] != stage[k] for k in fields):
+            continue
+        # The common save above might refer only to a different marker
+        # on this page. Confirm the exact shared geometry before linking.
+        if len(points) != len(ids):
+            same = f"""SELECT 1 FROM point_sources a JOIN point_sources b USING(digest)
+                       WHERE a.point=? AND b.point IN ({_placeholders(points)}) LIMIT 1"""
+            if not db.execute(same, (number, *points)).fetchone():
+                continue
+        yield dict(marker=marker, otherStage=other, otherPoint=number, otherZone=peer["zone"])
+        del groups[tuple(marker)]
+        if not groups:
+            return
+
+
+def for_export(db, stage, surveys):
+    """Link all and only visible saves containing a displayed point.
+
+    The representative source on the point can be any earlier copy.
+    Intersect the bounded pages in SQLite rather than exporting every
+    journal digest. Preserve the selected CLI page without modifying it.
+    """
+    fields = ("quest", "zone", "slot", "label", "total")
+    saves = {book["sourceSHA256"]:book["id"] for book in surveys
+             if any(all(stage[k] == scene[k] for k in fields) for scene in book["stages"])}
+    ids = [p["id"] for p in stage["points"]]
+    linked = []
+    if ids and saves:
+        sql = f"""SELECT DISTINCT digest FROM point_sources
+                  WHERE digest IN ({_placeholders(saves)}) AND point IN ({_placeholders(ids)})"""
+        linked = sorted(saves[h] for h, in db.execute(sql, (*saves, *ids)))
+    return dict(stage, surveySaves=linked)
+
+
 def detail(db, number, before=None):
     """Return at most one ring, oldest import first, with a stable older cursor.
 
@@ -150,4 +221,5 @@ def detail(db, number, before=None):
     result["beforePoint"] = rows[_PAGE-1][0] if len(rows) > _PAGE else None
     result["points"] = [dict(json.loads(body), id=i, sourceSHA256=source, copies=count)
                         for i, body, source, count in reversed(rows[:_PAGE])]
+    result["sharedMarkers"] = list(_shared_markers(db, result))
     return result
