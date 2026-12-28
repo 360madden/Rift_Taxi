@@ -13,7 +13,7 @@ import re
 
 MAX_BYTES = 2_000_000
 _TOKEN = re.compile(r'\s*("(?:[^"\\\r\n]|\\.)*"|[a-zA-Z_][a-zA-Z0-9_]*|'
-                    r'-?[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?|[{},=])')
+                    r'-?[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?|[{},=\[\]])')
 
 
 def literal(data: bytes):
@@ -48,7 +48,19 @@ def literal(data: bytes):
             return item
         row, number = {}, 1
         while parts[i] != "}":
-            if parts[i+1] == "=":
+            if parts[i] == "[":
+                # Sparse objectives and indicators can be serialized as
+                # [7] or ["7"]. Preserve Lua's key type. Accept precisely
+                # one integer or quoted string, never a key expression.
+                token = parts[i+1]
+                if parts[i+2:i+4] != ["]", "="] or not (
+                        token.startswith('"') or re.fullmatch(r"-?[0-9]{1,16}", token)):
+                    raise ValueError("invalid literal table key")
+                key = json.loads(token)
+                if type(key) is int and abs(key) >= 2**53:
+                    raise ValueError("invalid numeric table key")
+                i += 4
+            elif parts[i+1] == "=":
                 key = parts[i]
                 if not key.isidentifier():
                     raise ValueError("invalid key in table")
@@ -80,7 +92,7 @@ def _rows(value, maximum):
             or set(value) != set(range(1, len(value)+1))
             or not all(isinstance(v, dict) for v in value.values())):
         raise ValueError("Invalid journal sequence.")
-    return tuple(value.values())
+    return tuple(value[i] for i in range(1, len(value)+1))
 
 
 def _text(value, bound=256):
@@ -163,9 +175,13 @@ def evidence(data: bytes):
     matching quest, zone and frame time. Unknown objective damage remains
     unknown. The event's absolute server timestamp is optional.
     """
+    return evidence_from_document(literal(data))
+
+
+def evidence_from_document(doc):
+    """Validate the same bounded literal once when also indexing a saved survey."""
     from .discovery import Stage
     from .link import fingerprint
-    doc = literal(data)
     p, version = doc.get("player"), doc.get("version")
     if type(version) is not int or version not in (1, 2) or not isinstance(p, dict):
         raise ValueError("Unsupported character journal.")

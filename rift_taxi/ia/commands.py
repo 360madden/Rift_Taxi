@@ -154,7 +154,14 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--sync", action="store_true", help="index finished launcher attempts")
         parser.add_argument("--check", action="store_true",
                             help="compare original receipts and replay with the index, read only")
-        parser.add_argument("--case", type=int, metavar="ID", help="show one route, targets and actions")
+        detail = parser.add_mutually_exclusive_group()
+        detail.add_argument("--case", type=int, metavar="ID", help="show one route, targets and actions")
+        detail.add_argument("--survey", type=int, metavar="ID",
+                            help="show one survey snapshot, search evidence and saved locations")
+        detail.add_argument("--stage", type=int, metavar="ID",
+                            help="show saved player positions and counters for one exact stage")
+        parser.add_argument("--before-point", type=int, metavar="ID",
+                            help="read older positions for --stage, excluding this sample ID")
         parser.add_argument("--report", type=Path, metavar="NEW.html",
                             help="save a private offline map and timeline for this page and linked records")
         parser.add_argument("--limit", type=int, default=20, help="1 to 128 items per list (default 20)")

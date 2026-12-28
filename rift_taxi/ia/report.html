@@ -29,6 +29,8 @@
     <div class="switch" id="sections">
       <button id="attempts" type="button" aria-pressed="true">Attempts</button>
       <button id="journal" type="button" aria-pressed="false">Journal</button>
+      <button id="surveys" type="button" aria-pressed="false">Surveys</button>
+      <button id="stages" type="button" aria-pressed="false">Stages</button>
     </div>
     <input type="search" id="search" autocomplete="off" aria-label="Find a visit" placeholder="Search title, case or quest ID">
     <select id="filter" aria-label="Filter outcomes"></select>
@@ -41,6 +43,7 @@
       <div id="eyebrow" class="overline"></div>
       <div class="title"><h1 id="name"></h1><span id="review"></span></div>
       <p id="subtitle"></p>
+      <select id="scene" aria-label="Survey stage" hidden></select>
       <div id="stats"></div>
       <div class="split">
         <section class="card mapcard" aria-label="Recorded positions">
@@ -55,6 +58,10 @@
           </div>
           <div id="location" aria-live="polite"></div>
           <div id="layers" aria-label="Map layers"></div>
+          <div id="comparison" hidden>
+            <h3>Areas from the saved position</h3>
+            <div class="scroll"><table id="areas" aria-label="Horizontal area comparison at save"></table></div>
+          </div>
           <div id="timebox">
             <div class="seek">
               <button type="button" id="previous" aria-label="Previous action">&#8592;</button>
@@ -84,7 +91,9 @@
       <details class="card meta">
         <summary>Evidence and limitations</summary>
         <dl id="meta"></dl>
-        <p>The field clock begins after travel. The position list includes hit and counter changes. Action times mark releases. Action coordinates come from the earlier proposal. X and Z are horizontal client coordinates. Y is height. A dash means unknown. The area radius can be capped at 255. Lines connect observations and do not establish safe paths.</p>
+        <p id="surveyNote" hidden>Survey results describe returned samples. A missing name or zone leaves coverage unresolved. The first survey marker, locations from the saved quest, earlier journal changes and emergency stops have separate roles. Matching stage details do not prove they came from the same visit. Missing-zone points show only a projection in the observer’s coordinates. Map distances are approximate metres in client coordinates. X and Z define the horizontal projection. Height is the difference from the observer to the center. Earlier counts refer to the original nearest marker. Overlapping circles are independent. Repeated saves of one book share a record number. Neither a book nor a saved file counts as a clear.</p>
+        <p id="stageNote" hidden>Each row preserves one saved change. Point numbers follow archive import order. The target column describes what the player targeted from that position. Only an explicit unit position receives a separate dot. Marker centers may have been recorded at different times. Area numbers follow a matching survey in this copy. An M prefix means only a local marker label is available. Neither proximity nor a change in the shared counter establishes personal credit. The same point may appear in several saves, an event, or a survey.</p>
+        <p id="routeNote">The field clock begins after travel. The position list includes hit and counter changes. Action times mark releases. Action coordinates come from the earlier proposal. X and Z are horizontal client coordinates. Y is height. A dash means unknown. The area radius can be capped at 255. Lines connect observations and do not establish safe paths.</p>
         <p>A group counter can advance without personal credit. Recorded player and objective hits come from changes in the active frame counters. Even a complete offline replay cannot prove a live or solo clear.</p>
       </details>
     </article>

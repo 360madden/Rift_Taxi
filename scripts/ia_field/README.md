@@ -121,7 +121,7 @@ Example query for this fictional study. The result is an unknown-height referenc
 
 For an existing saved study, run `python -B -m scripts.ia_field.history $db survey $journal --build 1185` only if a separate record of that session identifies 1185. This is a declared build. The add-on cannot authenticate it. The importer uses the same bounded data-only parser as the practice tool. An independent exact stage is still required for lookup. When reviewing a previous import, use a fresh catalog and preserve the original. Reimporting does not delete earlier failure records.
 
-Check `coverage[].search` for each scene before interpreting a timed window.
+Check `coverage[].search` for each scene before interpreting a timed window. The [private history viewer](../../docs/IA_DEVELOPMENT_HISTORY.md#survey-saves-and-stage-positions) now uses the same validator. `ia research --journal` retains position context and diagnostic examples without writing to this catalog. A timed negative search requires a normal time limit. A manual stop, display switch or owner change leaves it inconclusive even if a sweep has finished.
 
 Starting with 0.7.16, `stop` can also be `combat` or `player_down`. These observations end before 60 seconds. Use `cost.elapsed` for the actual interval. The importer reports whether the observer was positioned and any measured health pair in `interruption`. The original private study keeps the observer's zone and any full XYZ. Neither stop can add a negative search site, even after a full sweep.
 

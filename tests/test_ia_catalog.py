@@ -517,6 +517,13 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(db.counts()["failure"], 1)
             changed = raw.replace(b"marker={", b"changedMarker=true,marker={")
             self.assertTrue(load_survey(db, changed, "1185")["coverage"][0]["indicator"]["changed"])
+            # A partial window stopped by switching display or identity
+            # cannot justify recording a negative location either.
+            for reason in (b"off", b"display", b"identity"):
+                ended = raw.replace(b"time_limit", reason).replace(b"elapsed=60", b"elapsed=12.5")
+                stage, = load_survey(db, ended, "1185")["coverage"]
+                self.assertEqual(stage["search"], "inconclusive")
+                self.assertEqual(db.counts()["failure"], 1)
             # A patrol can reach a stationary observer before the minute
             # ends. An incomplete search is not a negative training site.
             for reason, hp in ((b"combat", b"90"), (b"player_down", b"0")):

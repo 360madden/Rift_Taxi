@@ -31,7 +31,7 @@ header {background:var(--dark);color:white}
 .layout {display:grid;grid-template-columns:clamp(238px,22vw,312px) minmax(0,1fr);column-gap:clamp(18px,2.4vw,38px)}
 aside {position:sticky;top:0;align-self:start;height:calc(100dvh - 4px);max-height:1060px;
   display:flex;flex-direction:column;gap:10px;padding:24px 16px 22px 0;border-right:1px solid var(--line)}
-#sections {background:#e1e7e4;padding:4px;border-radius:9px;gap:3px}
+#sections {display:grid;grid-template-columns:1fr 1fr;background:#e1e7e4;padding:4px;border-radius:9px;gap:3px}
 #sections button {flex:1;padding:7px 3px;font-size:13px;font-weight:600;color:var(--sub);background:none;border:0}
 #sections button[aria-pressed=true] {background:white;color:var(--teal);box-shadow:0 1px 3px #142e351a}
 #search,#filter {border:1px solid #cdd9d5;background:white;border-radius:7px;padding:8px 10px;font-size:13px}
@@ -54,6 +54,7 @@ h2 {font-size:16px;font-weight:650;letter-spacing:-.02em}
 #review.warn {color:var(--amber);background:#f9e8d4}
 #review.good {color:var(--teal);background:#d7ede4}
 #subtitle {margin-top:8px;color:var(--sub);font-size:15px;overflow-wrap:anywhere}
+#scene {margin-top:12px;max-width:100%}
 #stats {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:22px 0;
   border-block:1px solid #d0dcd7;padding:14px 0}
 #stats div {padding:0 clamp(8px,1.6vw,28px);border-left:1px solid #d5dfdb}
@@ -75,6 +76,14 @@ h2 {font-size:16px;font-weight:650;letter-spacing:-.02em}
 #layers {display:flex;flex-wrap:wrap;gap:6px 12px;padding:10px 15px 12px}
 #layers label {cursor:pointer;display:flex;align-items:center;gap:5px;font-size:12px;line-height:20px}
 #layers input {margin:0;width:14px;height:14px}
+#stageNote {overflow-wrap:anywhere}
+#comparison {border-top:1px solid var(--line)}
+#comparison h3 {font-size:13px;padding:10px 15px;margin:0}
+#comparison .scroll {max-height:190px}
+#areas th,#areas td {font-size:12px;padding:6px 12px}
+#areas .inside {color:var(--teal);font-weight:600}
+#areas .outside {color:var(--amber)}
+#areas tr:last-child td {border-bottom:0}
 #timebox {border-top:1px solid var(--line);padding:12px 15px}
 .seek {gap:7px}
 #seek {flex:1;accent-color:var(--teal);cursor:pointer}
@@ -87,7 +96,10 @@ h2 {font-size:16px;font-weight:650;letter-spacing:-.02em}
 dl {margin-top:15px}
 dl div {border-top:1px solid #e2e9e5;padding:8px 0;display:flex;justify-content:space-between;gap:14px;font-size:13px}
 dt {color:var(--sub)}
-dd {text-align:right;font-weight:600;overflow-wrap:anywhere}
+dd {min-width:0;text-align:right;font-weight:600;overflow-wrap:anywhere}
+#meta dt {flex-shrink:0}
+#meta dd {max-width:75%}
+#table td {font-variant-numeric:tabular-nums}
 #related {display:flex;flex-wrap:wrap;gap:6px}
 #related:not(:empty) {margin-top:12px;border-top:1px solid var(--line);padding-top:13px}
 #related button,.pick {font-size:12px;color:var(--teal);font-weight:600}
@@ -136,6 +148,7 @@ footer {padding:18px 0;color:var(--sub);font-size:12px}
   #stats {grid-template-columns:repeat(3,minmax(0,1fr));row-gap:10px;margin:15px 0}
   #stats div:nth-child(4) {border-left:none;padding-left:0}
   #stats span {font-size:11px}
+  #areas th,#areas td {padding-inline:7px}
   .bar {padding:10px}
   #chart {height:280px}
   #layers {gap:5px 8px}

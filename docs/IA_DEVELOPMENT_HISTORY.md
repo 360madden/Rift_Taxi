@@ -29,6 +29,10 @@ python -B taxi.py ia research --journal $journal --folder $field
 python -B taxi.py ia research --case 3
 python -B taxi.py ia research --case 3 --json
 
+# Read one survey save or a stage across saves. IDs are local.
+python -B taxi.py ia research --survey 1 --json
+python -B taxi.py ia research --stage 1 --json
+
 # Export a private snapshot of this page to a new local file.
 python -B taxi.py ia research --report .\visit-review.html
 
@@ -41,10 +45,27 @@ Use any number of journal or folder arguments. Pages contain the latest 20 impor
 
 The development database is `artifacts/ia-research.sqlite3` in a checkout or `~/.rift-taxi/ia-research.sqlite3` for the installed runtime. Keep the database, saved journals, JSON output, raw folders and their backups private. No character name, shard, actor ID, process identity, file path, unit ID, raw input or arbitrary error message is needed in the archive. Quest names, instructions, positions, timing and anonymous associations can still be sensitive. No automatic deletion occurs. Preserve the original files for replay. Use an existing backup before replacing an archive or moving between installations.
 
+## Survey saves and stage positions
+
+Import the original saved journals with `--journal`, including journals already indexed by an earlier version. Ordinary reads leave an older database untouched. The first import creates only the missing tables in the same transaction as the source check. A failed batch rolls back. Use `--check` with those files again to verify the parsed evidence without writing. A file digest alone cannot restore a survey or a position.
+
+| View | What it preserves | What to check |
+| --- | --- | --- |
+| Surveys | One entry per distinct journal file containing a study. Identical study data from one character shares a record number across saves. | A repeated save can have a different current quest or player position. Neither count is a visit count. |
+| Stages | Unique journal change samples for an exact character scope, quest, zone, typed objective key, normalized instruction, total and name. | A group event, survey and stage can describe the same observation. Keep each source of evidence separate. |
+| Areas | The first observed survey marker and every matching saved quest indicator, including unknown Y or radius. | XZ inclusion is independent for overlapping circles. Check height, ground, obstacles and current occupants separately. |
+
+A stage detail contains up to 192 observations, ordered by local import ID. If `beforePoint` is present, pass that number to `--stage ID --before-point NUMBER` for the preceding page. Each observation retains a representative journal SHA-256 and the number of copies. A repeated save of the same measured facts at the same frame time shares a point. Rows with no time remain source-specific. The game clock can reset. Do not infer a continuous trip or sum cumulative hit counters.
+
+The survey context requires a single matching instant quest in the saved zone, the exact objective key, normalized label and total, and an unambiguous matching marker. Numeric and text keys remain distinct. Earlier samples must also match a saved indicator. Locations recorded during a stop, by an earlier change and at the later save can differ. Missing unit zones stay unknown. A selected name with no corresponding list row is still a clue for research. No marker, player location, hint or negative result enters active targeting through this archive.
+
+The survey and catalog use the same [bounded validator](../rift_taxi/ia/survey.py). Only the explicit [catalog import](../scripts/ia_field/README.md#retained-observation-study) applies catalog operations. A timed study stopped early by an operator, display change or identity change cannot supply a negative location. Earlier negative entries in a separate catalog are never silently erased.
+
 ## Review positions offline
 
-Open the new HTML file in a browser. It contains the selected page, any explicit case and directly linked records. The totals in the header refer to the archive at export. A later import cannot change an earlier copy. Use a new filename to export again. A large archive can be split across files with `--limit` and `--offset`. The export limits the combined raw trace size to 24 MiB. Use an ignored private folder outside published source.
+Open the new HTML file in a browser. It contains the selected page, any explicit case, survey or stage, and linked attempts and events. The totals in the header refer to the archive at export. A later import cannot change an earlier copy. Use a new filename to export again. A large archive can be split across files with `--limit` and `--offset`. The export limits the combined raw trace size to 24 MiB. Use an ignored private folder outside published source.
 
+* Choose **Surveys** for elapsed time, exposure counts, zone failures, safety stops and the area comparison. Use **Stages** for objective instructions, NPC names, recorded player positions and counters. Stage and survey shortcuts require the same original journal digest and exact stage. Area numbers follow an unambiguous matching indicator set in the export. An M prefix marks a local label when that order is unavailable. Horizontal map distances are approximate metres in client coordinates.
 * Filter for a stop reason, search for a title or quest key, or use the direct links between a journal entry and a case. Same-variant shortcuts require the full quest and zone keys. Compare the objective stage, floor and known area before drawing conclusions.
 * Switch zones to inspect a departure separately from the landing. The chart uses X horizontally and Z vertically. The point readout includes Y. The fit button switches between the area and a closer view of the player. Toggle layers to isolate a marker, hostile or interaction.
 * The field clock starts after travel. Move it to inspect observed positions through that time. Arrows seek individual releases. In the table, use a row button to locate the matching observation. An action highlights the pre-action position, even when the player moved before release. Progress and hit overlays occur at player positions.

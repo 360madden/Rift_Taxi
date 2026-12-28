@@ -6,6 +6,7 @@ Run via python -B -m unittest discover -s tests -p test_ia_research.py.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -33,6 +34,33 @@ feet={x=17.5,y=-9.25,z=3},marker={x=100,z=38,radius=50}},
 lastStage={index=3,label="Use devices 0/1",done=0,total=1,feet={x=22,y=-8,z=3},
 unit={x=19,y=-8,z=3,role="attacker",id="private-unit"}},
 finishFeet={x=23,y=-9,z=1},serverTime=1782215000,addonVersion="0.7.12",'''
+
+
+# Two simultaneous circles. The player moved after the survey. A transfer
+# and same-title decoys must never become part of this scene's footprint.
+AREA1 = '{x=400,z=500,radius=20}'
+AREA2 = '{x=10,y=5,z=20,radius=60}'
+CHANGE = ('{domain="instant",id="'+Q+'",zone="'+Z+'",quest="Ridge",index="ridge",'
+          'label="Kill guards 1/8",done=1,total=8,kind="observed",at=20,x=4,y=0,z=12,'
+          'hits=9,objectiveHits=0,marker='+AREA2+'}')
+SURVEY = BASE.replace('shard="World"', 'shard="World",zone="'+Z+'",locationName="Cliffs",'
+                      'coordX=8,coordY=3,coordZ=19,health=0,healthMax=500').replace("changes={}", '''
+at=142,quests={{domain="instant",id="q0000000300000004",name="Ridge",categoryName="Peaks",
+objective={ridge={description="Kill guards 2/8",countDone=2,count=8,indicator={'''+AREA1+','+AREA2+'''}}}}},
+changes={'''+CHANGE+','+CHANGE.replace(Z, "z1000000100000002")+','+CHANGE.replace(
+    'index="ridge"', "index=1")+','+CHANGE.replace("x=10,", "x=15,")+'''},
+discovery={version=1,stop="time_limit",events=true,stats={elapsed=60,windowSeconds=60,
+lists=4,batches=2,rows=2,timed=4,maxSliceUs=0},rows={},stages={{
+zone="z0000000100000002",quest="q0000000300000004",slot="ridge",label="Kill guards #/#",
+total=8,mode="hunt",rows=2,named=0,partial=0,candidate=0,distant=0,sweeps=2,
+marker={x=10,y=5,z=20,radius=60,distance=10,elevation=5},
+detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,noZone=2,wrongZone=0,
+unnamed=0,namedNoZone=2,namedWrongZone=0},unzoned={distinctIDs=1,limitedIDs=false,xz=2,
+xyz=1,farXZ=0,far3D=0,inside=2,checked=2,hints=1,variants=0,hintXYZ=0,hintInside=1,
+examples={{name="Guard",reason="subject",id="private-unit",x=8,z=15,px=4,py=0,pz=12}}},
+selection={checks=1,listed=0,hints=1,listedHints=0,requests=0,sameName=0,noZone=0,
+example={name="Guard",reason="subject",listed=false,zoneKnown=false,id="private-unit",
+x=9,y=6,z=14,px=4,py=0,pz=12,mx=10,my=5,mz=20,radius=60}}}}}''')
 
 
 class StudyTests(unittest.TestCase):
@@ -512,3 +540,220 @@ class StudyTests(unittest.TestCase):
                      'index=3,label="Wait for an ally",total=0,done=0}')
         self.journal.write_text(BASE.replace("changes={}", "changes={"+uncounted+"}"), encoding="utf8")
         self.assertEqual(self.cli("--journal", self.journal)["totals"]["journalEvents"], 1)
+
+    def test_survey_context_never_fills_missing_unit_fields_or_proves_credit(self):
+        self.journal.write_text(SURVEY, encoding="utf8")
+        data = self.cli("--journal", self.journal)
+        self.assertEqual((data["totals"]["surveyRecords"], data["totals"]["surveySnapshots"]), (1, 1))
+        self.assertEqual(data["totals"]["matchedTrips"], 0)
+        self.assertEqual(data["totals"]["journalEvents"], 1)
+        row, = data["surveys"]
+        self.assertEqual(row["stages"][0]["name"], "Ridge")
+        self.assertEqual(row["stages"][0]["search"], "unverified_zone")
+        self.assertNotIn("history", str(row))
+        record = self.cli("--survey", row["id"])["survey"]
+        self.assertEqual(record["cost"]["elapsed"], 60)
+        self.assertIsNone(record["slice_targets"])
+        self.assertNotIn("interruption", record)
+        stage, = record["stages"]
+        self.assertEqual((stage["zone"], stage["quest"], stage["slot"], stage["total"]), (Z, Q, "ridge", 8))
+        self.assertEqual(stage["marker"], [10, 5, 20, 60])
+        self.assertEqual(stage["unzoned"]["distinctIDs"], 1)
+        self.assertFalse(stage["selection"]["exampleListed"])
+        context = stage["context"]
+        self.assertEqual(context["areas"], [[400, None, 500, 20], [10, 5, 20, 60]])
+        self.assertEqual(context["done"], 2)
+        self.assertEqual(context["observer"]["xyz"], [8, 3, 19])
+        self.assertEqual(context["observer"]["health"], 0)
+        self.assertEqual(context["observer"]["location"], "Cliffs")
+        earlier, = context["history"]
+        self.assertEqual((earlier["xyz"], earlier["area"], earlier["done"]), ([4, 0, 12], 2, 1))
+        self.assertEqual((earlier["hits"], earlier["objectiveHits"]), (9, 0))
+        hints = {ex["role"]: ex for ex in stage["examples"]}
+        self.assertEqual(hints["missing_zone"]["xyz"], [8, None, 15])
+        self.assertEqual(hints["selected"]["xyz"], [9, 6, 14])
+        for hint in hints.values():
+            self.assertIsNone(hint["zone"])
+            self.assertEqual(hint["observer"], [4, 0, 12])
+        for value in (b"Demo", b"World", b"secretID", b"private-unit"):
+            self.assertNotIn(value, self.db.read_bytes())
+        code, out, _ = invoke("ia", "research", "--survey", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("unverified_zone", out)
+        self.assertIn("Ridge", out)
+
+    def test_survey_in_another_snapshot_is_one_record_with_distinct_save_context(self):
+        self.journal.write_text(SURVEY, encoding="utf8")
+        self.cli("--journal", self.journal)
+        before = self.db.read_bytes()
+        self.cli("--journal", self.journal)
+        self.assertEqual(before, self.db.read_bytes())
+        # The same book can survive a zone transfer, a marker change, or
+        # an entirely different stage. Never substitute the current player.
+        for old, new in [('shard="World",zone="'+Z, 'shard="World",zone="z1000000100000002'),
+                         ("count=8", "count=9"), ("ridge={", "other={"),
+                         (AREA2, AREA1), ("Kill guards 2", "Kill wolves 2")]:
+            self.journal.write_text(SURVEY.replace(old, new, 1), encoding="utf8")
+            data = self.cli("--journal", self.journal)
+            self.assertEqual(data["totals"]["surveyRecords"], 1)
+            row = data["surveys"][0]
+            self.assertEqual(row["study"], 1)
+            scene, = self.cli("--survey", row["id"])["survey"]["stages"]
+            self.assertIsNone(scene["context"])
+            self.assertEqual(scene["marker"], [10, 5, 20, 60])
+        self.assertEqual(data["totals"]["surveySnapshots"], 6)
+        self.assertEqual(len(self.cli("--limit", 1, "--offset", 2)["surveys"]), 1)
+        for key in ("0", "-1", "42"):
+            self.cli("--survey", key, error=True)
+
+    def test_survey_backfill_and_check_of_legacy_archive_are_transactional(self):
+        self.journal.write_text(SURVEY, encoding="utf8")
+        self.cli("--journal", self.journal)
+        # Simulate an old archive that has already seen the raw digest.
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("DROP TABLE surveys")
+        before = self.db.read_bytes()
+        self.assertFalse(self.cli()["surveys"])
+        self.cli("--journal", self.journal, "--check", error=True)
+        self.assertEqual(before, self.db.read_bytes())
+        bad = self.root/"bad.lua"
+        bad.write_text(SURVEY.replace("hints=1,listedHints=0", "hints=1,listedHints=1"), encoding="utf8")
+        self.cli("--journal", self.journal, "--journal", bad, error=True)
+        self.assertEqual(before, self.db.read_bytes())
+        self.cli("--journal", self.journal)
+        self.cli("--journal", self.journal, "--check")
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE surveys SET detail='{}'")
+        before = self.db.read_bytes()
+        self.cli("--journal", self.journal, "--check", error=True)
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_survey_stop_and_saved_positions_stay_distinct_in_private_export(self):
+        text = SURVEY.replace('stop="time_limit"', 'stop="combat",interruption={zone="'+Z+
+                              '",x=19,y=12,z=1,health=4,healthMax=500}').replace("elapsed=60", "elapsed=8.5")
+        self.journal.write_text(text, encoding="utf8")
+        self.cli("--journal", self.journal)
+        dest = self.root/"survey.html"
+        data = self.cli("--survey", 1, "--offset", 50, "--report", dest)
+        self.assertEqual(data["report"]["surveys"], 1)
+        self.assertFalse(data["surveys"])
+        html = dest.read_text(encoding="utf8")
+        payload = json.loads(html.split('<script id="evidence" type="application/json">', 1)[1].split("</script>", 1)[0])
+        entry, = payload["surveys"]
+        self.assertEqual(payload["selectedSurvey"], 1)
+        self.assertEqual(entry["stop"], "combat")
+        self.assertEqual(entry["interruption"]["xyz"], [19, 12, 1])
+        self.assertEqual(entry["interruption"]["zone"], Z)
+        self.assertEqual(entry["stages"][0]["context"]["observer"]["health"], 0)
+        self.assertNotIn("secretID", html)
+        self.assertNotIn("private-unit", html)
+
+    def test_area_review_uses_saved_xz_and_independent_height_in_each_circle(self):
+        # The observer is inside both horizontal footprints. There is
+        # no height on the first. An unknown radius cannot imply "outside".
+        text = SURVEY.replace(AREA1, '{x=8,z=20,radius=1},{x=40,y=2,z=3}')
+        self.journal.write_text(text, encoding="utf8")
+        row = self.cli("--journal", self.journal, "--survey", 1)["survey"]["stages"][0]
+        one, two, three = row["context"]["areaReview"]
+        self.assertEqual((one["xz"], one["dy"], one["inside"]), (1.0, None, True))
+        self.assertEqual((two["dy"], two["inside"]), (-1, None))
+        self.assertAlmostEqual(three["xz"], 5**.5)
+        self.assertEqual((three["dy"], three["inside"]), (2, True))
+        self.assertEqual([v["historySamples"] for v in (one, two, three)], [0, 0, 1])
+        self.assertEqual(three["historyInside"], 1)
+        self.assertEqual(three["selectedInside"], 1)
+        self.assertEqual(three["missingZoneInside"], 1)
+        self.assertEqual(row["marker"], [10, 5, 20, 60])
+        # A partial observer at save never borrows the earlier sample.
+        self.journal.write_text(text.replace("coordY=3,", ""), encoding="utf8")
+        later = self.cli("--journal", self.journal, "--survey", 2)["survey"]["stages"][0]
+        last = later["context"]["areaReview"][-1]
+        self.assertIsNone(last["xz"])
+        self.assertIsNone(last["inside"])
+        self.assertEqual(last["historyInside"], 1)
+
+    def test_multi_scene_hint_and_independent_ring_preserve_each_actual_source(self):
+        # A stage that already rolled out of the summary still has a
+        # paired distant sample. Its marker height and radius are absent.
+        prior = ('{zone="'+Z+'",quest="'+Q+'",slot=19,label="Elites",name="Elite",'
+                 'reason="distant",x=151,y=3,z=2,horizontal=150,spatial=150,dy=0,mx=1,mz=2,'
+                 'template="t0000000000000002",paired=true,elapsed=0.12,motion=2.5}')
+        decoy = ('{zone="'+Z+'",quest="'+Q+'",slot=20,label="Guard",name="private-unit",'
+                 'reason="owned",x=9,y=0,z=0}')
+        extra = ('{zone="'+Z+'",quest="'+Q+'",slot=1,label="Guard",rows=0,named=0,candidate=0,'
+                 'distant=0,sweeps=0,mode="marker"}')
+        text = SURVEY.replace("rows={},stages={", 'rows={'+prior+','+decoy+'},last=2,stages={'+extra+',')
+        text = text.replace("zoneKnown=false", "zoneKnown=true")
+        self.journal.write_text(text, encoding="utf8")
+        record = self.cli("--journal", self.journal, "--survey", 1)["survey"]
+        self.assertEqual([s["slot"] for s in record["stages"]], [1, "ridge"])
+        self.assertIsNone(record["stages"][0]["context"])
+        self.assertEqual(record["stages"][1]["examples"][1]["zone"], Z)
+        sample, rejected = record["samples"]
+        self.assertEqual((sample["slot"], sample["xyz"], sample["marker"]),
+                         (19, [151, 3, 2], [1, None, 2, None]))
+        self.assertEqual((sample["motion"], sample["elapsed"], sample["spatial"]), (2.5, 0.12, 150))
+        self.assertIsNone(rejected["name"])
+        self.assertEqual(rejected["reason"], "owned")
+
+    def test_survey_keeps_legacy_journal_and_refuses_bad_hint_or_unknown_source(self):
+        self.cli("--journal", self.journal)
+        before = self.db.read_bytes()
+        for old, new in [("py=0,pz=12", "py=false,pz=12"), ("x=8,z=15", "z=15"),
+                         ("hints=1,variants=0,hintXYZ=0", "hints=1,variants=0,hintXYZ=1"),
+                         ("x=8,z=15", "x=8,y=1,z=15"), ("rows={},stages=", "rows={},last=4,stages="),
+                         ("discovery={version=1", "discovery={version=99")]:
+            self.journal.write_text(SURVEY.replace(old, new, 1), encoding="utf8")
+            self.cli("--journal", self.journal, error=True)
+            self.assertEqual(before, self.db.read_bytes())
+
+    def test_sparse_survey_keys_preserve_types_and_never_evaluate_lua(self):
+        # Lua's [7] and ["7"] are two distinct objectives in the same
+        # quest. An unrelated sparse marker key is not a stage ordinal.
+        text = SURVEY.replace('ridge={description=', '[7]={count=3},["7"]={description=')
+        text = text.replace('slot="ridge"', 'slot="7"').replace('index="ridge"', 'index="7"')
+        text = text.replace('indicator={'+AREA1+','+AREA2, 'indicator={[42]='+AREA1+',["East"]='+AREA2)
+        self.journal.write_text(text, encoding="utf8")
+        record = self.cli("--journal", self.journal, "--survey", 1)["survey"]
+        stage, = record["stages"]
+        self.assertEqual(stage["slot"], "7")
+        self.assertEqual(stage["context"]["areaKeys"], [42, "East"])
+        self.assertEqual(len(stage["context"]["history"]), 1)
+        self.journal.write_text(text.replace('slot="7"', "slot=7"), encoding="utf8")
+        wrong = self.cli("--journal", self.journal, "--survey", 2)["survey"]["stages"][0]
+        self.assertIsNone(wrong["context"])
+        before = self.db.read_bytes()
+        for key in ('[7]', '[true]', '[7.0]', '[1e6]', '[a]', '[1+1]', '[9999999999999999999999]',
+                    '[{}]', '[os.execute("no")]', '[]', '["7"'):
+            self.journal.write_text(text.replace('["7"]', key), encoding="utf8")
+            self.cli("--journal", self.journal, error=True)
+            self.assertEqual(before, self.db.read_bytes())
+
+    def test_sparse_lists_still_refused_outside_objective_and_marker_maps(self):
+        for value in (BASE.replace("changes={}", "changes={[2]={}}"),
+                      BASE.replace("changes={}", 'changes={[1]={},{}}'),
+                      BASE.replace("changes={}", 'changes={},["changes"]={}'),
+                      SURVEY.replace("rows={},stages={{", "rows={},stages={[2]={")):
+            self.journal.write_text(value, encoding="utf8")
+            self.cli("--journal", self.journal, error=True)
+            self.assertFalse(self.db.exists())
+
+    def test_survey_identity_and_hostile_text_are_private_and_literal_in_export(self):
+        # Text that looks like a script boundary must remain inert.
+        text = SURVEY.replace('name="Ridge"', 'name="</script><script>attack()</script>"')
+        self.journal.write_text(text, encoding="utf8")
+        dest = self.root/"private.html"
+        self.cli("--journal", self.journal, "--survey", 1, "--report", dest)
+        html = dest.read_text(encoding="utf8")
+        self.assertNotIn("<script>attack()", html)
+        self.assertIn(r"\u003c/script\u003e", html)
+        # Neither new indexes nor replay should accept an invented
+        # link from a study to a different saved file with no study.
+        self.journal.write_text(BASE, encoding="utf8")
+        self.cli("--journal", self.journal)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE surveys SET digest=(SELECT digest FROM snapshots "
+                       "WHERE digest NOT IN (SELECT digest FROM surveys))")
+        before = self.db.read_bytes()
+        self.cli("--journal", self.journal, "--check", error=True)
+        self.assertEqual(before, self.db.read_bytes())

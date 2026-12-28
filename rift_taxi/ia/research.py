@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from . import installation, journal, runs, study
+from . import installation, journal, locations, runs, study
 
 _APPLICATION = 0x49415231  # IAR1, distinct from the discovery catalog.
 _VERSION = 1
@@ -119,6 +119,40 @@ def _merge(old, new):
     return old
 
 
+def _has_surveys(db):
+    """The additive table is absent from older version 1 archives."""
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='surveys'").fetchone()
+
+
+def _survey(db, doc, digest, check):
+    """Backfill known sources as well as new ones in the journal transaction.
+
+    A snapshot digest identifies a save. The internal token groups identical
+    books from the same owner across saves. Neither identifies a unique run.
+    Compare the entire projection on replay. Do not rewrite a baseline after
+    a parser change or leave a half-created table on a failed first import.
+    """
+    if "discovery" not in doc:
+        if _has_surveys(db):
+            _require(not db.execute("SELECT 1 FROM surveys WHERE digest=?", (digest,)).fetchone(),
+                     "Unexpected survey linked to a journal. Original evidence preserved.")
+        return
+    from . import survey_record
+    token, brief, detail = survey_record.extract(doc, digest)
+    values = token, _json(brief), _json(detail)
+    if not _has_surveys(db):
+        _require(not check, "Survey missing. Reimport the original journal to index its survey.")
+        db.execute("""CREATE TABLE surveys (
+            id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, token TEXT NOT NULL,
+            body TEXT NOT NULL, detail TEXT NOT NULL)""")
+        db.execute("CREATE INDEX by_survey ON surveys(token)")
+    old = db.execute("SELECT token,body,detail FROM surveys WHERE digest=?", (digest,)).fetchone()
+    if old or check:
+        _require(old == values, "Survey missing or changed. Original evidence preserved.")
+    else:
+        db.execute("INSERT INTO surveys(digest,token,body,detail) VALUES(?,?,?,?)", (digest, *values))
+
+
 def _journal(db, file, check):
     """Read at most one bounded inert snapshot. No player fields enter SQLite."""
     _require(runs._plain(file), "Expected a regular character journal.")
@@ -128,11 +162,14 @@ def _journal(db, file, check):
     known = db.execute("SELECT 1 FROM snapshots WHERE digest=?", (digest,)).fetchone()
     if check:
         _require(known, "Journal source missing or changed. Original baseline preserved.")
-    elif known:
-        return
-    else:
+    elif not known:
         db.execute("INSERT INTO snapshots VALUES(?)", (digest,))
-    events, descriptions = journal.evidence(payload)
+    doc = journal.literal(payload)
+    events, descriptions = journal.evidence_from_document(doc)
+    _survey(db, doc, digest, check)
+    locations.index(db, doc, digest, check)
+    if known and not check:
+        return
     for key, scope, tick, session, item in events:
         old = db.execute("SELECT body FROM events WHERE token=?", (key,)).fetchone()
         if old:
@@ -239,6 +276,31 @@ def _case(db, row, links):
     return item
 
 
+def _surveys(db, result, page, selected):
+    """Page by local snapshot number. Show how many share the same book."""
+    result["surveys"] = []
+    totals = result["totals"]
+    totals.update(surveyRecords=0, surveySnapshots=0)
+    if not _has_surveys(db):
+        _require(selected is None, "Unknown IA survey.")
+        return
+    counts = db.execute("SELECT count(DISTINCT token),count(*) FROM surveys").fetchone()
+    totals.update(surveyRecords=counts[0], surveySnapshots=counts[1])
+    # Resolve the first saved number rather than publishing a hash that
+    # could be used to correlate owner information between archives.
+    columns = """s.id, (SELECT min(id) FROM surveys WHERE token=s.token),
+                 (SELECT count(*) FROM surveys WHERE token=s.token)"""
+    sql = f"SELECT {columns},s.body FROM surveys s ORDER BY s.id DESC LIMIT ? OFFSET ?"
+    for number, study, copies, raw in db.execute(sql, page):
+        result["surveys"].append(dict(json.loads(raw), id=number, study=study, copies=copies))
+    if selected is not None:
+        sql = f"SELECT {columns},s.digest,s.detail FROM surveys s WHERE s.id=?"
+        row = db.execute(sql, (selected,)).fetchone()
+        _require(row, "Unknown IA survey.")
+        number, study, copies, digest, raw = row
+        result["survey"] = dict(json.loads(raw), id=number, study=study, copies=copies, sourceSHA256=digest)
+
+
 def _report(db, args):
     """Page summaries by stable local ID. Client frame time cannot sort visits."""
     links = dict(db.execute(_LINKS))
@@ -253,6 +315,10 @@ def _report(db, args):
     result = dict(totals=totals, runs=[_case(db, row, links) for row in recent], events=[])
     for i, raw in db.execute("SELECT id,body FROM events ORDER BY id DESC LIMIT ? OFFSET ?", page):
         result["events"].append(dict(json.loads(raw), id=i, attempt=by_event.get(i)))
+    _surveys(db, result, page, args.survey)
+    result["stages"] = locations.page(db, totals, page)
+    if args.stage is not None:
+        result["stage"] = locations.detail(db, args.stage, args.before_point)
     if args.case is not None:
         row = db.execute("SELECT id,scope,body,trace FROM attempts WHERE id=?", (args.case,)).fetchone()
         _require(row, "Unknown IA case.")
@@ -297,19 +363,75 @@ def _export(db, data, path):
         _require(remaining >= 0, "Report too large. Select a smaller page with --limit and --offset.")
         raw = db.execute("SELECT trace FROM attempts WHERE id=?", (id_,)).fetchone()[0]
         traces.append(dict(case, **json.loads(raw)))
-    size = write(path, dict(totals=data["totals"], selected=selected, runs=traces, events=list(events.values())))
-    return dict(attempts=len(traces), journalEvents=len(events), bytes=size)
+    # Include an explicitly selected survey once even outside the page.
+    # Its detailed points compete for the same byte budget as route traces.
+    sources = {row["id"]: row for row in data["surveys"]}
+    chosen = data.get("survey", {}).get("id")
+    if chosen:
+        sources[chosen] = data["survey"]
+    surveys = []
+    for number, row in sources.items():
+        size, = db.execute("SELECT length(CAST(detail AS BLOB)) FROM surveys WHERE id=?", (number,)).fetchone()
+        remaining -= size
+        _require(remaining >= 0, "Report too large. Select a smaller page with --limit and --offset.")
+        digest, raw = db.execute("SELECT digest,detail FROM surveys WHERE id=?", (number,)).fetchone()
+        surveys.append(dict(json.loads(raw), id=number, study=row["study"], copies=row["copies"],
+                            sourceSHA256=digest))
+    # Each stage has its own 192-record limit. Charge each page at
+    # serialization time before retaining a second stage in memory.
+    stages = []
+    selected_stage = data.get("stage", {}).get("id")
+    ids = dict.fromkeys(row["id"] for row in data["stages"])
+    if selected_stage:
+        ids[selected_stage] = None
+    for number in ids:
+        stage = data["stage"] if selected_stage == number else locations.detail(db, number)
+        remaining -= len(_json(stage))
+        _require(remaining >= 0, "Report too large. Select a smaller page with --limit and --offset.")
+        stages.append(stage)
+    size = write(path, dict(totals=data["totals"], selected=selected, runs=traces, events=list(events.values()),
+                            selectedSurvey=chosen, surveys=surveys, selectedStage=selected_stage, stages=stages))
+    return dict(attempts=len(traces), journalEvents=len(events), surveys=len(surveys), stages=len(stages), bytes=size)
 
 
 def _show(data, term):
     totals = data["totals"]
     term.line(f"IA research   {totals['attempts']} attempts   {totals['journalEvents']} journal events   "
               f"{totals['linkedEvents']} linked   {totals['matchedTrips']} complete trip replays")
+    if totals["stages"]:
+        term.line(f"{totals['journalSamples']} journal position samples in {totals['stages']} stages")
+    if totals["surveySnapshots"]:
+        term.line(f"{totals['surveyRecords']} distinct survey records in {totals['surveySnapshots']} saves")
     if "checked" in data:
         term.line(f"Compared {data['checked']} original attempts with the baseline.")
     if "report" in data:
         term.line("Saved a private offline report. Keep its coordinates local.")
-    if "case" in data:
+    if "stage" in data:
+        item = data["stage"]
+        term.line(f"Stage {item['id']}   {item['name']}   {item['label']}   {item['zone']}")
+        term.line(f"{item['samples']} samples across {item['sources']} journal saves")
+        for point in item["points"]:
+            role = point["role"] or "no target role"
+            term.line(f"#{point['id']}   observer XYZ {point['feet']}   {role}   {point['name'] or ''}   "
+                      f"objective hits {point['objectiveHits'] if point['objectiveHits'] is not None else '?'}")
+        if item["beforePoint"]:
+            term.line(f"Older samples with --stage {item['id']} --before-point {item['beforePoint']}")
+    elif "survey" in data:
+        item = data["survey"]
+        term.line(f"Survey save {item['id']}   record {item['study']}   {item['stop'] or 'legacy'}   "
+                  f"{item['cost'].get('elapsed', '?')} s")
+        for stage in item["stages"]:
+            context = stage["context"]
+            term.line(f"{context['name'] if context else stage['quest']}   {stage['label']}   {stage['search']}")
+            term.line(f"{stage['sweeps']} sweeps   {stage['rows']} rows   {stage.get('named', '?')} zoned names")
+            if context:
+                term.line(f"Saved observer XYZ {context['observer']['xyz']}   {len(context['history'])} earlier samples")
+                for index, area in enumerate(context["areas"], 1):
+                    term.line(f"Area {index} XYZ {area[:3]}   radius {area[3]}")
+            elif stage["marker"]:
+                term.line(f"Survey area XYZ {stage['marker'][:3]}   radius {stage['marker'][3]}")
+        term.line("Saved context may be later than the observation. Use --json for diagnostic samples.")
+    elif "case" in data:
         item = data["case"]
         term.line(f"Case {item['id']}   {item['name'] or 'Unknown IA'}   {item['review']}   {item['reason']}")
         term.line(f"{item['frames']} frames   {len(item['actions'])} released actions   "
@@ -336,6 +458,15 @@ def _show(data, term):
         for event in data["events"]:
             term.line(f"Event {event['id']}   {event['name']}   {event['observedSeconds']} s   "
                       f"objective hits {event['objectiveHits'] if event['objectiveHits'] is not None else '?'}")
+        for row in data["surveys"]:
+            names = ", ".join(s["name"] or s["quest"] for s in row["stages"]) or "No stages"
+            term.line(f"Survey {row['id']}   {names}   {row['stop'] or 'legacy'}   {row['elapsed']} s")
+        if data["surveys"]:
+            term.line("Use --survey ID for saved locations and search evidence.")
+        for row in data["stages"]:
+            term.line(f"Stage {row['id']}   {row['name']}   {row['label']}   {row['samples']} samples")
+        if data["stages"]:
+            term.line("Use --stage ID for observed locations. Samples can overlap surveys or events.")
         term.line("Newest imports first. A journal event can reflect group credit.")
         term.line("Use --case ID for a route or --sync to index finished launcher receipts.")
 
@@ -343,7 +474,9 @@ def _show(data, term):
 def review(args, term):
     """CLI entry point. All inputs stay private, including parser failures."""
     _require(1 <= args.limit <= 128 and 0 <= args.offset < 2**63
-             and (args.case is None or 0 < args.case < 2**63), "Invalid IA page or case number.")
+             and all(v is None or 0 < v < 2**63 for v in (args.case, args.survey, args.stage, args.before_point))
+             and (args.before_point is None or args.stage is not None),
+             "Invalid IA page or selection. Use --before-point only with --stage.")
     _require(not args.check or args.folder or args.sync or args.journal,
              "Choose --folder, --journal or --sync to check original evidence.")
     try:
