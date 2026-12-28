@@ -4,6 +4,54 @@
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
 
+## Halcyon Gates
+
+On build 1185, installed 0.7.16 ran one stationary 60.0 s observation of **Clearing the Road** in Kingsward. The live recovery readout confirmed full health in Sanctum both before and after. The character defended against a Regal Cloudstalker on the approach. Manual play brought the character to camp with an Awakened Devotee selected. The 29 defensive hits gave zero objective hits. The character was back at full health before the start. No directed inputs, changes of objective progress or observed damage occurred in the timed window. The party was left after saving. The return offer led back to Sanctum. No graveyard sequence was needed.
+
+| Source | Evidence | Limit |
+| --- | --- | --- |
+| Client display | A Devotee, two Corruptors and a Patrolman near the second of two circles | Four nameplates cannot establish what the unit API returned. |
+| Passive journal | 10 lists, two sweeps, two batches, two full named rows for one ID, both XYZ inside the nearer circle | Both lacked a unit zone and neither matched a spelling. No retained examples, no positive or negative site. |
+| Separate selection at save | Full-health level 59 hostile Devotee about 20 m away, in projection inside circle 2 | The save followed the window. No unit zone and no way to identify the earlier anonymous row. |
+| Offline replay of installed rules | All three role names rejected even with a matching zone. Exact control accepted. | This reproduces a name gap independently of list membership. |
+| Timing | Automatic time limit, zero errors and overflows | No measurable clock advance in ten slices. No conclusion about frame rate or maximum useful range. |
+
+Use the full stage and indicator set. All five same-title [Kingsward entries](https://rift.magelo.com/en/zone/1300766935/Kingsward) share the instruction on [quest −97319998](https://rift.magelo.com/en/quest/-97319998/Clearing-the-Road). None directly identifies a required NPC. In an offline comparison seven of eight distinct [Devotee map points](https://rift.magelo.com/en/npc/-5648964/Awakened-Devotee) projected into the second circle, zero into the first. The differently spelled [Corrupter](https://rift.magelo.com/en/npc/-98521119/Awakened-Corrupter) had zero points inside either. Treat the second area as a search lead. The quest stayed at 0/8, so no role was proved to grant credit. Keep the exposed ridge and the later observation position separate.
+
+### Selection replay on 0.7.17
+
+The private replay uses the recorded instruction, marker pair, observer and selected position. Availability, IDs, events, timing and list membership are invented. Both packaged versions went through the same Lua player sampling, hidden panel, timer, saved journal and inert importer. Each of the four pairs had identical API counts. No example was promoted into a sighting, interaction or action.
+
+| Simulated response to 10 lists | New selection evidence | Import result |
+| --- | --- | --- |
+| Selected ID listed with false specifier, zone missing | 10 present, two requested and two exact names without zones | `unverified_zone` |
+| Different ID with identical text, zone missing | Zero present, zero requested. Separate positions survive. | `unverified_zone` |
+| Empty | Zero present and zero requested | `no_rows` |
+| Same-zone bystander only | Zero present despite ten selected name hints | `selection_hint` prevents the earlier false negative |
+
+Reimporting the six original journals preserved every classification and database count. The historical **Anima Deconstructed** replay still has 295 marker frames, 59 attacker frames, eight defensive hits and zero objective hits or interactions. No reviewed entry or ground coverage was added by these changes.
+
+### Selection costs
+
+Two passes each compared the 0.7.16 and 0.7.17 staged wheels in 12 alternating pairs per workload. Each trial delivered 60 simulated seconds at 60 ticks per second. The table measures ticks containing List or Detail work, including fixture time and Lua host crossings. The synthetic List copies its entire roster. These numbers do not predict game FPS.
+
+| Scenario | Rows per minute | First p95 in µs, old → new | First p99 in µs, old → new | Repeat p99 in µs, old → new |
+| --- | ---: | ---: | ---: | ---: |
+| One selected ID, no zone | 2 | 176.1 → 165.2 | 260.8 → 259.8 | 273.3 → 242.5 |
+| Selected ID absent from a one-unit list | 2 | 169.2 → 173.7 | 212.5 → 236.1 | 198.6 → 218.8 |
+| 1,920 units, one role match | 2,832 | 132.8 → 134.9 | 409.4 → 419.3 | 511.3 → 509.7 |
+| 1,920 role names without zones | 2,832 | 119.0 → 80.3 | 357.6 → 331.5 | 380.4 → 298.9 |
+| 1,920 role names with string references | 2,832 | 130.0 → 95.7 | 437.6 → 410.4 | 380.1 → 333.1 |
+| Sustained arrivals in a crowded scene | 2,878 | 225.6 → 209.4 | 679.3 → 605.0 | 484.9 → 499.6 |
+
+Across all 11 paired workloads the list count, detail schedule, oldest queue age and peak batch remained unchanged. Neither version exceeded eight rows in a batch or 48 in any rolling second. Only the two string-reference cases added lookups. One spelling cost two, three spellings cost six. An uncapped prototype used 5,664 in the latter case. The revised survey counted 2,829 skipped references without storing them. The shared limit is eight attempts, at most 16 lookups even if all checks fail. This limit applies only to speculative role references.
+
+The provisional 250 µs p95 and 500 µs p99 targets were missed in some stress trials. With a mismatched name the first p95 reached 257.9 µs, falling to 164.9 µs on repeat. The worst new work tick reached 2.19 ms during sustained arrivals. A separate paired test isolated the list copy in the synthetic client. With a fixed roster returned directly, checking three known spellings before generic normalization reduced p99 from 181.9 to 105.2 µs for the repeated string-reference case. The baseline list copy alone reached 481.3 µs at p99. Keep this distinction when interpreting long tails.
+
+The [standard comparison](../scripts/ia_field/README.md#compare-the-scanners) used nine repetitions of 11 scenes. The pooled active-work p95 / p99 in µs was 767.8 / 1,944.2 for the stock search, 68.4 / 107.1 for batches of eight, 72.5 / 197.0 for 16, 76.5 / 255.6 for 24 and 67.8 / 124.2 for the map-assisted eight. The standard mix includes inexpensive cursor work. Compare those values within that workload. The eight-row p99 for list or batch ticks alone was 229.1 µs. Synthetic far matches arrived in 0.83 to 5.33 seconds across all nine permutations. No false matches or unsafe reads were recorded.
+
+Three repetitions of four 360-second **offline** cases exercised queue stability. Under sustained overload the eight-row version serviced 8,637 urgent and 8,643 ordinary rows in a median trial. The oldest queued item reached 79.98 seconds. A 60-second observation cannot guarantee exhaustive coverage. These checks model the scheduler and do not authorize more scanner work, longer live studies or a different interaction radius.
+
 ## Morban and recovery
 
 One 60.0-second passive observation used installed 0.7.15 on build 1185 for **The Meat Drudgery of It All**. The character landed at 0/12 and moved into sight of Meat Drudges in the Forest of Flesh before timing. The player remained stationary, with the panel hidden and IA link off. An approaching patrol reached the observer. The client selected a Meat Drudge with no directed input. Health was 48% at 31.34 s, 13% at 47.12 s and zero by 58.85 s. A separate trace placed the player at the same XYZ on secure entry and exit 47.07 s apart. The group counter remained 0/12. There were no player hits.
@@ -23,7 +71,7 @@ Measured offline on LEGION using the two staged wheels, a synthetic Lua 5.1 clie
 | Lethal first sample at 10 s | 46 → 46 | 10.08 s, player down | 152.1 → 167.6 | 239.0 → 248.5 |
 | One second of combat at 10 s | 250 → 44 | 10.07 s, combat | 212.6 → 189.0 | 304.3 → 279.1 |
 
-The earlier companion used all 60 seconds in every case. Quiet runs had identical lookup, list, single-unit, batch and row counts. When combat cleared, the candidate skipped two lists, two lookups and 99 batches. It does not resume or command an escape. Detection times are specific to this simulated schedule. The [packaged tests](../tests/live_addon.lua) also cover missing books, death without combat, stale frames, home confirmation, changing actors and an unavailable or differently bound Soul Recall. Live recovery with this candidate remains unverified.
+The earlier companion used all 60 seconds in every case. Quiet runs had identical lookup, list, single-unit, batch and row counts. When combat cleared, the candidate skipped two lists, two lookups and 99 batches. It does not resume or command an escape. Detection times are specific to this simulated schedule. The [packaged tests](../tests/live_addon.lua) also cover missing books, death without combat, stale frames, home confirmation, changing actors and an unavailable or differently bound Soul Recall. The later Kingsward visit verified the guide while alive in Sanctum. No live death, angel interaction or in-combat cutoff occurred with 0.7.16.
 
 ## Restoring Sanity in Wayward Thicket
 

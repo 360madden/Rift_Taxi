@@ -202,6 +202,51 @@ def _unzoned_counts(table, detail):
     return dict(counts, limitedIDs=limited, examples=len(examples))
 
 
+def _selection_counts(table, stage):
+    """Validate comparisons against an existing target, disclosing no identity.
+
+    One fresh target may be present on a list tick and absent by the
+    time its ID drains. Availability events can also produce a request
+    without a list. Keep the two denominators independent. Neither a
+    membership test nor a selected snapshot imports an NPC location.
+    """
+    keys = "checks listed hints listedHints requests sameName noZone"
+    counts = _counters(table, keys)
+    detail = stage.get("detail")
+    if not detail or any(type(counts.get(k)) is not int for k in keys.split()):
+        raise ValueError("invalid survey selection counters")
+    checks, listed, hints = counts["checks"], counts["listed"], counts["hints"]
+    requested, same, missing = counts["requests"], counts["sameName"], counts["noZone"]
+    # Listed hints are exactly the intersection of two subsets of checks.
+    # A same-name reply is one full named non-player row, even when its
+    # explicit zone differs from the currently selected unit's zone.
+    if (not (checks or requested) or max(listed, hints) > checks
+            or not listed + hints - checks <= counts["listedHints"] <= min(listed, hints)
+            or not missing <= same <= requested <= stage["rows"]
+            or missing > detail["namedNoZone"]
+            or same - missing > stage["named"] + detail["namedWrongZone"]):
+        raise ValueError("inconsistent survey selection counts")
+
+    example = table.get("example")
+    counts["positioned"] = example is not None
+    if example is not None:
+        # The first complete example must come from the indicated subset.
+        # Keep private coordinates in the source, including the observer's.
+        if (not isinstance(example, dict) or type(example.get("listed")) is not bool
+                or type(example.get("zoneKnown")) is not bool
+                or not isinstance(example.get("name"), str)
+                or not 0 < len(example["name"].encode("utf-8")) <= 64
+                or example.get("reason") not in ("subject", "spelling", "name_variant")
+                or any(type(example.get(k)) not in (float, int) or not -1e6 <= example[k] <= 1e6
+                       for k in ("x", "y", "z", "px", "py", "pz"))):
+            raise ValueError("invalid selected unit example")
+        inside = counts["listedHints"]
+        if not (inside if example["listed"] else hints - inside):
+            raise ValueError("missing selection hint for example")
+        counts.update(zoneKnown=example["zoneKnown"], exampleListed=example["listed"])
+    return counts
+
+
 def _interruption(report, stop):
     """Validate the observer at an emergency stop. Withhold private XYZ.
 
@@ -357,6 +402,7 @@ def load_survey(db, raw, build):
               and window["stop"] not in ("clock", "error", "combat", "player_down")
               and ("windowSeconds" not in cost or window["stop"] is not None))
     coverage = []
+    selected_lists = selected_batches = 0
     for summary in stages.values():
         # A sweep drains a list of IDs. Only some IDs expose a name for
         # matching. Evaluate that evidence separately for each scene.
@@ -366,16 +412,20 @@ def load_survey(db, raw, build):
         # Older studies lack the optional variant count. A single sample
         # cannot be both a plausible name and an actual subject match.
         variants = summary.get("variants", 0)
-        if (type(variants) is not int or variants < 0
-                or variants + summary["candidate"] + summary["distant"] > summary["rows"]):
+        unchecked = summary.get("uncheckedVariants", 0)
+        if (type(variants) is not int or variants < 0 or type(unchecked) is not int or unchecked < 0
+                or variants + unchecked + summary["candidate"] + summary["distant"] > summary["rows"]):
             raise ValueError("invalid survey match counts")
         values = _counters(summary, "rows partial named positioned unknownHeight namedFarXZ namedFar3D "
-                           "maxNamed3D distinctFarIDs farXZ far3D candidate distant variants sweeps pairs rechecks expired")
+                           "maxNamed3D distinctFarIDs farXZ far3D candidate distant variants uncheckedVariants "
+                           "sweeps pairs rechecks expired")
         # These buckets can now establish coverage. Fractional counts
         # and names attributed to partial rows cannot support a search.
         if any(type(values.get(k, 0)) is not int for k in ("named", "namedFarXZ", "namedFar3D", "partial")):
             raise ValueError("invalid survey exposure count")
         named = values.get("named")
+        if unchecked and (named is None or variants + unchecked + summary["candidate"] + summary["distant"] > named):
+            raise ValueError("unchecked variants exceed named rows")
         # Both far buckets can include the same unit. Their maximum is
         # a lower bound for legacy exports that lack the overall count.
         far_names = max(values.get("namedFarXZ", 0), values.get("namedFar3D", 0))
@@ -395,6 +445,17 @@ def load_survey(db, raw, build):
         detail = values.get("detail", {})
         if "unzoned" in summary:
             values["unzoned"] = _unzoned_counts(summary["unzoned"], detail)
+        if "selection" in summary:
+            selection = _selection_counts(summary["selection"], values)
+            values["selection"] = selection
+            selected_lists += selection["checks"]
+            selected_batches += selection["requests"]
+            # Older stages may have rolled out. Retained counts can be
+            # smaller than the total, but can never exceed the shared API
+            # budget. Validate before any queued catalog writes.
+            if (type(cost.get("lists")) is not int or selected_lists > cost["lists"]
+                    or type(cost.get("batches")) is not int or selected_batches > cost["batches"]):
+                raise ValueError("selection comparisons exceed survey calls")
         values["limitedIDs"] = summary.get("limitedIDs") is True
         values["public_id"] = _stage(summary).public_id
         marker, area = _indicator(summary)
@@ -410,11 +471,19 @@ def load_survey(db, raw, build):
             values["search"] = "observed_match"
         elif variants:
             values["search"] = "name_variant"
+        elif unchecked:
+            # A skipped reference has no established owner or location.
+            # Even without another hint it rules out a negative site.
+            values["search"] = "variant_unchecked"
         elif "unzoned" in values or (seen_names and detail.get("namedNoZone")):
             # A same-zone bystander cannot turn a discarded name into a
             # negative site. Keep the old no-name status for older exports
             # with zero searchable names and no separate measurements.
             values["search"] = "unverified_zone"
+        elif values.get("selection", {}).get("hints"):
+            # A selected clue can be absent from the scanned population.
+            # The hint cannot prove a match or an empty location.
+            values["search"] = "selection_hint"
         elif named == 0:
             # survey.lua excludes players, missing, partial and cross-zone
             # details from named. None of them tests the objective name.

@@ -5,6 +5,14 @@
 -- a visibility/line-of-sight guarantee nor permission to act.
 local _,taxi=...
 
+-- The Kingsward hunt uses an uninflected collective. Preserve only
+-- attested role labels as research hints. Other words after a faction,
+-- similarly spelled units and unobserved aliases need their own evidence.
+-- No public roster, template, quest key or location enters this lookup.
+local awakened={
+    ["awakened devotee"]=true,["awakened corruptor"]=true,["awakened patrolman"]=true
+}
+
 -- Resolve once per objective. Preserve the exact slot even for sparse
 -- journals. A placement or area-only task need not have an API unit at all.
 function taxi.discoveryPlan(s)
@@ -52,6 +60,11 @@ local function possible(plan,name)
     if plan.hint and taxi.words(name)==plan.hint then return true,"spelling" end
     local subject=plan.subject
     if plan.hunt then
+        -- These three whole labels are disjoint from the exact and
+        -- age forms. Avoid a second normalization in same-role crowds.
+        if subject=="awakened" and plan.mode=="hunt" and #name<=64 and awakened[name:lower()] then
+            return true,"name_variant"
+        end
         if taxi.discoveryHuntName(plan,name) then return true end
         if plan.variant and #name<=64 then
             -- The general -ies rule yields Faery. Retain the attested
@@ -78,7 +91,7 @@ end
 -- Return reason, semantic class and (when measured) 3D world distance.
 -- Resolve a specifier only after cheap filters. False specifiers can still
 -- describe a visible unit. As in client.lua they prove no owner or binding.
-function taxi.reviewUnit(plan,s,t,id,spec,marker)
+function taxi.reviewUnit(plan,s,t,id,spec,marker,variantBudget)
     if type(t)~="table" or not id or t.id~=id then return "missing" end
     if t.player or id==s.player.id then return "player" end
     if t.availability~="full" then return "partial" end
@@ -100,6 +113,16 @@ function taxi.reviewUnit(plan,s,t,id,spec,marker)
     local objective=not hint and taxi.targetReason(s,t)=="objective"
     if plan.hunt and not hint and not objective and not taxi.exactSubject(plan.subject,t.name) then
         return "unrelated"
+    end
+    -- A string specifier costs up to two lookups before a private
+    -- example is safe to retain. Spend that budget only on a possible
+    -- new spelling. Never reuse the owner of a different same-name ID.
+    -- Exact subjects still require all their usual checks.
+    if hint=="name_variant" and type(spec)=="string" and variantBudget then
+        if variantBudget.remaining==0 or (plan.saved and plan.saved[t.name:lower()]) then
+            return "variant_unchecked"
+        end
+        variantBudget.remaining=variantBudget.remaining-1
     end
     if type(spec)=="string" and Inspect.Unit.Lookup(spec)~=id then return "rebound" end
     if t.owner or (type(spec)=="string" and Inspect.Unit.Lookup(spec..".owner")) then return "owned" end

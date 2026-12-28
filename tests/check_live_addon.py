@@ -160,6 +160,10 @@ def main() -> None:
                                          far3D=1, inside=1, checked=1, hints=1, variants=1, hintXYZ=1,
                                          hintInside=1, examples=1)
         assert "Faerie Warden" in saved_study and "Faerie Warden" not in str(review)
+        assert missing["selection"] == dict(checks=1, listed=1, hints=1, listedHints=1, requests=1,
+                                           sameName=1, noZone=1, positioned=True, zoneKnown=False,
+                                           exampleListed=True)
+        assert "privateID" not in saved_study and "privateID" not in str(review)
         assert review["coverage"][0]["indicator"] == dict(
             horizontal=211.81, dy=105.66, radius=50, changed=False)
         assert db.counts()["sighting"] == 1 and not db.counts()["interaction"]

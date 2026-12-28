@@ -8,6 +8,8 @@ Use the local archive to answer three questions after a change.
 
 Field and transfer receipts already persist in the private launcher directory. The add-on keeps a rolling character journal across successful saves. Index those sources **after play**. Nothing in the scanner, movement controller or release worker opens this database. No extra target searches are required. Practice scenarios never enter a launcher sync.
 
+For a passive IA, preserve the study with its original stage and marker set. Version 0.7.17 adds [selection comparisons](../scripts/ia_field/README.md#selected-unit-comparisons). A nameplate, selected unit, returned detail and credited action describe different evidence. Retain their positions separately. The [Kingsward visit](IA_SURVEY_RESULTS.md#halcyon-gates) illustrates why a nearby selection cannot identify an earlier anonymous survey row.
+
 ## Everyday use
 
 Run from a checkout, or replace `python -B taxi.py` with `rift-taxi` for an installed wheel. Each uses the archive beside its own managed run directory.

@@ -135,6 +135,8 @@ When available, `RiftTaxiJournal.recovery` holds the latest incident in this UI 
 | `unverified_zone` | The new study includes names without unit zones, or a 0.7.14 scene mixed those with usable names. Uncertain coverage cannot establish a failed site. |
 | `observed_match` | The observer found a near or distant match. |
 | `name_variant` | A rejected species and role hypothesis prevents a negative site even after its example rolls out of history. |
+| `variant_unchecked` | At least one potential role label lacked a fresh reference check. No example comes from a skipped row. |
+| `selection_hint` | A plausible selected name prevents a negative site. It can be missing from every list. |
 | `no_candidate` | A completed sweep in an intact scene with evidence of names found no candidate. Only this result stores a survey failure. |
 | `inconclusive` | The evidence cannot support a negative result. For older records without a name count, a positive far-name counter can establish name exposure. |
 
@@ -168,6 +170,21 @@ The private character journal can retain four distinct hinted labels per scene w
 The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.
 
 The 60-second panel window records elapsed real seconds and a stop reason. Check `events_supported`, `stop`, `cost`, `coverage` and `slice_targets` in the import summary. The threshold checks use the fraction of timed list or batch slices over budget. They remain unknown without timed samples or a positive slice measurement. A recorded threshold crossing supplies that evidence for older exports lacking the peak. Neither the wall timer nor an event callback can resolve slice timing. `diffNew` counts new IDs found by membership comparison before queue admission. The marker range and elevation in `indicator` refer to the first observed indicator in that scene. A changed marker, observer error, overflow, clock fault or missing end to the timed window excludes a negative site. Inspect coverage even after a normal timeout, as the baseline can still be incomplete.
+
+### Selected unit comparisons
+
+From 0.7.17, inspect `coverage[].selection` when present. This uses a hostile already in the current player sample. It does not select anything. Full, living, named non-player targets with no reported owner, foreign zone, PvP, offline, blocked or other-tag state qualify. Labels longer than 64 bytes are excluded. An absent section means no such comparison was recorded. Earlier studies have none.
+
+| Field | Interpretation |
+| --- | --- |
+| `checks`, `listed` | Successful lists with a comparable target and the subset containing that ID. A false specifier counts as present. |
+| `hints`, `listedHints` | Checks with a passive name hint and the subset also listed. Neither proves a zone. |
+| `requests`, `sameName`, `noZone` | Successful batches requesting the then-selected ID, full non-player replies matching its ID and exact name, and the subset of those replies without a unit zone. |
+| `positioned`, `zoneKnown`, `exampleListed` | Whether the first complete hinted selection was saved. The last two fields refer only to that example and are absent without it. |
+
+The journal holds one complete selection example per scene, separate from the four missing-zone examples and the 64-row ring. It preserves selected and observer XYZ from the same sample plus the current marker when present. Only aggregate counts and flags reach the command report. Compare the two populations separately. An availability event can lead to a batch without a comparable list, and selection can change while a list drains. A selected unit alone can never supply searchable coverage. A scene with no detail rows remains `no_rows`.
+
+For same-zone role guesses with a string specifier, `uncheckedVariants` counts skipped reference checks. This covers repeated spellings already retained in the scene and exhaustion of the eight-attempt study allowance. The field is separate from checked `variants`. Both rule out empty-site evidence. Ordinary confirmed matches still take precedence.
 
 ### Check historical approach geometry
 

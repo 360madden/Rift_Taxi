@@ -314,6 +314,91 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(live["search"], "observed_match")
             self.assertFalse(any(db.counts().values()))
 
+    def test_unchecked_role_hints_cannot_become_a_negative_site_or_verified_variant(self):
+        from scripts.ia_field.history import load_survey
+        # A prior stage may have spent the entire reference budget. Keep
+        # those rows out of both the checked variant and no-match counts.
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stages={{
+            zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=4,label="Kill wasps",
+            rows=4,named=3,partial=1,sweeps=1,candidate=0,distant=0,uncheckedVariants=3}}}}'''
+        with Catalog(self.path) as db:
+            for bad in (b"true", b"3.5", b"4", b"-1", b"3,variants=1", b"3,candidate=1"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    data = raw.replace(b"candidate=0,", b"") if b"candidate" in bad else raw
+                    load_survey(db, data.replace(b"uncheckedVariants=3", b"uncheckedVariants="+bad), "1185")
+            scene, = load_survey(db, raw, "1185")["coverage"]
+            self.assertEqual(scene["search"], "variant_unchecked")
+            self.assertEqual(scene["uncheckedVariants"], 3)
+            self.assertNotIn("variants", scene)
+            self.assertFalse(any(db.counts().values()))
+
+    def test_selected_hint_suppresses_false_site_without_creating_a_sighting(self):
+        from scripts.ia_field.history import load_survey
+        # The selected hostile appears in neither list. The only requested
+        # unit is a bystander. No ID, label or position can enter stdout or
+        # the rankable catalog from the independent selected snapshot.
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stats={lists=2,batches=1},
+          stages={{zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Kill wolves",
+            rows=1,named=1,partial=0,sweeps=1,candidate=0,distant=0,
+            detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,
+            noZone=0,wrongZone=0,unnamed=0,namedNoZone=0,namedWrongZone=0},
+            selection={checks=2,listed=0,hints=2,listedHints=0,requests=0,sameName=0,noZone=0,
+            example={name="Private Wolf",reason="subject",listed=false,zoneKnown=true,
+            x=7131,y=2,z=5,px=7129,py=3,pz=5}}}}}}'''
+        with Catalog(self.path) as db:
+            result = load_survey(db, raw, "1185")
+            stage, = result["coverage"]
+            self.assertEqual(stage["search"], "selection_hint")
+            self.assertEqual(stage["selection"], dict(checks=2, listed=0, hints=2, listedHints=0,
+                requests=0, sameName=0, noZone=0, positioned=True, zoneKnown=True, exampleListed=False))
+            self.assertNotIn("Private", str(result))
+            self.assertNotIn("7131", str(result))
+            self.assertEqual(result["observations"], 0)
+            self.assertFalse(any(db.counts().values()))
+            # Keep ordinary same-zone matches and legacy negative reviews.
+            seen, = load_survey(db, raw.replace(b"candidate=0", b"candidate=1"), "1185")["coverage"]
+            self.assertEqual(seen["search"], "observed_match")
+            old, = load_survey(db, raw.replace(b"selection=", b"unknown="), "1185")["coverage"]
+            self.assertNotIn("selection", old)
+            self.assertEqual(old["search"], "no_candidate")
+            self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
+
+    def test_bad_selection_counters_and_partial_examples_reject_the_whole_import(self):
+        from scripts.ia_field.history import load_survey
+        # The second stage accounts for two of three successful lists and
+        # one requested ID. List membership and an independent batch may
+        # disagree, but each has its own concrete denominator.
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stats={lists=3,batches=2},
+          stages={{zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=2,label="Kill wasps",
+            rows=1,named=1,sweeps=1,candidate=0,distant=0,partial=0,
+            detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,
+            noZone=0,wrongZone=0,unnamed=0,namedNoZone=0,namedWrongZone=0},
+            selection={checks=1,listed=0,hints=0,listedHints=0,requests=1,sameName=0,noZone=0}},
+          {zone="z0000000800000003",quest="qFFFFFFFE00000002",slot=3,label="Kill wolves",
+            rows=1,named=0,partial=0,sweeps=1,candidate=0,distant=0,
+            detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,
+            noZone=1,wrongZone=0,unnamed=0,namedNoZone=1,namedWrongZone=0},
+            selection={checks=2,listed=1,hints=2,listedHints=1,requests=1,sameName=1,noZone=1,
+            example={name="Private Wolf",reason="subject",listed=true,zoneKnown=false,
+            x=7131,y=2,z=5,px=7129,py=3,pz=5}}}}}}'''
+        with Catalog(self.path) as db:
+            for old, new in ((b"listedHints=1", b"listedHints=0"), (b"hints=2", b"hints=3"),
+                             (b"checks=2", b"checks=true"), (b"listed=1", b"listed=0.5"),
+                             (b"checks=2", b"checks=3"), (b"batches=2", b"batches=1"),
+                             (b"requests=1", b"requests=2"), (b"sameName=1", b"sameName=0"),
+                             (b"noZone=1,", b"noZone=0,"), (b"sameName=1", b"sameName=2"),
+                             (b"zoneKnown=false", b"zoneKnown=0"), (b"px=7129,", b""),
+                             (b'="subject"', b'="candidate"'), (b"listed=true", b"listed=0"),
+                             (b"listed=1,hints=2,listedHints=1", b"listed=0,hints=2,listedHints=0"),
+                             (b"name=\"Private Wolf\"", b"name=\"\"")):
+                with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                    load_survey(db, raw.replace(old, new), "1185")
+            self.assertFalse(any(db.counts().values()))
+            stages = load_survey(db, raw, "1185")["coverage"]
+            self.assertEqual(stages[1]["selection"]["noZone"], 1)
+            self.assertFalse(stages[1]["selection"]["zoneKnown"])
+            self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
+
     def test_invalid_missing_zone_evidence_cannot_write_an_earlier_site(self):
         from scripts.ia_field.history import load_survey
         raw = b'''RiftTaxiJournal={version=2,discovery={version=1,rows={},stages={{

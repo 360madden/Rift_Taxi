@@ -207,6 +207,189 @@ do
 end
 
 do
+    -- An uninflected faction plus a role can be a useful search hint.
+    -- Only the three observed labels qualify. Invent the scene, location
+    -- and IDs, and prove both zone branches leave gameplay unchanged.
+    local s=roster(8)
+    s.objective.description="Kill Awakened at the Test Gate 0/8"
+    local names={"Awakened Devotee","AWAKENED CORRUPTOR","Awakened Patrolman",
+        "Awakened Captain","Unawakened Devotee","Awakened Corrupter",
+        "Awakened Devotee Captain","Awakenedness"}
+    for i,name in ipairs(names) do
+        local t=units["unit"..i]
+        t.name,t.coordX,t.relation=name,210,"hostile"
+        assert(not taxi.targetReason(s,t),"a search hint changed active matching")
+        if i==3 then t.zone=nil end
+    end
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local stage=q.book.stages[1]
+    assert(stage.variants==2 and stage.unzoned.variants==1,"missed collective role hints")
+    assert(#q.book.rows==2 and q.book.counts.unrelated==5 and q.book.counts.zone==1)
+    assert(stage.unzoned.examples[1].name==names[3] and not stage.unzoned.examples[1].zone)
+    assert(not q.scene.follow and not s.target and not s.nearby and not s.contribution.attempts)
+    assert(stage.candidate+stage.distant==0 and lists==1 and #requests==1 and requests[1].n==8)
+    local t=units.unit1
+    local plan=taxi.discoveryPlan(s)
+    local m=s.objective.indicator[1]
+    t.coordX=0
+    assert(taxi.reviewUnit(plan,s,t,t.id,false,m)=="unrelated")
+    t.coordX,t.relation=210,"friendly"
+    assert(taxi.reviewUnit(plan,s,t,t.id,false,m)=="unrelated")
+    assert(not taxi.discoveryHint(taxi.discoveryPlan(scene("Kill Awakened Devotee")),"Awakened Patrolman"))
+    assert(not taxi.discoveryHint(taxi.discoveryPlan(scene("Destroy Awakened")),"Awakened Devotee"))
+end
+
+do
+    -- A false specifier is present. Check the pre-existing target at each
+    -- successful list and again when a matching ID is actually requested.
+    -- Its samples must never create a candidate, new request or saved ID.
+    local s=roster(1)
+    s.objective.description="Kill Awakened"
+    local t=unit("unit1","Awakened Devotee",200)
+    t.relation,t.zone="hostile",nil
+    s.target=t
+    local u=units.unit1
+    u.name,u.coordX,u.relation,u.zone=t.name,201,"hostile",nil
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local stage=q.book.stages[1]
+    local a=assert(stage.selection,"no comparison against the current selection")
+    assert(a.checks==1 and a.listed==1 and a.hints==1 and a.listedHints==1)
+    assert(a.requests==1 and a.sameName==1 and a.noZone==1)
+    local e=a.example
+    assert(e.name==t.name and e.reason=="name_variant" and e.listed and e.zoneKnown==false)
+    assert(e.x==200 and e.y==10 and e.z==0 and e.px==0 and e.py==10 and e.pz==0)
+    assert(e.mx==211.81 and e.radius==50 and not e.id and not e.zone and not e.spec)
+    assert(stage.unzoned.examples[1].x==201 and not t.zone and not u.zone)
+    -- Same spelling, different ID on all four comparisons. Restore the
+    -- ID before the next full sweep, but change the returned name.
+    t.id,t.coordX="other",205
+    for i=1,149 do pulse(q,s,i/5) end
+    t.id,u.name="unit1","Unrelated"
+    pulse(q,s,30)
+    assert(a.checks==6 and a.listed==2 and a.hints==6 and a.listedHints==2)
+    assert(a.requests==2 and a.sameName==1 and a.noZone==1 and a.example.x==200)
+    assert(lists==6 and #requests==2 and seen.unit1==2 and not seen.other)
+    assert(#q.book.rows==0 and stage.candidate+stage.distant==0 and stage.named==0)
+    assert(not s.nearby and not s.contribution.attempts and s.target==t and not q.scene.follow)
+end
+
+do
+    -- A matching selected name can be missing from the list entirely.
+    -- An unrelated same-name listing under a different ID supplies no
+    -- corroboration. A later event is independent of list membership.
+    local s=roster(1)
+    s.objective.description="Kill Wolves"
+    local t=unit("chosen","Wolf",204)
+    t.relation="hostile"
+    s.target=t
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local a=q.book.stages[1].selection
+    assert(a.checks==1 and a.hints==1 and a.listed==0 and a.listedHints==0)
+    assert(a.example.zoneKnown and not a.example.listed and a.example.reason=="subject")
+    assert(a.requests==0 and not seen.chosen and #requests==1 and not q.book.rows[1])
+    units.chosen=unit("stale","Wolf",204)
+    q:notify("full",{chosen=false},.12)
+    pulse(q,s,.2)
+    assert(a.requests==1 and a.sameName==0 and a.noZone==0)
+    units.chosen.id,units.chosen.availability="chosen","partial"
+    q:notify("full",{chosen=false},.25)
+    pulse(q,s,.4)
+    assert(a.requests==2 and a.sameName==0 and a.noZone==0 and a.listed==0)
+    assert(s.target==t and #requests==3 and lists==1 and not q.book.rows[1])
+end
+
+do
+    -- A player, owned or partial unit, invalid health, foreign zone or
+    -- hostile with no usable name must not supply a private example.
+    for _,change in ipairs({{"player",true},{"owner","someone"},{"zone","z2"},
+        {"relation","friendly"},{"pvp",true},{"offline",true},{"availability","partial"},
+        {"blocked",true},{"tagged","other"},{"id","me"},{"id",""},{"health",0},
+        {"health",0/0},{"name",""},{"name",string.rep("a",65)}}) do
+        local s=roster(0)
+        s.objective.description="Kill Wolves"
+        local t=unit("selected","Wolf",210)
+        t.relation="hostile"
+        t[change[1]]=change[2]
+        s.target=t
+        local q=taxi.newSurvey(8)
+        pulse(q,s,0)
+        assert(lists==1 and not q.book.stages[1].selection and not requests[1])
+    end
+    -- A private example must be whole, even when the first selection is
+    -- outside the list. A later scene cannot inherit any earlier sample.
+    local s=roster(0)
+    s.objective.description="Kill Wolves"
+    local t=unit("private","Wolf",180)
+    t.relation,t.coordY="hostile",nil
+    s.target=t
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local a=assert(q.book.stages[1].selection,"missing selected name without height")
+    assert(a.hints==1 and not a.example)
+    t.coordY,t.coordX,s.player.coordX=12,182,1
+    for i=1,30 do pulse(q,s,i/5) end
+    assert(a.hints==2 and a.example.y==12 and a.example.px==1 and a.example.x==182)
+    s.contribution,s.target={},nil
+    for i=31,60 do pulse(q,s,i/5) end
+    assert(not q.book.stages[2].selection and a.hints==2 and not requests[1])
+end
+
+do
+    -- A crowd of identical role names with real specifiers used to
+    -- repeat two lookups per detail despite retaining just three labels.
+    -- Record later samples as unchecked. No past owner result is reused.
+    local s=roster(96)
+    s.objective.description="Kill Awakened"
+    local names={"Awakened Devotee","Awakened Corruptor","Awakened Patrolman"}
+    for i=1,96 do
+        local id="unit"..i
+        units[id].name,units[id].relation,units[id].coordX=names[i%3+1],"hostile",210
+        list[id],owners["ref"..i]="ref"..i,id
+    end
+    local saved,n=Inspect.Unit.Lookup,0
+    Inspect.Unit.Lookup=function(spec) n=n+1 return saved(spec) end
+    local q=taxi.newSurvey(8)
+    for i=0,11 do pulse(q,s,i/5) end
+    local a=q.book.stages[1]
+    assert(n==6,"repeated role specifiers multiplied the lookup budget")
+    assert(a.rows==96 and a.named==96 and a.variants==3 and a.uncheckedVariants==93)
+    assert(#q.book.rows==3 and a.candidate+a.distant==0 and #requests==12)
+    Inspect.Unit.Lookup=saved
+end
+
+do
+    -- New scenes, rebound tokens and owned pets must not replenish a
+    -- whole study's speculative lookup allowance. A genuine exact name
+    -- must still receive its normal safety checks after that allowance.
+    local s=roster(0)
+    s.objective.description="Kill Awakened"
+    local saved,n=Inspect.Unit.Lookup,0
+    Inspect.Unit.Lookup=function(spec) n=n+1 return saved(spec) end
+    local q=taxi.newSurvey(8)
+    local u=unit("one","Awakened Devotee",210)
+    u.relation="hostile"
+    units.one,owners.focus,owners["focus.owner"]=u,"one","somebody"
+    pulse(q,s,0)
+    for i=1,12 do
+        if i==7 then s.contribution={} pulse(q,s,1.3) end
+        q:notify("full",{one="focus"},i/5-.01)
+        pulse(q,s,i/5)
+    end
+    assert(n==16,"owner failures or scene swaps refilled the reference allowance")
+    local a=q.book.stages[2]
+    assert(q.book.counts.owned==8 and a.uncheckedVariants==4 and not a.variants)
+    assert(#q.book.rows==8 and not a.selection and not s.nearby)
+    owners["focus.owner"],u.name,u.coordX=nil,"Awakened",10
+    q:notify("full",{one="focus"},2.55)
+    pulse(q,s,2.6)
+    assert(n==18 and a.candidate==1 and q.book.rows[9].reason=="candidate")
+    Inspect.Unit.Lookup=saved
+end
+
+do
     -- The plural admits both spellings. Either role form must remain a
     -- rejected observation, never an active target or an inferred kill.
     local s=roster(5)
@@ -835,6 +1018,9 @@ do
     -- even beside two earlier scenes with known zones.
     s.objective.description="Kill Faeries"
     t.name,t.zone,t.coordX="Faerie Warden",nil,192
+    -- Include an existing selection at the List and Detail boundaries
+    -- so the inert importer can check both independently of the ring.
+    s.target=t
     pulse(q,s,12)
     assert(q.book.stages[3].unzoned.hints==1 and not t.zone)
     local function literal(value)

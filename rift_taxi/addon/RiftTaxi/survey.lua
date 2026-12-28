@@ -61,6 +61,9 @@ function taxi.newSurvey(batch,rate)
         resets=0,age=0,invalidations=0,events=0,oldest=0,deferred=0,cancelled=0,
         urgentRows=0,normalRows=0,urgentWait=0,comparisons=0,diffNew=0}
     return setmetatable({batch=batch,period=batch/rate,due=0,allowList=0,stats=stats,
+        -- At most eight speculative reference checks in a study, even
+        -- when every owner check fails or the scene repeatedly changes.
+        variantBudget={remaining=8},
         book={version=1,counts={},rows={},stages={},stats=stats},slot=0,stageSlot=0},Survey)
 end
 
@@ -136,6 +139,59 @@ function Survey:notify(event,units,now)
     end
 end
 
+local function finite(x)
+    return type(x)=="number" and x>-math.huge and x<math.huge
+end
+
+-- Compare the current, already sampled target only at a successful
+-- List or Detail boundary. A selection can be absent from List, queued
+-- by an event or changed while a snapshot drains. These are independent
+-- counts, never an identity join between frames. No new Inspect calls.
+local function compareSelection(g,members,details)
+    local t=g.sample.target
+    if not t or type(t.id)~="string" or t.id=="" or t.id==g.actor
+        or (details and not members[t.id]) or t.player or t.owner or t.pvp
+        or t.offline or t.blocked or t.tagged=="other" or t.availability~="full"
+        or t.relation~="hostile" or not finite(t.health) or t.health<=0
+        or (t.zone~=nil and t.zone~=g.zone)
+        or type(t.name)~="string" or #t.name==0 or #t.name>64 then return end
+
+    local a=g.summary.selection
+    if not a then
+        a={checks=0,listed=0,hints=0,listedHints=0,requests=0,sameName=0,noZone=0}
+        g.summary.selection=a
+    end
+    if details then
+        -- Compare the returned entry under the requested ID. Equal text
+        -- under a different ID and stale or partial replies prove nothing.
+        a.requests=a.requests+1
+        local row=details[t.id]
+        if type(row)=="table" and row.id==t.id and not row.player
+            and row.availability=="full" and row.name==t.name then
+            a.sameName=a.sameName+1
+            if row.zone==nil then a.noZone=a.noZone+1 end
+        end
+        return
+    end
+
+    -- List values may be false. Never use the specifier as a truth test.
+    local listed=members[t.id]~=nil
+    a.checks=a.checks+1
+    if listed then a.listed=a.listed+1 end
+    local reason=taxi.discoveryHint(g.plan,t.name)
+    if not reason then return end
+    a.hints=a.hints+1
+    if listed then a.listedHints=a.listedHints+1 end
+    -- One complete selected snapshot per scene, separate from all scan
+    -- rows. Never fill a missing coordinate or zone from another sample.
+    if a.example or not finite(t.coordX) or not finite(t.coordY) or not finite(t.coordZ) then return end
+    local e={name=t.name,reason=reason,listed=listed,zoneKnown=t.zone~=nil,
+        px=g.x,py=g.y,pz=g.z,x=t.coordX,y=t.coordY,z=t.coordZ}
+    local m=g.marker
+    if m then e.mx,e.my,e.mz,e.radius=m.x,m.y,m.z,m.radius end
+    a.example=e
+end
+
 -- An unannounced arrival can miss the entire 30 s no-target window.
 -- Compare membership while unresolved, including while a dense baseline
 -- is still draining. Share the 64-entry iteration budget between both
@@ -152,11 +208,13 @@ local function seed(self,g,now)
             self.stats.errors=self.stats.errors+1
             g.refresh=now+retry
         elseif full then
+            compareSelection(g,list)
             g.snapshot,g.cursor,g.stamp,g.changed,g.changes=list,nil,now,{},0
             g.base,g.diff,g.extra,g.extras=list,nil,{},0
             g.sweeping=true
             g.refresh=now+recovery
         else
+            compareSelection(g,list)
             self.stats.comparisons=self.stats.comparisons+1
             g.diff={list=list,skip={},count=0,stamp=now}
         end
@@ -187,10 +245,6 @@ local function seed(self,g,now)
         g.cursor=id
         if not g.changed[id] then insert(self,g,id,spec,g.stamp,false) end
     end
-end
-
-local function finite(x)
-    return type(x)=="number" and x>-math.huge and x<math.huge
 end
 
 -- The console and the scheduler must agree on what can be sampled.
@@ -401,6 +455,10 @@ local function record(self,g,item,now,t,reason,kind,distance)
             else stage.unknownHeight=stage.unknownHeight+1 end
         end
     end
+    if reason=="variant_unchecked" then
+        stage.uncheckedVariants=(stage.uncheckedVariants or 0)+1
+        return
+    end
     if reason=="player" or reason=="unrelated" or reason=="missing"
         or reason=="partial" or reason=="no_subject" then return end
     if type(t.name)~="string" or #t.name>256 or #g.label>1024 then return end
@@ -408,10 +466,11 @@ local function record(self,g,item,now,t,reason,kind,distance)
     -- at most eight in the whole study, and never evict a prior row.
     if reason=="name_variant" then
         if (self.examples or 0)>=8 or #self.book.rows>=64 then return end
-        g.names=g.names or {}
+        local plan=g.plan
+        plan.saved=plan.saved or {}
         local key=t.name:lower()
-        if g.names[key] then return end
-        g.names[key]=true
+        if plan.saved[key] then return end
+        plan.saved[key]=true
         self.examples=(self.examples or 0)+1
     end
     local row={quest=g.quest,zone=g.zone,slot=g.index,label=g.label,total=g.total,
@@ -482,10 +541,11 @@ local function inspect(self,g,now)
         g.refresh=math.min(g.refresh,now+retry)
         return
     end
+    compareSelection(g,request,results)
     for i=1,n do
         local item=batch[i]
         local t=results[item.id]
-        record(self,g,item,now,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec,g.marker))
+        record(self,g,item,now,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec,g.marker,self.variantBudget))
     end
 end
 
