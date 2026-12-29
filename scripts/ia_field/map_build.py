@@ -124,14 +124,20 @@ def _ground(scene, areas, observers, leads):
     """Keep only the rim, known sites and an 8 m neighbourhood of past observers.
 
     Every saved band bounds both possible diagonals throughout the square.
-    A single missing corner or hole leaves the whole square unknown.
+    A missing corner, hole or known observer mismatch leaves the square
+    unknown. The deployed Lua only sees the coarse bounds, so a raised
+    observer could otherwise look supported by a higher corner elsewhere.
     """
     cells = {key for area in areas for key in _ring(area)}
     cells.update((math.floor(x/4), math.floor(z/4)) for x, _, z in leads)
-    for x, _, z in observers:
+    mismatches = set()
+    for feet in observers:
+        x, _, z = feet
         i, j = math.floor(x/4), math.floor(z/4)
+        if not scene.matches(feet):
+            mismatches.add((i, j))
         cells.update((i+u, j+v) for u in range(-2, 3) for v in range(-2, 3))
-    for i, j in sorted(cells):
+    for i, j in sorted(cells - mismatches):
         if max(abs(i), abs(j)) > 250000:
             continue
         parts = [scene.cell(4*i+u, 4*j+v) for u in (0, 2) for v in (0, 2)]

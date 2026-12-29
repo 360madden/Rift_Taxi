@@ -111,6 +111,72 @@ class ArrivalTests(unittest.TestCase):
         self.assertEqual(entry["areaSources"], [hashlib.sha256(late.read_bytes()).hexdigest()])
         self.assertEqual(len(entry["savedAreas"]), 2)
 
+    def test_first_map_survives_a_return_home_or_a_later_change_of_areas(self):
+        # A 0.7.19 change carries simultaneous indicators. The final save
+        # can be in another zone or can have a different first indicator.
+        mapped = FIRST.replace("marker=", 'areaChoice=2,areaCount=2,areaEdge=0,areaGround="unknown",'
+                               'areas={{x=204,z=12,radius=25},'+AREA2+'},marker=')
+        data = journal(PRE, mapped)
+        home = data.replace('zone="'+Z+'"', 'zone="'+HOME+'"', 1)
+        for raw, count in ((home, 0), (data, 2)):
+            with self.subTest(count=count):
+                record, = arrivals.review([self.file(raw)])["pairs"]
+                self.assertEqual(len(record["savedAreas"]), count)
+                self.assertIn("entryMap", record)
+                first = record["entryMap"]
+                self.assertEqual((first["choice"], first["count"], first["limited"]), (2, 2, False))
+                self.assertEqual([a["toEdge"] for a in first["areas"]], [175, 0])
+                self.assertEqual(first["selected"], record["area"])
+                if count:
+                    self.assertEqual(record["savedAreas"][0]["marker"], [400, None, 500, 20])
+
+    def test_limited_arrival_does_not_invent_missing_areas_or_lose_a_precise_point(self):
+        mapped = FIRST.replace("marker=", 'areaChoice=8,areaCount=45,areaEdge=0,areaGround="inside",'
+                               'areasLimited=true,marker={x=3,y=1,z=13},areaMarker=')
+        record, = arrivals.review([self.file(journal(PRE, mapped))])["pairs"]
+        self.assertIn("entryMap", record)
+        first = record["entryMap"]
+        self.assertEqual((first["choice"], first["count"], first["limited"]), (8, 45, True))
+        self.assertFalse(first["areas"])
+        self.assertEqual(first["selected"]["marker"], [10, 5, 20, 60])
+        self.assertEqual(record["area"]["marker"], [3, 1, 13, None])
+
+    def test_adjoining_terrain_is_pinned_scoped_and_reported(self):
+        # The selected landing and both circles lie east of the base tile.
+        # A second map with identical horizontal coordinates is unrelated.
+        from scripts.ia_field import floors
+        origin = self.pack()
+        base = hashlib.sha256(origin.read_bytes()).hexdigest()
+        tile = json.loads(origin.read_bytes())["tiles"][0]["grid"]
+        tile["xMin"] = 256
+        moved = FIRST.replace("x=4,", "x=260,").replace(AREA2, "{x=370,y=0,z=12,radius=50}")
+        path = self.file(journal(PRE, moved))
+        with patch.object(arrivals, "GROUND_SHA256", base):
+            self.assertEqual(arrivals.review([path], ground=origin)["pairs"][0]["groundAtObserver"],
+                             "missing_ground")
+            for world in ("world", "world2"):
+                extra = self.file(json.dumps(dict(build=arrivals.terrain_study.BUILD,
+                    manifest=arrivals.terrain_study.MANIFEST, base=base, terrainOnly=True,
+                    executionEligible=False, zoneContext=Z, world=world, tiles=[dict(grid=tile)])))
+                digest = hashlib.sha256(extra.read_bytes()).hexdigest()
+                with self.assertRaises(ValueError):
+                    arrivals.review([path], ground=origin, extensions=[extra])
+                with patch.object(arrivals, "GROUND_EXTENSIONS", {digest}):
+                    if world == "world2":
+                        with self.assertRaises(ValueError):
+                            arrivals.review([path], ground=origin, extensions=[extra])
+                        continue
+                    report = arrivals.review([path], ground=origin, extensions=[extra])
+                    self.assertEqual(report["terrainExtensions"], [digest])
+                    self.assertEqual(report["pairs"][0]["groundAtObserver"], "matched")
+                    self.assertFalse(report["executionEligible"])
+                    result = floors.review([path], ground=origin, extensions=[extra])
+                    self.assertEqual(result["terrainExtensions"], [digest])
+                    self.assertEqual(result["summary"]["terrainMatched"], 1)
+                    for args in (dict(ground=origin, extensions=[extra, extra]), dict(extensions=[extra])):
+                        with self.assertRaises(ValueError):
+                            arrivals.review([path], **args)
+
     def test_unmatched_and_missing_ground_are_distinct_from_a_failed_height_check(self):
         path = self.file(journal(PRE, FIRST.replace(AREA2, "{x=154,y=500,z=28,radius=24}")))
         pack = self.pack()

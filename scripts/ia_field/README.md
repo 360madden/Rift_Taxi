@@ -26,13 +26,17 @@ From the checkout, set `$books` to an array of private character journal paths. 
 ```powershell
 python -B -m scripts.ia_field.arrivals $books
 python -B -m scripts.ia_field.arrivals --from-zone $origin --ground $ground $books
+python -B -m scripts.ia_field.arrivals --ground $ground --extension $cityCore $books
+python -B -m scripts.ia_field.floors --ground $ground --extension $cityCore $books
 ```
 
 The command reads bounded literal journals. Each pair requires consecutive original changes within one file, increasing frame time, two observed positions, a zone change and the same quest, title, typed slot, instruction and total. Copies of a pair are collapsed within the same owner scope. Reported hashes, positions and frame times remain private. The `gap` can span time away from the game. Even `both_zero` describes only two samples of shared progress.
 
 - `area` measures the marker at the first recorded destination position. A missing Y leaves spatial distance and rise unknown. A capped or missing radius leaves the edge unknown.
+- `entryMap`, when recorded, describes the circles on that same first destination frame. `choice` is one-based. `selected` can differ from `area` on mixed point and circle objectives. `areas` retains the complete simultaneous order. When `limited` is true only `selected` is available and the list is empty. `recordedGround` is the original advice, independent of any later height analysis.
 - `savedAreas` projects indicators from a matching later or simultaneous save onto that same position. Require one exact match for the first marker, the same observer zone, stage and title, and a compatible clock. Conflicting saved sets yield `areaConflict` with no saved comparison. Never infer the original arrival set from the later save.
 - `--ground` is optional and accepts only the private file pinned by `GROUND_SHA256`. Changing the file or supplying the separate Cape Jule pack fails the check. There is no implicit lookup. `groundAtPrevious` and `groundAtObserver` test the two positions independently. The summary gives `previousGround`, `observerGround` and `areaGround` counts. A floor can be missing, too far from the player's height or uncertain.
+- The last two examples use the reviewed six-tile City Core extension in `$cityCore`. The arrival, floor and profile builders accept repeated `--extension` options for distinct pinned Silverwood and City Core inputs with their original `--ground` base. The loader checks the build, manifest, zone and world. Arrival and floor reports record the supplied extension hashes under `terrainExtensions`. The profile builder omits 4 m cells containing observer heights inconsistent with the detailed terrain.
 - A `modeled_lane` in this report passes a bare terrain check. `executionEligible` is always false. Read the [controlled obstacle comparison](../../docs/IA_DISCOVERY.md#ground-at-the-first-destination) before interpreting it. No map files are installed or gameplay decisions made.
 
 Run `python -B -m unittest discover -s tests -p test_ia_arrivals.py` for synthetic fixtures. Neither private journals nor a game installation are needed for the tests.

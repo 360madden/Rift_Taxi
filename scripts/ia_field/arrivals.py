@@ -1,7 +1,7 @@
 """Review adjacent IA changes across observer zones in saved character journals.
 
 Run python -B -m scripts.ia_field.arrivals JOURNAL [JOURNAL ...] [--from-zone ZONE]
-[--ground PACK]. Output is private JSON. No game, network, installation, target
+[--ground PACK [--extension FILE ...]]. Output is private JSON. No game, network, installation, target
 selection, travel, archive writes or completion judgments.
 """
 from __future__ import annotations
@@ -25,12 +25,19 @@ from scripts.ia_field import terrain_study
 # manifest, world and full zone assignments, masks and frame. No automatic
 # discovery, fallback to another zone or use in the movement controller.
 GROUND_SHA256 = "fe7ce1a6a7c91f91bb04e0138951c14a5b61129e3d191426529e6b0bdfd6112f"
+# Two Silverwood sets (903 shared seam samples) and six City Core tiles
+# (1,032 shared samples). Each file includes its own world and full zone.
+GROUND_EXTENSIONS = frozenset({
+    "7e9412e087e298679bf65b5ce68057eddde150dbcf3ef7204045b30d27d64c2f",
+    "48a202b74f7aafcca2d3615000569a0e246c679335fd13458094fca68b07293e",
+    "428a7033fa28f2bd5dfd4d4671555fe8152240a2073996dd8c28c234c1f5fe42",
+})
 _GROUND_LIMIT = 16*1024*1024
 _FIELDS = ("quest", "name", "label", "slot", "total")
 
 
-def _layers(path, *, extensions=()):
-    """Load the reviewed base and optional, separately pinned adjoining tiles."""
+def _layers(path, *, extensions=(), used=None):
+    """Load reviewed adjoining tiles. Report hashes of the actual bytes read."""
     raw = _read_bounded(path, _GROUND_LIMIT, "IA arrival terrain")
     if hashlib.sha256(raw).hexdigest() != GROUND_SHA256:
         raise ValueError("Unrecognized IA arrival terrain.")
@@ -43,10 +50,7 @@ def _layers(path, *, extensions=()):
     for tile in data["tiles"]:
         for zone in tile["zones"]:
             groups[zone].append(tile["grid"])
-    # The two reviewed same-build Silverwood extensions share all 903
-    # seam samples with their neighbours. Never overlay arbitrary grids.
-    allowed = {"7e9412e087e298679bf65b5ce68057eddde150dbcf3ef7204045b30d27d64c2f",
-               "48a202b74f7aafcca2d3615000569a0e246c679335fd13458094fca68b07293e"}
+    allowed = set(GROUND_EXTENSIONS)
     for source in extensions:
         raw = _read_bounded(source, _GROUND_LIMIT, "IA terrain extension")
         digest = hashlib.sha256(raw).hexdigest()
@@ -54,10 +58,15 @@ def _layers(path, *, extensions=()):
             raise ValueError("Unrecognized or repeated IA terrain extension.")
         allowed.remove(digest)
         extra = _strict_json(raw, "IA terrain extension")
-        if (extra.get("base") != GROUND_SHA256 or extra.get("manifest") != terrain_study.MANIFEST
+        zone = extra.get("zoneContext")
+        worlds = {tile["world"] for tile in data["tiles"] if zone in tile["zones"]}
+        if (worlds != {extra.get("world")} or extra.get("build") != terrain_study.BUILD
+                or extra.get("base") != GROUND_SHA256 or extra.get("manifest") != terrain_study.MANIFEST
                 or extra.get("terrainOnly") is not True or extra.get("executionEligible") is not False):
             raise ValueError("Unsupported IA terrain extension.")
-        groups[extra["zoneContext"]].extend(tile["grid"] for tile in extra["tiles"])
+        groups[zone].extend(tile["grid"] for tile in extra["tiles"])
+        if used is not None:
+            used.append(digest)
     return {zone: terrain_study.ground_scene(grids) for zone, grids in groups.items()}
 
 
@@ -145,6 +154,10 @@ def _collect(entries, doc, digest, origin):
                                 progress=_progress(before["done"], after["done"], stage["total"]),
                                 markerRepeated=bool(after["marker"] and before["marker"] == after["marker"]),
                                 sources=set(), areaSources=set(), areaConflict=False, saved=None)
+            # The point identity includes the validated map from this frame.
+            # A different circle set at save time cannot rewrite it.
+            if "map" in after:
+                entries[key]["entryMap"] = after["map"]
         record = entries[key]
         record["sources"].add(digest)
         saved = _save_areas(doc, stage, record["first"])
@@ -156,8 +169,10 @@ def _collect(entries, doc, digest, origin):
                 record["saved"] = saved
 
 
-def review(journals, *, origin=None, ground=None):
+def review(journals, *, origin=None, ground=None, extensions=()):
     """Analyze only adjacent pairs within each file, then de-duplicate."""
+    if extensions and ground is None:
+        raise ValueError("Terrain extensions require the ground pack.")
     if origin is not None and not re.fullmatch(r"z[0-9a-fA-F]{16}", origin):
         raise ValueError("Use a full observer zone key.")
     sources, entries = set(), {}
@@ -167,7 +182,8 @@ def review(journals, *, origin=None, ground=None):
         if digest not in sources:
             _collect(entries, journal.literal(raw), digest, origin)
             sources.add(digest)
-    layers = _layers(ground) if ground is not None else None
+    used = []
+    layers = _layers(ground, extensions=extensions, used=used) if ground is not None else None
     pairs = list(entries.values())
     for record in pairs:
         first = record["first"]
@@ -179,6 +195,16 @@ def review(journals, *, origin=None, ground=None):
             record["groundAtObserver"] = _support(layers.get(first["zone"]), first["feet"])
         marker = first["marker"]
         record["area"] = _area(layers, first, marker) if marker else None
+        if advice := record.get("entryMap"):
+            # Keep the original one-based layout, even if the general marker
+            # is a separate precise point. A limited list has no other entries.
+            areas = [record["area"] if other == marker else _area(layers, first, other)
+                     for other in advice["areas"]]
+            selected = (areas[advice["choice"]-1] if areas else
+                        _area(layers, first, advice["marker"]))
+            record["entryMap"] = dict(choice=advice["choice"], count=advice["count"],
+                                      limited=advice["limited"], recordedGround=advice["ground"],
+                                      selected=selected, areas=areas)
         record["savedAreas"] = []
         if saved := record.pop("saved"):
             for index, other in zip(saved["keys"], saved["areas"], strict=True):
@@ -194,9 +220,12 @@ def review(journals, *, origin=None, ground=None):
         summary["previousGround"] = dict(Counter(p["groundAtPrevious"] for p in pairs))
         summary["observerGround"] = dict(Counter(p["groundAtObserver"] for p in pairs))
         summary["areaGround"] = dict(Counter(a["terrain"]["status"] for a in areas))
-    return dict(journals=len(sources), pairs=pairs, summary=summary, executionEligible=False,
-                terrainBuild=terrain_study.BUILD if layers is not None else None,
-                terrainSHA256=GROUND_SHA256 if layers is not None else None)
+    result = dict(journals=len(sources), pairs=pairs, summary=summary, executionEligible=False,
+                  terrainBuild=terrain_study.BUILD if layers is not None else None,
+                  terrainSHA256=GROUND_SHA256 if layers is not None else None)
+    if used:
+        result["terrainExtensions"] = used
+    return result
 
 
 def main():
@@ -204,9 +233,11 @@ def main():
     parser.add_argument("journals", type=Path, nargs="+")
     parser.add_argument("--from-zone", help="Keep only pairs starting in this full zone key.")
     parser.add_argument("--ground", type=Path, help="Optional pinned private 1185 render survey.")
+    parser.add_argument("--extension", type=Path, action="append", default=[],
+                        help="Additional pinned tiles. Requires --ground. May be repeated.")
     args = parser.parse_args()
     try:
-        result = review(args.journals, origin=args.from_zone, ground=args.ground)
+        result = review(args.journals, origin=args.from_zone, ground=args.ground, extensions=args.extension)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2, allow_nan=False))

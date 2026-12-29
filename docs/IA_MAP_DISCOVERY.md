@@ -1,6 +1,6 @@
 # IA map discovery in 0.7.19
 
-**Status on 29 December 2026.** Tested offline against build 1185 records. This is passive guidance. The linked controller retains its existing objective, range, travel and interaction decisions. The last live observation used 0.7.18. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
+**Status on 29 December 2026.** Deployed 0.7.19 with the private build 1185 profile. The [Aqueduct field check](#aqueduct-field-check) established a map comparison during setup. The last completed passive minute was on 0.7.18. The linked controller retains its existing objective, range, travel and interaction decisions. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
 
 ## Reading the panel
 
@@ -93,4 +93,24 @@ The existing visible scan can include a previous candidate as a 49th row. Its to
 
 Host speed and garbage collection vary. An earlier independent 396-pair pass on the same add-on measured moving two-circle survey p95 at 64.0 and 64.9 µs respectively, with the same scan behavior. The largest default survey work frame across both passes on 0.7.19 was 915 µs. These numbers cannot establish live FPS, client costs or NPC visibility.
 
-Local verification passed 2,265 regression tests and 720 installed controller variations. The next useful live comparison would check the current game map, `/rifttaxi map`, actual visible names and any measured locations on the same stage after arrival. Keep action selection unchanged until that evidence is reviewed.
+The initial build passed 2,265 regression tests and 720 installed controller variations.
+
+## Aqueduct field check
+
+**One entry, zero survey starts, 0 of 60 seconds.** After the reload in Sanctum, the standard IA took the player to City Core. The native map showed two green highlights for each of two stages. Their relative sizes and directions agreed visually with the two circles in `/rifttaxi map`. Exact distances below come from the journal's XZ pairs and radii. The native map comparison did not measure precise center coordinates.
+
+| Stage | First recorded local progress | Horizontal distance to each edge, m | Outcome |
+| --- | ---: | ---: | --- |
+| Activating the Defenses | 5/10 | 176.76 and 87.89 | Group completion. RIFT denied personal credit. |
+| Slaying the Steelhorns | 0/10 | 147.50 and 53.99 | A Gorgon nameplate was visible during combat. No eligible unit or NPC coordinates were established. |
+
+The companion chose area 2 on both stages. All 11 City Core records returned unknown terrain with the deployed profile. A wall and pillar obstructed the approach near an active Hellbug event. The first attacker record was 14.55 m outside the second Steelhorn circle. During the escape the player died 13.45 m inside it. Those are **observer** samples. The character was resurrected at the graveyard and returned to Sanctum with full health and no test group. No second attempt or controller run followed.
+
+The approach should have stopped before rounding the pillar. When an event threatens the approach or the retreat is obstructed, stay clear. Do not infer safety from circle membership, sight of a nameplate or a terrain pass. A future, separately authorized comparison needs a safe view of identifiable objective NPCs and an unobstructed retreat before starting the timer. Stop on combat. There is no live scanner range, frame cost or personal IA success result from this attempt.
+
+### Offline follow-up
+
+- Added six adjacent City Core tiles for local analysis. All 1,032 seam heights agreed with the neighboring data. Ten of 11 local player heights agreed with bare terrain. A raised graveyard pad is consistent with the remaining sample. The original 4 m band would incorrectly accept this height. The offline builder now omits any 4 m cell with a known observer height mismatch against the detailed surface. Unobserved raised floors remain possible.
+- All 25 tested headings to the farther Steelhorn circle failed the height check. The nearer circle passed 17 bare-ground checks. Experimental objects flagged five of those 17 and all 13 headings each from the wall and corner. All 13 headings from the first attack location still passed. These use earlier object templates on build 1185 placements. The results cannot establish server collision, patrols, current event boundaries or safe travel.
+- A **separate offline profile** holds 41 stage keys, 49 circles and 8,227 ground cells. The 46 prior sites are unchanged. Replaying both circles at all 11 samples gave nine band results, one inside and one unknown at the raised pad. The choice remained area 2. All 418 earlier individual circle results, 22 arrivals, seven multi-area comparisons and the mixed-marker case matched the deployment baseline.
+- Across 66 paired simulations of a moving two-circle survey, the original and expanded profiles produced identical counters. Work-frame p95 and p99 measured 47.2 and 76.5 µs for the original, 45.9 and 72.5 µs for the expansion. Startup Lua memory grew by about 32 KiB. Both stayed within eight rows per batch and 48 per rolling second. These are synthetic timings with API doubles. The follow-up changed only offline code and tests. Local verification passed 618 IA tests within 2,274 regression tests, plus 720 installed simulations.

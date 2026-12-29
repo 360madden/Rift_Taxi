@@ -27,6 +27,10 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 
 The distance at the right of the title is horizontal. During passive IA search guidance, it reads **m to edge** or **Inside** followed by the area number. Other markers show distance to the marker itself. A long name can be shortened on the panel. Use `status` to see the original. A missing objective count stays unknown. An explicit zero is shown. The selector checks for a fresh player, role and quest sample and leaves the game's own watch list alone.
 
+### Choosing a passive observation position
+
+Check the objective and all current highlights from a safe location. Look for a clear view of named objective NPCs, check for unrelated events and patrols, and confirm a clear retreat toward the landing. Keep away from a blind corner or gateway when you would have to cross an active event to see the objective. A distance to the edge measures the search area only. In the [Aqueduct attempt](IA_MAP_DISCOVERY.md#aqueduct-field-check) a hostile reached the player almost 15 m outside the highlight. If no safe position is available, preserve setup evidence with zero timed seconds and leave the timer off.
+
 ### When a patrol reaches the observer
 
 With 0.7.16, the first observed player combat or measured zero HP stops a passive survey. The add-on reports the stop in the local console. The study stays off even if combat clears. Take control immediately. The add-on cannot fight or move during an observation. A stopped minute is spent. Preserve the elapsed time and the journal before starting anything else.
@@ -37,6 +41,8 @@ With 0.7.16, the first observed player combat or measured zero HP stops a passiv
 2. At zero HP use **Respawn** if shown. If a spirit is away from the angel, use **Return to Graveyard**. Right-click the **Messenger of the Vigil**. Choose **Resurrect me** and confirm **Resurrect** with the normal penalty for this route. There is no need to run to the body.
 3. Check for positive HP on the same character. Resolve only the group joined for this test. Check the actual location again. When outside Sanctum, safely out of combat, and the current ability book shows **Soul Recall** bound to Sanctum and ready, cast it once. Allow the cast to finish. Verify arrival in Sanctum and positive HP separately. Preserve an existing party.
 4. Leave the controller stopped. A new run requires separate admission. Respect manual takeover at every step.
+
+The IA panel can offer **Teleport** while the group still exists. Check the current action before clicking. For a test-only group, the character portrait's **Leave Party** command also exits the group. Verify the server's departure notice and recheck the current zone. A matching return offer can take this character to Sanctum without spending Soul Recall. Proceed only while away and check the destination after loading.
 
 The link reports only the actual player's health for this stop. A dead target can still be a valid loot target. Missing health is a separate refusal. Even a matching group completion on a zero-HP frame cannot qualify the attempt. The guide uses English client labels and makes no clicks or casts. It cannot identify the contents of a native dialog. A missing ability book blocks Recall guidance while the live player can still supply a health and location check.
 

@@ -158,6 +158,21 @@ class BuilderTests(unittest.TestCase):
         for key in ((103,125), (97,125), (100,128), (100,122), (-11,5)):
             self.assertIn(key, grid, "missed a cardinal or negative tangent")
 
+    def test_coarse_height_range_cannot_hide_a_known_raised_platform(self):
+        # At (4,12) the actual floor is 1 m below the recorded observer.
+        # Another corner in that 4 m square reaches the observer's Y, so a
+        # simple min/max test would incorrectly allow advice from the pad.
+        layers = {Z: Scene(lambda x, z: Cell(-1, -1, 0, 0), lambda x, z: ())}
+        on_ground = mapped().replace("x=4,y=0,z=12", "x=4,y=-1,z=12")
+        good = self.collect(with_points(on_ground), layers=layers)
+        self.assertIn([1, 3, -1, 0], good["ground"][Z])
+        for order in [(mapped(), on_ground), (on_ground, mapped())]:
+            doc = self.collect(with_points(*order), layers=layers)
+            cells = {(i, j) for i, j, lo, hi in doc["ground"][Z]}
+            self.assertNotIn((1, 3), cells)
+            self.assertIn((2, 3), cells)
+            self.assertEqual(len(doc["stages"][0]["areas"]), 2)
+
     def test_source_with_counts_per_area_never_invents_site_coordinates(self):
         base = reference(None)
         site = Note(base.stage, base.origin, base.role, None, base.name, (400, None, 500, 20))

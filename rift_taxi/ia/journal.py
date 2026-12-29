@@ -1,7 +1,7 @@
 """Parse private Taxi journals as inert data for offline analysis only.
 
 The practice importer and IA development archive share one bounded grammar.
-Only the assignment and nested literals are accepted. No Lua interpreter,
+Only nested literals and RIFT's fixed shared-table layout are accepted. No Lua interpreter,
 game access, file discovery, named player output or network is involved.
 Saved clocks and positions are historical observations, never input authority.
 """
@@ -12,33 +12,96 @@ import math
 import re
 
 MAX_BYTES = 2_000_000
+_MAX_TOKENS = 150_000
+_DEPTH = 16
+# RIFT sometimes writes one copy of a table shared by several changes.
+# Match the whole fixed declaration as a signature. Never run a loop from
+# the file, accept arbitrary variables or substitute inside quoted strings.
+_SHARED = re.compile(r'local ref = \{\}\nfor k=1,([1-9][0-9]{0,4}) do ref\[k\] = \{\} end\n')
 _TOKEN = re.compile(r'\s*("(?:[^"\\\r\n]|\\.)*"|[a-zA-Z_][a-zA-Z0-9_]*|'
-                    r'-?[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?|[{},=\[\]])')
+                    r'-?[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?|[{},.=\[\]])')
+
+
+def _check_shared(root, tables):
+    """Bound the expanded document, even for nested or cyclic references.
+
+    Walk every use, as a consumer serializing to JSON would. The depth
+    limit also terminates cycles. Count repeated keys and strings so that a
+    small input cannot multiply large strings across many otherwise tiny rows.
+    """
+    remaining, text = _MAX_TOKENS, MAX_BYTES
+    unseen = {id(row) for row in tables.values()}
+
+    def visit(item, depth):
+        nonlocal remaining, text
+        remaining -= 1
+        if isinstance(item, str):
+            text -= len(item)
+        if depth > _DEPTH or remaining < 0 or text < 0:
+            raise ValueError("oversized expanded journal")
+        if isinstance(item, dict):
+            unseen.discard(id(item))
+            for key, child in item.items():
+                if isinstance(key, str):
+                    text -= len(key)
+                visit(child, depth+1)
+
+    visit(root, 0)
+    if unseen:
+        raise ValueError("unused journal reference")
 
 
 def literal(data: bytes):
-    """Parse the assignment, including nested sequences. Reject all expressions."""
+    """Decode inert fields and lists. Shared tables retain aliases. Treat as read-only."""
     if len(data) > MAX_BYTES:
         raise ValueError("oversized journal")
     text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\\\n", "\\n").strip()
     parts = []
-    pos = 0
+    header = _SHARED.match(text)
+    pos = header.end() if header else 0
     while pos < len(text):
         m = _TOKEN.match(text, pos)
-        if not m or len(parts) >= 150_000:
+        if not m or len(parts) >= _MAX_TOKENS:
             raise ValueError("unexpected journal token")
         parts.append(m[1])
         pos = m.end()
-    if parts[:2] != ["RiftTaxiJournal", "="]:
-        raise ValueError("not a Taxi journal")
-    i = 2
+    i = 0
+    # Allocate only slots actually encountered in the bounded token stream.
+    # Forward references can point to a later definition in the same preamble.
+    count = int(header[1]) if header else 0
+    tables = {}
+
+    def reference():
+        """Consume the literal [slot] after ref, never a computed index."""
+        nonlocal i
+        slot = parts[i+1]
+        if (parts[i] != "[" or parts[i+2] != "]" or not re.fullmatch(r"[1-9][0-9]{0,4}", slot)
+                or int(slot) > count):
+            raise ValueError("invalid journal reference")
+        i += 3
+        return tables.setdefault(slot, {})
+
+    def bracket_key():
+        """Preserve integer versus quoted keys for sparse indicators."""
+        nonlocal i
+        token = parts[i+1]
+        if parts[i+2:i+4] != ["]", "="] or not (
+                token.startswith('"') or re.fullmatch(r"-?[0-9]{1,16}", token)):
+            raise ValueError("invalid literal table key")
+        key = json.loads(token)
+        if type(key) is int and abs(key) >= 2**53:
+            raise ValueError("invalid numeric table key")
+        i += 4
+        return key
 
     def value(depth):
         nonlocal i
-        if depth > 16:
+        if depth > _DEPTH:
             raise ValueError("too many nested tables")
         token = parts[i]
         i += 1
+        if token == "ref" and header:
+            return reference()
         if token != "{":
             if token not in ("true", "false") and token[0].isalpha():
                 raise ValueError("unexpected name in literal")
@@ -49,17 +112,7 @@ def literal(data: bytes):
         row, number = {}, 1
         while parts[i] != "}":
             if parts[i] == "[":
-                # Sparse objectives and indicators can be serialized as
-                # [7] or ["7"]. Preserve Lua's key type. Accept precisely
-                # one integer or quoted string, never a key expression.
-                token = parts[i+1]
-                if parts[i+2:i+4] != ["]", "="] or not (
-                        token.startswith('"') or re.fullmatch(r"-?[0-9]{1,16}", token)):
-                    raise ValueError("invalid literal table key")
-                key = json.loads(token)
-                if type(key) is int and abs(key) >= 2**53:
-                    raise ValueError("invalid numeric table key")
-                i += 4
+                key = bracket_key()
             elif parts[i+1] == "=":
                 key = parts[i]
                 if not key.isidentifier():
@@ -78,11 +131,33 @@ def literal(data: bytes):
         return row
 
     try:
+        # Only flat field initializers precede the single named root.
+        # No statements after the root, slot replacements or chained access.
+        while header and parts[i] == "ref":
+            i += 1
+            row = reference()
+            if parts[i] == "[":
+                key = bracket_key()
+            elif parts[i] == "." and parts[i+1].isidentifier() and parts[i+2] == "=":
+                key = parts[i+1]
+                i += 3
+            else:
+                raise ValueError("invalid journal reference field")
+            if key in row:
+                raise ValueError("duplicate key in journal reference")
+            row[key] = value(2)
+        if parts[i:i+3] != ["RiftTaxiJournal", "=", "{"]:
+            raise ValueError("not a Taxi journal")
+        i += 2
         result = value(0)
     except IndexError as exc:
         raise ValueError("truncated journal") from exc
     if i != len(parts) or not isinstance(result, dict):
         raise ValueError("expected a single journal table")
+    if header:
+        if len(tables) != count or not all(tables.values()):
+            raise ValueError("incomplete journal references")
+        _check_shared(result, tables)
     return result
 
 

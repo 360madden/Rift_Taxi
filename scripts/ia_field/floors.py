@@ -104,10 +104,11 @@ def _legacy(root, layers):
     return tiles
 
 
-def review(journals, *, ground, sight=None, faces=None):
+def review(journals, *, ground, sight=None, faces=None, extensions=()):
     """Check each distinct location once and keep repeated sample counts."""
     counts, sources, absent = _positions(journals)
-    layers = arrivals._layers(ground)
+    used = []
+    layers = arrivals._layers(ground, extensions=extensions, used=used)
     positions = []
     requested = defaultdict(list)
     for (zone, feet), samples in counts.items():
@@ -141,21 +142,27 @@ def review(journals, *, ground, sight=None, faces=None):
     close = sum(r["samples"] for r in positions if r["candidates"])
     total = sum(counts.values())
     summary = dict(terrainMatched=matched, withCandidate=close, unexplained=total-matched-close)
-    return dict(journals=sources, samples=total, uniquePositions=len(positions), withoutFeet=absent,
-                summary=summary, positions=positions, executionEligible=False,
-                groundSHA256=arrivals.GROUND_SHA256, sightSHA256=sight_map.PIN if sight else None,
-                facesSHA256=FACES_SHA256 if faces else None)
+    result = dict(journals=sources, samples=total, uniquePositions=len(positions), withoutFeet=absent,
+                  summary=summary, positions=positions, executionEligible=False,
+                  groundSHA256=arrivals.GROUND_SHA256, sightSHA256=sight_map.PIN if sight else None,
+                  facesSHA256=FACES_SHA256 if faces else None)
+    if used:
+        result["terrainExtensions"] = used
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("journals", nargs="+", type=Path)
     parser.add_argument("--ground", type=Path, required=True, help="Pinned 1185 terrain survey.")
+    parser.add_argument("--extension", type=Path, action="append", default=[],
+                        help="Additional pinned terrain. May be repeated.")
     parser.add_argument("--sight", type=Path, help="Optional 1182 private sight directory.")
     parser.add_argument("--faces", type=Path, help="Optional supplementary 1185 object bins.")
     args = parser.parse_args()
     try:
-        report = review(args.journals, ground=args.ground, sight=args.sight, faces=args.faces)
+        report = review(args.journals, ground=args.ground, sight=args.sight, faces=args.faces,
+                        extensions=args.extension)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2, allow_nan=False))

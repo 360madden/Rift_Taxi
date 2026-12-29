@@ -20,7 +20,12 @@ class LauncherTests(unittest.TestCase):
         # Hosted Windows can hand us a short 8.3 spelling of TEMP. The
         # launcher resolves both paths before passing them to CreateProcess.
         self.root = Path(scratch.name).resolve(strict=True)
-        self.game = self.root/"game add ons"/"RiftTaxi"
+        # Session's working directory alone does not choose the private
+        # map used for the install check. Isolate that lookup too, keeping
+        # the real byte-for-byte launch gate active on the scratch files.
+        self.enterContext(patch.object(launcher.installation, "run_directory",
+                                       return_value=self.root/"artifacts"/"ia-runs"))
+        self.game = self.root/"game interface"/"AddOns"/"RiftTaxi"
         self.game.mkdir(parents=True)
         for item in launcher.source_files():
             (self.game/item.name).write_bytes(item.read_bytes())
@@ -53,6 +58,24 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(launcher.addon_matches(self.game))
         self.start.assert_not_called()
         self.assertIsNone(self.session.path)
+
+    def test_only_the_scratch_profile_can_change_launch_eligibility(self):
+        # The bundled fixture starts blank. Selecting an optional profile
+        # must disarm launch until the corresponding data file is installed.
+        from rift_taxi.ia import installer
+        from test_ia_map_profile import encode, example
+        self.assertTrue(launcher.addon_matches(self.game))
+        profile = self.root/"artifacts"/"ia-map.json"
+        profile.parent.mkdir(exist_ok=True)
+        profile.write_bytes(encode(example()))
+        with self.assertRaisesRegex(ValueError, "mapdata.lua"):
+            self.session.start(self.game, 60, 1.)
+        self.start.assert_not_called()
+        installer.install(self.game, update=True)
+        self.assertTrue(launcher.addon_matches(self.game))
+        profile.unlink()
+        self.assertFalse(launcher.addon_matches(self.game))
+        self.start.assert_not_called()
 
     def test_current_player_only_with_private_paths_and_no_restart(self):
         self.session.start(self.game, 120, .8)
