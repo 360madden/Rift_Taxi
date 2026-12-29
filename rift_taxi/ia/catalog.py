@@ -7,6 +7,7 @@ target, navigate or act. A source digest identifies bytes, not authenticity.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -119,6 +120,38 @@ class Hint:
     horizontal: float
     spatial: float | None
     limit: str
+
+
+def map_sites(path: Path) -> list[Note]:
+    """Read positive, fully typed sites without creating or migrating a catalog.
+
+    Check the stored payload against its index and digest. This protects
+    against mismatched records, not fabricated history. Only use a local
+    catalog built from reviewed journals and replay receipts.
+    """
+    query = """SELECT kind,digest,stage,area,payload FROM history
+               WHERE kind IN ('sighting','interaction') AND role='objective'
+               AND build='1185' AND reason IS NULL ORDER BY id LIMIT 16385"""
+    sites = []
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True, timeout=1)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 65536)
+            if (db.execute("PRAGMA application_id").fetchone() != (_FILE_ID,)
+                    or db.execute("PRAGMA user_version").fetchone() != (1,)):
+                raise ValueError("Unknown IA catalog.")
+            for kind, digest, stage, area, payload in db.execute(query):
+                note = Note.read(payload)
+                if (len(sites) >= 16384 or note.role != "objective" or not note.point
+                        or note.origin.build != "1185" or _json(asdict(note.stage)) != stage
+                        or _json(note.area) != area or _json(asdict(note)) != payload
+                        or (note.origin.source == "replay") != (kind == "interaction")
+                        or hashlib.sha256(_json((kind, None, payload)).encode()).hexdigest() != digest):
+                    raise ValueError("Inconsistent IA history.")
+                sites.append(note)
+    except (sqlite3.Error, TypeError, KeyError) as error:
+        raise ValueError("Cannot read private IA catalog.") from error
+    return sites
 
 
 class Catalog:

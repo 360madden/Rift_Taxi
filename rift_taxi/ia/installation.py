@@ -80,6 +80,14 @@ def source_files() -> tuple[Path, ...]:
     return (toc, *(toc.with_name(name) for name in names))
 
 
+def source_bytes(src: Path) -> bytes:
+    """Derive the same private data slot for installation and verification."""
+    if src.name == "mapdata.lua":
+        from .map_profile import local_bytes
+        return local_bytes(run_directory().parent/"ia-map.json", src)
+    return src.read_bytes()
+
+
 @dataclass(frozen=True)
 class Installation:
     state: str
@@ -101,8 +109,11 @@ def inspect_addon(directory: Path | None) -> Installation:
             dst = directory/src.name
             if not dst.is_file():
                 return Installation("missing", f"Missing {src.name}. Install the complete add-on.")
-            if dst.stat().st_size != src.stat().st_size or dst.read_bytes() != src.read_bytes():
+            expected = source_bytes(src)
+            if dst.stat().st_size != len(expected) or dst.read_bytes() != expected:
                 return Installation("changed", f"{src.name} differs. Update the add-on and reload the UI.")
+    except ValueError:
+        return Installation("unreadable", "Invalid local IA map or add-on manifest. Check the source files.")
     except OSError:
         return Installation("unreadable", "Cannot read the add-on files. Check folder permissions.")
     return Installation("matched", "Files match on disk. Reload the game UI after an update.")

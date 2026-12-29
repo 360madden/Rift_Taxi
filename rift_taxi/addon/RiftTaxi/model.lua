@@ -4,7 +4,7 @@
 local _, taxi = ...
 local history, settled, owner, confirmed = {}, nil, nil, 0
 local turnIns, turnedIn = {}, {}
-local changes = {}
+local changes,areaCopies = {},0
 local historyLimit=128 -- bounded bridge to the offline completion archive
 local recent = 1.0  -- seconds, five ordinary observations before an event expires
 local finalHit = .4 -- at most two ordinary observations after a target clears
@@ -160,9 +160,30 @@ local function toolObservation(s)
     return state,name,text
 end
 
+-- Preserve the 192-row change ring and the inert importer's token budget
+-- even on pathological maps. Keep full layouts on the newest rows up to
+-- 1,024 circles total. Older rows still carry both the chosen circle and
+-- the circle belonging to any observed unit, even when these differ.
+local function trimChanges()
+    if #changes>192 then
+        local lost=table.remove(changes,1)
+        if lost.areas then areaCopies=areaCopies-#lost.areas end
+    end
+    if areaCopies<=1024 then return end
+    for _,row in ipairs(changes) do
+        if row.areas then
+            local hit=row.areaSight
+            if hit then hit.marker=row.areas[hit.area] end
+            areaCopies=areaCopies-#row.areas
+            row.areas,row.areasLimited=nil,true
+            if areaCopies<=1024 then break end
+        end
+    end
+end
+
 -- Only record changes, never frames of idle time. There is no raw chat,
 -- other player's identity, or attempt to resume off these private records.
-local function record(s, kind)
+local function record(s, kind, previous)
     local o, t = s.objective or {}, s.target
     local q = s.quest or s.personal
     local domain = s.quest and "instant" or "personal"
@@ -171,7 +192,14 @@ local function record(s, kind)
     local npc = reason and t.name or nil
     local c = s.contribution
     local toolState,toolName,toolText=toolObservation(s)
-    if last and last.kind == kind and last.domain == domain and last.id == q.id and last.index == s.index
+    local map=s.map
+    local before=previous and previous.map
+    local unchanged=not map and not before or map and before and map.layout==before.layout
+        and map.choice==before.choice and map.lead==before.lead and map.ground==before.ground
+    local hit,prior=s.mapSight,last and last.areaSight
+    if hit and (not prior or hit.name~=prior.name or hit.area~=prior.area
+        or (hit.x-prior.x)^2+(hit.y-prior.y)^2+(hit.z-prior.z)^2>4) then unchanged=false end
+    if last and unchanged and last.kind == kind and last.domain == domain and last.id == q.id and last.index == s.index
         and last.done == o.countDone and last.total == o.count and last.label == o.description
         and last.target == npc and last.reason == reason
         and last.toolState==toolState and last.toolName==toolName and last.toolText==toolText
@@ -182,7 +210,21 @@ local function record(s, kind)
         reason=reason, objectiveHits=c.objectiveHits, objectiveDamage=c.objectiveDamage,
         lastAbility=c.lastAbility, zone=s.player.zone,
         toolState=toolState, toolName=toolName, toolText=toolText,
-        x=s.player.coordX, y=s.player.coordY, z=s.player.coordZ, marker=taxi.nearest(s)}
+        x=s.player.coordX, y=s.player.coordY, z=s.player.coordZ, marker=map and map.marker or taxi.nearest(s)}
+    -- Save plain geometry separately from feet and measured unit XYZ.
+    -- Cap only the journal copy, never selection or area membership.
+    if map then
+        local row=changes[#changes]
+        if map.mixed then row.marker,row.areaMarker=map.center,map.marker end
+        row.areaCount,row.areaChoice=map.count,map.choice
+        row.areaGround,row.areaEdge,row.areaLead=map.ground,map.edge,map.lead
+        row.areaSight=s.mapSight
+        if map.reference then row.areaReference=true end
+        if map.count<=32 then
+            row.areas=map.layout.areas
+            areaCopies=areaCopies+map.count
+        else row.areasLimited=true end
+    end
     -- No new scan or per-frame search. Hold the already computed records
     -- only on this contribution, which is discarded at a zone or IA change.
     if s.quest and s.objective then
@@ -192,7 +234,7 @@ local function record(s, kind)
         c.firstStage=c.firstStage or changes[#changes]
         c.lastStage=changes[#changes]
     end
-    if #changes > 192 then table.remove(changes,1) end
+    trimChanges()
 end
 
 -- An IA can grant its tool before the player accepts travel. Keep only
@@ -241,6 +283,7 @@ function taxi.observe(s, saved, scan)
         or (previous and s.at < previous.at) then
         previous, history, settled, confirmed = nil, {}, nil, 0
         changes, turnIns, turnedIn = {}, {}, {}
+        areaCopies=0
         interruptedChoice=nil
         priorGrant=nil
     end
@@ -300,6 +343,9 @@ function taxi.observe(s, saved, scan)
             -- Resolve after selecting the actual IA objective, before
             -- search, attribution or any button state can use its nouns.
             if taxi.linkEpoch and s.quest then verifiedGrant=resolveLinked(s,priorGrant,continuing) end
+            -- A passive scan can associate fresh, distant details with
+            -- highlights. A linked scan retains its own bounty selection.
+            if not taxi.linkEpoch and s.quest then s.map=taxi.mapSearch(s,continuing and previous) end
             if scan then
                 s.nearby=scan(s)
                 -- A second open bounty can be visible before the first.
@@ -329,7 +375,7 @@ function taxi.observe(s, saved, scan)
             and type(old.countDone) == "number" and type(s.objective.countDone) == "number" then
             s.progress = math.max(0, s.objective.countDone - old.countDone)
         end
-        record(s, active.complete and "journal-complete" or "observed")
+        record(s, active.complete and "journal-complete" or "observed",previous)
     end
     taxi.current = s
     return s

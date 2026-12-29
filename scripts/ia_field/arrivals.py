@@ -29,7 +29,8 @@ _GROUND_LIMIT = 16*1024*1024
 _FIELDS = ("quest", "name", "label", "slot", "total")
 
 
-def _layers(path):
+def _layers(path, *, extensions=()):
+    """Load the reviewed base and optional, separately pinned adjoining tiles."""
     raw = _read_bounded(path, _GROUND_LIMIT, "IA arrival terrain")
     if hashlib.sha256(raw).hexdigest() != GROUND_SHA256:
         raise ValueError("Unrecognized IA arrival terrain.")
@@ -42,6 +43,21 @@ def _layers(path):
     for tile in data["tiles"]:
         for zone in tile["zones"]:
             groups[zone].append(tile["grid"])
+    # The two reviewed same-build Silverwood extensions share all 903
+    # seam samples with their neighbours. Never overlay arbitrary grids.
+    allowed = {"7e9412e087e298679bf65b5ce68057eddde150dbcf3ef7204045b30d27d64c2f",
+               "48a202b74f7aafcca2d3615000569a0e246c679335fd13458094fca68b07293e"}
+    for source in extensions:
+        raw = _read_bounded(source, _GROUND_LIMIT, "IA terrain extension")
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest not in allowed:
+            raise ValueError("Unrecognized or repeated IA terrain extension.")
+        allowed.remove(digest)
+        extra = _strict_json(raw, "IA terrain extension")
+        if (extra.get("base") != GROUND_SHA256 or extra.get("manifest") != terrain_study.MANIFEST
+                or extra.get("terrainOnly") is not True or extra.get("executionEligible") is not False):
+            raise ValueError("Unsupported IA terrain extension.")
+        groups[extra["zoneContext"]].extend(tile["grid"] for tile in extra["tiles"])
     return {zone: terrain_study.ground_scene(grids) for zone, grids in groups.items()}
 
 

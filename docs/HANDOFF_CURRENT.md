@@ -1,6 +1,12 @@
 # Current RIFT Taxi handoff
 
-## Current status, 28 December 2026 UTC
+## Current status, 29 December 2026 UTC
+
+**Passive IA map guidance, 0.7.19.** [Implementation and results](IA_MAP_DISCOVERY.md) and [reproduction](../scripts/ia_field/README.md#build-and-check-a-private-ia-map) cover all active search circles, terrain near the edge, history by exact stage, fresh distant hunt clues and the private history viewer. `/rifttaxi map` compares the circles while unlinked. The shipped map file is empty. The private 1185 study profile is staged separately and has not been selected for installation. Linked decisions are unchanged.
+
+The isolated package passed 720 variations and the checkout passed 2,265 regression tests. All 693 extended offline pairs matched scan behavior. The local replay covered 22 arrival distances, seven multi-area comparisons and a mixed point and circle case. Only four of 39 stage keys have any historical location or area report. No live result, route clearance or current spawn follows from these records. Hosted CI and live verification remain pending. The last tested live add-on was 0.7.18. Keep any future live work within the current user's authorization and compare passive results before changing control.
+
+## Previous status, 28 December 2026 UTC
 
 **Recorded heights and raised surfaces.** The [offline floor review](IA_DISCOVERY.md#where-the-recorded-feet-were-above-terrain) found shallow object surfaces near all 12 distinct positions that differed from terrain. Two require experimental interpretation. Preserve all 46 original mismatch records. One is a Morban respawn pad with no objective credit. At the [Kingsward arch](IA_DISCOVERY.md#the-kingsward-arch), 13 bare-ground passes fell to five with standard objects and zero with candidate objects. A possible raised floor complicates the result. No new navigation authority, live observation or change to 0.7.18.
 

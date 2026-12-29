@@ -234,7 +234,7 @@ do
     -- A fresh namespace keeps these synthetic attribution samples separate
     -- from the UI harness. No game clock or player identity is read.
     local meter={}
-    for _,name in ipairs({"objectives","tasks","model"}) do
+    for _,name in ipairs({"objectives","tasks","mapdata","map","model"}) do
         assert(loadfile("rift_taxi/addon/RiftTaxi/"..name..".lua"))({},meter)
     end
     local actor=player("solo")

@@ -189,6 +189,9 @@ end
 function taxi.activeMarker(s)
     if s.tool then return s.site end
     if s.task and s.task.pickupAt then return end
+    -- Compare the map recommendation in passive mode first. Keep every
+    -- linked controller decision on the original nearest-center policy.
+    if s.map and not taxi.linkEpoch then return s.map.mixed and s.map.center or s.map.marker end
     return taxi.nearest(s)
 end
 

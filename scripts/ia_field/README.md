@@ -8,6 +8,17 @@ See [IA discovery](../../docs/IA_DISCOVERY.md) for retained evidence, scope and 
 
 Use `python -B -m scripts.ia_field.terrain_study export --help` to select specific world grids with the offline authoring tools. Then use `check --help` with the new private output. Keep the grid and exploratory obstacles separate from deployed maps. Missing heights cannot establish a traversable approach.
 
+### Build and check a private IA map
+
+Read [IA map discovery](../../docs/IA_MAP_DISCOVERY.md) for input review, matching rules and the offline comparison. Run the first command from the checkout with an array of build 1185 journal paths in `$books` and a new output path in `$profile`. Add the reviewed `--ground`, `--extension`, `--catalog` or `--references` inputs as available. Writing the study file outside the runtime profile path leaves the installed game unchanged.
+
+```powershell
+python -B -m scripts.ia_field.map_build --build 1185 --out $profile $books
+python -B -m scripts.ia_field.bench_map --lupa $deps --baseline $oldAddon --candidate $newAddon --repeat 9 --out $timings
+```
+
+The second command uses Lupa 2.9 and two **trusted** staged add-on directories containing their own `RiftAddon.toc`. Use 0.7.18 as the baseline. It runs Lua on synthetic scenes and rejects changed scan behavior or exceeded survey quotas. Keep private data and generated add-on copies outside Git.
+
 ### Compare arrivals across zones
 
 From the checkout, set `$books` to an array of private character journal paths. The first command uses only saved markers and player positions. For the second, supply the full departure zone key in `$origin` and the reviewed 1185 numerical file in `$ground`. Save stdout in a fresh private file if needed.

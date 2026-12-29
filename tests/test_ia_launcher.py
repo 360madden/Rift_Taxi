@@ -41,7 +41,8 @@ class LauncherTests(unittest.TestCase):
         self.start.assert_not_called()
         self.assertTrue(launcher.addon_matches(self.game))
         self.assertEqual({path.name for path in launcher.source_files()},
-                         {"RiftAddon.toc", "objectives.lua", "tasks.lua", "model.lua", "combat.lua",
+                         {"RiftAddon.toc", "objectives.lua", "tasks.lua", "mapdata.lua", "map.lua",
+                          "model.lua", "combat.lua",
                           "utility.lua", "recovery.lua", "client.lua", "discovery.lua", "survey.lua",
                           "actions.lua", "link.lua", "panel.lua"})
         file = self.game/"tasks.lua"

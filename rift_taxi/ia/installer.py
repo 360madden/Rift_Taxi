@@ -95,7 +95,7 @@ def install(directory: Path | None, *, update: bool = False) -> dict:
         raise ValueError("Cannot find AddOns. Check the RIFT installation or use --addon.")
     existing = _ordinary(directory, directory=True)
     manifest, *scripts = installation.source_files()
-    wanted = {f.name: f.read_bytes() for f in [*scripts, manifest]}
+    wanted = {f.name: installation.source_bytes(f) for f in [*scripts, manifest]}
     before = {name: _read(directory/name) for name in wanted}
     changes = [name for name in wanted if wanted[name] != before[name]]
     result = dict(folder=str(directory), version=installation.version(), backup=None,

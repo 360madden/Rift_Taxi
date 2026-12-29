@@ -7,29 +7,60 @@
 local sizes={sparse=24,crowd=1920,burst=480,churn=480,missed=480,loading=480,
     combat=480,none=480,far=480,hunt=480,overload=1920}
 local arrival={burst=4,churn=4,overload=4,missed=4,loading=5,combat=5}
-local function newTrial(case,mode,quantile,rate)
+-- The optional paired workload uses the entire staged model, including
+-- journal recording. Synthetic data replaces only this invented zone.
+local function mapFixture(taxi,s,options)
+    local areas={}
+    for i=1,options.areas do
+        local x,r=i==1 and 60 or 150+40*(i-2),i==1 and 22 or 120
+        s.objective.indicator[i]={x=x,y=10,z=0,radius=r}
+        local a={x=x,y=10,z=0,radius=r,leads={}}
+        for j=1,options.sites do
+            a.leads[j]={x=x+j/2,y=10,z=0,source="journal"}
+        end
+        areas[i]=a
+    end
+    if taxi.mapData then
+        local label=s.objective.description:gsub("0/5","#/#")
+        local grid={}
+        for i=0,100 do grid[i*524288]=10000090*33554432+10000110 end
+        taxi.mapData[s.player.zone]={ground=grid,quests={[s.quest.id]={[1]={[label]={[5]=areas}}}}}
+    end
+end
+
+local function newTrial(case,mode,quantile,rate,options)
     local size=assert(sizes[case])
     local taxi={}
-    for _,name in ipairs({"objectives","tasks","model","combat","utility","client","discovery","survey"}) do
-        assert(loadfile("rift_taxi/addon/RiftTaxi/"..name..".lua"))({},taxi)
+    local root=options and options.root or "rift_taxi/addon/RiftTaxi"
+    assert(loadfile(root.."/RiftAddon.toc"))()
+    for _,name in ipairs(RunOnStartup) do
+        if name~="actions.lua" and name~="panel.lua" then
+            assert(loadfile(root.."/"..name))({toc={Version=Version}},taxi)
+        end
     end
     local r={rows=0,lists=0,listed=0,lookups=0,assist=0,batches=0,rechecks=0,
         falseMatches=0,unsafeReads=0,peakBatch=0,peakQueue=0,arrival=arrival[case] or 0,
         observed=0,notifications=0,peakDelay=0,oldest=0,overflows=0,errors=0,pairs=0,
         urgentRows=0,normalRows=0,urgentWait=0,cancelled=0}
-    local legacy=mode==0
-    local observer=not legacy and taxi.newSurvey(mode,rate)
+    local legacy,panel=mode==0,mode=="panel"
+    local observer=not legacy and not panel and taxi.newSurvey(mode,rate)
     taxi.linkEpoch=legacy and 42 or nil
     local targetIndex=math.ceil(quantile*size)
     local wanted="unit"..string.format("%05d",targetIndex)
-    local unitName=case=="hunt" and "Gale Warden" or "Storm Legion Automata"
-    local task=case=="hunt" and "Kill Gale Wardens 0/5" or "Disable Storm Legion Automata 0/5"
+    local hunt=panel or case=="hunt"
+    local unitName=hunt and "Gale Warden" or "Storm Legion Automata"
+    local task=hunt and "Kill Gale Wardens 0/5" or "Disable Storm Legion Automata 0/5"
     local objective={description=task,count=5,countDone=0,indicator={{x=70,y=10,z=0,radius=50}}}
     local player={name="Player",id="self",zone="z0000000000000001",shard="Study",role=1,
         coordX=0,coordY=10,coordZ=0,health=100,healthMax=100}
     local s={quest={id="q0000000000000002",domain="instant",objective={[1]=objective}},
         player=player,contribution={},objective=objective,index=1,at=0,abilities={}}
     if legacy then s.task=taxi.planTask(s) end
+    if panel then r.hints=0 end
+    if options then
+        mapFixture(taxi,s,options)
+        r.modelSamples,r.mapSamples,r.historySamples=0,0,0
+    end
 
     local world,list={},{}
     local now,frame,load,events=0,0,false,{}
@@ -46,13 +77,13 @@ local function newTrial(case,mode,quantile,rate)
             type=valid and "t0000000000000001" or "t0000000000000003",born=now}
         world[id],list[id]=t,false
         if valid then
-            if case=="hunt" then t.relation="hostile" end
+            if hunt then t.relation="hostile" end
         elseif kind==1 then t.name,t.player=unitName,true
         elseif kind==2 then t.name,t.availability=unitName,"partial"
         elseif kind==3 then t.name,t.zone=unitName,"elsewhere"
         elseif kind==4 then t.name="Storm Legion Automaton"
         elseif kind==5 then t.name,t.health,t.healthMax=unitName,nil,nil
-        elseif kind==6 then t.name,t.relation=unitName,case=="hunt" and "friendly" or "hostile"
+        elseif kind==6 then t.name,t.relation=unitName,hunt and "friendly" or "hostile"
         elseif kind==7 then t.name,list[id]=unitName,"focus"
         end
     end
@@ -108,6 +139,7 @@ local function newTrial(case,mode,quantile,rate)
         if load then s.contribution=nil
         elseif not s.contribution then s.contribution={} end
         if frame%12==0 or legacy and frame%6==0 then s.at=now end
+        if options and options.moving then player.coordX=frame%120/60 end
         if r.arrival>0 and frame==r.arrival*60 then
             add(wanted)
             if case=="burst" then
@@ -154,7 +186,28 @@ local function newTrial(case,mode,quantile,rate)
         local lists,batches,lookups,checks=r.lists,r.batches,r.lookups,r.rechecks
         local previousRows=r.rows
         local age,work,site
-        if legacy then
+        if options and frame%(legacy and 6 or 12)==0 then
+            if load then taxi.invalidate()
+            else
+                s=taxi.observe({at=now,player=player,quests={s.quest},abilities={}},nil,panel and taxi.findNearby)
+                assert(taxi.activeMarker(s))
+                r.modelSamples=r.modelSamples+1
+                if s.map then
+                    r.mapSamples=r.mapSamples+1
+                    if s.map.lead then r.historySamples=r.historySamples+1 end
+                end
+            end
+        end
+        if panel then
+            if not load and frame%12==0 then
+                if s.nearby then accept(s.nearby.id==wanted and case~="far") end
+                local seen=s.mapSight
+                if seen then
+                    assert(case=="far" and seen.x==180 and seen.area==2 and not seen.id and not s.nearby)
+                    r.hints=r.hints+1
+                end
+            end
+        elseif legacy then
             if not load and frame%6==0 then
                 local found=taxi.findNearby(s)
                 if found then accept(found.id==wanted and case~="far") end

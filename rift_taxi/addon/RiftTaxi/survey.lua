@@ -187,7 +187,7 @@ local function compareSelection(g,members,details)
     if a.example or not finite(t.coordX) or not finite(t.coordY) or not finite(t.coordZ) then return end
     local e={name=t.name,reason=reason,listed=listed,zoneKnown=t.zone~=nil,
         px=g.x,py=g.y,pz=g.z,x=t.coordX,y=t.coordY,z=t.coordZ}
-    local m=g.marker
+    local m=taxi.mapAt(g.lens,e.x,e.z,g.marker) or g.marker
     if m then e.mx,e.my,e.mz,e.radius=m.x,m.y,m.z,m.radius end
     a.example=e
 end
@@ -370,11 +370,14 @@ local function bind(self,s,now)
     end
     g.sample,g.sampleTime,g.x,g.y,g.z=s,s.at,p.coordX,p.coordY,p.coordZ
     g.lens.player,g.lens.objective,g.lens.quest=p,o,s.quest
+    g.lens.map=s.map
     -- Save the first marker even for an empty search. A sample can have
     -- several indicators, or none. Keep the original range and elevation
     -- and flag changes of identity separately from ordinary player travel.
     -- Resolve once per fresh journal sample and reuse for any unit rows.
-    local m=taxi.nearest(g.lens)
+    -- Keep the nearest-center observation independently checkable in
+    -- older archives even when guidance chose a different boundary.
+    local m=s.map and s.map.center or taxi.nearest(g.lens)
     local old=g.marker
     if g.sampledMarker and ((old==nil)~=(m==nil) or (old and m and
         (old.x~=m.x or old.y~=m.y or old.z~=m.z or old.radius~=m.radius))) then
@@ -408,8 +411,8 @@ local function unzoned(g,t)
     local x,y,z,m=t.coordX,t.coordY,t.coordZ,g.marker
     local xz=finite(x) and finite(z)
     local xyz=xz and finite(y)
-    local inside=xz and m and finite(m.x) and finite(m.z) and finite(m.radius)
-        and m.radius>0 and (x-m.x)^2+(z-m.z)^2<=m.radius^2
+    local inside=xz and taxi.mapAt(g.lens,x,z,m)
+    m=inside or m
     if xz then
         local span=(x-g.x)^2+(z-g.z)^2
         a.xz=a.xz+1
@@ -548,7 +551,7 @@ local function record(self,g,item,now,t,reason,kind,distance)
         row.horizontal=math.sqrt((g.x-row.x)^2+(g.z-row.z)^2)
         row.dy,row.spatial=row.y-g.y,distance or taxi.distance(g.lens.player,t)
     end
-    local m=g.marker
+    local m=taxi.mapAt(g.lens,row.x,row.z,g.marker) or g.marker
     if m then row.mx,row.my,row.mz,row.radius=m.x,m.y,m.z,m.radius end
     -- A second sample can test short-term persistence of a distant
     -- result. Charge it to the same batch. Never chase all matches or

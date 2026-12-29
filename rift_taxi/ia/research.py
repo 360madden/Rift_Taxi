@@ -420,6 +420,16 @@ def _show(data, term):
             role = point["role"] or "no target role"
             term.line(f"#{point['id']}   observer XYZ {point['feet']}   {role}   {point['name'] or ''}   "
                       f"objective hits {point['objectiveHits'] if point['objectiveHits'] is not None else '?'}")
+            if advice := point.get("map"):
+                term.line(f"Area {advice['choice']}/{advice['count']}   edge {advice['edge']:.1f} m   "
+                          f"ground {advice['ground']}   marker {advice['marker']}")
+                if lead := advice["lead"]:
+                    term.line(f"Historical {lead['source']}   XYZ {lead['xyz']}")
+                elif advice["reference"]:
+                    term.line("Historical reports in this area")
+                if hit := advice["sighting"]:
+                    term.line(f"Distant sighting   {hit['name']}   XYZ {hit['xyz']}   "
+                              f"area {hit['area']}   {hit['distance']:.1f} m")
         if item["beforePoint"]:
             term.line(f"Older samples with --stage {item['id']} --before-point {item['beforePoint']}")
     elif "survey" in data:

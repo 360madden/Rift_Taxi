@@ -155,10 +155,30 @@ local function draw(s)
     local title = s.ambiguous and "Multiple Instant Adventures"
         or (q and (s.personal and "Quest   /   " or "IA   /   ")..q.name or "No active Instant Adventure")
     local mark=m and string.format("   /   Marker  %.0f, %.0f   (%.0f away)",m.x,m.z,m.distance) or ""
+    local map=s.map and m==s.map.marker and s.map
+    local area,advice,observedArea
+    if map then
+        area=map.choice.."/"..map.count
+        mark=string.format("   /   Area %s   center %.0f, %.0f   radius %.0f m   edge %.0f m   ground %s",
+            area,m.x,m.z,m.radius,map.edge,map.ground)
+        if s.mapSight then
+            local v=s.mapSight
+            observedArea=v.area.."/"..map.count
+            advice=string.format("Seen %.0f m   /   %s",v.distance,v.name)
+            mark=mark..string.format("   /   Seen in area %s at %.0f, %.0f",observedArea,v.x,v.z)
+        elseif map.ground=="high" or map.ground=="low" then
+            advice="Check elevation at the near edge"
+        elseif map.lead then
+            advice=string.format("Historical %s   /   %.0f, %.0f",map.lead.source,map.lead.x,map.lead.z)
+        elseif map.reference then advice="Historical reports in this area" end
+        if advice then mark=mark.."   /   "..advice end
+    end
     lines[3]:SetWidth(m and 380 or 500)
     lines[3]:SetText(fit(title,m and 44 or 60))
     distance:SetVisible(m~=nil)
-    if m then distance:SetText(string.format("%.0f away",m.distance)) end
+    if map then
+        distance:SetText(map.inside and "Inside "..area or string.format("%d m to edge",math.ceil(map.edge)))
+    elseif m then distance:SetText(string.format("%.0f away",m.distance)) end
     -- Keep confirmed numerical progress at the front of the objective,
     -- even if the journal repeats it at the end of a long description.
     local goal=o and (o.description or "See quest tracker")
@@ -250,6 +270,10 @@ local function draw(s)
             s.target.name or "target", taxi.distance(p,s.target))
     elseif s.target and s.target.name then
         hint = hint.."    /    "..s.target.name
+    end
+    if advice and not (hold or urgent or p.combat or s.target or s.nearby or s.recoverReady
+        or s.grantReady or s.toolReady or s.interaction) then
+        hint="Area "..(observedArea or area).."   /   "..advice
     end
     if s.recoveryGuide then
         hint,urgent=s.recoveryGuide[1],true
@@ -507,7 +531,8 @@ end, "RiftTaxi live display")
 local function slash(_,args)
     local verb=(args or ""):lower():match("^%s*(.-)%s*$")
     if verb=="help" then
-        print("/rifttaxi   Toggle panel   |   show   hide   status   next   auto")
+        print("/rifttaxi   Toggle panel   |   show   hide   status   map   next   auto")
+        print("map   Compare current IA circles. * marks the suggested search area.")
         print("next cycles watched quests. auto restores automatic selection.")
         print("recovery   Check live HP, location, party and return guidance.")
         print("survey   survey check   survey on   survey off    60 s hidden panel IA observations only.")
@@ -535,6 +560,15 @@ local function slash(_,args)
             ..(party and "   Grouped" or "   No other group member seen")
             ..(not s and "   IA unknown" or (s.quest or s.ambiguous) and "   IA active" or "   No active IA"))
         for _,line in ipairs(taxi.recoveryGuide(s,current)) do print("RIFT Taxi   "..line) end
+    elseif verb=="map" then
+        local s=fresh()
+        if not s or Inspect.Time.Frame()-s.at>=.35 then
+            print("RIFT Taxi   Waiting for a fresh character sample.")
+        elseif not s.map or taxi.linkEpoch then
+            print("RIFT Taxi   No passive IA area comparison available.")
+        else
+            for _,line in ipairs(taxi.mapLines(s)) do print(plain(line)) end
+        end
     elseif verb=="status" then
         if not fresh() or not details then
             print("RIFT Taxi   Waiting for a fresh character sample.")

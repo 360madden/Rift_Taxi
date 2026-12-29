@@ -220,6 +220,10 @@ local function candidate(s,t,id,spec,bounties)
     if d and d<=120 then
         return {id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,spec=spec,
             interaction=interaction,bounty=bounty}
+    elseif s.map and d and d>120 then
+        -- Only already-qualified, same-zone observations can reach here.
+        -- Never return a distant unit to the targeting or movement path.
+        taxi.mapSighting(s,t,d)
     end
 end
 
@@ -328,6 +332,7 @@ function taxi.findNearby(s)
     if not search.at or s.at-search.at>=1 then
         search.at=s.at
         local ok, result=pcall(findCandidate,s,search,bounties)
+        if not ok then s.mapSight=nil end
         search.best=ok and result or nil
     elseif not guide and search.best then
         local best=search.best

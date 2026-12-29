@@ -1,5 +1,7 @@
 # IA objective discovery
 
+[Passive map comparison in 0.7.19](IA_MAP_DISCOVERY.md) ranks current search circles from the journal and can use reviewed terrain and older positions. It reuses the existing observation budget. Saved geography can guide a search even if the client returns no named unit. The earlier live observations below predate the map implementation.
+
 Build 1185 has no verified method here for identifying a relevant entity beyond 120. The first [0.7.13 hunt](IA_SURVEY_RESULTS.md#live-observation-on-0713) returned only players. A [second hunt with four visible NPCs](IA_SURVEY_RESULTS.md#visible-npcs-in-scarwood-reach) still yielded no usable NPC names. In [Wayward Thicket](IA_SURVEY_RESULTS.md#restoring-sanity-in-wayward-thicket) the 0.7.14 survey showed why that window lacked coverage. Eight named replies lacked unit zones, so the distance check never ran. In [Kingsward](IA_SURVEY_RESULTS.md#halcyon-gates) the 0.7.16 observer saw two named replies for one ID inside the objective area, both without a unit zone. The selected Devotee was a separate observation. A range study needs an API name paired with a position, task eligibility and repeat observations. [Performance comparison](IA_SURVEY_RESULTS.md) · [Current handoff](HANDOFF_CURRENT.md) · [Reproduction](../scripts/ia_field/README.md#reproduce-discovery-checks)
 
 ## What the available readers can establish

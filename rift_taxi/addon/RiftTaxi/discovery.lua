@@ -99,15 +99,12 @@ function taxi.reviewUnit(plan,s,t,id,spec,marker,variantBudget)
     if not plan or not plan.subject then return "no_subject" end
     local match,hint=possible(plan,t.name)
     if not match then return "unrelated" end
-    -- Use the current journal circle already resolved for this sample.
+    -- Test all current circles, including those farther from the observer.
     -- A name variant is only a rejection for offline study, even nearby.
     -- Reject cheap mismatches before any owner lookup or distance work.
-    if hint=="name_variant" and (not marker or not finite(marker.x)
-        or not finite(marker.z) or not finite(marker.radius)
-        or marker.radius<=0 or marker.radius>=255 or t.relation~="hostile"
+    if hint=="name_variant" and (t.relation~="hostile"
         or t.owner or not finite(t.health) or t.health<=0
-        or not finite(t.coordX) or not finite(t.coordZ)
-        or (t.coordX-marker.x)^2+(t.coordZ-marker.z)^2>marker.radius^2) then
+        or not taxi.mapAt(s,t.coordX,t.coordZ,marker)) then
         return "unrelated"
     end
     local objective=not hint and taxi.targetReason(s,t)=="objective"

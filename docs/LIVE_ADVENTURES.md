@@ -15,6 +15,7 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 | Command | Result |
 | --- | --- |
 | `/rifttaxi status` | Show the current character, full quest and objective, marker coordinates when available, contribution and next hint. |
+| `/rifttaxi map` | In 0.7.19, compare all current search circles on the active IA objective while unlinked. The asterisk marks the suggested circle. See [map guidance](IA_MAP_DISCOVERY.md) for edge distance, terrain and historical locations. |
 | `/rifttaxi recovery` | Read current HP, location, group and IA state. Show the next recovery step even with the panel hidden. |
 | `/rifttaxi survey` | Report the optional [passive study](IA_DISCOVERY.md#passive-ia-survey), including rows, lists, errors and overflows. |
 | `/rifttaxi survey check` | With the link off and panel hidden, preview the current unit search and its mode. This reads the player and current objective without listing nearby units or starting a timer. During a study it reports status. |
@@ -24,7 +25,7 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 | `/rifttaxi auto` | Resume automatic selection. |
 | `/rifttaxi show`, `/rifttaxi hide` | Set panel visibility outside combat. With no argument, toggle it. Turn off **IA link** before hiding. |
 
-The distance at the right of the title is horizontal distance to the objective marker. A long name can be shortened on the panel. Use `status` to see the original. A missing objective count stays unknown. An explicit zero is shown. The selector checks for a fresh player, role and quest sample and leaves the game's own watch list alone.
+The distance at the right of the title is horizontal. During passive IA search guidance, it reads **m to edge** or **Inside** followed by the area number. Other markers show distance to the marker itself. A long name can be shortened on the panel. Use `status` to see the original. A missing objective count stays unknown. An explicit zero is shown. The selector checks for a fresh player, role and quest sample and leaves the game's own watch list alone.
 
 ### When a patrol reaches the observer
 
@@ -51,7 +52,7 @@ Taxi shows the next open objective and a map indicator if available. If several 
 
 The live panel and `/rifttaxi status` show **DPS (5s)**. This is your qualifying damage in the last five seconds divided by five, including quiet time. Hits from other players, unrelated units and changes to a party counter do not count. A new quest, owner, zone or break in observation starts a fresh window. A burst that exceeds the display buffer shows `--` until the missing samples expire. The cumulative hit and damage totals stay separate. The rate is for display only.
 
-Taxi can suggest a recently seen matching NPC within 120 units. It checks a rotating batch of up to 48 visible units per second plus the previous candidate. This can miss candidates. Select the objective NPC and face it. A yellow neutral creature can qualify when its name matches an explicit kill instruction. The name check discards the location clause, compares whole words and handles plural family names with an adjective or age suffix. This is a limited English heuristic. Check the target before activating any ability.
+Taxi can suggest a recently seen matching NPC within 120 m. It checks a rotating batch of up to 48 visible units per second plus the previous candidate. This can miss candidates. In passive mode, an eligible hunt detail farther away inside any current highlight can appear as **Seen** for that sample. **Historical** means a previous report. Both are display hints. Select the objective NPC and face it. A yellow neutral creature can qualify when its name matches an explicit kill instruction. The name check discards the location clause, compares whole words and handles plural family names with an adjective or age suffix. This is a limited English heuristic. Check the target before activating any ability.
 
 The suggested slot follows the current learned abilities, ability target, range, cooldown, current cast, health, resources, focus limits and attack or combo points. Taxi looks for a repeatable ranged attack, a finisher, a high damage attack and a cheaper alternative. Slots may change outside combat. During an adventure, a hostile unit attacking the player or targeted by a fighting ally can also qualify. The add-on cannot see every obstruction or determine which way the player faces. RIFT controls actual casting. The fixed buttons require individual activation. **Stop** requests that the game stop attacking and casting.
 

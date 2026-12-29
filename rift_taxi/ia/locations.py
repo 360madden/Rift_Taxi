@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import json
+import math
 
 from . import journal
 from .discovery import Stage
@@ -28,6 +29,54 @@ _TABLES = (
     "CREATE INDEX by_journal_point ON point_sources(point,digest)",
 )
 _CONFLICT = "Journal positions missing or changed. Check the original source and archive."
+
+
+def _map_context(row, point):
+    """Preserve advice as its own layer. Never join a lead into unit XYZ."""
+    count = journal._number(row.get("areaCount"), 1, 1_000_000, integer=True)
+    choice = journal._number(row.get("areaChoice"), 1, count, integer=True)
+    edge = journal._number(row.get("areaEdge"), 0, 3e6)
+    ground = row.get("areaGround")
+    if ground not in ("unknown", "inside", "high", "low", "band"):
+        raise ValueError("Invalid map ground status.")
+    limited = row.get("areasLimited", False)
+    areas = [journal._point(m, marker=True) for m in journal._rows(row.get("areas", {}), 32)]
+    marker = journal._point(row["areaMarker"], marker=True) if "areaMarker" in row else point["marker"]
+    feet = point["feet"]
+    if (not marker or not feet or type(limited) is not bool or (limited and areas)
+            or not limited and (len(areas) != count or areas[choice-1] != marker)
+            or any(a[3] is None or not 3 < a[3] < 255 for a in [marker, *areas])
+            or not math.isclose(edge, max(0., math.dist(marker[:3:2], feet[::2])-marker[3]), abs_tol=.001)):
+        raise ValueError("Inconsistent map areas.")
+    lead = None
+    if "areaLead" in row:
+        site = row["areaLead"]
+        if not isinstance(site, dict) or site.get("source") not in ("map", "survey", "journal", "replay"):
+            raise ValueError("Invalid map lead source.")
+        xyz = journal._point(site, marker=site["source"]=="map")[:3]
+        if math.dist(xyz[::2], marker[:3:2]) > marker[3]+.001:
+            raise ValueError("Historical site outside the chosen highlight.")
+        lead = dict(source=site["source"], xyz=xyz)
+    sighting = None
+    if "areaSight" in row:
+        hit = row["areaSight"]
+        xyz = journal._point(hit)
+        if not xyz:
+            raise ValueError("Missing distant sighting.")
+        index = journal._number(hit.get("area"), 1, count, integer=True)
+        distance = journal._number(hit.get("distance"), 0, 4e6)
+        circle = journal._point(hit.get("marker"), marker=True) if limited else areas[index-1]
+        if (not circle or circle[3] is None or not 3 < circle[3] < 255 or distance <= 120
+                or math.dist(xyz[::2], circle[:3:2]) > circle[3]+.001
+                or not math.isclose(math.dist(xyz, feet), distance, abs_tol=.001)):
+            raise ValueError("Inconsistent distant sighting.")
+        sighting = dict(area=index, marker=circle, name=journal._text(hit.get("name")), xyz=xyz,
+                        distance=distance)
+    reference = row.get("areaReference", False)
+    if type(reference) is not bool:
+        raise ValueError("Invalid map reference.")
+    return dict(areas=areas, marker=marker, limited=limited, count=count, choice=choice, ground=ground, edge=edge,
+                lead=lead, reference=reference, sighting=sighting)
 
 
 def changes(document, digest):
@@ -63,6 +112,8 @@ def changes(document, digest):
         at = journal._number(row["at"]) if "at" in row else None
         point = dict(kind=row["kind"], at=at, done=stage["done"], feet=stage["feet"], unit=stage["unit"],
                      marker=stage["marker"], role=role, name=name, hits=hits, objectiveHits=objective)
+        if "areaCount" in row:
+            point["map"] = _map_context(row, point)
         sample = journal.identity(scope, point, (digest, ordinal) if at is None else None)
         yield ordinal, scope, info, sample, point
 
@@ -138,6 +189,15 @@ def _placeholders(values):
     return ",".join("?" for _ in values)
 
 
+def _seen_markers(point):
+    """Include unselected circles, including retained examples after rollover."""
+    advice = point.get("map", {})
+    values = [point["marker"], advice.get("marker"), *advice.get("areas", ())]
+    if advice.get("sighting"):
+        values.append(advice["sighting"]["marker"])
+    return dict.fromkeys(tuple(m) for m in values if m)
+
+
 def _shared_markers(db, stage):
     """Find one witness per marker, even outside this page of stages.
 
@@ -147,17 +207,19 @@ def _shared_markers(db, stage):
     Require common source bytes, so two owners or independent saves cannot
     supply each other's evidence. The raw stage remains unchanged.
     """
-    groups = {}
+    groups, ids = {}, []
     for p in stage["points"]:
-        if p["marker"]:
-            groups.setdefault(tuple(p["marker"]), []).append(p["id"])
+        markers = _seen_markers(p)
+        if markers:
+            ids.append(p["id"])
+        for marker in markers:
+            groups.setdefault(marker, []).append(p["id"])
     fields = ("quest", "name", "slot", "label", "total")
     if not groups:
         return
     # Read peer rows once for this entire page, even with 192 distinct
     # centers and many overlapping journal saves. Membership is indexed in
     # both directions. The IN subqueries deduplicate before reading bodies.
-    ids = [p["id"] for p in stage["points"] if p["marker"]]
     sql = f"""SELECT p.id,p.stage,s.body,p.body FROM journal_points p
         JOIN journal_stages s ON s.id=p.stage
         WHERE p.stage<>? AND p.id IN (
@@ -165,22 +227,22 @@ def _shared_markers(db, stage):
                 SELECT digest FROM point_sources WHERE point IN ({_placeholders(ids)})))
         ORDER BY p.id"""
     for number, other, body, sample in db.execute(sql, (stage["id"], *ids)):
-        marker = json.loads(sample)["marker"]
-        points = groups.get(tuple(marker or ()))
-        if not points:
-            continue
         peer = json.loads(body)
         if peer["zone"] == stage["zone"] or any(peer[k] != stage[k] for k in fields):
             continue
         # The common save above might refer only to a different marker
         # on this page. Confirm the exact shared geometry before linking.
-        if len(points) != len(ids):
-            same = f"""SELECT 1 FROM point_sources a JOIN point_sources b USING(digest)
-                       WHERE a.point=? AND b.point IN ({_placeholders(points)}) LIMIT 1"""
-            if not db.execute(same, (number, *points)).fetchone():
+        for marker in _seen_markers(json.loads(sample)):
+            points = groups.get(marker)
+            if not points:
                 continue
-        yield dict(marker=marker, otherStage=other, otherPoint=number, otherZone=peer["zone"])
-        del groups[tuple(marker)]
+            if len(points) != len(ids):
+                same = f"""SELECT 1 FROM point_sources a JOIN point_sources b USING(digest)
+                           WHERE a.point=? AND b.point IN ({_placeholders(points)}) LIMIT 1"""
+                if not db.execute(same, (number, *points)).fetchone():
+                    continue
+            yield dict(marker=list(marker), otherStage=other, otherPoint=number, otherZone=peer["zone"])
+            del groups[marker]
         if not groups:
             return
 

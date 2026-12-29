@@ -8,12 +8,14 @@ local samplesForPython = {}
 local historyForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,model.lua,combat.lua,utility.lua,recovery.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,mapdata.lua,map.lua,model.lua,combat.lua,utility.lua,recovery.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
 loadModule("objectives")
 loadModule("tasks")
+loadModule("mapdata")
+loadModule("map")
 loadModule("model")
 
 local function player(id)
@@ -498,7 +500,7 @@ do
     -- Keep the latest 128 events without allowing a reload to manufacture
     -- a new finish. Personal turn-ins remain entirely separate.
     local model={}
-    for _,file in ipairs({"objectives","tasks","model"}) do
+    for _,file in ipairs({"objectives","tasks","mapdata","map","model"}) do
         assert(loadfile("rift_taxi/addon/RiftTaxi/"..file..".lua"))({},model)
     end
     local who=player("retained")
@@ -533,6 +535,24 @@ do
         completions=state.log,changes=state.changes})
     historyForPython[2]="RiftTaxiJournal="..literal({version=2,player=who,
         completions=many.completions,changes={}})
+    -- Both rings full and every layout replaced. Bound duplicate geometry
+    -- across all changes so the offline inert reader still accepts the save.
+    for i=1,384 do
+        local task=quest("q000000000000feed",0,3)
+        local areas={}
+        for j=1,32 do areas[j]={x=i*.99+j*25,y=10,z=i*.4+j,radius=25} end
+        task.objective[3].indicator=areas
+        state=model.observe(sample(132+i*.1,who,{task}))
+        assert(state.map.count==32)
+    end
+    local copies=0
+    for _,v in ipairs(state.changes) do
+        copies=copies+(v.areas and #v.areas or 0)
+        assert(v.areaCount==32 and v.marker and (v.areas or v.areasLimited))
+    end
+    assert(copies<=1024 and state.changes[1].areasLimited and #state.changes[192].areas==32)
+    historyForPython[3]="RiftTaxiJournal="..literal({version=2,player=who,
+        completions=state.log,changes=state.changes})
     who.coordX=2
     -- A target can disappear before the finish. Retain the place it was
     -- seen with its actual role. No unit ID is needed after the session.
@@ -558,6 +578,39 @@ do
     reload(nil)
 end
 print("Character-local historical receipts passed")
+
+-- No selected unit. Show the boundary distance, real center, and a
+-- separate advisory site. An active target must keep its own instruction.
+do
+    local o=q.objective[3]
+    local old=o.indicator
+    local a={x=132,z=2,radius=105,leads={{x=32,z=2,source="map"}}}
+    taxi.mapData.z1={ground={},quests={q1={[3]={["Kill the scouts #/#"]={[3]={a}}}}}}
+    o.indicator={{x=52,z=2,radius=10},{x=132,z=2,radius=105}}
+    learned,details={A1=true},{A1=bolt}
+    journal={q1=true}
+    ids["player.target"]=nil
+    tick()
+    assert(frames.RiftTaxiDistance.text=="25 m to edge",frames.RiftTaxiDistance.text)
+    local status=slash("status")
+    assert(status:find("Area 2/2",1,true) and status:find("132, 2",1,true))
+    assert(frames.RiftTaxiLine6.text:find("Historical",1,true) and status:find("32, 2",1,true))
+    local comparison=slash("map")
+    assert(comparison:find("Area 1/2",1,true) and comparison:find("52, 2",1,true))
+    assert(comparison:find("Area 2/2",1,true) and comparison:find("25 m",1,true))
+    assert(comparison:find("Historical",1,true) and comparison:find("32, 2",1,true))
+    now=now+.36
+    assert(slash("map"):find("fresh",1,true),"map leaked a stale position")
+    who.coordX=33
+    tick()
+    assert(frames.RiftTaxiDistance.text=="Inside 2/2")
+    who.coordX=2
+    ids["player.target"]=mob.id
+    tick()
+    assert(not frames.RiftTaxiLine6.text:find("Historical",1,true))
+    o.indicator=old
+    reload(nil)
+end
 
 -- Finish immediately after a neutral turns hostile. No extra sample is
 -- required to accept the final hit, and the last counter stays at its

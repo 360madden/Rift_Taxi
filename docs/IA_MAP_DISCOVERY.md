@@ -1,0 +1,96 @@
+# IA map discovery in 0.7.19
+
+**Status on 29 December 2026.** Tested offline against build 1185 records. This is passive guidance. The linked controller retains its existing objective, range, travel and interaction decisions. The last live observation used 0.7.18. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
+
+## Reading the panel
+
+During an unlinked Instant Adventure, `/rifttaxi map` lists the search circles on the active objective. An asterisk marks the recommendation. The command uses a current sample less than 350 ms old and does no unit scan. The panel gives horizontal meters to the near edge, or **Inside** and the area number. `/rifttaxi status` gives the center, radius and any additional advice for the recommended circle. RIFT's map pair is X, Z. Y is elevation. Keep the original Y even if the ground below it differs.
+
+| Display | Interpretation |
+| --- | --- |
+| **Seen** | A fresh, eligible hunt detail over 120 m away inside a current circle. This may be a different circle from the recommendation. |
+| **Historical** | An earlier location or area report associated with the same objective. A site can be old, empty or on another level. |
+| **ground high** or **low** | Terrain near the entry point lies wholly beyond the 24 m vertical allowance. Check elevation and another approach. |
+| **ground band** | The height interval overlaps that allowance. Walls, water, bridges, drops and walkability remain unresolved. |
+| **ground inside** | A supported observer is already within the horizontal circle. |
+| **ground unknown** | No reliable local comparison. Horizontal containment and distance remain available. |
+
+The map uses the quest's actual indicator records. A player opening the world map can independently compare its highlights. Taxi does not open the map, infer a zone from matching coordinates, assume a highlight contains a spawn, or add a new process reader. During transfer the journal can already describe a destination in another zone. Verify the current zone and stage after arrival.
+
+## How the choice is made
+
+1. Resolve a single current IA and the open objective. Inspect all its indicator keys, including sparse keys. A search circle has a finite center and a radius above 3 m and below 255 m. Preserve the original center, optional Y and radius. A mixed point and circle row keeps ordinary marker guidance while `map` compares its circles separately. Point-only rows, escorts, task pickups, ambiguous adventures and invalid geometry keep their existing handling.
+2. Use horizontal distance to the boundary, `max(0, hypot(X - x, Z - z) - radius)`. A circle containing the player always wins over an outside circle. For a player 180 m from a 100 m circle's center, the displayed edge is 80 m away. This is a lower bound on travel.
+3. Within the same containment class, use the lowest adjusted distance. Add 24 m for a supported high or low warning and withhold that circle's history. Otherwise subtract at most one historical allowance. A measured site gets 8 m, a reviewed map site 4 m, and an area-only report 2 m. Compare measured sites first, then nearest XZ within the class. Withhold a known incompatible height. Repetition cannot multiply the allowance. These weights are heuristics.
+4. Give the last choice a 2 m preference only with matching geometry and identity, elapsed time below 350 ms and displacement at most 24 m. Break remaining ties by center distance, X, Z, radius and Y. Recheck each current key and dimension even when stationary. Changes in actor, zone, quest, role, typed slot, normalized instruction or total invalidate reuse.
+5. Bind the optional profile by full zone and quest keys, typed objective slot, exact instruction with only progress fractions normalized, and total. Require a unique circle matching X, Z, radius and any supplied Y within 0.01 m. Absent elevation must agree. A new circle still competes on geometry. A title, noun or public quest number alone cannot attach data.
+
+### Terrain and past locations
+
+Only the reviewed 1185 ground pack and its two pinned extensions are accepted by the builder. Each 4 m cell contains the outward-rounded elevation bounds of four complete 2 m terrain squares. Holes leave the whole cell unknown. The compiler packs both signed decimeter bounds into one exact Lua number. It retains the 8 m inset around each rim, cells at historical sites and neighboring cells around recorded observer positions.
+
+A ground comparison needs a local band no more than 4 m tall and the player's Y within its bounds plus 0.55 m tolerance. Sample the near radius 8 m inside the rim, clamped at the center for small circles. This is a single height check. Render terrain cannot establish collision, the correct deck or a safe route.
+
+[Historical locations](../scripts/ia_field/map_build.py) come from reviewed journal and survey records, an optional read-only history catalog, or explicit map notes. Require objective role, compatible build and stage, and circle containment. Preserve missing Y for map notes only. Rejected units, unzoned examples, attackers, observation positions and earlier suggestions cannot generate a positive sighting. The builder keeps up to 32 distinct sites per circle, favoring measured sites and using spatial separation to cover the rest.
+
+### Cost and storage
+
+The add-on reuses the panel's existing observation cadence. All circles get a containment and terrain check. A historical search can be skipped if even the strongest possible credit cannot win. The slash command rechecks the player and can still show each losing circle's evidence. Map ranking adds no polling, timers or roster requests. The visible panel can keep one qualifying distant hunt detail per fresh batch. It carries no target ID. Hidden-panel survey diagnostics test membership in any current highlight and keep the nearest-center observation separately. Variants newly inside a secondary circle can consume the existing budget of eight specifier checks per survey.
+
+The private change log records feet, primary marker, search circles, choice, ground, old lead and measured sighting separately. It holds 192 changes and 128 completion summaries. Each change can retain 32 full circles with a shared cap of 1,024 copies across changes. Older or oversized layouts carry a limit flag, the chosen marker and any sighting's circle. This bounds storage only. The [offline history viewer](LIVE_ADVENTURES.md) distinguishes past tips from measurements. It flags markers seen under multiple observer zones in the same source.
+
+## Preparing the optional data
+
+The bundled `mapdata.lua` is empty. Geometry works on its own. From the checkout set `$books` to a list of reviewed journal snapshots, `$profile` to a **new private file**, and the other variables to the relevant local inputs. Never run a saved journal as Lua.
+
+```powershell
+python -B -m scripts.ia_field.map_build --build 1185 --ground $ground --extension $extra --extension $display --catalog $catalog --references $notes --out $profile $books
+```
+
+- All inputs except the journals, build and output are optional. Extensions require the original ground pack. `--build` declares the reviewed input build. The game does not independently attest the build to this script. Remove or rebuild the profile after a patch.
+- `--catalog` reads a reviewed IA field database without creating it. Source hashes identify the bytes. Verify their origin before use. Rebuild with new reviewed snapshots to incorporate later observations.
+- `--references` reads an array of [Note](../rift_taxi/ia/catalog.py) objects. This invented example shows one historical XZ. Replace the entire source record with actual reviewed provenance. A report with only counts uses `"point": null` and a known `"area": [x, y, z, radius]`. Supply only positive reports. An explicit zero gives no evidence of a location.
+
+```json
+[{
+  "stage": {"zone":"z0000000000000011","quest":"q0000000000000022","slot":3,"label":"Kill the scouts #/#","total":5},
+  "origin": {"source":"map","build":"1185","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","terms":"Synthetic example only"},
+  "role":"objective","point":[-34,null,0],"name":"Scout","area":null
+}]
+```
+
+The [compiler](../rift_taxi/ia/map_profile.py) accepts up to 256 circles, 64 per stage, and 16,384 ground cells. JSON and resulting Lua are each limited to 1 MiB. Use a smaller region if necessary. The installer emits a deterministic literal. It omits character identity, source notes, unit names, raw evidence and file paths. Coordinates in that local file and its backups remain private.
+
+To use a reviewed profile in a future installation, the checkout reads `artifacts/ia-map.json`. An installed Python package instead reads `~/.rift-taxi/ia-map.json`. Set the file only for the intended runtime. Use the same runtime for the normal [add-on update and reload](LIVE_ADVENTURES.md#using-it). Changing the file on disk alone cannot change a running add-on. The verifier checks every expected file including the locally compiled data. To restore geometry-only guidance, move the selected profile out of that location, update the add-on again and reload. Retain any private originals.
+
+## Offline results
+
+The private study used 37 original journal files, seven reconstructed field joins and reviewed map notes. The packaged Lua matched the checkout. The private profile held 39 stage keys, 45 circles and 7,569 terrain cells. Only two stages had measured past XYZ, from 37 positions across two sources. One stage had nine historical XZ sites. A fourth had one area-only report. This is a retrospective comparison. There is no independent repeat visit validating a spawn prediction.
+
+- The replay matched all 22 recorded arrival edge distances. For Anima Deconstructed the center was 211.81 m away and the boundary 161.81 m away. The inset was high. A warning alone supplies no alternate route.
+- Of 533 change samples, 418 had a search circle for the individual marker replay. The results were 201 inside, 143 within the height band, 10 high and 64 unknown. Additional circles came from independent saved indicator sets. They cannot establish what was present at an earlier frame.
+- In seven two-area comparisons, the historical report changed one close Kingsward choice with an edge gap of 1.02 m. Withholding each whole source removed its hints. Withholding all history left every edge measurement intact. A mixed-marker replay kept the scout point and separately compared two circles on a simulated follow-up step.
+- The local ground test supported 71 of 81 independently reviewed ground positions. It withheld all 12 positions where bare terrain disagreed with the player, including suspected raised surfaces. This only checks the sampled locations.
+- An independent full ranking agreed in 12,288 synthetic observations over 130,560 circles and 523,407 possible sites. A simulated 183 m detail in a secondary highlight produced a fresh display hint without a target. The journal stress test retained 192 changes and 128 completions.
+
+### Timing on LEGION
+
+The [paired benchmark](../scripts/ia_field/README.md#build-and-check-a-private-ia-map) ran Python 3.14.10 and Lua 5.1 with Lupa 2.9. Each build saw 11 scenes, nine repetitions and seven workloads, for 693 matched 60-second pairs with 60 simulated frames per second. Staging included the private profile plus a synthetic stage. The timed section included the model, journal, scanner and API doubles. Scene construction and UI drawing were excluded. A work frame contains an update or active scan work.
+
+| Workload | 0.7.18 p95 / p99, µs | 0.7.19 p95 / p99, µs |
+| --- | ---: | ---: |
+| Survey, stationary, two circles | 41.7 / 60.8 | 41.9 / 60.0 |
+| Survey, moving, two circles | 41.6 / 62.3 | 42.2 / 64.2 |
+| Survey, moving, eight circles | 42.5 / 67.5 | 42.5 / 65.9 |
+| Experimental 16-row survey | 38.1 / 106.6 | 42.7 / 107.9 |
+| Experimental 24-row survey | 45.2 / 140.0 | 50.1 / 145.2 |
+| Visible panel, moving hunt | 799.6 / 1383.1 | 790.2 / 1380.9 |
+| Linked control, map ranking off | 395.6 / 1143.0 | 399.8 / 1146.6 |
+
+All observed API counters, queue results and first-hit times matched. Default surveys stayed within eight rows per batch and 48 per rolling second. In the two-circle moving survey, p99 frames with bulk reads measured 156.2 µs at eight rows, 208.3 at 16 and 294.2 at 24. The 24-row trial also lost all 18 repeat pairs. Keep eight. Crowded scenes could still delay a first hit by nearly 40 seconds.
+
+The existing visible scan can include a previous candidate as a 49th row. Its total cost remains higher than a survey slice. The simulated 180 m hunt produced 54 panel hints across nine trials with zero candidate rechecks in those trials. The largest visible work frame was 3.60 ms for 0.7.19. On updates without API work, visible model p95 rose from 19.2 to 27.6 µs. Startup memory increased by an average of 546 KiB in these Lua VMs.
+
+Host speed and garbage collection vary. An earlier independent 396-pair pass on the same add-on measured moving two-circle survey p95 at 64.0 and 64.9 µs respectively, with the same scan behavior. The largest default survey work frame across both passes on 0.7.19 was 915 µs. These numbers cannot establish live FPS, client costs or NPC visibility.
+
+Local verification passed 2,265 regression tests and 720 installed controller variations. The next useful live comparison would check the current game map, `/rifttaxi map`, actual visible names and any measured locations on the same stage after arrival. Keep action selection unchanged until that evidence is reviewed.

@@ -13,6 +13,28 @@ import sys
 import sysconfig
 
 
+def check_map(mapping, harness):
+    """Read actual compiled data with the installed Lua, without a profile on disk."""
+    from rift_taxi.ia.map_profile import compile_profile
+    taxi, sample, area = mapping.execute(harness.with_name("live_map.lua").read_text(encoding="utf-8"))
+    fixtures = runpy.run_path(str(harness.with_name("test_ia_map_profile.py")))
+    doc = fixtures["example"]()
+    label = 'Épreuve "}; error("injection") -- 1/5'
+    doc["stages"][0]["stage"].update(slot="3", label=label)
+    raw = compile_profile(fixtures["encode"](doc))
+    mapping.execute(raw, None, taxi)
+    mapping.execute("""
+        local taxi,sample,area,label=...
+        local circles={area(-35,10,54),area(30,10)}
+        taxi.invalidate()
+        local plain=sample(circles,{text=label,slot=3}).map
+        assert(plain.marker.x==30 and plain.cautions==0 and not plain.lead)
+        local mapped=sample(circles,{text=label,slot="3"}).map
+        assert(mapped.marker.x==-35 and mapped.ground=="band" and mapped.cautions==1)
+        assert(mapped.lead.x==-34 and not mapped.lead.y and mapped.lead.source=="map")
+    """, taxi, sample, area, label)
+
+
 def main() -> None:
     if not __debug__ or not sys.flags.isolated or len(sys.argv) not in (2, 3):
         raise RuntimeError("use -I with assertions enabled, Lupa path and optional staging path")
@@ -34,6 +56,8 @@ def main() -> None:
 
     assert Path(rift_taxi.__file__).resolve().parent.parent == installed
     os.chdir(installed)
+    mapping = LuaRuntime(register_eval=False, register_builtins=False)
+    check_map(mapping, harness)
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
@@ -63,6 +87,11 @@ def main() -> None:
     assert archived is not None, "no completion journal from Lua"
     initial, restored = (archived[i].encode("utf-8") for i in (1, 2))
     assert len(literal(initial)["changes"]) == 192
+    from rift_taxi.ia import locations
+    crowded = literal(archived[3].encode("utf-8"))
+    points = list(locations.changes(crowded, "a"*64))
+    assert len(points) == 192 and len(crowded["completions"]) == 128
+    assert points[0][-1]["map"]["limited"] and len(points[-1][-1]["map"]["areas"]) == 32
     visits, descriptions = evidence(initial)
     assert len(visits) == len(set(v[0] for v in visits)) == 128
     assert len(descriptions) == 192 and evidence(restored)[0] == visits

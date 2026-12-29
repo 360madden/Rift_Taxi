@@ -23,9 +23,10 @@
     hit:"Hit change", first:"First sample", last:"Last sample", lost:"Lost zero", action:"Before action",
     none:"No destination", history:"Earlier observer", saved:"At save", interruption:"Emergency stop",
     observed:"Observer", confirmed:"At group event", startObserver:"First survey sample", endObserver:"Last survey sample",
-    observer:"Hint observer", selected:"Selected hint", missing_zone:"Missing zone", sample:"Scan sample"};
+    observer:"Hint observer", selected:"Selected hint", missing_zone:"Missing zone", sample:"Scan sample",
+    mapLead:"Historical lead", mapSight:"Distant sighting"};
   const colors = {route:"#7ce5cc", marker:"#f4c768", objective:"#81bfef", nearby:"#cccde0", attacker:"#ff887b",
-    observed:"#7ce5cc", confirmed:"#f0a4de", history:"#80bde8", saved:"#7ce5cc", interruption:"#ff887b", selected:"#edb6ff", missing_zone:"#ffb26c",
+    mapLead:"#e2bcff", mapSight:"#9adaff", observed:"#7ce5cc", confirmed:"#f0a4de", history:"#80bde8", saved:"#7ce5cc", interruption:"#ff887b", selected:"#edb6ff", missing_zone:"#ffb26c",
     startObserver:"#b4ea7a", endObserver:"#f2aeec", observer:"#8eeaff", sample:"#dbd5ff", assist:"#d3a7fa", interaction:"#c0ea70", verified_use:"#eeff97", progress:"#8eeaff", hit:"#fec9c6"};
   const yes = v => v == null ? "—" : v ? "Yes" : "No";
   const fmt = (v,n=2) => v == null ? "—" : Number(v).toFixed(n);
@@ -84,7 +85,8 @@
     $("search").placeholder=isSurvey?"Quest, place or NPC":isStage?"Quest, zone or NPC":"Search title, case or quest ID";
     const choices = isStage ? [["","All recorded stages"],["objective","Objective targeted"],["direct","Objective hits recorded"],
       ["attacker","Attacker targeted"],["assist","Assist targeted"],["confirmed","Group event recorded"],
-      ["unit","Unit position saved"],["nomarker","No marker saved"],["shared","Marker in several observer zones"]]
+      ["unit","Unit position saved"],["map","Map comparison"],["sighting","Distant sighting"],
+      ["nomarker","No marker saved"],["shared","Marker in several observer zones"]]
       : isSurvey ? [["","All survey saves"],["missing","Names without a zone"],
       ["multi","Multiple areas"],["selected","Selected hints"],["health","Combat or zero health"],
       ...Object.entries(outcomes).filter(([k])=>surveys.some(r=>r.stages.some(s=>s.search===k)))]
@@ -104,8 +106,9 @@
         if (filter==="shared") {
           if (!c.sharedMarkers.length) return false;
         } else if (filter==="nomarker" ? c.points.some(p=>p.marker) : filter && !c.points.some(p=>
-          filter==="direct"?p.objectiveHits>0:filter==="unit"?p.unit:p.role===filter||p.kind===filter)) return false;
-        return !query || [c.name,c.label,c.quest,c.zone,c.public_id,"#"+c.id,...c.points.map(p=>p.name)]
+          filter==="direct"?p.objectiveHits>0:filter==="unit"?p.unit:filter==="map"?p.map:
+          filter==="sighting"?p.map?.sighting:p.role===filter||p.kind===filter)) return false;
+        return !query || [c.name,c.label,c.quest,c.zone,c.public_id,"#"+c.id,...c.points.flatMap(p=>[p.name,p.map?.sighting?.name])]
           .join(" ").toLowerCase().includes(query);
       }
       if (isSurvey) return c.stages.length ? c.stages.some(s=>matchesScene(c,s))
@@ -321,7 +324,7 @@
     // A later approach can encounter the second indicator first. Reuse
     // numbers only when all available same-source sets agree exactly.
     // Otherwise give centers local labels without implying list order.
-    const orders=[];
+    const orders=c.points.filter(p=>p.map && !p.map.limited).map(p=>p.map.areas);
     for (const r of surveys) for (const scene of r.stages) {
       if ((scene.context || scene.entryAreas) && sameSource(c,r,scene)) orders.push(circles(scene));
     }
@@ -338,40 +341,65 @@
     places=[];
     const markers=new Map(), order=areaOrder(c);
     const targets=new Set(), counts=[];
+    function addCircle(m) {
+      if (!m) return null;
+      const k=JSON.stringify(m);
+      if (!markers.has(k)) {
+        const i=order.indexOf(k);
+        const number=i>=0 && i===order.lastIndexOf(k) ? i+1 : "M"+(markers.size+1);
+        markers.set(k,{role:"marker",xyz:m.slice(0,3),zoneTag:c.zone,radius:m[3],
+          area:number,subject:String(number)});
+      }
+      return markers.get(k).area;
+    }
     for (const p of rows) {
       // The same marker can recur as a different target becomes nearest.
       // Keep every observer sample and only one dot per full circle.
-      let area=null;
-      if (p.marker) {
-        const k=JSON.stringify(p.marker);
-        if (!markers.has(k)) {
-          const i=order.indexOf(k);
-          const number=i>=0 && i===order.lastIndexOf(k) ? i+1 : "M"+(markers.size+1);
-          markers.set(k,{role:"marker",xyz:p.marker.slice(0,3),
-            zoneTag:c.zone,radius:p.marker[3],area:number,subject:String(number)});
-        }
-        area=markers.get(k).area;
-      }
+      for (const circle of p.map?.areas || []) addCircle(circle);
+      addCircle(p.marker);
+      const area=addCircle(p.map?.marker || p.marker);
       if (p.name) targets.add(p.name);
       if (p.done!=null) counts.push(p.done);
       const fields={zoneTag:c.zone,point:p.id,area,done:p.done,total:c.total,hits:p.hits,
         direct:p.objectiveHits,classification:p.role,target:p.name};
-      if (p.feet) places.push({...fields,role:p.kind,xyz:p.feet});
+      if (p.feet) places.push({...fields,role:p.kind,xyz:p.feet,advice:p.map});
       if (p.unit) places.push({...fields,role:p.unit.role,xyz:p.unit.xyz});
+      // A prior location and a fresh distant sighting have distinct
+      // layers and neither is evidence of the unit targeted on this row.
+      const lead=p.map?.lead, sight=p.map?.sighting;
+      if (lead) places.push({zoneTag:c.zone,point:p.id,area,role:"mapLead",xyz:lead.xyz,subject:lead.source});
+      if (sight) places.push({zoneTag:c.zone,point:p.id,area:addCircle(sight.marker),role:"mapSight",
+        xyz:sight.xyz,subject:sight.name,range:sight.distance});
     }
+    const suggested=rows.findLast(p=>p.map);
+    if (suggested) markers.get(JSON.stringify(suggested.map.marker)).suggested=true;
     places.push(...markers.values());
     const units=rows.filter(p=>p.unit).length, direct=rows.filter(p=>p.objectiveHits>0).length;
+    const sightings=rows.filter(p=>p.map?.sighting).length;
     metrics($("stats"),[["Samples in view",rows.length],["Journal saves",c.sources],
-      ["Area centers",markers.size],["Target names",targets.size],["Unit positions",units]]);
-    $("finding").textContent=units?"Unit positions recorded":"Observer positions";
+      ["Area centers",markers.size],sightings?["Distant sightings",sightings]:["Target names",targets.size],
+      [sightings?"Target positions":"Unit positions",units]]);
+    $("finding").textContent=suggested?"Area comparison":units?"Unit positions recorded":"Observer positions";
     const summary=["Observer points mark where the player stood."];
+    const latestMap=suggested?.map;
+    if (latestMap) {
+      const ground={inside:"The observer was inside the circle.",high:"The sampled entry was over 24 m higher.",
+        low:"The sampled entry was over 24 m lower.",band:"The terrain overlaps the height budget.",
+        unknown:"The terrain check was inconclusive."};
+      summary.push("Sample #"+suggested.id+" favoured area "+latestMap.choice+"/"+latestMap.count+
+        " with "+meters(latestMap.edge)+" to the edge.",ground[latestMap.ground]);
+      if (latestMap.limited) summary.push("Some circles could not be saved.");
+      if (latestMap.reference) summary.push("Historical reports cover this area.");
+      if (rows.some(p=>p.map?.lead)) summary.push("Historical leads are earlier locations.");
+      if (sightings) summary.push("Distant sightings came from the same zone as the observer.");
+    }
     const caution=$("stageCaution");
     caution.hidden=!markers.size;
     caution.className=c.sharedMarkers.length?"shared":"";
     caution.textContent=c.sharedMarkers.length
       ? "The same marker appears in another observer zone in one save. It may have appeared before travel. Check the other stage before using this location."
-      : "Only the observer has a recorded zone. The marker may have appeared before travel.";
-    if (targets.size && !units) summary.push("Target names have no recorded NPC coordinates here.");
+      : "The zone of the marker is unverified. It may have appeared before travel.";
+    if (targets.size && !units && !sightings) summary.push("Target names have no recorded NPC coordinates here.");
     if (c.sources>1) summary.push("These saves can cover separate visits.");
     if (rows.length<c.samples) summary.push("Showing "+rows.length+" of "+c.samples+" samples.");
     $("summary").textContent=summary.join(" ");
@@ -573,6 +601,8 @@
   function describe(p) {
     const role=label(p.role)+(p.subject!=null?" "+p.subject:"");
     const extra=[p.t!=null?t(p.t):"",p.radius!=null?"r "+p.radius:"",p.samples>1?p.samples+" frames":""].filter(Boolean);
+    if (p.advice) extra.push("Edge "+meters(p.advice.edge),"Ground "+p.advice.ground);
+    if (p.range!=null) extra.push("Range "+meters(p.range));
     if (p.elapsedMs!=null) extra.push(t(p.elapsedMs/1000),"sample age "+p.ageMs+" ms");
     $("location").textContent=[role,"XYZ  "+coords(p.xyz),...extra].join("   ·   ");
   }
@@ -652,8 +682,9 @@
     for (const p of shown) if (p.role==="marker" && p.radius) {
       const [x,y]=at(p), k=[x,y,p.radius].join(",");
       if (rings.has(k)) continue;
-      shape(svg,"circle",{cx:x,cy:y,r:p.radius*scale,fill:"#f2bf50","fill-opacity":.09,
-        stroke:colors.marker,"stroke-width":1.5,"stroke-dasharray":"6 4"});
+      const ring=shape(svg,"circle",{cx:x,cy:y,r:p.radius*scale,fill:"#f2bf50","fill-opacity":p.suggested ? .18 : .09,
+        stroke:colors.marker,"stroke-width":p.suggested?2.5:1.5,"stroke-dasharray":p.suggested?"11 3":"6 4"});
+      if (p.suggested) ring.setAttribute("data-suggested","1");
       rings.add(k);
     }
     const route=shown.filter(p=>["admission","route","finish","stop"].includes(p.role));
@@ -694,6 +725,8 @@
       const left=x>w-103;
       shape(svg,"text",{x:x+(left?-10:10),y:y+(y>36?-12:22),class:"tag","text-anchor":left?"end":"start"},text);
     }
+    const suggested=shown.find(p=>p.suggested);
+    if (suggested && !focus) caption(suggested,"Area "+suggested.area);
     caption(highlight,highlight.role==="marker" && highlight.area ? "Area "+highlight.area : label(highlight.role));
     if (isSurvey || isStage) for (const p of shown) if (p.role==="marker" && p.area) caption(p,"Area "+p.area);
     if (route.length>1) caption(route[0],"Start");
