@@ -128,11 +128,13 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
                    prediction_rejoin_policy: str = "near-goal",
                    recover_terminal_progress: bool = False,
                    prediction_delay_steps: int | None = None,
-                   steady_heading: bool = False) -> dict[str, Any]:
+                   steady_heading: bool = False, cornering: bool = False) -> dict[str, Any]:
     """Run a deterministic ideal kinematic plant with feedback, no OS input.
 
     With steady_heading the ordered controller can hold its course through
-    small offsets. This option changes steering only in the synthetic plant.
+    small offsets. Optional cornering also anticipates the turn on the
+    final approach step and limits speed while the heading is misaligned.
+    Neither mode changes the evidence required to pass a sharp vertex.
     Units, speed, yaw rate, turn response and stopping are explicitly synthetic.
     No physical actuator, obstacle, collision, elevation or coasting model.
     Optional delay_steps is an ideal FIFO transport delay of both requested
@@ -168,6 +170,11 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
         raise TraceError("delay_steps must be an integer within 0..10")
     if type(steady_heading) is not bool or (steady_heading and speed_policy != "turn-limited-ordered"):
         raise TraceError("steady heading requires a boolean and the ordered synthetic policy")
+    if type(cornering) is not bool or (cornering and not steady_heading):
+        raise TraceError("cornering requires a boolean and steady heading")
+    if cornering and delay_steps and (not predict_command_application
+                                     or prediction_delay_steps not in (None, delay_steps)):
+        raise TraceError("delayed cornering requires matched queue prediction")
     if type(predict_command_application) is not bool:
         raise TraceError("predict_command_application must be boolean")
     if predict_command_application and speed_policy != "turn-limited-ordered":
@@ -242,6 +249,7 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
     ordered = speed_policy == "turn-limited-ordered"
     sharp = _sharp_vertices(trace.points, cumulative) if ordered else []
     sharp_cursor = 0
+    radius = min(.10*lookahead, .5*tolerance)
     # Acquire the narrow heading band on every new leg before allowing
     # the wider hold band. Even a tiny initial bias can drift over a long run.
     holding = False
@@ -272,7 +280,6 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
                                    high)
         if ordered and sharp_cursor < len(sharp):
             index, arc = sharp[sharp_cursor]
-            radius = min(.10*lookahead, .5*tolerance)
             if (arc-progress <= radius
                     and _xz_distance(position, trace.points[index].xyz) <= radius):
                 sharp_passages.append({
@@ -297,17 +304,31 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
         if i == max_steps or remaining_time <= 1e-10:
             break
         step = min(dt, remaining_time)
-        # Only steering's reference pose is predicted. The target arc, rejoin
-        # decisions, passage witnesses and progress budget still use actual
-        # observations above. A prediction must never skip a sharp corner.
+        # Only the observation above can advance progress or earn a
+        # passage. Cornering can account for travel already queued when
+        # choosing an aim point, without crediting any of it to progress.
         control_position, control_yaw = position, yaw
         control_distance = distance
         if prediction_active:
             control_position, control_yaw = _predict_pending_pose(position, yaw, assumed_pending, dt)
             control_distance = _xz_distance(control_position, goal)
-        target_arc = total if straight else min(total, progress+lookahead)
+        ahead = 0.
+        if cornering and prediction_active:
+            ahead = sum(v * dt for v, _ in assumed_pending)
+        target_arc = total if straight else min(total, progress+ahead+lookahead)
         if ordered and sharp_cursor < len(sharp):
             target_arc = min(target_arc, sharp[sharp_cursor][1])
+        # The forecast can coincide with the vertex while the observed
+        # pose is still approaching it. A bearing to that point would be
+        # undefined. Aim down the next edge for rotation only and issue
+        # zero translation until the actual corner witness arrives.
+        pending_corner = False
+        if (cornering and prediction_active and not rejoining and sharp_cursor < len(sharp)):
+            vertex, arc = sharp[sharp_cursor]
+            if (target_arc == arc and arc-progress <= ahead+radius
+                    and _xz_distance(control_position, trace.points[vertex].xyz) <= radius):
+                target_arc = min(arc+lookahead, cumulative[vertex+1])
+                pending_corner = True
         target = _lookahead_point(trace.points, cumulative, target_arc)
         dx, dz = target[0]-control_position[0], target[2]-control_position[2]
         chord = math.hypot(dx, dz)
@@ -384,6 +405,14 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
             velocity = 0.
         if speed_policy in ("turn-limited", "turn-limited-rejoin", "turn-limited-ordered") and velocity > 0.:
             velocity = _turn_limited_speed(velocity, heading_error, chord, max_yaw_rate)
+        # Ease back into forward motion after a reversal. The positive
+        # cosine is the aligned fraction of speed. Cubing it suppresses
+        # lateral drift during large turns but leaves straight runs alone.
+        corner_entry = False
+        if cornering and velocity and not straight:
+            velocity = min(velocity, speed * math.cos(math.radians(heading_error))**3)
+        if pending_corner:
+            velocity = 0.
         # Terminal approach bounds the ideal step by remaining Euclidean
         # distance and reduces velocity near the goal. No coast/braking
         # dynamics are implied by this instantaneous model.
@@ -391,6 +420,21 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
             # Avoid stepping past a close anchor while aligning. Keep the
             # curvature cap; no forced minimum velocity at a singularity.
             velocity = min(velocity, chord/step)
+            if cornering and chord <= velocity*step + 1e-9 and abs(heading_error) < 2.:
+                # Begin turning on the last aligned stride only if the
+                # midpoint integrator will land inside half the witness
+                # radius. The spare half protects the arc projection.
+                vertex = sharp[sharp_cursor][0]
+                a, b = trace.points[vertex].xyz, trace.points[vertex+1].xyz
+                outgoing = math.degrees(math.atan2(b[2]-a[2], b[0]-a[0]))
+                request = 5. * _angle_delta(outgoing, control_yaw)
+                preview = max(-max_yaw_rate, min(max_yaw_rate, request))
+                mid = math.radians(control_yaw + preview*step/2.)
+                miss = math.hypot(dx - velocity*step*math.cos(mid),
+                                  dz - velocity*step*math.sin(mid))
+                if miss <= .5*radius:
+                    yaw_rate = preview
+                    corner_entry = True
         if terminal_rejoin:
             # Bound the return by its local chord, not distance to the
             # already-near endpoint. Only applied motion earns progress.
@@ -427,6 +471,8 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
             frames[-1]["targetMode"] = (
                 "terminal-progress-rejoin" if terminal_rejoin else
                 "local-projection-rejoin" if rejoining else
+                "corner-entry" if corner_entry else
+                "corner-preview" if pending_corner else
                 "straight-leg" if straight else "lookahead")
         if ordered:
             frames[-1]["orderedSharpCornersPassed"] = sharp_cursor
@@ -503,6 +549,7 @@ def simulate_route(trace: MovementTrace, *, dt: float = .05, speed: float = 3.,
                   "lookaheadSyntheticUnits": lookahead, "maxYawRateDegreesPerSecond": max_yaw_rate,
                   "maxSeconds": max_seconds, "maxCrossTrackSyntheticUnits": max_cross_track,
                   "headingGainPerSecond": 5., "projectionAdvanceBudgetFactor": 2.,
+                  **({"cornering": True} if cornering else {}),
                   **({"steadyHeading": True} if steady_heading else {}),
                   "speedPolicy": speed_policy},
         "metrics": {"elapsedSeconds": time, "simulatedDistanceXZ": traveled,

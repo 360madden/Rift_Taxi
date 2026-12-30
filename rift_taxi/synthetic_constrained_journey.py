@@ -110,7 +110,7 @@ def _observations(report,dt,dwell):
 
 def run_constrained_journey(trace,policy,*,dt=.1,speed=3.,yaw_rate=115.,
                             delay_steps=0,approach_budget=40.,terminal_budget=5.,
-                            lookahead=1.5,steady_heading=False):
+                            lookahead=1.5,steady_heading=False,cornering=False):
     """Execute bounded synthetic legs and admit resume only after evidence.
 
     Model budgets are per leg; at most eight legs, 40 s approach and 5 s
@@ -168,7 +168,7 @@ def run_constrained_journey(trace,policy,*,dt=.1,speed=3.,yaw_rate=115.,
                        # command will already correct. Only the control pose
                        # is predicted. Every witness uses applied movement.
                        approach_mode=("predict-near-stall" if steady_heading and delay_steps else "baseline"),
-                       steady_heading=steady_heading)
+                       steady_heading=steady_heading,cornering=cornering)
         # Reuse the independent trajectory and saved-journey verifier. It
         # recomputes terminal phases but does not rerun the approach controller.
         verify_journey(report,controller,terminal_budget=terminal_budget)
@@ -207,6 +207,7 @@ def run_constrained_journey(trace,policy,*,dt=.1,speed=3.,yaw_rate=115.,
             "inputTraceSHA256":trace.trace_sha256,"policyContentSHA256":_digest(policy),
             "model":{"dt":dt,"speed":speed,"yawRate":yaw_rate,"delaySteps":delay_steps,
                      "approachBudgetPerLeg":approach_budget,"terminalBudgetPerLeg":terminal_budget,
+                     **({"cornering": True} if cornering else {}),
                      **({"steadyHeading": True} if steady_heading else {}),
                      "lookahead":lookahead,"stopDwellSeconds":dwell},
             "status":status,"allObligationsObserved":completed==len(ends),

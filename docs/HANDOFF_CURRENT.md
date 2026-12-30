@@ -1,5 +1,30 @@
 # Current RIFT Taxi handoff
 
+## December 31, 2026 — tight turns with queued movement
+
+The local controller compares two additional synthetic lookahead distances
+(1.35 and 1.05) against the best previous steering result. A replacement
+must settle all obligations and keep peak approach error within 0.3 model
+units. When the existing replay succeeded, the replacement cannot add
+reversals, total turning, elapsed time or stationary approach time.
+The old replay remains available even when neither candidate qualifies.
+
+At a sharp vertex, the last stride may begin the turn if its predicted
+endpoint stays inside half the witness radius. If queued motion reaches
+the vertex before observation, the controller may request rotation with
+zero forward speed. Only measured simulation frames advance progress
+and witness passage. Forward speed recovers as heading aligns. See
+`steering.selected.cornering`, `stationaryApproachSeconds`, and the
+`corner-entry` and `corner-preview` frame modes. This assumes a known
+synthetic command delay. No terrain, live movement or key release claim.
+
+Relative to d55a55d, 240 synthetic turns (seed 31333, delays 0–3)
+settled with 842 → 353 steering reversals and 175 → 37 peak approach
+errors above 0.3. The remaining 37 retained earlier steering. The 540
+prior cases (seeds 1182 and 719449) settled with 1,748 → 1,530 reversals.
+Run `python -B -m unittest discover -s tests -p test_local_taxi.py`
+for mirrored and partial-stride hairpins and delayed witness checks.
+
 ## December 19, 2026 — hold a steady heading
 
 Continuous observation should not mean continuous turning. On a straight

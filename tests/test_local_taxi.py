@@ -346,6 +346,48 @@ class LocalTaxiTests(unittest.TestCase):
                 self.assertEqual(first["progress"], 0.)
                 self.assertFalse(result["journey"]["corridorClearanceVerified"])
 
+    def test_hairpin_tracks_mirrored_and_fractional_approaches(self):
+        # A reversal followed by a square exit needs one change in turn
+        # direction. Mirror the course and offset the first corner from
+        # a whole number of strides to expose rounding and delay errors.
+        for x, sign, delay in ((6., 1, 0), (6., -1, 2), (6.23, 1, 2), (6.23, -1, 3)):
+            with self.subTest(x=x, sign=sign, delay=delay):
+                graph = self._course([(0,0),(x,0),(1,sign),(1,5*sign)])
+                result = run_local_journey(graph, "n0", "goal", delay_steps=delay)
+                chosen = result["steering"]["selected"]
+                self.assertEqual(result["status"], "model-arrived")
+                self.assertTrue(chosen["cornering"])
+                self.assertEqual(chosen["turnReversals"], 1)
+                self.assertLess(chosen["turnDegrees"], 275.)
+                self.assertLessEqual(chosen["maxApproachErrorXZ"], .3)
+                self.assertLessEqual(chosen["stationaryApproachSeconds"], .8 + delay*.1)
+                self.assertFalse(result["gameInputSent"])
+                self.assertFalse(result["journey"]["corridorClearanceVerified"])
+
+    def test_queued_turn_does_not_earn_corner_passage(self):
+        # The predicted pose already reaches the turn when the actual
+        # pose is still two frames away. Check the state and commands on
+        # both sides of the independent observation, not just arrival.
+        graph = self._course([(0,0),(6,0),(1,1),(1,5)])
+        result = run_local_journey(graph, "n0", "goal", delay_steps=2)
+        approach = result["journey"]["legs"][0]["journey"]["approach"]
+        recovery = approach["syntheticRecovery"]
+        witness, = recovery["orderedSharpCornerPassages"]
+        self.assertEqual(witness["vertexIndex"], 1)
+        frames = approach["frames"]
+        previews = [f for f in frames if f.get("targetMode") == "corner-preview"]
+        self.assertEqual(len(previews), 2)
+        for frame in previews:
+            self.assertLess(frame["t"], witness["t"])
+            self.assertLess(frame["progress"], 6.)
+            self.assertEqual(frame["orderedSharpCornersPassed"], 0)
+            self.assertEqual(frame["requestedSpeed"], 0.)
+            self.assertGreater(frame["requestedYawRateDegreesPerSecond"], 0.)
+        observed = next(f for f in frames if f["t"] == witness["t"])
+        self.assertEqual(observed["orderedSharpCornersPassed"], 1)
+        self.assertEqual(observed["xyz"], witness["xyz"])
+        self.assertLessEqual(abs(observed["xyz"][0]-6.), recovery["orderedSharpCornerRadius"])
+
     def test_wider_lookahead_must_not_cut_a_tight_bend(self):
         graph = self._course([(0,0),(5,0),(5,5),(10,5)])
         result = run_local_journey(graph, "n0", "goal")

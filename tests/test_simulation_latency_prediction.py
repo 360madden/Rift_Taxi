@@ -33,6 +33,17 @@ def simulate(trace, *, delay=1, predict=True):
 
 
 class LatencyPredictionTests(unittest.TestCase):
+    def test_corner_preview_requires_matching_delay_and_steady_steering(self):
+        # A queue with unknown timing cannot establish when rotation
+        # would begin. Keep the mismatch experiments separate.
+        trace = short_terminal_trace()
+        for steady, predict, assumed in [(False, True, 2), (True, False, None), (True, True, 1)]:
+            with self.subTest(steady=steady, predict=predict, assumed=assumed):
+                with self.assertRaises(TraceError):
+                    simulate_route(trace, delay_steps=2, speed_policy="turn-limited-ordered",
+                                   steady_heading=steady, cornering=True,
+                                   predict_command_application=predict, prediction_delay_steps=assumed)
+
     def test_terminal_rejoin_earns_progress_without_relaxing_arrival(self):
         trace = short_terminal_trace()
         report = simulate(trace)

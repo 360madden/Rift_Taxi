@@ -378,11 +378,14 @@ def plan_route(graph: Graph, start: str, destination: str, *, blocked_edges=()):
 
 def _steering_metrics(journey):
     """Measure the applied trajectory, including delayed turns and final corrections."""
-    turn = peak = 0.
+    turn = peak = stationary = 0.
     reversals = 0
     for leg in journey["legs"]:
         report = leg["journey"]
         approach = report["approach"]
+        # Count actual time spent stopped during approach, including
+        # in-place turning. Do not count mandatory dwell or final drain.
+        stationary += approach["metrics"]["elapsedSeconds"] - approach["metrics"]["forwardSeconds"]
         peak = max(peak, approach["metrics"]["maxCrossTrackErrorXZ"])
         # Phase boundaries repeat the same pose. Zero changes are harmless.
         # Each model step turns less than 180 degrees, so wrap is unambiguous.
@@ -404,6 +407,8 @@ def _steering_metrics(journey):
                     direction = sign
     return {"lookahead": journey["model"]["lookahead"], "speed": journey["model"]["speed"],
             "settledWithObligations": journey["allObligationsObserved"],
+            "stationaryApproachSeconds": stationary,
+            "cornering": journey["model"].get("cornering", False),
             "steadyHeading": journey["model"].get("steadyHeading", False),
             "seconds": journey["totalElapsedSeconds"], "turnDegrees": turn,
             "turnReversals": reversals, "maxApproachErrorXZ": peak}
@@ -449,27 +454,40 @@ def _follow_guides(trace, policy, delay_steps):
     if selected["turnDegrees"] > 1e-9:
         # Hold the reference fixed so candidate order cannot make a
         # low-angle but wobbly trial disqualify a steadier one.
-        reference = selected
         def rank(row):
             return row["turnReversals"], row["turnDegrees"], row["seconds"]
 
-        for horizon in dict.fromkeys((reference["lookahead"], 4., 3., 1.5)):
-            trial = run_constrained_journey(trace, policy, delay_steps=delay_steps,
-                                            lookahead=horizon, speed=reference["speed"],
-                                            steady_heading=True)
-            if not trial["allObligationsObserved"]:
-                continue
-            metrics = _steering_metrics(trial)
-            if metrics["maxApproachErrorXZ"] > trace.arrival_tolerance_xz:
-                continue
-            if reference["settledWithObligations"] and (
-                    metrics["seconds"] > reference["seconds"] + 1e-9
-                    or metrics["turnDegrees"] > reference["turnDegrees"] + 1e-9):
-                continue
-            if not selected["settledWithObligations"] or rank(metrics) < rank(selected):
-                chosen, selected = trial, metrics
-                if selected["turnDegrees"] <= 1e-9:
-                    break
+        def evaluate(horizons, reference, *, cornering=False):
+            """Compare each profile against the same verified incumbent."""
+            nonlocal chosen, selected
+            for horizon in dict.fromkeys(horizons):
+                trial = run_constrained_journey(trace, policy, delay_steps=delay_steps,
+                                                lookahead=horizon, speed=reference["speed"],
+                                                steady_heading=True, cornering=cornering)
+                if not trial["allObligationsObserved"]:
+                    continue
+                metrics = _steering_metrics(trial)
+                if metrics["maxApproachErrorXZ"] > trace.arrival_tolerance_xz:
+                    continue
+                if reference["settledWithObligations"] and (
+                        metrics["seconds"] > reference["seconds"] + 1e-9
+                        or metrics["turnDegrees"] > reference["turnDegrees"] + 1e-9):
+                    continue
+                if (cornering and reference["settledWithObligations"]
+                        and metrics["stationaryApproachSeconds"] > reference["stationaryApproachSeconds"] + 1e-9):
+                    continue
+                if not selected["settledWithObligations"] or rank(metrics) < rank(selected):
+                    chosen, selected = trial, metrics
+                    if selected["turnDegrees"] <= 1e-9:
+                        break
+
+        evaluate((selected["lookahead"], 4., 3., 1.5), selected)
+        # Give tighter steering a chance only after the ordinary profiles.
+        # These short horizons are 4.5 and 3.5 nominal 0.3-unit strides.
+        # Keep the best prior trip if a corner trial sacrifices progress,
+        # comfort or the original audit in exchange for fewer reversals.
+        if selected["turnDegrees"] > 1e-9 and len(trace.points) > 2:
+            evaluate((1.35, 1.05), selected, cornering=True)
     return chosen, {"baseline": baseline, "selected": selected}
 
 
