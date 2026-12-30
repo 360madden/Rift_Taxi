@@ -364,6 +364,24 @@ class LocalTaxiTests(unittest.TestCase):
                 self.assertFalse(result["gameInputSent"])
                 self.assertFalse(result["journey"]["corridorClearanceVerified"])
 
+    def test_zero_turn_failure_still_tries_delayed_double_hairpin(self):
+        # The baseline drifts out of bounds with its first turn still in
+        # flight. Zero applied turn by itself must not end the search.
+        graph = self._course([(0,0),(5,0),(4,.2),(7,1)])
+        for delay in (7, 10):
+            with self.subTest(delay=delay):
+                result = run_local_journey(graph, "n0", "goal", delay_steps=delay)
+                baseline = result["steering"]["baseline"]
+                self.assertFalse(baseline["settledWithObligations"])
+                self.assertEqual(baseline["turnDegrees"], 0.)
+                self.assertTrue(result["steering"]["selected"]["cornering"])
+                self.assertEqual(result["status"], "model-arrived")
+                approach = result["journey"]["legs"][0]["journey"]["approach"]
+                passages = approach["syntheticRecovery"]["orderedSharpCornerPassages"]
+                self.assertEqual([p["vertexIndex"] for p in passages], [1, 2])
+                self.assertLess(passages[0]["t"], passages[1]["t"])
+                self.assertLessEqual(approach["metrics"]["maxCrossTrackErrorXZ"], .3)
+
     def test_queued_turn_does_not_earn_corner_passage(self):
         # The predicted pose already reaches the turn when the actual
         # pose is still two frames away. Check the state and commands on

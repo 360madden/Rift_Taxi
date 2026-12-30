@@ -449,9 +449,10 @@ def _follow_guides(trace, policy, delay_steps):
             if (not selected["settledWithObligations"]
                     or metrics["turnDegrees"] < selected["turnDegrees"] - 1e-9):
                 chosen, selected = trial, metrics
-    # Compare against the best existing replay, including on a single
-    # straight edge where an initially biased heading can oscillate.
-    if selected["turnDegrees"] > 1e-9:
+    # A successful trip with zero turn needs no smoothing. A failed
+    # trip with zero turn may simply have run past its first corner
+    # before any requested turn took effect. Always try recovery there.
+    if not selected["settledWithObligations"] or selected["turnDegrees"] > 1e-9:
         # Hold the reference fixed so candidate order cannot make a
         # low-angle but wobbly trial disqualify a steadier one.
         def rank(row):
@@ -486,7 +487,8 @@ def _follow_guides(trace, policy, delay_steps):
         # These short horizons are 4.5 and 3.5 nominal 0.3-unit strides.
         # Keep the best prior trip if a corner trial sacrifices progress,
         # comfort or the original audit in exchange for fewer reversals.
-        if selected["turnDegrees"] > 1e-9 and len(trace.points) > 2:
+        if len(trace.points) > 2 and (
+                not selected["settledWithObligations"] or selected["turnDegrees"] > 1e-9):
             evaluate((1.35, 1.05), selected, cornering=True)
     return chosen, {"baseline": baseline, "selected": selected}
 

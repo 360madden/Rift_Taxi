@@ -22,6 +22,11 @@ Relative to d55a55d, 240 synthetic turns (seed 31333, delays 0–3)
 settled with 842 → 353 steering reversals and 175 → 37 peak approach
 errors above 0.3. The remaining 37 retained earlier steering. The 540
 prior cases (seeds 1182 and 719449) settled with 1,748 → 1,530 reversals.
+A failed run can show zero applied turning when delay carries it past
+the first corner. Retry these failures too. An extra 112 double bends
+(seed 409, delays 0/2/4/7) improved from 56 settled on d55a55d to 85
+with corner preview alone and 112 with the zero-turn recovery fix.
+
 Run `python -B -m unittest discover -s tests -p test_local_taxi.py`
 for mirrored and partial-stride hairpins and delayed witness checks.
 
