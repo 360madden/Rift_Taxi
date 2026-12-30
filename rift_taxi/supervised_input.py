@@ -12,10 +12,13 @@ remain unverified.
 from __future__ import annotations
 
 import ntpath
-from typing import Protocol
+import time
+from typing import Callable, Protocol
 
-from .control import ControlRefused, SessionBinding
-from .release_supervisor import ExternalReleaseSupervisor, SupervisorUnavailable
+from .control import ControlRefused, LivePose, SessionBinding
+from .release_supervisor import (
+    ExternalReleaseSupervisor, SupervisorUnavailable, active_release_reservation,
+)
 from .win32_input import WindowsScanKeyBackend
 
 _KEYS = ("W", "A", "D")
@@ -61,15 +64,31 @@ class SupervisedKeyBackend:
         self.backend = backend
         self.supervisor = supervisor
         self.failed = False
+        self._release_deadline: float | None = None
 
-    def _healthy(self, status: dict) -> bool:
-        return (isinstance(status, dict)
-                and status.get("stopped") is False
-                and status.get("gameResponseVerified") is False)
+    def _accept_lease(self, status: dict | None, required_keys: tuple[str, ...]) -> bool:
+        """Remember a current validated ACK only if it covers every required key."""
+        if (not isinstance(status, dict) or status.get("stopped") is not False
+                or status.get("gameResponseVerified") is not False or not self.supervisor.alive):
+            return False
+        # ExternalReleaseSupervisor validated the wire structure. All keys
+        # share the same deadline. An empty ledger has no deadline.
+        held = status["possibleHeld"]
+        if any(key not in held for key in required_keys):
+            return False
+        if held and not active_release_reservation(status, held[0], time.monotonic()):
+            return False
+        self._release_deadline = status["deadlineMonotonicSeconds"]
+        return True
+
+    def guard_available(self) -> bool:
+        """Check process liveness and the last ACK locally, even if the child stalls."""
+        return (not self.failed and self.supervisor.alive
+                and (self._release_deadline is None or time.monotonic() < self._release_deadline))
 
     def renew_guard(self) -> bool:
         """Called on every fresh pose by HeldInputController, even W held."""
-        if self.failed or not self.backend.armed or not self.supervisor.alive:
+        if not self.backend.armed or not self.guard_available():
             self.failed = True
             return False
         try:
@@ -77,8 +96,56 @@ class SupervisedKeyBackend:
         except SupervisorUnavailable:
             self.failed = True
             return False
-        if not self._healthy(state):
+        # A stalled reply can outlive its own deadline. An idle child has no
+        # reserved keys or deadline, so it is valid on the first pose.
+        if not self._accept_lease(state, self.backend.possibly_held):
             self.failed = True
+            return False
+        return True
+
+    def press_if(self, key: str, allowed: Callable[[], bool], *,
+                 pose: LivePose | None = None) -> bool:
+        """Check a repeatable local veto at insertion and before renewal."""
+        if type(key) is not str or key not in _KEYS or not callable(allowed):
+            return False
+        if not self.backend.armed or not self.guard_available():
+            self.failed = True
+            return False
+        try:
+            reserved = self.supervisor.reserve(key)
+        except SupervisorUnavailable:
+            self.failed = True
+            return False
+        if not self._accept_lease(reserved, (*self.backend.possibly_held, key)):
+            self.failed = True
+            return False
+
+        # Either the lease or the independent pose can expire during Windows
+        # process/focus inspection. Both checks run after it, without IPC.
+        def allowed_at_insertion() -> bool:
+            try:
+                # The predicate can itself take time. Recheck the local ACK
+                # after it returns, including when the predicate says True.
+                return self.guard_available() and allowed() is True and self.guard_available()
+            except Exception:
+                return False
+
+        if not self.backend.press_if(key, allowed_at_insertion, pose=pose):
+            return False  # parent gate STOP still attempts the paired UP
+        # Check the old deadline before any further IPC. A late sender
+        # can return after the child's emergency UP. A stalled but still
+        # running child must not delay our compensating UP by an IPC wait.
+        after = None
+        try:
+            # The controller may have a shorter position age budget than
+            # Windows. Recheck it before blocking on a child heartbeat.
+            if allowed_at_insertion():
+                after = self.supervisor.renew()
+        except SupervisorUnavailable:
+            pass
+        if not self._accept_lease(after, self.backend.possibly_held):
+            self.failed = True
+            self.backend.write_key(key, False)  # best-effort late-DOWN release
             return False
         return True
 
@@ -86,33 +153,7 @@ class SupervisedKeyBackend:
         if type(key) is not str or key not in _KEYS or type(is_down) is not bool:
             return False
         if is_down:
-            if self.failed or not self.backend.armed or not self.supervisor.alive:
-                self.failed = True
-                return False
-            try:
-                reserved = self.supervisor.reserve(key)
-            except SupervisorUnavailable:
-                self.failed = True
-                return False
-            if not self._healthy(reserved) or key not in reserved.get("possibleHeld", ()):
-                self.failed = True
-                return False
-            # The parent SendInput call can itself run longer than the child
-            # lease. If that late DOWN returns *after* the child already sent
-            # emergency UP, immediately attempt a compensating local UP.
-            # This reduces (not eliminates) a scheduler/OS race.
-            inserted = self.backend.write_key(key, True) is True
-            if not inserted:
-                return False  # parent gate STOP still attempts the paired UP
-            try:
-                after = self.supervisor.renew()
-            except SupervisorUnavailable:
-                after = None
-            if not self._healthy(after) or key not in after.get("possibleHeld", ()):
-                self.failed = True
-                self.backend.write_key(key, False)  # best-effort late-DOWN release
-                return False
-            return True
+            return self.press_if(key, lambda: True)
 
         # Key-up must remain available even after lease failure/focus loss.
         # The child forgets uncertainty ONLY after accepted OS key-up.
@@ -124,10 +165,11 @@ class SupervisedKeyBackend:
         except SupervisorUnavailable:
             self.failed = True
             return False
-        if not self._healthy(clear):
+        if (not self._accept_lease(clear, self.backend.possibly_held)
+                or key in clear["possibleHeld"]):
             self.failed = True
             return False
-        return key not in clear.get("possibleHeld", ())
+        return True
 
     def stop(self) -> None:
         self.failed = True

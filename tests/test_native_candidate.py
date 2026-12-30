@@ -107,6 +107,100 @@ class MemoryFixture:
 
 
 class DecoderTests(unittest.TestCase):
+    def _build1182(self):
+        """Move the fixture roots independently. No legacy globals remain mapped."""
+        f = MemoryFixture(OLD)
+        f.pin = replace(f.pin, executable_sha256="de789d4cbff7cad24f2dc8e065454e25401acaa5774a6dd3e68eb69f50378a79")
+        for old, current in ((0x33624A8, 0x335FB28), (0x33623E0, 0x335FA60)):
+            f.regions[f.base + current] = f.regions.pop(f.base + old)
+        f.overwrite(f.component, struct.pack("<Q", f.base + 0x26B68B0))
+        return f
+
+    def _zone1182(self, raw):
+        """Build the separate self-owner chain without using any runtime constants."""
+        f = self._build1182()
+        health, owner = 0x20100000, 0x20110000
+        f.put(f.base + 0x2F57850, struct.pack("<i", 6))
+        f.overwrite(f.entity + 0x18 + 6, bytes([7]))
+        f.put(f.components + 7 * 8, struct.pack("<Q", health))
+        for addr, value in ((health + 0x10, f.entity), (health + 0x40, owner),
+                            (owner, f.base + 0x2922FB8),
+                            (f.base + 0x2922FB8 + 0x40, f.base + 0x19C9170)):
+            f.put(addr, struct.pack("<Q", value))
+        f.put(owner + 0x150, struct.pack("<I", raw))
+        return f, health, owner
+
+    def test_1182_zone_is_raw_and_never_implies_world_identity(self):
+        # Exercise low and high keys so support cannot special-case one map.
+        for key in (0, 12, 0xFFFFFFFF):
+            f, _, _ = self._zone1182(key)
+            self.assertIsNone(decode_current_build_candidate(f).zone_key_candidate)
+            z = decode_current_build_candidate(f, include_zone_key_candidate=True).zone_key_candidate
+            self.assertEqual(z.raw_zone_key, key)
+            self.assertFalse(z.authoritative_zone_qualified)
+            self.assertEqual(z.world_instance_status, "unavailable")
+
+    def test_1182_zone_requires_current_type_getter_and_backlink(self):
+        for part in ("owner", "getter", "entity"):
+            with self.subTest(part=part):
+                f, health, owner = self._zone1182(12)
+                addr, value = {"owner": (owner, f.base + 0x2933218),
+                               "getter": (f.base + 0x2922FB8 + 0x40, f.base + 0x19D2020),
+                               "entity": (health + 0x10, f.entity + 8)}[part]
+                f.overwrite(addr, struct.pack("<Q", value))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "fingerprint|backlink"):
+                    decode_current_build_candidate(f, include_zone_key_candidate=True)
+
+    def test_1182_zone_change_during_capture_is_refused(self):
+        f, _, owner = self._zone1182(12)
+        original = f.read_exact
+
+        def read(address, size):
+            raw = original(address, size)
+            if address == owner + 0x150:
+                f.overwrite(address, struct.pack("<I", 13))
+            return raw
+
+        f.read_exact = read
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
+            decode_current_build_candidate(f, include_zone_key_candidate=True)
+
+    def test_1182_wrong_process_owner_is_refused(self):
+        f = self._build1182()
+        f.overwrite(f.system + 0x3F8, struct.pack("<Q", f.entity + 8))
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "backlink"):
+            decode_current_build_candidate(f)
+
+    def test_1182_self_position_and_guards(self):
+        f = self._build1182()
+        sample = decode_current_build_candidate(f, include_refresh_guard_candidate=True)
+        self.assertEqual((sample.owner_key, sample.xyz_candidate), (f.key, (12.5, 3., -9.25)))
+        self.assertIsNotNone(sample.refresh_guard_candidate)
+        self.assertFalse(sample.actor_heading_qualified)
+        self.assertFalse(sample.passive_position_freshness_qualified)
+
+    def test_1182_rejects_old_types_even_with_plausible_xyz(self):
+        for old in (OLD, NEW):
+            with self.subTest(old=old):
+                f = self._build1182()
+                f.overwrite(f.component, struct.pack("<Q", f.base + LAYOUTS[old][3]))
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "dispatch"):
+                    decode_current_build_candidate(f)
+
+    def test_1182_rechecks_observed_pose(self):
+        f = self._build1182()
+        f.mutate_on_yaw = True
+        with self.assertRaisesRegex(NativeCandidateUnavailable, "changed"):
+            decode_current_build_candidate(f)
+
+    def test_1182_unverified_actor_modes_fail_before_reads(self):
+        for option in ("include_matrix_candidate", "include_actor_translation_candidate"):
+            with self.subTest(option=option):
+                f = self._build1182()
+                with self.assertRaisesRegex(NativeCandidateUnavailable, "actor"):
+                    decode_current_build_candidate(f, **{option: True})
+                self.assertEqual(f.calls, 0)
+
     def test_updated_and_historical_builds_remain_candidates(self) -> None:
         for build in (OLD, NEW):
             with self.subTest(build=build[:8]):
