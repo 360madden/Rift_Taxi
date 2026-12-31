@@ -24,8 +24,9 @@
     none:"No destination", history:"Earlier observer", saved:"At save", interruption:"Emergency stop",
     observed:"Observer", confirmed:"At group event", startObserver:"First survey sample", endObserver:"Last survey sample",
     observer:"Hint observer", selected:"Selected hint", missing_zone:"Missing zone", sample:"Scan sample",
+    harvest:"Harvest clue",
     mapLead:"Historical lead", mapSight:"Distant sighting"};
-  const colors = {route:"#7ce5cc", marker:"#f4c768", objective:"#81bfef", nearby:"#cccde0", attacker:"#ff887b",
+  const colors = {harvest:"#b8ea77", route:"#7ce5cc", marker:"#f4c768", objective:"#81bfef", nearby:"#cccde0", attacker:"#ff887b",
     mapLead:"#e2bcff", mapSight:"#9adaff", observed:"#7ce5cc", confirmed:"#f0a4de", history:"#80bde8", saved:"#7ce5cc", interruption:"#ff887b", selected:"#edb6ff", missing_zone:"#ffb26c",
     startObserver:"#b4ea7a", endObserver:"#f2aeec", observer:"#8eeaff", sample:"#dbd5ff", assist:"#d3a7fa", interaction:"#c0ea70", verified_use:"#eeff97", progress:"#8eeaff", hit:"#fec9c6"};
   const yes = v => v == null ? "—" : v ? "Yes" : "No";
@@ -298,6 +299,7 @@
   const outcomes={no_subject:"No search subject",no_rows:"No rows returned",
     observed_match:"Subject observed",name_variant:"Name variant",variant_unchecked:"Variant unchecked",
     unverified_zone:"Zone unverified",selection_hint:"Selected hint",no_named_units:"No usable names",
+    harvest_hint:"Possible harvest object",
     no_candidate:"No match in sample",inconclusive:"Inconclusive"};
   const meters=v=>v==null?"—":fmt(v)+" m";
   const sceneName=s=>s.questName || s.context?.name || instruction(s) || s.quest;
@@ -306,7 +308,7 @@
   function circles(s) {
     const result=[...(s?.context?.areas || [])];
     for (const a of [...(s?.entryAreas || []),s?.marker,s?.observer?.last?.marker,
-      ...(s?.examples || []).map(e=>e.marker)]) {
+      ...(s?.examples || []).map(e=>e.marker),...(s?.harvest?.examples || []).map(e=>e.marker)]) {
       if (a && !result.some(v=>v.every((x,i)=>x===a[i]))) result.push(a);
     }
     return result;
@@ -318,7 +320,7 @@
     if (filter && !(by[filter] || filter===s.search)) return false;
     return !query || ["#"+c.id,s.quest,s.zone,s.public_id,s.label,ctx?.name,ctx?.region,
       ctx?.observer.location,s.region,s.questName,s.observer?.first.place,s.observer?.last?.place,s.search,outcomes[s.search],c.stop,...s.examples.map(p=>p.name),
-      ...c.samples.map(p=>p.name)].join(" ").toLowerCase().includes(query);
+      ...(s.harvest?.examples || []).map(p=>p.name),...c.samples.map(p=>p.name)].join(" ").toLowerCase().includes(query);
   }
   function areaOrder(c) {
     // A later approach can encounter the second indicator first. Reuse
@@ -455,7 +457,8 @@
     metrics($("stats"),[["Elapsed",t(k.elapsed)],["Unit lists",k.lists],["Sweeps",s?.sweeps],
       ["Rows",s?.rows ?? k.rows],["Usable names",s?.named]]);
     $("finding").textContent=c.interruption ? (c.stop==="combat"?"Combat interruption":"Player down")
-      : saved?.health===0?"Zero health at save":s?.detail?.namedNoZone?"Missing unit zone"
+      : saved?.health===0?"Zero health at save":s?.search==="harvest_hint"?outcomes[s.search]
+      :s?.detail?.namedNoZone?"Missing unit zone"
       : outcomes[s?.search] || "Survey evidence";
     const notes=[];
     if (c.interruption) notes.push("The observer stopped after "+t(k.elapsed)+".");
@@ -467,6 +470,8 @@
           (s.unzoned.distinctIDs===1?" distinct ID.":" distinct IDs."):""));
     }
     if (s?.selection?.hints) notes.push("Selected hints are separate from unit list results.");
+    if (s?.harvest?.hints) notes.push("A neutral object matched the harvest name inside a highlight. Its use and credit remain unverified.");
+    if (s?.zoneRetry?.confirmed) notes.push("A fresh detail supplied a matching zone. Earlier omissions remain unknown.");
     if (s?.roster?.some(r=>r.numeric || r.other))
       notes.push("The scanner queues only string keys other than the observer’s own. It counts other key types separately.");
     if (s?.areasLimited) notes.push("The entry marker list is incomplete. The nearest center was recorded separately.");
@@ -480,6 +485,10 @@
     const areaNo=number(s?.marker);
     const lines=[["Stop",words(c.stop) || "Legacy"],["Saved count",counter(ctx?.done,s?.total)]];
     if (s) rosterFacts(s,lines);
+    if (c.zoneEvents!=null) lines.push(["Zone events supported",yes(c.zoneEvents)]);
+    if (s?.zoneRetry) lines.push(["Zone confirmed / queued",counter(s.zoneRetry.confirmed,s.zoneRetry.queued)]);
+    if (s?.harvest) lines.push(["Extra IDs / hover checks",counter(s.harvest.hover,s.harvest.checks)],
+      ["Zoned / harvest clues",counter(s.harvest.zoned,s.harvest.hints)]);
     if (s?.observer) {
       const {first,last,samples}=s.observer;
       lines.push(["Observer samples",samples],["First / last",t(first.elapsedMs/1000)+" / "+(last?t(last.elapsedMs/1000):"—")]);
@@ -513,6 +522,11 @@
           done:p.done,total:s.total,hp:counter(p.health,p.healthMax)});
       }
       point("saved",saved?.xyz,null,{done:ctx?.done,total:s.total,hp:counter(saved?.health,saved?.healthMax)});
+      for (const ex of s.harvest?.examples || []) {
+        point("observer",ex.observer,null);
+        point("harvest",ex.xyz,ex.name+(ex.hover?" · mouseover":"")+(ex.zoneKnown?" · zone matched":" · zone unknown"),
+          {area:number(ex.marker)});
+      }
       for (const ex of s.examples) {
         point("observer",ex.observer,null);
         const status=ex.zone?"":" · zone unknown";
@@ -672,7 +686,7 @@
     // Keep the bounds stable as the field clock changes. Focus shows a
     // local view around the player's route, even on a stationary attempt.
     const fit=zoom ? all.filter(p=>isSurvey ? ["saved","observer","startObserver","endObserver",
-      "selected","missing_zone"].includes(p.role) : group(p.role)==="route" && p.role!=="departure") : all;
+      "selected","missing_zone","harvest"].includes(p.role) : group(p.role)==="route" && p.role!=="departure") : all;
     let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
     for (const p of fit.length?fit:shown) {
       const [x,,z]=p.xyz, r=p.role==="marker"?(p.radius||0):0;

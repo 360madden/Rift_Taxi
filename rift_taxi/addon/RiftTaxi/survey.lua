@@ -85,6 +85,24 @@ local function remember(self,g,id,now)
     g.extra[id],g.extras=true,g.extras+1
 end
 
+-- A Zone notification is a wake-up only. Never copy its value, the
+-- player's zone or a previous detail onto a row. Retry each missing ID
+-- at most once per scene, sharing eight admissions across the minute.
+local function retryZone(self,g,id,now,harvest)
+    local prior=g.unzonedIDs and g.unzonedIDs[id]
+    if type(prior)~="table" or g.pending[id]
+        or (self.zoneReads or 0)>=8 or g.urgent.size>=urgentCap then return end
+    insert(self,g,id,prior.spec,now,true)
+    local n=g.pending[id]
+    n.retry,n.hover=prior,prior.hover
+    g.unzonedIDs[id]=true
+    self.zoneReads=(self.zoneReads or 0)+1
+    local a=g.summary
+    a.zoneRetry=a.zoneRetry or {queued=0,confirmed=0,harvest=0}
+    a.zoneRetry.queued=a.zoneRetry.queued+1
+    if harvest then a.zoneRetry.harvest=a.zoneRetry.harvest+1 end
+end
+
 -- Availability.Full includes false specifiers. Partial/None cancel even
 -- when an old List has yet to reach this ID. A huge invalidation has an
 -- unknown tail. Abandon the generation rather than guess which IDs left.
@@ -92,6 +110,7 @@ end
 function Survey:notify(event,units,now)
     local g=self.scene
     if not g or not g.plan.subject then return end
+    if event=="zone" and (not g.unzonedIDs or (self.zoneReads or 0)>=8) then return end
     self.stats.events=self.stats.events+1
     if self.eventFrame~=now then self.eventFrame,self.visited=now,0 end
     local count=0
@@ -102,39 +121,48 @@ function Survey:notify(event,units,now)
         if count>chunk or self.visited>=3*chunk then
             retryLater(self,g,now)
             g.follow=nil
-            if event~="full" then self.scene=nil end
+            if event~="full" and event~="zone" then self.scene=nil end
             return
         end
         self.visited=self.visited+1
-        -- Even another Full event may be an identity transition.
-        if g.follow and g.follow.id==id then g.follow=nil end
-        if g.snapshot and g.snapshot[id]~=nil and not g.changed[id] then
-            if g.changes>=maxChanged then
-                -- Bound memory even with more churn than an entire list.
-                g.snapshot,g.changed=nil,nil
-                g.sweeping=false
-                retryLater(self,g,now)
-            else
-                g.changed[id],g.changes=true,g.changes+1
-            end
-        end
-        if g.diff and g.diff.list[id]~=nil and not g.diff.skip[id] then
-            local d=g.diff
-            if d.count>=maxChanged then
-                g.diff=nil
-                retryLater(self,g,now)
-            else d.skip[id],d.count=true,d.count+1 end
-        end
-        if event=="full" then
-            remember(self,g,id,now)
-            insert(self,g,id,spec,now,true)
+        if event=="zone" then
+            if spec==g.zone then retryZone(self,g,id,now) end
         else
-            self.stats.invalidations=self.stats.invalidations+1
-            if g.pending[id] then
-                self.stats.cancelled=self.stats.cancelled+1
-                remove(g,g.pending[id])
+            -- Identity transitions invalidate the previous omission.
+            if g.unzonedIDs and g.unzonedIDs[id] then g.unzonedIDs[id]=true end
+            local n=g.pending[id]
+            if n then n.retry,n.hover=nil,nil end
+
+            -- Even another Full event may be an identity transition.
+            if g.follow and g.follow.id==id then g.follow=nil end
+            if g.snapshot and g.snapshot[id]~=nil and not g.changed[id] then
+                if g.changes>=maxChanged then
+                    -- Bound memory even with more churn than an entire list.
+                    g.snapshot,g.changed=nil,nil
+                    g.sweeping=false
+                    retryLater(self,g,now)
+                else
+                    g.changed[id],g.changes=true,g.changes+1
+                end
             end
-            if g.extra and g.extra[id] then g.extra[id],g.extras=nil,g.extras-1 end
+            if g.diff and g.diff.list[id]~=nil and not g.diff.skip[id] then
+                local d=g.diff
+                if d.count>=maxChanged then
+                    g.diff=nil
+                    retryLater(self,g,now)
+                else d.skip[id],d.count=true,d.count+1 end
+            end
+            if event=="full" then
+                remember(self,g,id,now)
+                insert(self,g,id,spec,now,true)
+            else
+                self.stats.invalidations=self.stats.invalidations+1
+                if g.pending[id] then
+                    self.stats.cancelled=self.stats.cancelled+1
+                    remove(g,g.pending[id])
+                end
+                if g.extra and g.extra[id] then g.extra[id],g.extras=nil,g.extras-1 end
+            end
         end
     end
 end
@@ -234,6 +262,22 @@ local function seed(self,g,now)
         local ok,list=pcall(Inspect.Unit.List)
         local success=ok and type(list)=="table"
         local roster=beginRoster(g,full,success)
+        -- Sample a passive mouseover only at existing list boundaries.
+        -- Some props may have a specifier without a roster entry.
+        -- Deduplicate a stationary cursor and use the normal batch clock.
+        local harvest=g.summary.harvest
+        if success and harvest and g.lens.map then
+            harvest.checks=harvest.checks+1
+            local found,id=pcall(Inspect.Unit.Lookup,"mouseover")
+            if found and type(id)=="string" and id~="" and id~=g.actor
+                and id~=g.hover and list[id]==nil and not g.pending[id]
+                and g.urgent.size<urgentCap then
+                insert(self,g,id,"mouseover",now,true)
+                g.pending[id].hover=true
+                harvest.hover=harvest.hover+1
+            end
+            g.hover=found and id or nil
+        end
         if not success then
             self.stats.errors=self.stats.errors+1
             g.refresh=now+retry
@@ -400,6 +444,12 @@ local function bind(self,s,now)
             namedFarXZ=0,namedFar3D=0,maxNamed3D=0,distinctFarIDs=0,limitedIDs=false,
             farXZ=0,far3D=0,candidate=0,distant=0,sweeps=0,pairs=0,rechecks=0,expired=0}
         self.book.stages[self.stageSlot]=g.summary
+        -- A harvest from a named enemy or container is a different task.
+        -- Keep this path separate from ordinary pickups and bag checks.
+        if plan.mode=="collect" and plan.subject and plan.label:match("^harvest ")
+            and lens.task.item==plan.subject and not lens.task.friendly then
+            g.summary.harvest={checks=0,hover=0,hints=0,zoned=0,examples={}}
+        end
     end
     g.sample,g.sampleTime,g.x,g.y,g.z=s,s.at,p.coordX,p.coordY,p.coordZ
     g.lens.player,g.lens.objective,g.lens.quest=p,o,s.quest
@@ -426,7 +476,7 @@ end
 -- under the observer's scene, separate from all eligible rows. XZ/XYZ and
 -- the marker comparison describe the numbers returned by this one call.
 -- They cannot establish co-location or the range of a confirmed NPC.
-local function unzoned(g,t)
+local function unzoned(g,t,item)
     local a=g.summary.unzoned
     if not a then
         a={distinctIDs=0,limitedIDs=false,xz=0,xyz=0,farXZ=0,far3D=0,inside=0,
@@ -437,7 +487,10 @@ local function unzoned(g,t)
     -- After the cap, the count is a lower bound. Samples still count.
     if not g.unzonedIDs[t.id] then
         if a.distinctIDs<64 then
-            g.unzonedIDs[t.id]=true
+            -- Retain identity only in the existing bounded scene set.
+            -- No runtime keys or specifiers are serialized.
+            g.unzonedIDs[t.id]=#t.name<=64 and not t.owner and not t.offline and not t.pvp
+                and {name=t.name,template=t.type,spec=item.spec,hover=item.hover} or true
             a.distinctIDs=a.distinctIDs+1
         else a.limitedIDs=true end
     end
@@ -491,6 +544,42 @@ local function unzoned(g,t)
     a.examples[slot]=row
 end
 
+-- A broad harvest highlight is insufficient for markedProp. Preserve
+-- up to four distinct neutral, healthless positions privately, including
+-- a second object with the same name. Never feed these to navigation.
+local function harvestHint(g,t,item,reason)
+    local h=g.summary.harvest
+    if not h or not g.lens.map or t.health~=nil or t.healthMax~=nil or t.relation
+        or t.owner or t.pvp or t.offline or t.blocked or t.combat or t.tagged or t.loot
+        or (t.zone~=nil and t.zone~=g.zone) or type(t.name)~="string" or #t.name>64
+        or not finite(t.coordY) or math.abs(t.coordY)>1e6
+        or not taxi.exactSubject(g.plan.subject,t.name) then return end
+    local m=taxi.mapAt(g.lens,t.coordX,t.coordZ,g.marker)
+    if not m or m.radius<=3 then return end
+    -- reviewUnit already checked owner and binding for ordinary zoned
+    -- rows. The supplemental mouseover was rebound at the batch read.
+    local spec=item.spec
+    if type(spec)=="string" and (reason=="zone" or item.hover) then
+        if (not item.hover and Inspect.Unit.Lookup(spec)~=t.id) or Inspect.Unit.Lookup(spec..".owner") then return end
+    end
+    h.hints=h.hints+1
+    if t.zone then h.zoned=h.zoned+1 end
+    local pos=#h.examples+1
+    for i,r in ipairs(h.examples) do
+        if r.x==t.coordX and r.y==t.coordY and r.z==t.coordZ and r.name==t.name then
+            if r.zoneKnown or not t.zone then return true end
+            pos=i
+            break
+        end
+    end
+    if pos<=4 then
+        h.examples[pos]={name=t.name,x=t.coordX,y=t.coordY,z=t.coordZ,
+            px=g.x,py=g.y,pz=g.z,mx=m.x,my=m.y,mz=m.z,radius=m.radius,
+            zoneKnown=t.zone==g.zone,hover=not not item.hover}
+    end
+    return true
+end
+
 -- One bounded ring, no player names, unit IDs, specifiers, owner IDs or
 -- typed automation requests. A saved reason never refreshes the queue.
 -- Persist the nearest journal indicator separately from the observed NPC.
@@ -517,12 +606,21 @@ local function record(self,g,item,now,t,reason,kind,distance)
     elseif reason=="player" then d.player=d.player+1
     elseif reason~="partial" then
         local named=type(t.name)=="string" and #t.name>0
+        if item.retry and t.zone==g.zone and t.name==item.retry.name and t.type==item.retry.template then
+            stage.zoneRetry.confirmed=stage.zoneRetry.confirmed+1
+        end
+        local clue=stage.harvest and (reason=="zone" or reason=="mouseover" or reason=="unproved_prop")
+            and harvestHint(g,t,item,reason)
         if reason=="zone" then
             if t.zone==nil then
                 d.noZone=d.noZone+1
                 if named then
                     d.namedNoZone=d.namedNoZone+1
-                    unzoned(g,t)
+                    unzoned(g,t,item)
+                    -- An exact prop may never send a Zone notification.
+                    -- Request once on a later batch, without polling or
+                    -- treating a changed group count as personal credit.
+                    if clue then retryZone(self,g,item.id,now,true) end
                 end
             else
                 d.wrongZone=d.wrongZone+1
@@ -562,7 +660,8 @@ local function record(self,g,item,now,t,reason,kind,distance)
         stage.uncheckedVariants=(stage.uncheckedVariants or 0)+1
         return
     end
-    if reason=="player" or reason=="unrelated" or reason=="missing"
+    if stage.harvest and reason=="unproved_prop" then return end
+    if reason=="mouseover" or reason=="player" or reason=="unrelated" or reason=="missing"
         or reason=="partial" or reason=="no_subject" then return end
     if type(t.name)~="string" or #t.name>256 or #g.label>1024 then return end
     -- Count all variants above. Save one example of each name per scene,
@@ -648,7 +747,15 @@ local function inspect(self,g,now)
     for i=1,n do
         local item=batch[i]
         local t=results[item.id]
-        record(self,g,item,now,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec,g.marker,self.variantBudget))
+        -- An unlisted mouseover can disappear while waiting for space.
+        -- Never credit the old ID after the cursor changes.
+        if item.hover and Inspect.Unit.Lookup("mouseover")~=item.id then t=nil end
+        if item.retry and type(t)=="table" and (t.name~=item.retry.name or t.type~=item.retry.template) then
+            -- A rebound must not supply a zone for the earlier object.
+            -- Leave rediscovery to the next independent list or event.
+            t=nil
+        end
+        record(self,g,item,now,t,taxi.reviewUnit(g.plan,g.lens,t,item.id,item.spec,g.marker,self.variantBudget,item.hover))
     end
 end
 

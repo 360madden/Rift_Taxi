@@ -61,7 +61,7 @@ def main() -> None:
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
-    saved_study, rosters = discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
+    saved_study, rosters, harvest = discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
     assert "privateID" not in saved_study
     # Compare API counts and missed-event recovery using the installed
     # add-on. Wall-clock targets are measured separately on a named host.
@@ -197,6 +197,18 @@ def main() -> None:
             assert [r["shape"] for r in stored["roster"]] == [shape]*10
             assert not stored["rosterLimited"] and not archive["samples"]
         print("Five roster shapes distinguished with unchanged scan budgets")
+        # Broad-area, healthless objects remain private leads. A fresh
+        # detail can resolve the zone without clearing action safeguards.
+        raw = harvest.encode("utf-8")
+        public, = load_survey(db, raw, "synthetic")["coverage"]
+        _, _, archive = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())
+        record, = archive["stages"]
+        assert public["search"] == record["search"] == "harvest_hint"
+        assert public["zoneRetry"]["confirmed"] == 1 and "Meadow Iris" not in str(public)
+        assert public["harvest"]["hints"] == 2 and not archive["samples"]
+        example, = record["harvest"]["examples"]
+        assert example["xyz"] == [175, 10, 0] and example["zoneKnown"]
+        assert example["marker"] == [200, 3, 0, 60]
         raw = saved_study.encode("utf-8")
         _, _, private = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())
         assert private["addonVersion"] == review["addonVersion"]

@@ -185,6 +185,41 @@ def _unzoned_counts(table, detail):
     return dict(counts, limitedIDs=limited, examples=len(examples))
 
 
+def _harvest(table, stage, private):
+    """Validate broad-area clues without creating catalog notes or filling in zones.
+
+    The marker is the one measured alongside this object. Entry geometry
+    can change by the time the object is seen. Preserve that distinction.
+    """
+    fields = "checks hover hints zoned"
+    data = _counters(table, fields)
+    if any(type(data.get(k)) is not int for k in fields.split()):
+        raise ValueError("invalid harvest counts")
+    missing = stage.get("detail", {}).get("namedNoZone", 0)
+    hints, zoned = data["hints"], data["zoned"]
+    if (data["hover"] > data["checks"] or not 0 <= hints-zoned <= missing
+            or zoned > stage.get("named", 0)):
+        raise ValueError("inconsistent harvest counts")
+    examples = []
+    for row in journal._rows(table.get("examples"), 4):
+        xyz = journal._point(row)
+        observer = journal._point({k: row.get("p"+k) for k in "xyz"})
+        marker = sample_marker(row)
+        if (type(row.get("zoneKnown")) is not bool or type(row.get("hover")) is not bool
+                or "zone" in row or not marker or not 3 < (marker[3] or 0) < 255
+                or math.hypot(xyz[0]-marker[0], xyz[2]-marker[2]) > marker[3]+1e-6):
+            raise ValueError("invalid harvest projection")
+        examples.append(dict(name=journal._text(row.get("name"), 64), xyz=xyz, observer=observer,
+                             marker=marker, zoneKnown=row["zoneKnown"], hover=row["hover"]))
+    known = sum(e["zoneKnown"] for e in examples)
+    if (bool(examples) != bool(hints) or known > zoned or len(examples)-known > hints-zoned
+            or any(e["hover"] for e in examples) and not data["hover"]):
+        raise ValueError("inconsistent harvest examples")
+    if private:
+        data["examples"] = examples
+    return data
+
+
 def _selection_counts(table, stage):
     """Validate comparisons against an existing target, disclosing no identity.
 
@@ -291,6 +326,10 @@ def _window(report):
     # Neither the 60 s wall timer nor a callback peak establishes that.
     limits = dict(p95=20*upper <= n, p99=100*tail <= n) if n and (peak or upper) else None
     window = dict(cost=cost, events_supported=events, stop=stop, slice_targets=limits)
+    if "zoneEvents" in report:
+        if type(report["zoneEvents"]) is not bool:
+            raise ValueError("invalid zone event support")
+        window["zoneEvents"] = report["zoneEvents"]
     if interruption := _interruption(report, stop):
         window["interruption"] = interruption
     return window
@@ -488,6 +527,7 @@ def inspect_survey(document, origin, *, positions=False):
               and ("windowSeconds" not in cost or window["stop"] == "time_limit"))
     coverage = []
     selected_lists = selected_batches = 0
+    zone_reads = hover_checks = 0
     for summary in stages.values():
         # A sweep drains a list of IDs. Only some IDs expose a name for
         # matching. Evaluate that evidence separately for each scene.
@@ -541,6 +581,29 @@ def inspect_survey(document, origin, *, positions=False):
         detail = values.get("detail", {})
         if "unzoned" in summary:
             values["unzoned"] = _unzoned_counts(summary["unzoned"], detail)
+        if "zoneRetry" in summary:
+            retry = _counters(summary["zoneRetry"], "queued confirmed harvest")
+            speculative = retry.get("harvest", 0)
+            if (type(retry.get("queued")) is not int or type(retry.get("confirmed")) is not int
+                    or type(speculative) is not int or speculative > retry["queued"]
+                    or window.get("zoneEvents") is False and speculative != retry["queued"]
+                    or not 1 <= retry["queued"] <= values.get("unzoned", {}).get("distinctIDs", 0)
+                    or retry["confirmed"] > min(retry["queued"], seen_names)):
+                raise ValueError("invalid zone refresh counts")
+            zone_reads += retry["queued"]
+            if zone_reads > 8:
+                raise ValueError("zone refresh budget exceeded")
+            values["zoneRetry"] = retry
+        if "harvest" in summary:
+            if summary.get("mode") != "collect":
+                raise ValueError("invalid harvest mode")
+            values["harvest"] = _harvest(summary["harvest"], values, positions)
+            hover_checks += values["harvest"]["checks"]
+            if type(cost.get("lists")) is not int or hover_checks > cost["lists"]:
+                raise ValueError("harvest checks exceed list budget")
+        harvest = values.get("harvest", {})
+        if values.get("zoneRetry", {}).get("harvest", 0) > harvest.get("hints", 0)-harvest.get("zoned", 0):
+            raise ValueError("harvest refreshes exceed missing-zone clues")
         if "selection" in summary:
             selection = _selection_counts(summary["selection"], values)
             values["selection"] = selection
@@ -567,6 +630,8 @@ def inspect_survey(document, origin, *, positions=False):
             values["search"] = "no_subject" if no_subject else "no_rows"
         elif summary["candidate"] or summary["distant"]:
             values["search"] = "observed_match"
+        elif values.get("harvest", {}).get("hints"):
+            values["search"] = "harvest_hint"
         elif variants:
             values["search"] = "name_variant"
         elif unchecked:
@@ -586,6 +651,9 @@ def inspect_survey(document, origin, *, positions=False):
             # survey.lua excludes players, missing, partial and cross-zone
             # details from named. None of them tests the objective name.
             values["search"] = "no_named_units"
+        elif "harvest" in values:
+            # A roster of bystanders says nothing about unlisted objects.
+            values["search"] = "inconclusive"
         elif seen_names and intact and searchable and not (marker and marker["changed"]) and summary["sweeps"]:
             values["search"] = "no_candidate"
             note = Note(_stage(summary), origin, "unknown", None, "", area)

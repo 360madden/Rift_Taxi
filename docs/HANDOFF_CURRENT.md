@@ -2,6 +2,12 @@
 
 ## Current status, 31 December 2026 UTC
 
+**IA 0.7.21 passed offline validation.** The [survey comparison](IA_SURVEY_RESULTS.md#passive-harvest-checks-in-0721) covers delayed zone information, an exact harvest clue in a secondary highlight and an object missing from the list. The observer requests fresh evidence without assigning the player's zone. See [reviewing private harvest locations](IA_DEVELOPMENT_HISTORY.md#harvest-clues-and-delayed-zones). The 2,309 local tests, staged Lua and import checks, standalone runtime and 720 controller simulations passed. All nine archived surveys reproduced exactly.
+
+The last field installation was 0.7.20. The previous observation is closed. No live work in this change. With fresh authorization, test a visible harvest object inside an active highlight under the cursor before starting one passive minute. Check for a list or mouseover reading, its own zone, saved position and timing. Keep the controller off.
+
+## Terrain replay, 31 December 2026 UTC
+
 The [recorded viewpoint replay](IA_MAP_DISCOVERY.md#comparing-previously-occupied-positions) compared ten distinct Ashora positions across all three highlights. Backing away 5.56 m preserved 2,019 of 2,083 modeled open samples at the closest stop. An earlier stop added 244 beyond the final view, compared with 64 from the closest one. All three sampling grids agreed on the best single and complementary pair. There is no evidence that moving closer would resolve the empty NPC queue. Keep this analysis offline. The 2,308 local tests, isolated wheel checks and 720 controller simulations passed.
 
 ## Roster diagnostics, 31 December 2026 UTC

@@ -4,6 +4,29 @@
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
 
+## Passive harvest checks in 0.7.21
+
+The 0.7.20 field minute on client build 1185 had ten complete lists. Two sweeps returned six detail rows. Two were players, two had no detail and two described one named non-player without a zone. Both positions lay inside the highlight union beyond 120 m horizontally. Neither reading yielded a name hint. Group progress changed once. There was no evidence of a harvest node. Four archived surveys explicitly counted 16 named omissions in total. The old counts cannot recover missing zones or identify the objects.
+
+The [observer](../scripts/ia_field/README.md#passive-zone-recovery-and-harvest-checks) can recheck an omitted zone once per tracked ID per scene, up to eight requests per minute. Only a new complete matching detail can confirm a zone. A matching healthless object in a broad highlight remains a private location clue even when its zone is confirmed. The scanner leaves targeting unchanged.
+
+### Replay with two highlights
+
+Each row below represents 32 paired simulated minutes per version. The reconstruction used the recorded quest, highlights, observer position and sampling pattern. The unit names, positions and responses were synthetic. The exact object in the last three cases was in the second highlight. All cases used ten lists and produced zero targets.
+
+| Case | Detail rows 0.7.20 → 0.7.21 | 0.7.21 saved locations | Confirmed zones | 0.7.21 bulk p95 / p99 (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| Unrelated name, silent zone | 6 → 6 | 0 | 0 | 153.8 / 230.4 |
+| Harvest name, still unknown | 6 → 7 | 1 | 0 | 176.7 / 245.2 |
+| Harvest name, zone arrives | 6 → 7 | 1 | 1 | 154.6 / 222.1 |
+| Unlisted mouseover, zone arrives | 4 → 6 | 1 | 1 | 162.9 / 246.4 |
+
+The first case added ten mouseover lookups to the two existing batches. The other cases used three batches. Both packaged versions reproduced all nine historical survey results across 44 journals. Real mouseover availability and delayed zone delivery for harvest objects remain unverified.
+
+### Performance on LEGION
+
+In 132 pairs of 60 Hz simulated minutes across 11 standard workloads, all workload counters matched. Peak detail work stayed at eight per batch and 48 per rolling second. No errors, unsafe reads, overflows or false matches. The largest per-workload median increase in retained Lua memory was 0.203 KiB. With local regression finished, bulk p95 / p99 across 24,072 frames per version measured 153.0 / 351.4 µs on 0.7.20 and 154.6 / 350.7 µs on 0.7.21. Both versions missed the 250 µs p95 goal on sparse lists and the 500 µs p99 goal in crowds. During concurrent regression the pooled figures were 185.8 / 381.6 and 189.4 / 413.4 µs. These host timings include the Lua harness and simulated calls. They cannot establish game FPS.
+
 ## Roster diagnostics in 0.7.20
 
 **Offline only on LEGION.** Each of these synthetic minutes yielded 298 observer samples, two sweeps, eight comparisons, zero detail requests, zero errors and no target. The aggregate result remains `no_rows`. The [new counters](../scripts/ia_field/README.md#roster-diagnostics) distinguish the ten individual list replies in each trial.

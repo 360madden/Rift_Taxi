@@ -424,6 +424,8 @@ local function surveyCommand(verb)
         listen("full",events.Full)
         listen("partial",events.Partial)
         listen("none",events.None)
+        local details=Event.Unit and Event.Unit.Detail
+        listen("zone",details and details.Zone)
         survey=taxi.newSurvey(8)
         started=plan.subject
         survey.startedReal,survey.lastReal,survey.stopReal=start,start,start+studySeconds
@@ -432,6 +434,7 @@ local function surveyCommand(verb)
         -- Bind provenance to the book that started, never a later save.
         if version:match("^%d+%.%d+%.%d+$") then study.addonVersion=version end
         study.events=not not (attached.full and attached.partial and attached.none)
+        study.zoneEvents=not not attached.zone
         -- Even a first-tick interruption before the next complete sample
         -- must leave its stop and elapsed time in this character's journal.
         if saved and RiftTaxiJournal and sameStudyOwner(RiftTaxiJournal.player) then

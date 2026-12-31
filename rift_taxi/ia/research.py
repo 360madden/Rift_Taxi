@@ -443,6 +443,14 @@ def _show(data, term):
             name = stage.get("questName") or (context["name"] if context else stage["quest"])
             term.line(f"{name}   {stage['label']}   {stage['search']}")
             term.line(f"{stage['sweeps']} sweeps   {stage['rows']} rows   {stage.get('named', '?')} zoned names")
+            if retry := stage.get("zoneRetry"):
+                term.line(f"Zone refreshes   {retry['confirmed']} confirmed of {retry['queued']} queued")
+            if harvest := stage.get("harvest"):
+                term.line(f"Harvest   {harvest['zoned']} zoned of {harvest['hints']} clues   "
+                          f"{harvest['hover']} extra IDs from {harvest['checks']} hover checks")
+                for clue in harvest["examples"]:
+                    status = "zone matched" if clue["zoneKnown"] else "zone unknown"
+                    term.line(f"Harvest clue   {clue['name']}   {status}   XYZ {clue['xyz']}")
             # Keep issuance order. A stopped cursor can have zero visits
             # without ever having observed the end of an empty table.
             if "roster" not in stage:

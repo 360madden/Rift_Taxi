@@ -325,7 +325,7 @@ local question = {GetLoaded=function() return true end}
 local interactions={}
 UI = {CreateFrame=make, CreateContext=make, Native={Question=question}}
 Event = {UI={Input={Mouse={Left={Click="click"},Cursor={In="enter",Out="leave"}}}},
-    Unit={Availability={Full="full",Partial="partial",None="none"}},
+    Unit={Availability={Full="full",Partial="partial",None="none"},Detail={Zone="zone"}},
     Addon={SavedVariables={Load={End="saved"}}},
     System={Update={End="tick"}}, Quest={Complete="complete"}, Combat={Damage="damage"}}
 local slashEvent={}
@@ -762,6 +762,9 @@ do
     tick()
     local log=RiftTaxiJournal.discovery
     assert(log and log.version==1 and log.stats.rows==6 and log.counts.candidate==2)
+    assert(log.zoneEvents and handlers.zone)
+    handlers.zone(nil,{unrelated=who.zone})
+    assert(log.stats.rows==6 and not log.stages[1].zoneRetry)
     assert(not taxi.linkEpoch and not taxi.current.nearby and not taxi.current.bound)
     handlers.full(nil,{far=false,near=false})
     handlers.partial(nil,{near=false})

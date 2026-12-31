@@ -257,9 +257,17 @@ The add-on never restores survey state. Reading old survey tables cannot change 
 
 The 60-second panel window records elapsed real seconds and a stop reason. Check `events_supported`, `stop`, `cost`, `coverage` and `slice_targets` in the import summary. The threshold checks use the fraction of timed list or batch slices over budget. They remain unknown without timed samples or a positive slice measurement. A recorded threshold crossing supplies that evidence for older exports lacking the peak. Neither the wall timer nor an event callback can resolve slice timing. `diffNew` counts new IDs found by membership comparison before queue admission. The marker range and elevation in `indicator` refer to the first observed indicator in that scene. A changed marker, observer error, overflow, clock fault or missing end to the timed window excludes a negative site. Inspect coverage even after a normal timeout, as the baseline can still be incomplete.
 
+### Passive zone recovery and harvest checks
+
+0.7.21 listens for optional `Event.Unit.Detail.Zone` notifications while the passive observer runs. After a named omission the observer can queue a fresh read for that ID if the event supplies the current zone. An in-area harvest clue can request the same check without an event. Both use the ordinary eight-row batches and share eight extra admissions per survey, at most once per tracked ID per scene. Only the first 64 distinct named omissions in a scene can participate. Availability changes invalidate the previous association. Never assign a unit the player's zone based on a map overlap.
+
+Only a direct English harvest instruction with a current area map adds a mouseover check at each successful list call. A new, unlisted mouseover can join the batch queue. Recheck its binding before accepting the reply. A stationary cursor does not cause repeated polling of the same unlisted ID. The observer never moves the cursor or targets anything. Healthless objects inside a broad highlight are private clues. The existing tight-marker interaction checks still apply. Neither group progress nor an empty roster establishes a failed harvest site.
+
+Run the packaged `tests/check_live_addon.py` as described above to exercise the Lua fixtures and both importers. The reconstruction in `tests/live_discovery.lua` uses invented names and positions with the recorded roster shape. The ordinary Python regression in `tests/test_ia_research.py` checks private projection, counter bounds and terminal output.
+
 ### Roster diagnostics
 
-The 0.7.20 offline candidate retains the first 12 list attempts per scene in issue order. In `coverage[].roster` or `ia research --survey ID --json`, inspect each row separately. The terminal shows attempts in order. The HTML report groups identical results by baseline or comparison. For example, “8 × 130 numeric keys” means eight traversals of that size. The same keys can reappear.
+Since 0.7.20 the observer retains the first 12 list attempts per scene in issue order. In `coverage[].roster` or `ia research --survey ID --json`, inspect each row separately. The terminal shows attempts in order. The HTML report groups identical results by baseline or comparison. For example, “8 × 130 numeric keys” means eight traversals of that size. The same keys can reappear.
 
 | Field | Meaning |
 | --- | --- |

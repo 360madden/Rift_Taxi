@@ -91,11 +91,14 @@ end
 -- Return reason, semantic class and (when measured) 3D world distance.
 -- Resolve a specifier only after cheap filters. False specifiers can still
 -- describe a visible unit. As in client.lua they prove no owner or binding.
-function taxi.reviewUnit(plan,s,t,id,spec,marker,variantBudget)
+function taxi.reviewUnit(plan,s,t,id,spec,marker,variantBudget,hover)
     if type(t)~="table" or not id or t.id~=id then return "missing" end
     if t.player or id==s.player.id then return "player" end
     if t.availability~="full" then return "partial" end
     if t.zone~=s.player.zone then return "zone" end
+    -- A supplemental harvest mouseover is a private observation only.
+    -- Keep even a healthy, friendly namesake out of the sighting ring.
+    if hover then return "mouseover" end
     if not plan or not plan.subject then return "no_subject" end
     local match,hint=possible(plan,t.name)
     if not match then return "unrelated" end

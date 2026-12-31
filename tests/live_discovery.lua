@@ -1204,6 +1204,179 @@ local function rosterBooks(literal)
     return books
 end
 
+-- A synthetic two-circle harvest with an object absent from Unit.List.
+-- A zone notification may prompt a fresh keyed read. The notification
+-- alone must never fill a nil field or identify a different object.
+local function harvestScene()
+    local s=roster(0)
+    s.player.zone,s.quest.id="z0000000000000001","q0000000000000002"
+    s.objective.description="Harvest Meadow Iris in the Bay 1/5"
+    s.objective.indicator={{x=50,y=3,z=0,radius=40},{x=200,y=3,z=0,radius=60}}
+    s.map=assert(taxi.mapSearch(s))
+    local t=unit("privateNode","Meadow Iris",175)
+    t.zone,t.health,t.healthMax=nil,nil,nil
+    units.privateNode=t
+    local q=taxi.newSurvey(8)
+    q.stats.windowSeconds,q.stats.elapsed=60,0
+    q.book.addonVersion=Version
+    return s,t,q
+end
+
+local function harvestBook(literal)
+    local s,t,q=harvestScene()
+    owners.mouseover=t.id
+    pulse(q,s,0)
+    local a=q.book.stages[1]
+    assert(q.stats.rows==1 and a.harvest and a.harvest.hover==1,"unlisted harvest mouseover lost")
+    assert(a.harvest.examples[1].mx==200 and not a.harvest.examples[1].zoneKnown)
+    q:notify("zone",{privateNode=s.player.zone},.01)
+    assert(t.zone==nil and #requests==1 and #q.book.rows==0)
+    t.zone=s.player.zone
+    q.stats.elapsed=.2
+    pulse(q,s,.2)
+    assert(#requests==2 and lists==1 and a.zoneRetry.confirmed==1)
+    assert(a.harvest.examples[1].zoneKnown and #a.harvest.examples==1)
+    assert(a.harvest.hints==2 and a.harvest.zoned==1 and a.candidate+a.distant==0 and #q.book.rows==0)
+    assert(not s.target and not s.nearby and not taxi.interactTarget(q.scene.lens,t,true))
+    q.book.stop="off"
+    local raw="RiftTaxiJournal="..literal({version=2,discovery=q.book,
+        player={id="syntheticOwner",name="Demo",shard="Example"}})
+    assert(not raw:find("privateNode"))
+    return raw
+end
+
+do
+    -- A silent roster was common in field saves. Only exact neutral
+    -- objects inside a real highlight merit a speculative zone retry.
+    local s,t,q=harvestScene()
+    list[t.id]=false
+    local other=unit("another","Meadow Iris",35)
+    other.zone,other.health,other.healthMax=s.player.zone,nil,nil
+    list.another,units.another=false,other
+    pulse(q,s,0)
+    t.zone=s.player.zone
+    pulse(q,s,.2)
+    pulse(q,s,.4)
+    local stage=q.book.stages[1]
+    assert(#requests==2 and q.stats.rows==3,"missing event-free harvest recovery")
+    assert(stage.zoneRetry.confirmed==1 and #stage.harvest.examples==2)
+    assert(stage.harvest.examples[1].zoneKnown and stage.harvest.examples[2].zoneKnown)
+    assert(not q.book.rows[1],"a harvest lead leaked into the catalog")
+end
+
+do
+    -- Even a burst of zone events shares one eight-read allowance.
+    local s=roster(20)
+    local changes={}
+    for id,t in pairs(units) do t.zone,changes[id]=nil,s.player.zone end
+    local q=taxi.newSurvey(8)
+    for i=0,3 do pulse(q,s,i*.2) end
+    q:notify("zone",changes,.61)
+    q:notify("zone",changes,.62)
+    for i=4,9 do pulse(q,s,i*.2) end
+    assert(q.stats.rows==28 and q.book.stages[1].zoneRetry.queued==8)
+    assert(not q.book.rows[1] and q.stats.errors==0)
+end
+
+for _,event in ipairs({"none","partial","change","rebound"}) do
+    local s,t,q=harvestScene()
+    owners.mouseover=t.id
+    pulse(q,s,0)
+    if event=="change" then s.player.zone="other"
+    elseif event=="rebound" then owners.mouseover="other"
+    else q:notify(event,{privateNode=false},.01) end
+    q:notify("zone",{privateNode=s.player.zone},.02)
+    t.zone=s.player.zone
+    pulse(q,s,.2)
+    assert(q.book.stages[1].harvest.zoned==0 and not q.book.rows[1])
+end
+
+do
+    local s,t,q=harvestScene()
+    -- A bystander must wait for a real zone change, even inside area 2.
+    t.name="Reef Dweller"
+    list[t.id]=false
+    pulse(q,s,0)
+    q:notify("zone",{privateNode="foreign",other=s.player.zone},.01)
+    pulse(q,s,.2)
+    assert(#requests==1,"unrelated notifications queued work")
+    q:notify("zone",{privateNode=s.player.zone},.21)
+    pulse(q,s,.4)
+    assert(#requests==2,"no fresh read on missing unit zone")
+    q:notify("zone",{privateNode=s.player.zone},.41)
+    pulse(q,s,.6)
+    assert(#requests==2 and not t.zone and q.book.stages[1].zoneRetry.confirmed==0)
+end
+
+do
+    local s,t,q=harvestScene()
+    t.name,t.health="Reef Dweller",100
+    list[t.id]=false
+    pulse(q,s,0)
+    q:notify("zone",{privateNode=s.player.zone},.02)
+    assert(not t.zone and #requests==1)
+    t.zone=s.player.zone
+    pulse(q,s,.2)
+    local a=q.book.stages[1]
+    assert(a.zoneRetry.confirmed==1 and a.zoneRetry.harvest==0)
+    assert(a.named==1 and a.detail.noZone==1 and a.harvest.hints==0)
+end
+
+for _,field in ipairs({"owner","pvp","player","combat","blocked","tagged","health","relation",
+    "availability","zone","coordY","coordX","name"}) do
+    local s,t,q=harvestScene()
+    list[t.id]=false
+    local bad={owner="ally",pvp=true,player=true,combat=true,blocked=true,tagged="other",
+        health=0,relation="hostile",availability="partial",zone="foreign",coordX=300,name="Meadow Iris Guard"}
+    t[field]=bad[field]
+    pulse(q,s,0)
+    assert(q.book.stages[1].harvest.hints==0,field)
+end
+
+do
+    -- Reconstruct only the measured shape of the field survey. The
+    -- missing name and position are invented. Give the nonmatch an
+    -- in-circle position beyond 120 m. It must not schedule more work.
+    local s,t,q=harvestScene()
+    t.name="Bystander"
+    local p=unit("ally","Other")
+    p.player=true
+    list,units={me=false,ally=false,absent=false,privateNode=false},{privateNode=t,ally=p}
+    for i=0,599 do pulse(q,s,i/10) end
+    local a=q.book.stages[1]
+    assert(lists==10 and #requests==2 and a.rows==6 and a.harvest.checks==10)
+    assert(a.unzoned.farXZ==2 and a.unzoned.inside==2 and a.unzoned.distinctIDs==1)
+    assert(a.detail.noDetail==2 and a.detail.player==2 and a.detail.namedNoZone==2)
+    assert(not a.zoneRetry and #a.harvest.examples==0 and #q.book.rows==0)
+end
+
+do
+    -- A delayed read must not resolve a reused key, and a same-name
+    -- player or enemy is not a harvest object.
+    local s,t,q=harvestScene()
+    list[t.id]=false
+    pulse(q,s,0)
+    t.zone,t.name,t.health=s.player.zone,"Another name",30
+    pulse(q,s,.2)
+    assert(q.book.stages[1].zoneRetry.confirmed==0 and not q.book.rows[1])
+end
+
+do
+    -- A map can expose many identical named plants. Keep a bounded
+    -- set across both areas and cap demand even without a single event.
+    local s,t,q=harvestScene()
+    for i=1,20 do
+        local id="plant"..i
+        local u=unit(id,t.name,i+180)
+        u.zone,u.health,u.healthMax=nil,nil,nil
+        list[id],units[id]=false,u
+    end
+    for i=0,9 do pulse(q,s,i*.2) end
+    local a=q.book.stages[1]
+    assert(a.harvest.hints==28 and #a.harvest.examples==4 and a.zoneRetry.harvest==8)
+    assert(q.stats.rows==28 and a.zoneRetry.confirmed==0 and #q.book.rows==0)
+end
+
 -- Python integration check. No Lua is run by the ordinary importer.
 do
     local s=roster(0)
@@ -1249,5 +1422,5 @@ do
         return "{"..table.concat(parts,",").."}"
     end
     return "RiftTaxiJournal="..literal({version=2,discovery=q.book,
-        player={id="syntheticOwner",name="Demo",shard="Example"}}),rosterBooks(literal)
+        player={id="syntheticOwner",name="Demo",shard="Example"}}),rosterBooks(literal),harvestBook(literal)
 end

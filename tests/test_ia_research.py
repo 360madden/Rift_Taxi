@@ -541,6 +541,32 @@ class StudyTests(unittest.TestCase):
         self.journal.write_text(BASE.replace("changes={}", "changes={"+uncounted+"}"), encoding="utf8")
         self.assertEqual(self.cli("--journal", self.journal)["totals"]["journalEvents"], 1)
 
+    def test_harvest_position_keeps_its_own_zone_status_and_checks_circle(self):
+        # Project into the second highlight without treating coordinates
+        # or a delayed zone notification as proof of a matching zone.
+        raw = SURVEY.replace("Kill guards", "Harvest Irises").replace('mode="hunt"', '''mode="collect",
+zoneRetry={queued=1,confirmed=0},
+harvest={checks=4,hover=1,hints=1,zoned=0,examples={{name="Iris",id="private-unit",
+x=9,y=5,z=15,px=4,py=0,pz=12,mx=10,my=5,mz=20,radius=60,zoneKnown=false,hover=true}}}''')
+        self.journal.write_text(raw, encoding="utf8")
+        result, = self.cli("--journal", self.journal)["surveys"]
+        scene, = self.cli("--survey", result["id"])["survey"]["stages"]
+        self.assertEqual(scene["search"], "harvest_hint")
+        clue, = scene["harvest"]["examples"]
+        self.assertFalse(clue["zoneKnown"])
+        self.assertEqual(clue["xyz"], [9, 5, 15])
+        code, text, err = invoke("ia", "research", "--survey", str(result["id"]))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Harvest clue   Iris   zone unknown", text)
+        self.assertIn("Zone refreshes   0 confirmed of 1 queued", text)
+        for old, new in (("x=9,y=5", "x=300,y=5"), ("queued=1", "queued=9"),
+                         ("confirmed=0", "confirmed=1"), ("checks=4", "checks=5"),
+                         ("hover=true", "hover=1"), ("hover=true", "hover=true,zone='invented'"),
+                         ("zoneKnown=false,hover=true", "zoneKnown=true,hover=true")):
+            with self.subTest(new=new):
+                self.journal.write_text(raw.replace(old, new), encoding="utf8")
+                self.cli("--journal", self.journal, error=True)
+
     def test_survey_context_never_fills_missing_unit_fields_or_proves_credit(self):
         self.journal.write_text(SURVEY, encoding="utf8")
         data = self.cli("--journal", self.journal)
