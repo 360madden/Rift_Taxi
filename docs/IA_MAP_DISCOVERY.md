@@ -142,6 +142,20 @@ The four Ashora tiles and two Cape Jule tiles each reproduced byte for byte on a
 
 In **Cape Jule**, three missing player positions account for 25 journal entries. Two positions, about 5 cm apart in 3D, account for 23 observed Mephitis changes and one confirmation. The third is a pre-transfer position for Singed Hives. All three now match terrain. At each Mephitis position 159 of 489 ground samples fell within 120 m. The nearest edge was about 23.6 m lower. All nine tested headings at each position failed the 18 m search-height check despite the coarse panel's 24 m band. Do not turn a band result into movement clearance.
 
+### Comparing previously occupied positions
+
+The [offline viewpoint comparison](../scripts/ia_field/README.md#compare-recorded-viewpoints) used the 11 recorded player positions, ten distinct, in the same Ashora study. The three circles at survey entry stayed fixed for this comparison. Every observer matched the detailed terrain. A sample counts as open only when the local terrain model gives an open result at both possible floor heights within its 96 m horizon.
+
+| Grid | Distinct ground samples | Open from at least one position | Open from the survey spot | Best single | Best pair |
+|---|---:|---:|---:|---:|---:|
+| 8 m | 703 | 154 | 128 | 131 | 145 |
+| 4 m | 2,809 | 613 | 517 | 523 | 584 |
+| 2 m | 11,240 | 2,460 | 2,064 | 2,083 | 2,328 |
+
+All three grids favored stop 8 alone and stops 5 and 8 together. On the fine grid, backing away 5.56 m from stop 8 retained 2,019 open samples, lost 64 and gained 45. Stop 5 added 244 distinct samples beyond the survey spot. The earlier position complemented the survey better than the closest one did. None of the positions produced an open line into area 2. An independent count used raw tile diagonals and sets of XZ cells, with the same sight model.
+
+The original player sample and the rounded journal position differ by 0.0057 m. One sample changed classification, giving 2,064 open here and 2,063 in the journal table. Preserve both measurements. In this case, moving back toward the closest stop offered little additional modeled coverage. These counts do not measure actual NPCs, visibility to the client, or safety near the active event.
+
 ### Controls and provenance
 
 - Across 40 journals, detailed ground now agrees with 498 of 551 changes at 93 of 108 distinct positions. Preserve the other 53 changes at 15 positions as height mismatches. All 37 original measured objective positions from two earlier field sessions agreed with terrain. The nine historical XZ-only sites still lack Y. The Kingsward area reference remains a count without coordinates. None supplies an independent repeat sighting.

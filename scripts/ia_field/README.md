@@ -60,6 +60,22 @@ Each observation has its own stage, position and source hashes. Identical record
 
 No result supplies a target, a negative search, a traversable path or personal credit. A nearby sample can be hidden by structures or unavailable to the API.
 
+### Compare recorded viewpoints
+
+Use `viewpoints` to see which parts of a single survey layout were open from more than one recorded player position. This retrospective comparison has no runtime cost in the add-on. Use one reviewed private build 1185 folder with a pinned receipt and a completed stationary survey.
+
+```powershell
+python -B -m scripts.ia_field.viewpoints $folder --receipt-sha256 $digest --ground $ground --extension $extra --step 4
+```
+
+Supply the reviewed digest independently. The reader checks the receipt, `field.json`, original `survey-journal.lua.txt` and each referenced player snapshot. It expects chronological records from `landing` through `observer` and `after-survey`, up to 32 records and eight simultaneous circles. The two final positions must agree with each other and be within 2 cm of each journal endpoint. Earlier positions are compared against the fixed opening layout. Only the journal entry establishes the survey layout at its own time.
+
+- The 2, 4 and 8 m grids share the footprint origin. Here **both** range and sight use the chosen grid. Use 2 m for a direct comparison with the full footprint range counts. Overlapping samples count once in `union`. Repeated positions reuse the same calculations.
+- Read zero-based indices against `records`. Each supported view counts open terrain rays, changes since the preceding view (`gainedOpen`, `lostOpen`, `retainedOpen`), previously unseen samples (`newOpen`) and overlap with the stationary observation (`sharedWithLast`, `additionalToLast`). The first view starts from an empty set. A gap in observer support makes adjacent changes unknown. Cumulative comparisons include supported positions only.
+- `bestSingle` and `bestPair` maximize distinct open samples among recorded positions. A zero result has no winning position. A pair appears only when it improves on the best single. The earliest indices break ties. These comparisons cannot establish NPC exposure, path safety, camera visibility or a reason to move.
+
+See the [Ashora comparison](../../docs/IA_MAP_DISCOVERY.md#comparing-previously-occupied-positions). Keep source files and output private.
+
 ### Check player heights
 
 For an offline study, supply `$books` and `$ground` as above. Optionally set `$sight` to the existing private sight directory and `$faces` to the reviewed supplemental file. The first command only checks ground. The second adds both object sources. Each object source can be used alone.

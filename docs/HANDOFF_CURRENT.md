@@ -2,6 +2,10 @@
 
 ## Current status, 31 December 2026 UTC
 
+The [recorded viewpoint replay](IA_MAP_DISCOVERY.md#comparing-previously-occupied-positions) compared ten distinct Ashora positions across all three highlights. Backing away 5.56 m preserved 2,019 of 2,083 modeled open samples at the closest stop. An earlier stop added 244 beyond the final view, compared with 64 from the closest one. All three sampling grids agreed on the best single and complementary pair. There is no evidence that moving closer would resolve the empty NPC queue. Keep this analysis offline. The 2,308 local tests, isolated wheel checks and 720 controller simulations passed.
+
+## Roster diagnostics, 31 December 2026 UTC
+
 **Offline IA scanner 0.7.20.** The two existing list cursors now record [per-call key counts and completion](../scripts/ia_field/README.md#roster-diagnostics). All five formerly indistinguishable synthetic rosters have distinct results. Use `ia research --survey ID` for issue order. The previously saved Ashora study still lacks that evidence. No game access, deployment, profile change or control action. Keep the controller off and preserve the 0.7.19 installation.
 
 All 2,300 local tests and 720 staged controller simulations passed. [Paired checks](IA_SURVEY_RESULTS.md#roster-diagnostics-in-0720) preserved the call schedule, 64-key frame allowance and eight-row batches at 48 per rolling second. Individual timing cases exceeded provisional targets on both versions. The next field question is which keys actually arrive in a fresh, independently admitted passive study. No synthetic result grants that admission or establishes a unit position.
