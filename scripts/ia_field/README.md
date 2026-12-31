@@ -201,7 +201,7 @@ When available, `RiftTaxiJournal.recovery` holds the latest incident in this UI 
 | --- | --- |
 | `no_subject` | The stage had no usable name to search for. |
 | `no_rows` | The observer counted no detail rows. |
-| `no_named_units` | The observer counted rows but explicitly recorded zero usable names. This includes a player-only sweep and older studies with no same-zone names. |
+| `no_named_units` | The observer counted rows but explicitly recorded zero usable names. This includes detail replies identifying other players and older studies with no same-zone names. A list containing only the observer generates no requests by itself. |
 | `unverified_zone` | The new study includes names without unit zones, or a 0.7.14 scene mixed those with usable names. Uncertain coverage cannot establish a failed site. |
 | `observed_match` | The observer found a near or distant match. |
 | `name_variant` | A rejected species and role hypothesis prevents a negative site even after its example rolls out of history. |
@@ -240,6 +240,22 @@ The private character journal can retain four distinct hinted labels per scene w
 The add-on never restores survey state. Reading old survey tables cannot change a target, queue, action or installation. Keep the journal backup private. A later saved session can replace it.
 
 The 60-second panel window records elapsed real seconds and a stop reason. Check `events_supported`, `stop`, `cost`, `coverage` and `slice_targets` in the import summary. The threshold checks use the fraction of timed list or batch slices over budget. They remain unknown without timed samples or a positive slice measurement. A recorded threshold crossing supplies that evidence for older exports lacking the peak. Neither the wall timer nor an event callback can resolve slice timing. `diffNew` counts new IDs found by membership comparison before queue admission. The marker range and elevation in `indicator` refer to the first observed indicator in that scene. A changed marker, observer error, overflow, clock fault or missing end to the timed window excludes a negative site. Inspect coverage even after a normal timeout, as the baseline can still be incomplete.
+
+### Roster diagnostics
+
+The 0.7.20 offline candidate retains the first 12 list attempts per scene in issue order. In `coverage[].roster` or `ia research --survey ID --json`, inspect each row separately. The terminal shows attempts in order. The HTML report groups identical results by baseline or comparison. For example, “8 × 130 numeric keys” means eight traversals of that size. The same keys can reappear.
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | A `baseline` seeds the normal queue. A `comparison` looks for changes against a baseline that can still be draining. |
+| `state` | `failed` means an error or a non-table reply. `partial` means the cursor has yet to observe the end. Only `complete` receives a derived `shape`. |
+| `player`, `strings` | The observer's own key, at most once, and all other string keys. Those strings can include players, stale IDs and previously seen entries. |
+| `numeric`, `other` | Number keys and remaining key types. A string value under a number key cannot enter the queue as an ID. |
+| `rosterLimited` | Later attempts were omitted when true. The scanner continues its normal work. The independent ring retains at most 16 scenes. |
+
+A missing field in an old study leaves the roster unknown. A new empty array means no call in this scene. A complete row with four zero counts proves one empty table. A partial row counts only the visited prefix, including when a walk stops exactly at the chunk boundary. A completed traversal can precede completion of the detail sweep.
+
+Counts include keys with false values and keys skipped after an event. Neither values nor keys are saved. An incomplete or limited roster, unsupported keys, or no other string key withholds a negative site even if an event supplied an unrelated name. Positive observations still require their own evidence. See [the five controls and timing limits](../../docs/IA_SURVEY_RESULTS.md#roster-diagnostics-in-0720).
 
 ### Selected unit comparisons
 

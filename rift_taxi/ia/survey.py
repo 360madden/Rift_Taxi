@@ -44,6 +44,95 @@ def _counters(table, names):
     return values
 
 
+def _roster_shape(counts):
+    """Describe one completed traversal using only the measured key counts.
+
+    A numeric key can have a string value. The scanner never treats that
+    value as a unit ID. Preserve exact multiplicities across frame slices
+    without guessing which ID, if any, such a value refers to.
+    """
+    parts = ["player"] if counts["player"] else []
+    for key, label in (("strings", "other string"), ("numeric", "numeric"), ("other", "other")):
+        n = counts[key]
+        if n:
+            parts.append(f"{n} {label} " + ("key" if n == 1 else "keys"))
+    return "player only" if parts == ["player"] else " + ".join(parts) or "empty"
+
+
+def _roster(summary):
+    """Read the first 12 list attempts in order, independent of queue admission.
+
+    Each successful comparison needs an earlier baseline, possibly one
+    still draining. A sweep additionally needs queue service, so completed
+    baseline cursors are an upper bound on sweeps, never an equality.
+    """
+    rows = journal._rows(summary.get("roster"), 12)
+    limited = summary.get("rosterLimited", False)
+    if type(limited) is not bool or limited and len(rows) != 12:
+        raise ValueError("invalid roster limit")
+    result = []
+    baseline = False
+    complete = 0
+    fields = "player strings numeric other"
+    for row in rows:
+        kind, state = row.get("kind"), row.get("state")
+        counts = _counters(row, fields)
+        if (kind not in ("baseline", "comparison") or state not in ("failed", "partial", "complete")
+                or any(type(counts.get(k)) is not int for k in fields.split())
+                or counts["player"] > 1 or state == "failed" and any(counts.values())
+                or kind == "comparison" and not baseline):
+            raise ValueError("invalid roster attempt")
+        if kind == "baseline" and state != "failed":
+            baseline = True
+            complete += state == "complete"
+        record = dict(kind=kind, state=state, **counts)
+        if state == "complete":
+            record["shape"] = _roster_shape(counts)
+        result.append(record)
+    if not limited and summary["sweeps"] > complete:
+        raise ValueError("survey sweeps exceed completed baselines")
+    return result, limited
+
+
+def _roster_budget(coverage, cost):
+    """Account for retained scenes against the whole window before any writes.
+
+    Failed comparisons use a List call and an error, but never increment
+    comparisons. Either the stage ring or local count limit can lose
+    attempts. Missing records cannot justify spending the same call twice.
+    """
+    if not any("roster" in s for s in coverage):
+        return
+    if (not all("roster" in s for s in coverage)
+            or any(type(cost.get(k)) is not int for k in ("lists", "comparisons", "errors"))):
+        raise ValueError("missing roster call totals")
+    rows = [r for s in coverage for r in s["roster"]]
+    failed = sum(r["state"] == "failed" for r in rows)
+    compared = sum(r["kind"] == "comparison" and r["state"] != "failed" for r in rows)
+    omitted = sum(s["rosterLimited"] for s in coverage)
+    # bind increments resets just before resolving a plan. An error
+    # during that step may stop a study without creating another scene.
+    resets = cost.get("resets")
+    if resets is not None and (type(resets) is not int or resets < len(coverage)
+                               or not cost["errors"] and min(resets, 16) != len(coverage)):
+        raise ValueError("roster evidence disagrees with scene count")
+    wrapped = len(coverage) == 16 and (resets is None or resets > len(coverage))
+    if (len(rows) + omitted > cost["lists"] or failed > cost["errors"]
+            or compared > cost["comparisons"] or len(rows) - compared > cost["lists"] - cost["comparisons"]
+            or not (omitted or wrapped) and len(rows) != cost["lists"]):
+        raise ValueError("roster evidence disagrees with survey calls")
+    for s in coverage:
+        if s["rosterLimited"] or "selection" not in s:
+            continue
+        # The independent selection check uses direct membership, even
+        # for false specifiers. Only a *completed* walk with no other
+        # string key can rule out a listed, non-observer selection.
+        valid = [r for r in s["roster"] if r["state"] != "failed"]
+        possible = sum(r["state"] == "partial" or r["strings"] > 0 for r in valid)
+        if s["selection"]["checks"] > len(valid) or s["selection"]["listed"] > possible:
+            raise ValueError("selection counts disagree with roster attempts")
+
+
 def _detail_counts(table, stage):
     """One outcome per reviewed ID. Named zone rejects are subsets only."""
     buckets = "noDetail invalidDetail noID wrongID player noZone wrongZone unnamed"
@@ -434,6 +523,17 @@ def inspect_survey(document, origin, *, positions=False):
                 raise ValueError("survey counts disagree")
         if any(v > values["rows"] for k, v in values.items() if k not in ("maxNamed3D", "sweeps")):
             raise ValueError("survey counts exceed samples")
+        # Absent in older studies. An empty array in a new scene means
+        # no List attempt, distinct from a successfully read empty table.
+        # An event may supply a name even when List offered no usable ID.
+        # Preserve those observations without declaring a failed site.
+        searchable = True
+        if "roster" in summary or "rosterLimited" in summary:
+            roster, limited = _roster(summary)
+            values.update(roster=roster, rosterLimited=limited)
+            searchable = (not limited and any(r["strings"] for r in roster)
+                          and all(r["state"] == "complete" and not r["numeric"] and not r["other"]
+                                  for r in roster))
         # Older studies cannot distinguish absent, malformed and stale
         # responses. Leave that breakdown unknown rather than invent zeros.
         if "detail" in summary:
@@ -486,12 +586,13 @@ def inspect_survey(document, origin, *, positions=False):
             # survey.lua excludes players, missing, partial and cross-zone
             # details from named. None of them tests the objective name.
             values["search"] = "no_named_units"
-        elif seen_names and intact and not (marker and marker["changed"]) and summary["sweeps"]:
+        elif seen_names and intact and searchable and not (marker and marker["changed"]) and summary["sweeps"]:
             values["search"] = "no_candidate"
             note = Note(_stage(summary), origin, "unknown", None, "", area)
             pending.append(("failure", (note, "survey_no_candidate")))
         else:
             values["search"] = "inconclusive"
         coverage.append(values)
+    _roster_budget(coverage, cost)
     return (dict(observations=len(rows), repeat_sightings=pairs, coverage=coverage,
                  declared_build=origin.build, **window), pending)

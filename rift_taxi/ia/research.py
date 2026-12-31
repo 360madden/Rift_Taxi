@@ -443,6 +443,21 @@ def _show(data, term):
             name = stage.get("questName") or (context["name"] if context else stage["quest"])
             term.line(f"{name}   {stage['label']}   {stage['search']}")
             term.line(f"{stage['sweeps']} sweeps   {stage['rows']} rows   {stage.get('named', '?')} zoned names")
+            # Keep issuance order. A stopped cursor can have zero visits
+            # without ever having observed the end of an empty table.
+            if "roster" not in stage:
+                term.line("Roster counts unavailable in this save.")
+            elif not stage["roster"]:
+                term.line("No list attempts in this scene.")
+            else:
+                for i, row in enumerate(stage["roster"], 1):
+                    description = row.get("shape", row["state"])
+                    if row["state"] == "partial":
+                        n = sum(row[k] for k in ("player", "strings", "numeric", "other"))
+                        description = f"partial   {n} visited"
+                    term.line(f"List {i}   {row['kind']}   {description}")
+                if stage["rosterLimited"]:
+                    term.line("Only the first 12 list attempts were retained.")
             if observer := stage.get("observer"):
                 for label in ("first", "last"):
                     if point := observer[label]:

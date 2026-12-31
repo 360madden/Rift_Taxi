@@ -61,7 +61,7 @@ def main() -> None:
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
-    saved_study = discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
+    saved_study, rosters = discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
     assert "privateID" not in saved_study
     # Compare API counts and missed-event recovery using the installed
     # add-on. Wall-clock targets are measured separately on a named host.
@@ -181,6 +181,22 @@ def main() -> None:
         # retains observed feet even with no active quest at save time.
         from rift_taxi.ia import survey_record
         import hashlib
+        # The same ten calls and zero rows once collapsed these five
+        # rosters into one outcome. Check the real Lua serialization in
+        # both installed consumers, including exact multi-frame sizes.
+        for name, shape in (("empty", "empty"), ("player", "player only"),
+                            ("one", "1 numeric key"), ("both", "player + 1 numeric key"),
+                            ("many", "130 numeric keys")):
+            data = rosters[name].encode("utf-8")
+            aggregate, = load_survey(db, data, "synthetic")["coverage"]
+            _, _, archive = survey_record.extract(literal(data), hashlib.sha256(data).hexdigest())
+            stored, = archive["stages"]
+            assert aggregate["search"] == stored["search"] == "no_rows"
+            assert aggregate.get("roster"), "roster diagnostics lost during import"
+            assert aggregate["roster"] == stored["roster"]
+            assert [r["shape"] for r in stored["roster"]] == [shape]*10
+            assert not stored["rosterLimited"] and not archive["samples"]
+        print("Five roster shapes distinguished with unchanged scan budgets")
         raw = saved_study.encode("utf-8")
         _, _, private = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())
         assert private["addonVersion"] == review["addonVersion"]

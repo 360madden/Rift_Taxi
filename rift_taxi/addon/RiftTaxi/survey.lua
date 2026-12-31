@@ -192,6 +192,34 @@ local function compareSelection(g,members,details)
     a.example=e
 end
 
+-- Count only keys reached by the scheduler's existing two cursors. A
+-- List failure and an unfinished traversal with zero visits are both
+-- different from a proven empty table. Keep issue order even when the
+-- comparison finishes first. A normal minute admits at most 12 calls
+-- at the five-second retry floor. Bound storage separately in case of
+-- frame-clock resets or longer simulations. Never throttle work here.
+local function beginRoster(g,full,success)
+    local rows=g.summary.roster
+    if #rows>=12 then g.summary.rosterLimited=true return end
+    local r={kind=full and "baseline" or "comparison",state=success and "partial" or "failed",
+        player=0,strings=0,numeric=0,other=0}
+    rows[#rows+1]=r
+    return r
+end
+
+-- An actual nil from next is the only completion signal. If a reset,
+-- match, invalidation or timeout discards this cursor, its saved prefix
+-- stays partial. Count before membership and queue filters, including
+-- keys with false values. Never copy a key or specifier into the book.
+local function visit(r,id,actor)
+    if not r then return end
+    if id==nil then r.state="complete"
+    elseif id==actor then r.player=r.player+1
+    elseif type(id)=="string" then r.strings=r.strings+1
+    elseif type(id)=="number" then r.numeric=r.numeric+1
+    else r.other=r.other+1 end
+end
+
 -- An unannounced arrival can miss the entire 30 s no-target window.
 -- Compare membership while unresolved, including while a dense baseline
 -- is still draining. Share the 64-entry iteration budget between both
@@ -204,11 +232,14 @@ local function seed(self,g,now)
         self.stats.lists=self.stats.lists+1
         self.allowList=now+retry
         local ok,list=pcall(Inspect.Unit.List)
-        if not ok or type(list)~="table" then
+        local success=ok and type(list)=="table"
+        local roster=beginRoster(g,full,success)
+        if not success then
             self.stats.errors=self.stats.errors+1
             g.refresh=now+retry
         elseif full then
             compareSelection(g,list)
+            g.baselineRoster=roster
             g.snapshot,g.cursor,g.stamp,g.changed,g.changes=list,nil,now,{},0
             g.base,g.diff,g.extra,g.extras=list,nil,{},0
             g.sweeping=true
@@ -216,7 +247,7 @@ local function seed(self,g,now)
         else
             compareSelection(g,list)
             self.stats.comparisons=self.stats.comparisons+1
-            g.diff={list=list,skip={},count=0,stamp=now}
+            g.diff={list=list,skip={},count=0,stamp=now,roster=roster}
         end
         g.compareAt=now+compareEvery
     end
@@ -224,6 +255,7 @@ local function seed(self,g,now)
     while g.diff and budget>chunk/2 do
         local d=g.diff
         local id,spec=next(d.list,d.cursor)
+        visit(d.roster,id,g.actor)
         if id==nil then g.diff=nil break end
         d.cursor,budget=id,budget-1
         if g.base[id]==nil and not g.extra[id] and not d.skip[id] then
@@ -238,6 +270,7 @@ local function seed(self,g,now)
     for i=1,budget do
         if g.normal.size>=normalCap then return end
         local id,spec=next(g.snapshot,g.cursor)
+        visit(g.baselineRoster,id,g.actor)
         if id==nil then
             g.snapshot,g.changed,g.cursor=nil,nil,nil
             return
@@ -361,7 +394,7 @@ local function bind(self,s,now)
         -- scene only, never stable NPC identities or spawn assertions.
         self.stageSlot=self.stageSlot%16+1
         g.summary={quest=g.quest,zone=g.zone,slot=g.index,total=g.total,label=label,
-            mode=g.plan.mode,rows=0,partial=0,named=0,positioned=0,unknownHeight=0,
+            mode=g.plan.mode,roster={},rows=0,partial=0,named=0,positioned=0,unknownHeight=0,
             detail={noDetail=0,invalidDetail=0,noID=0,wrongID=0,player=0,unnamed=0,
                 noZone=0,wrongZone=0,namedNoZone=0,namedWrongZone=0},
             namedFarXZ=0,namedFar3D=0,maxNamed3D=0,distinctFarIDs=0,limitedIDs=false,

@@ -415,6 +415,26 @@
       ["Older positions",c.beforePoint?"--stage "+c.id+" --before-point "+c.beforePoint:null]]);
   }
 
+  // Compare the shapes of completed snapshots, never the identities of
+  // their members. A comparison often revisits the same keys as its
+  // baseline. Group equal outcomes within each lane instead of summing
+  // those visits into an apparent population.
+  function rosterFacts(s,lines) {
+    if (!s.roster) return lines.push(["Roster counts","unavailable"]);
+    if (!s.roster.length) return lines.push(["Roster","No list attempts"]);
+    for (const [kind,title] of [["baseline","Baseline"],["comparison","Comparison"]]) {
+      const results=new Map();
+      for (const r of s.roster) {
+        if (r.kind!==kind) continue;
+        const n=r.player+r.strings+r.numeric+r.other;
+        const text=r.state==="partial" ? "partial · "+n+" visited" : r.shape || r.state;
+        results.set(text,(results.get(text) || 0)+1);
+      }
+      for (const [text,n] of results) lines.push([title,n+" × "+text]);
+    }
+    if (s.rosterLimited) lines.push(["Roster limit","Only the first 12 attempts"]);
+  }
+
   function surveyInfo(c,index) {
     const k=c.cost, scenes=c.stages, ring=c.samples;
     // Scene slots can wrap. Preserve source slot order without claiming
@@ -447,6 +467,8 @@
           (s.unzoned.distinctIDs===1?" distinct ID.":" distinct IDs."):""));
     }
     if (s?.selection?.hints) notes.push("Selected hints are separate from unit list results.");
+    if (s?.roster?.some(r=>r.numeric || r.other))
+      notes.push("The scanner queues only string keys other than the observer’s own. It counts other key types separately.");
     if (s?.areasLimited) notes.push("The entry marker list is incomplete. The nearest center was recorded separately.");
     if (info?.changed) notes.push("The nearest marker changed during this scene.");
     if (s?.search==="observed_match") notes.push("A sampled name matched. Interaction and objective credit remain unverified.");
@@ -457,6 +479,7 @@
     const number=m=>m?areas.findIndex(a=>a.every((v,j)=>v===m[j]))+1||null:null;
     const areaNo=number(s?.marker);
     const lines=[["Stop",words(c.stop) || "Legacy"],["Saved count",counter(ctx?.done,s?.total)]];
+    if (s) rosterFacts(s,lines);
     if (s?.observer) {
       const {first,last,samples}=s.observer;
       lines.push(["Observer samples",samples],["First / last",t(first.elapsedMs/1000)+" / "+(last?t(last.elapsedMs/1000):"—")]);

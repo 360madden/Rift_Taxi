@@ -47,6 +47,8 @@ The development database is `artifacts/ia-research.sqlite3` in a checkout or `~/
 
 ## Survey saves and stage positions
 
+**List evidence in 0.7.20.** For a scene with zero rows, look for the [roster diagnostics](../scripts/ia_field/README.md#roster-diagnostics). The terminal lists calls in issue order. The private HTML report groups the same results by baseline and comparison. Use `--survey ID --json` for the four key counts, including any unfinished prefix. Older saves retain their original evidence. Reimporting cannot recover keys the scanner never recorded.
+
 Import the original saved journals with `--journal`, including journals already indexed by an earlier version. Ordinary reads leave an older database untouched. The first import creates only the missing tables in the same transaction as the source check. A failed batch rolls back. Use `--check` with those files again to verify the parsed evidence without writing. A file digest alone cannot restore a survey or a position.
 
 | View | What it preserves | What to check |

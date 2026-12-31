@@ -1,8 +1,37 @@
 # IA discovery performance on LEGION
 
-28 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
+31 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
+
+## Roster diagnostics in 0.7.20
+
+**Offline only on LEGION.** Each of these synthetic minutes yielded 298 observer samples, two sweeps, eight comparisons, zero detail requests, zero errors and no target. The aggregate result remains `no_rows`. The [new counters](../scripts/ia_field/README.md#roster-diagnostics) distinguish the ten individual list replies in each trial.
+
+| Simulated list, repeated ten times | Observer key per list | Numeric keys per list | Most visits in one frame |
+| --- | ---: | ---: | ---: |
+| Empty | 0 | 0 | 0 |
+| Player only | 1 | 0 | 1 |
+| One numeric key | 0 | 1 | 1 |
+| Player and one numeric key | 1 | 1 | 2 |
+| 130 numeric keys | 0 | 130 | 64 |
+
+All five cases had zero other strings or remaining key types. The original nine synthetic trials also reproduced with and without an independent iterator counter. The four additional controls covered a false specifier on a string key, a late arrival, API failure and 200 other string keys. The last case requested 400 rows across two sweeps. The historical comparison across 40 private journals reproduced all eight saved surveys exactly, including the absent list evidence. **The cause of the 0.7.19 Ashora result is still unknown.**
+
+### Work and timing
+
+The staged 0.7.19 and 0.7.20 wheels used Lua 5.1 under Lupa 2.9. In 66 pairs of one-minute simulations at 60 Hz, the ordered requests, lookups, list calls, cursor visits and termination checks matched on every frame. This covered 191,882 visits per version across 11 workloads with and without a moving map observer. Peak visits were 64 in a frame. A comparison could use at most 32 of those. Detail work stayed within eight rows per batch and 48 per rolling second. No extra calls on partial or failed walks.
+
+Independent timing runs alternated order, varied subject placement and omitted the iterator hooks. Each pair had identical scanner counters and decisions. The following percentiles pool frames with a list or detail batch, including synthetic API and host overhead. Timing units are microseconds.
+
+| Workload | Pairs | Frames timed per version | 0.7.19 p95 / p99 | 0.7.20 p95 / p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Scanner only | 264 | 48,144 | 117.0 / 239.7 | 114.1 / 240.8 |
+| Moving observer with two areas and eight sites each | 132 | 24,072 | 148.2 / 304.4 | 143.2 / 311.0 |
+
+The pooled values hide individual misses of the provisional 250 µs p95 and 500 µs p99 targets. In the 24-unit scanner case only six frames per minute contained bulk work. Its p95 rose from 272.4 to 293.6 µs. A separate 96-pair check located the slowest median at the opening frame, 232.0 and 238.0 µs respectively. With the moving map both versions missed the sparse p95 and the 1,920-unit crowd p99. The largest per-case median increase in retained Lua memory with the map was 4.06 KiB. These fixtures do not measure engine latency or live FPS. Keep the existing deferral threshold and scan limits.
+
+The staged survey Lua SHA-256 was `c578765b6d2147373757cf08e3c888993afef30875dd74753af45492b9ee8034` on the original and `908bd23c152f8e51d708b290a614fb3c0d31c66fc1d35e3914587006a320dd9d` on the candidate. The local frame comparison receipt SHA-256 is `18df308244b8c733c4f96059e0efeb8b9cca94735fb7c8c65e5f10d6af088b1c`. The hosted [installed-wheel checks](../tests/check_live_addon.py) run the five [synthetic Lua cases](../tests/live_discovery.lua) and import their saved data through both offline readers.
 
 ## Scourer Scattering on 0.7.19
 

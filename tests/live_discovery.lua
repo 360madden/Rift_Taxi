@@ -1069,6 +1069,141 @@ do
     assert(not q.scene and other.observer.samples==1 and lists==1)
 end
 
+do
+    -- A cursor that used its last slot has no end-of-list evidence.
+    -- A reset must freeze this prefix, even if the next list is empty.
+    local s=roster(0)
+    for i=1,64 do list[i]=false end
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local book=q.book.stages
+    assert(book[1].roster,"missing partial roster")
+    local prefix=book[1].roster[1]
+    assert(prefix.state=="partial" and prefix.numeric==64 and lists==1)
+    s.index,list=8,{}
+    pulse(q,s,.1)
+    assert(#book[2].roster==0 and lists==1)
+    for i=2,50 do pulse(q,s,i/10) end
+    assert(prefix.state=="partial" and lists==2 and #requests==0)
+    assert(book[2].roster[1].state=="complete" and book[2].sweeps==1)
+end
+
+do
+    -- A comparison can run while the normal queue is saturated. It
+    -- gets 32 visits at most. Actor IDs and non-string keys never get
+    -- details, even when their values look like valid specifiers.
+    local s=roster(480)
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    for i=1,59 do pulse(q,s,i/10) end
+    local a=q.book.stages[1]
+    local initial=a.roster[1]
+    assert(initial.state=="partial" and initial.strings>64 and initial.strings<480)
+    list={me=false,newcomer=false,[false]="private"}
+    for i=1,130 do list[i]="private" end
+    pulse(q,s,6)
+    local diff=a.roster[2]
+    assert(diff.kind=="comparison" and diff.state=="partial")
+    assert(diff.numeric+diff.player+diff.strings+diff.other==32)
+    for i=61,120 do pulse(q,s,i/10) end
+    assert(diff.state=="complete" and diff.numeric==130 and diff.player==1)
+    assert(diff.strings==1 and diff.other==1 and seen.newcomer==1 and not seen.me and not seen.private)
+    assert(initial.strings==480 and initial.state=="complete" and a.sweeps==1)
+    assert(a.roster[3].state=="partial" and q.stats.comparisons==2)
+end
+
+do
+    -- Failed list calls cannot masquerade as successfully drained
+    -- empty tables. A synthetic long run crosses the 12-call storage
+    -- limit without changing retries or extending the real timer.
+    local s=roster(0)
+    local q=taxi.newSurvey(8)
+    Inspect.Unit.List=function()
+        lists=lists+1
+        if lists==1 then error("private failure") end
+        if lists==2 then return false end
+        return {}
+    end
+    for i=0,720 do pulse(q,s,i/10) end
+    local a=q.book.stages[1]
+    assert(a.roster[1].state=="failed" and a.roster[2].state=="failed" and q.stats.errors==2)
+    assert(a.roster[3].state=="complete" and a.roster[3].kind=="baseline")
+    assert(#a.roster==12 and a.rosterLimited and lists==13 and q.stats.lists==13 and #requests==0)
+end
+
+-- Reproduce the five indistinguishable 0.7.19 outcomes with invented
+-- memberships. Count calls on the returned snapshots independently of
+-- the observer. A second traversal, even one that queues no work, fails.
+local function rosterBooks(literal)
+    local advance,iterate=next,pairs
+    local snapshots=setmetatable({},{__mode="k"})
+    local visits,ends,peak
+    function next(t,key)
+        local k,v=advance(t,key)
+        if snapshots[t] then
+            if k==nil then ends=ends+1 else visits=visits+1 end
+        end
+        return k,v
+    end
+    function pairs(t)
+        assert(not snapshots[t],"unexpected pass over a roster")
+        return iterate(t)
+    end
+    local lookup,lookups=Inspect.Unit.Lookup,0
+    Inspect.Unit.Lookup=function() lookups=lookups+1 end
+    local books={}
+    local function trial(name,player,numeric)
+        local s=roster(0)
+        s.player.zone,s.quest.id="z0000000000000001","q0000000000000002"
+        s.player.id="privateActor"
+        s.objective.description="Kill Gale Wardens 0/5"
+        if player==1 then list.privateActor=false end
+        for i=1,numeric do list[i]="privateSpecifier" end
+        local snapshot=Inspect.Unit.List
+        Inspect.Unit.List=function()
+            local t=snapshot()
+            snapshots[t]=true
+            return t
+        end
+        local q=taxi.newSurvey(8)
+        q.book.addonVersion,q.stats.windowSeconds=Version,60
+        visits,ends,peak=0,0,0
+        local last=-1
+        for i=0,3599 do
+            clock=i/60
+            local sample=math.floor(i*298/3600)
+            if sample~=last then last,s.at=sample,clock end
+            q.stats.elapsed=clock
+            local before=visits
+            q:update(s,clock)
+            peak=math.max(peak,visits-before)
+        end
+        q.stats.elapsed,q.book.stop=60,"time_limit"
+        local a,k=q.book.stages[1],q.stats
+        assert(a.observer.samples==298 and a.sweeps==2 and #requests==0 and lookups==0)
+        assert(lists==10 and k.lists==10 and k.comparisons==8 and k.diffNew==0)
+        assert(k.rows+k.batches+k.events+k.peak+k.errors+k.overflows==0)
+        assert(visits==10*(player+numeric) and ends==10 and peak==math.min(64,player+numeric))
+        assert(a.roster and #a.roster==10,"no per-list evidence for "..name)
+        for i,r in ipairs(a.roster) do
+            assert(r.kind==((i==1 or i==6) and "baseline" or "comparison"))
+            assert(r.state=="complete" and r.player==player and r.numeric==numeric)
+            assert(r.strings==0 and r.other==0)
+        end
+        local raw="RiftTaxiJournal="..literal({version=2,discovery=q.book,
+            player={id="syntheticOwner",name="Demo",shard="Example"}})
+        assert(not raw:find("privateActor") and not raw:find("privateSpecifier"))
+        books[name]=raw
+    end
+    trial("empty",0,0)
+    trial("player",1,0)
+    trial("one",0,1)
+    trial("both",1,1)
+    trial("many",0,130)
+    next,pairs,Inspect.Unit.Lookup=advance,iterate,lookup
+    return books
+end
+
 -- Python integration check. No Lua is run by the ordinary importer.
 do
     local s=roster(0)
@@ -1114,5 +1249,5 @@ do
         return "{"..table.concat(parts,",").."}"
     end
     return "RiftTaxiJournal="..literal({version=2,discovery=q.book,
-        player={id="syntheticOwner",name="Demo",shard="Example"}})
+        player={id="syntheticOwner",name="Demo",shard="Example"}}),rosterBooks(literal)
 end
