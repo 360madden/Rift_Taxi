@@ -25,12 +25,17 @@ from scripts.ia_field import terrain_study
 # manifest, world and full zone assignments, masks and frame. No automatic
 # discovery, fallback to another zone or use in the movement controller.
 GROUND_SHA256 = "fe7ce1a6a7c91f91bb04e0138951c14a5b61129e3d191426529e6b0bdfd6112f"
-# Two Silverwood sets (903 shared seam samples) and six City Core tiles
-# (1,032 shared samples). Each file includes its own world and full zone.
+# Two Silverwood sets (903 shared seam samples), six City Core tiles
+# (1,032 shared samples), four Ashora tiles and two Cape Jule tiles
+# (516 shared samples each, including adjoining base edges).
+# Each file includes its own world and full zone. A digest admits the
+# exact original masks too, including 26 incomplete Ashora cells.
 GROUND_EXTENSIONS = frozenset({
     "7e9412e087e298679bf65b5ce68057eddde150dbcf3ef7204045b30d27d64c2f",
     "48a202b74f7aafcca2d3615000569a0e246c679335fd13458094fca68b07293e",
     "428a7033fa28f2bd5dfd4d4671555fe8152240a2073996dd8c28c234c1f5fe42",
+    "0de7158c1fff7376b91298ae1c4a4bf292dd48fbe4c0ae125d92747fa036e765",
+    "5f76a28b3889315393a2cd89d095a1e8ce5be4bce0c7f4e36b85e59891cee0ae",
 })
 _GROUND_LIMIT = 16*1024*1024
 _FIELDS = ("quest", "name", "label", "slot", "total")

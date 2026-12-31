@@ -1,6 +1,6 @@
 # IA map discovery in 0.7.19
 
-**Status on 29 December 2026.** Deployed 0.7.19 with the private build 1185 profile. The [Aqueduct field check](#aqueduct-field-check) established a map comparison during setup. The last completed passive minute was on 0.7.18. The linked controller retains its existing objective, range, travel and interaction decisions. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
+**Status on 31 December 2026.** The latest retained 0.7.19 receipt covers a passive minute in [Ashora](#ashora-and-cape-jule) after the [Aqueduct field check](#aqueduct-field-check). A new offline comparison measures range and terrain from the recorded positions. The linked controller retains its existing objective, range, travel and interaction decisions. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
 
 ## Reading the panel
 
@@ -27,7 +27,7 @@ The map uses the quest's actual indicator records. A player opening the world ma
 
 ### Terrain and past locations
 
-Only the reviewed 1185 ground pack and its two pinned extensions are accepted by the builder. Each 4 m cell contains the outward-rounded elevation bounds of four complete 2 m terrain squares. Holes leave the whole cell unknown. The compiler packs both signed decimeter bounds into one exact Lua number. It retains the 8 m inset around each rim, cells at historical sites and neighboring cells around recorded observer positions.
+Only the reviewed 1185 ground pack and its five pinned extensions are accepted by the builder. Each 4 m cell contains the outward-rounded elevation bounds of four complete 2 m terrain squares. Holes leave the whole cell unknown. The compiler packs both signed decimeter bounds into one exact Lua number. It retains the 8 m inset around each rim, cells at historical sites and neighboring cells around recorded observer positions.
 
 A ground comparison needs a local band no more than 4 m tall and the player's Y within its bounds plus 0.55 m tolerance. Sample the near radius 8 m inside the rim, clamped at the center for small circles. This is a single height check. Render terrain cannot establish collision, the correct deck or a safe route.
 
@@ -114,3 +114,37 @@ The approach should have stopped before rounding the pillar. When an event threa
 - All 25 tested headings to the farther Steelhorn circle failed the height check. The nearer circle passed 17 bare-ground checks. Experimental objects flagged five of those 17 and all 13 headings each from the wall and corner. All 13 headings from the first attack location still passed. These use earlier object templates on build 1185 placements. The results cannot establish server collision, patrols, current event boundaries or safe travel.
 - A **separate offline profile** holds 41 stage keys, 49 circles and 8,227 ground cells. The 46 prior sites are unchanged. Replaying both circles at all 11 samples gave nine band results, one inside and one unknown at the raised pad. The choice remained area 2. All 418 earlier individual circle results, 22 arrivals, seven multi-area comparisons and the mixed-marker case matched the deployment baseline.
 - Across 66 paired simulations of a moving two-circle survey, the original and expanded profiles produced identical counters. Work-frame p95 and p99 measured 47.2 and 76.5 µs for the original, 45.9 and 72.5 µs for the expansion. Startup Lua memory grew by about 32 KiB. Both stayed within eight rows per batch and 48 per rolling second. These are synthetic timings with API doubles. The follow-up changed only offline code and tests. Local verification passed 618 IA tests within 2,274 regression tests, plus 720 installed simulations.
+
+## Ashora and Cape Jule
+
+**A nearby edge can represent very little search area.** At the first Ashora observation the nearest edge was 110.91 m away, yet only 88 of 11,240 distinct ground samples across three circles fell within 120 m in 3D. At the start of the timed survey, 5,583 did. The 60-second window still yielded zero unit rows. Range alone cannot explain this result.
+
+### Field evidence from 29 December
+
+The later LEGION receipt at `82e4e4c` records a private City Core profile update, then **Scourer Scattering** in Ashora, a quest absent from that profile. The game map and journal showed three 70 m highlights. An active event was near area 1. A Scourer and a separate Sentinel were visible near the northern approach. The player remained outside all three circles at survey entry. The first and last retained observer positions agree. Ten successful lists included two sweeps and eight comparisons, with no queued work or detail batches. The record contains 298 observer samples, zero objective progress and no personal credit. The player returned alive to Sanctum. The 31 December study used the frozen files only.
+
+The original list keys were never saved. Empty lists, player-only lists and unexpected key types remain possible. No unit name or range check ran. A visible nameplate and a player position cannot establish a unit position, its circle, the API's detection range or a failed search site.
+
+### Terrain replay on 31 December
+
+The [offline command](../scripts/ia_field/README.md#compare-search-areas-from-a-recorded-position) compares each simultaneous circle independently. The table uses the original survey entry. Horizontal overlap is the fraction of each disk within 120 m in XZ. The 3D column uses 2 m terrain cell centers. The final three columns use the shorter 96 m local sight model at every in-scope center.
+
+| Area | Edge | Horizontal overlap | Within 120 m in 3D | Open | Blocked | Uncertain |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 24.73 m | 66.4% | 2,554 of 3,858 | 1,023 | 376 | 261 |
+| 2 | 84.75 m | 16.4% | 596 of 3,848 | 0 | 101 | 0 |
+| 3 | 19.24 m | 71.4% | 2,653 of 3,847 | 1,040 | 607 | 139 |
+| Distinct samples | | | 5,583 of 11,240 | 2,063 | 1,053 | 400 |
+
+Two circles shared 165 centers and another pair shared 148. Count each once in the last row. Of 3,516 local tests, 58.7% were open. Changing the origin of the 8 m subset across all 16 possible offsets gave open shares from 55.7% to 60.1%. No sampled line in area 2 was open. The terrain model omits objects, living units, patrols, water and camera placement. These tests cannot identify where the Scourer stood or establish safety in any circle.
+
+The four Ashora tiles and two Cape Jule tiles each reproduced byte for byte on a reverse-order export. Each set had 516 matching shared edge heights, counting adjoining base edges. All 26 incomplete Ashora cells lay outside the three disks. The 11 independent player-position records, including a repeat after the survey, all agreed with the detailed ground. A second calculation enumerated the original grid cells, checked both diagonal heights and integrated the horizontal overlaps numerically.
+
+In **Cape Jule**, three missing player positions account for 25 journal entries. Two positions, about 5 cm apart in 3D, account for 23 observed Mephitis changes and one confirmation. The third is a pre-transfer position for Singed Hives. All three now match terrain. At each Mephitis position 159 of 489 ground samples fell within 120 m. The nearest edge was about 23.6 m lower. All nine tested headings at each position failed the 18 m search-height check despite the coarse panel's 24 m band. Do not turn a band result into movement clearance.
+
+### Controls and provenance
+
+- Across 40 journals, detailed ground now agrees with 498 of 551 changes at 93 of 108 distinct positions. Preserve the other 53 changes at 15 positions as height mismatches. All 37 original measured objective positions from two earlier field sessions agreed with terrain. The nine historical XZ-only sites still lack Y. The Kingsward area reference remains a count without coordinates. None supplies an independent repeat sighting.
+- The missing Iron Pine Peak tile failed the source grid check twice. The Gustrider study retains 3,847 unknown centers. The Snow Fury study retains one center whose possible heights straddle the 120 m threshold.
+- The Ashora-only addition preserved all 418 earlier individual circle results. Adding Cape Jule changed exactly 24 Mephitis results from unknown to band. The remaining 394 matched. Both versions preserved the 22 arrival comparisons, seven multi-area comparisons, mixed-marker check and 11 City Core rows. The three Ashora changes kept choices 1, 3 and 3. The nine individual circle checks changed from unknown to band.
+- The **undeployed** combined profile holds 42 stage keys, 52 circles, 46 sites and 8,703 ground cells. The [pinned extension hashes](../scripts/ia_field/arrivals.py) identify the original numerical tiles. The private field receipt SHA-256 is `07d96f9167f530907c7b3eb1d50eaaca70f65b016022872dea71d6c4e7f5d153`. The last recorded installed profile is `ea836bf4412224d634877934fc339d63629729adb1fa48e94af55ce5222b26e6`. The combined offline candidate is `cc95bca86561025869355d8cd292723f21f4fb54711382ede96240c2a101522e`. No raw captures or terrain are distributed.

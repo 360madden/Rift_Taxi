@@ -1,6 +1,16 @@
 # Current RIFT Taxi handoff
 
-## Current status, 29 December 2026 UTC
+## Current status, 31 December 2026 UTC
+
+**Offline IA research on LEGION.** The seven December 28–29 commits through `82e4e4c` reached [PR 9](https://github.com/360madden/Rift_Taxi/pull/9). [Hosted run 52925183951](https://github.com/360madden/Rift_Taxi/actions/runs/52925183951) passed the checkpoint verifier on attempt 1 in 216 seconds. Windows ran all 2,274 tests. Each Linux lane reported 27 skips. The PR merge checkout was `a90f3a6`. This receipt covers that baseline only.
+
+The [later field receipt](IA_MAP_DISCOVERY.md#field-evidence-from-29-december) supersedes the deployment note below. On December 29 the private City Core profile was installed with 0.7.19 before a passive minute in Ashora. Three quest circles, a visual Scourer and zero unit rows were recorded. The observer returned alive to Sanctum. No new game session, deployment or control action on December 31.
+
+Use the [footprint command](../scripts/ia_field/README.md#compare-search-areas-from-a-recorded-position) and [terrain findings](IA_MAP_DISCOVERY.md#ashora-and-cape-jule) for the 40-journal replay. The new **undeployed** profile adds four Ashora and two Cape Jule tiles. Only 88 of 11,240 distinct Ashora ground samples fell within 120 m at landing. The survey began with 5,583 in range. No new NPC location, sighting, personal credit or route was established. Keep the controller off. Preserve the empty packaged map and the selected private profile.
+
+All 16 new focused tests and 2,290 local regressions passed. The remaining scanner question is whether successful lists were empty, player-only or contained other key types. The frozen study lacks the keys. Distinguish those cases within the existing bounded list traversal and check performance before any deployment. Preserve the 120 m comparison and the current scan budget.
+
+## Previous status, 29 December 2026 UTC
 
 **0.7.19 deployed with the private build 1185 map.** The [Aqueduct attempt](IA_MAP_DISCOVERY.md#aqueduct-field-check) ended during positioning before any timed observation. The game and the companion each showed two highlights for each of two stages. The equipment stage finished without personal credit. Hostiles attacked outside the nearer Steelhorn circle and the player died inside it. The graveyard angel restored life. Verified the same character back in Sanctum with full health and no test group or IA. No repeat. Keep the controller off and avoid approaches obstructed by events or terrain.
 

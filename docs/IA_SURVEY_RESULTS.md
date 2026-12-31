@@ -4,6 +4,10 @@
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
 
+## Scourer Scattering on 0.7.19
+
+The [29 December Ashora record and offline terrain comparison](IA_MAP_DISCOVERY.md#ashora-and-cape-jule) cover three quest highlights. The minute produced 298 observer samples and ten successful lists. No ID was queued. Zero detail batches ran. The largest timed list slice measured 61.04 µs with no detail load. No loaded-scene performance or detection-range conclusion follows. Earlier observations below retain their original versions and limitations.
+
 ## Observer positions on 0.7.18
 
 **Offline only.** The passive survey records the player at the first and last distinct fresh samples in each retained scene. The two positions can differ from the location at save. The new data also survives a transfer, a disappearing quest or a search with zero rows. The recorder adds no requests to the unit API. The six archived studies predate this measurement and retain their original outcomes.
