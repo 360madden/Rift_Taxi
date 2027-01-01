@@ -114,7 +114,9 @@ def _merge(old, new):
     if old is None:
         return new
     if isinstance(old, dict) and isinstance(new, dict):
-        return {k: _merge(v, new.get(k)) for k, v in old.items()}
+        # A saved completion can predate its delayed bar reading. Preserve
+        # older evidence and add optional keys from the validated projection.
+        return {k: _merge(old.get(k), new.get(k)) for k in old.keys() | new.keys()}
     _require(new is None or old == new)
     return old
 

@@ -35,6 +35,12 @@ local function journal()
         local d = detail(Inspect.Quest.Detail, id)
         if not d or d.id ~= id then return end
         local q = fields(d, "name id domain complete failed watch track categoryName")
+        -- Use the already-read personal reward field only for an IA. A
+        -- projected reward is neither an award nor a reason to take action.
+        if q.domain=="instant" and type(d.rewardExperience)=="number"
+            and d.rewardExperience>=0 and d.rewardExperience<=2147483647 and d.rewardExperience%1==0 then
+            q.rewardExperience=d.rewardExperience
+        end
         q.objective = {}
         for i, obj in pairs(d.objective or {}) do
             q.objective[i] = fields(obj, "description count countDone complete indicator")

@@ -183,6 +183,41 @@ def _number(value, minimum=0, maximum=1e12, *, integer=False):
     return value
 
 
+def _experience(row, start, end):
+    """Accept only the four sparse bar readings from this occurrence.
+
+    The absolute frame clock is private archive evidence, excluded from
+    identity and never used to drive the game. RIFT serializes fractional
+    times with limited precision. Allow small roundoff at the delayed edge.
+    """
+    kinds = ("first", "prior", "finish", "follow")
+    flags = ("reset", "lateReset", "overlap")
+    scalars = ("listed", "pulses")
+    if (not isinstance(row, dict) or not row or row.keys()-set(kinds+flags+scalars)
+            or ("follow" in row and "finish" not in row)):
+        raise ValueError("Invalid IA experience observation.")
+    out = {}
+    for key in flags:
+        if key in row:
+            if row[key] is not True or (key != "reset" and "follow" not in row):
+                raise ValueError("Invalid IA experience flag.")
+            out[key] = True
+    for key in scalars:
+        if key in row:
+            out[key] = _number(row[key], 0, 2147483647, integer=True)
+    bounds = ((start, start), (start, end), (end, end), (end+1.499, end+2.501))
+    for key, (low, high) in zip(kinds, bounds):
+        if key not in row:
+            continue
+        p = row[key]
+        if not isinstance(p, dict) or p.keys() != {"at", "accumulated", "needed"}:
+            raise ValueError("Invalid IA experience bar.")
+        cap = _number(p["needed"], 1, 2147483647, integer=True)
+        out[key] = dict(at=_number(p["at"], low, high), needed=cap,
+                        accumulated=_number(p["accumulated"], 0, cap, integer=True))
+    return out
+
+
 def _point(data, *, marker=False):
     """Coordinates are always XYZ. Only marker elevation may be unknown."""
     if data is None:
@@ -295,6 +330,8 @@ def evidence_from_document(doc):
             if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v):
                 raise ValueError("Invalid add-on version.")
             entry["addonVersion"] = v
+        if "experience" in r:
+            entry["experience"] = _experience(r["experience"], start, at)
         for key, limit in (("objectiveHits", hits), ("objectiveDamage", damage),
                            ("learnedHits", hits), ("learnedDamage", damage)):
             entry[key] = (_number(r[key], 0, limit, integer=key.endswith("Hits"))

@@ -36,6 +36,19 @@ class LabTests(TestCase):
                     self.assertEqual(run["itemsHeld"], {})
                     self.assertEqual(run["contacts"], 0)
 
+    def test_late_egg_offer_and_two_slot_umbral_offer_only_do_remaining_work(self):
+        eggs = exercise(case("An End to the Pain"), progress=((6, 8),))
+        self.assertTrue(eggs["gameEvent"])
+        self.assertEqual(eggs["interactions"], 2)
+        self.assertEqual(eggs["defeated"], [])
+        brood = exercise(case("Painstalker Broodmother"))
+        self.assertTrue(brood["gameEvent"])
+        self.assertEqual(brood["defeated"], ["Painstalker Broodmother"])
+        umbrals = exercise(case("Runeburst Umbrals"), progress=((9, 9), (1, 2)))
+        self.assertEqual(umbrals["alreadyDone"], [1])
+        self.assertEqual(umbrals["defeated"], ["Deepstruck Umbral"])
+        self.assertTrue(umbrals["gameEvent"])
+
     def test_murdantix_reaches_correct_floor_moves_around_hazard_and_engages(self):
         for style in ("ranged", "melee"):
             result = exercise(case("Murdantix"), style)

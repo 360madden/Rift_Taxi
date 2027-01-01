@@ -19,6 +19,32 @@ def _require(ok, text="Check the fields and values in the private IA notes."):
         raise ValueError(text)
 
 
+def _changes(measures):
+    """Report adjacent bar differences without inferring who earned a quest.
+
+    The player's displayed level may be a mentor level. A changed threshold,
+    intervening reset or missing endpoint cannot be bridged by guessing.
+    A follow-up can overlap another quest. Never total these intervals.
+    """
+    def delta(left, right):
+        if left and right and left["needed"] == right["needed"]:
+            amount = right["accumulated"]-left["accumulated"]
+            if amount >= 0:
+                return amount
+        return None
+
+    first, prior, finish, follow = (measures.get(k) for k in ("first", "prior", "finish", "follow"))
+    latest = observed = later = None
+    if not measures.get("reset"):
+        latest = delta(prior or first, finish)
+        if not prior or delta(first, prior) is not None:
+            if latest is not None:
+                observed = delta(first, finish)
+    if not measures.get("lateReset"):
+        later = delta(finish, follow)
+    return dict(measures, observedXP=observed, latestXP=latest, laterXP=later)
+
+
 def _load(file: Path) -> dict:
     _require(runs._plain(file), "Choose a regular copy of one character journal.")
     with file.open("rb") as stream:
@@ -28,6 +54,9 @@ def _load(file: Path) -> dict:
     events = [dict(event=i, quest=e["quest"], zone=e["zone"], name=e["name"], feet=e["finishFeet"],
                    serverTime=e["serverTime"], objectiveHits=e["objectiveHits"], hits=e["hits"])
               for i, (*_, e) in enumerate(rows, 1)]
+    for event, (*_, record) in zip(events, rows):
+        if "experience" in record:
+            event["experience"] = _changes(record["experience"])
     return dict(snapshot=hashlib.sha256(raw).hexdigest(), gameInputSent=False, scope="journal", events=events)
 
 
@@ -120,11 +149,19 @@ def _show(data, term):
             term.line("Check receipts. Itemized XP exceeds the bar change.")
     else:
         term.line("Shared events only. Personal rewards and XP need separate evidence.")
+    if any("experience" in e for e in data["events"]):
+        term.line("Bar changes include nearby activity. Listed XP is an estimate. Neither confirms credit.")
     for i, event in enumerate(data["events"]):
         state = data["credit"]["events"][i]["credit"] if "credit" in data else "unknown"
         term.line(f"#{event['event']}   {event['name']}   {state}")
         if event["feet"]:
             term.line(f"Observer XYZ   {event['feet']}")
+        if m := event.get("experience"):
+            def show(key):
+                return str(m[key])+" XP" if m.get(key) is not None else "unknown"
+            extra = " (overlaps another IA)" if m.get("overlap") else ""
+            term.line("Observed to completion   "+show("observedXP")+"   /   Listed   "+show("listed"))
+            term.line("Last interval   "+show("latestXP")+"   /   Later   "+show("laterXP")+extra)
 
 
 def review(args, term):

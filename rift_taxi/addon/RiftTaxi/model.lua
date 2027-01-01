@@ -81,6 +81,9 @@ local function restore(saved, p)
                 zone=row.zone, hits=row.hits, damage=row.damage, historical=true}
             if label(row.lastAbility) then entry.lastAbility=row.lastAbility end
             entry.firstStage,entry.lastStage=stageCopy(row.firstStage),stageCopy(row.lastStage)
+            if row.experience and taxi.copyXP then
+                entry.experience=taxi.copyXP(row.experience,row.started,row.at)
+            end
             local feet=row.finishFeet
             if type(feet)=="table" then entry.finishFeet=position(feet.x,feet.y,feet.z) end
             if number(row.serverTime) and row.serverTime>0 and row.serverTime<253402300800 then

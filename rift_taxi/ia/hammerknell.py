@@ -45,6 +45,7 @@ _HARBOR = "Stoneborn Harbor"
 _MASON = "Mason's Corridor"
 _MAUSOLEUM = "Mausoleum"
 _LIBRARY = "Library of the Runemasters"
+_KNOWLEDGE = "Halls of Knowledge"
 _SHAPING = "Halls of Shaping"
 _INGENUITY = "Halls of Ingenuity"
 _QUARRY = "Boundless Quarry"
@@ -82,7 +83,14 @@ CASES = (
     _boss("Murdantix", _HALL),
     _boss("Valeri Prime", _HALL),
     _boss("Soulrender Zilas", _MASON),
-    _boss("Matron Zamira", "Halls of Knowledge"),
+    _boss("Matron Zamira", _KNOWLEDGE),
+    # Single named encounter without a numeric counter. Retain the article
+    # in the tracker, never in the candidate name. The model's boss flag
+    # makes this a single defeat, and says nothing about reward eligibility.
+    Case("Painstalker Broodmother", _KNOWLEDGE, (
+        Line("Kill the Painstalker Broodmother in the Halls of Knowledge",
+             ("Painstalker Broodmother",), _KNOWLEDGE, Kind.KILL, boss=True),
+    )),
     _boss("Sicaron", _MAUSOLEUM),
     _boss("Estrode", "Chamber of Runebinding"),
     _boss("Grugonim", _QUARRY),
@@ -112,6 +120,7 @@ CASES = (
           "Runebone Commander"),
     _hunt("Runebroken Golems", "Runebroken Golem", "Shadebound Golem"),
     _hunt("Runeburst Shades", "Runeburst Shade", "Dominating Ghoul"),
+    _hunt("Runeburst Umbrals", "Runeburst Umbral", "Deepstruck Umbral"),
     _hunt("Runevoid Constructs", "Runevoid Construct", "Runevoid Tormentor"),
     _hunt("Runevoid Tormentors", "Runevoid Tormentor"),
     _hunt("Shadebound Golems", "Shadebound Golem"),
@@ -121,6 +130,10 @@ CASES = (
     _wave("Onslaught of Death", _HALL),
     _wave("Onslaught of Death", _SHAPING),
     _one("A Light to Read By", _LIBRARY, "Light Dwarven Lanterns in the {room}", "Dwarven Lantern"),
+    # The visible instruction establishes the egg objective. Treat the
+    # singular prop as a practice fixture pending a verified interaction.
+    _one("An End to the Pain", _KNOWLEDGE, "Destroy Painstalker Drake eggs in the {room}",
+         "Painstalker Drake Egg"),
     _one("Barrel Bashers", _INGENUITY, "Smash open the Tainted Kegs of Hammerknell Ale in the {room}",
          "Tainted Keg of Hammerknell Ale"),
     _one("Cleansing the Halls of Hammerknell", _HALL, "Cleanse the Taint of Evil from the {room}",

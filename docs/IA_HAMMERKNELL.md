@@ -14,7 +14,7 @@ python -B taxi.py ia practice --scenario hammerknell-chain --json
 python -B taxi.py ia practice --scenario hammerknell-group --json
 ```
 
-The Windows practice selector offers the same choices. All four produce `SYNTHETIC_MODEL_ONLY` results with `gameInputSent=false`. The add-on, live movement, activation and targeting rules are unchanged. The new modules do no work on a live frame. No private journal, terrain file or client installation is required.
+The Windows practice selector offers the same choices. All four produce `SYNTHETIC_MODEL_ONLY` results with `gameInputSent=false`. Practice does no work on a live frame. Movement, activation and targeting rules are unchanged. No private journal, terrain file or client installation is required.
 
 | Scenario | What to inspect |
 | --- | --- |
@@ -39,7 +39,7 @@ Use the [private outcome command](IA_DEVELOPMENT_HISTORY.md#review-xp-and-person
 
 ## Assignment coverage
 
-The [catalogue](../rift_taxi/ia/hammerknell.py) has 50 observed English quest titles with 54 room or wording variants. A title can refer to more than one room or first instruction. The 72 slots represent 71 distinct combinations of title, slot and instruction. Two variants share a second line. A replay of the first 58 field checks and prior saved history found 63 combinations directly in saved stage or completion records. The other eight use secondary lines checked against the public quest pages. This is the known sample. Unseen variants, other languages, new game builds and different activities require new evidence.
+The [catalogue](../rift_taxi/ia/hammerknell.py) contains 53 observed English titles in 57 room or wording variants, each exercised with both ranged and melee characters offline. There are 76 objective slots and 75 distinct combinations of title, slot and instruction. Two variants share a second instruction. A replay of 65 Intrepid checks and earlier saved history matched 66 combinations in journal records. The remaining nine use secondary instructions checked against the public quest pages. The on-screen tracker also confirmed the secondary Deepstruck Umbrals line. Coverage applies to this sample. New variants, translations and game builds need fresh evidence.
 
 | Task | Decision exercised |
 | --- | --- |
@@ -51,7 +51,7 @@ The [catalogue](../rift_taxi/ia/hammerknell.py) has 50 observed English quest ti
 | Interactions | Test two matching fresh hover samples and a modeled prop cast for a keg or vessel, supply before use for [Death Icons](https://rift.magelo.com/en/quest/1578971973/Dark-Idolatry), a lootable corpse for ore, and a separate delivery after picking up a weapon. A cancelled cast supplies nothing. |
 | Replacements | Validate the next destination and two advancing samples. Discard the previous selection and pending cast. A group event can preempt an action. A missing quest event stops the exercise. |
 
-All 74 local Hammerknell quest IDs in that replay had a matching public title and observed instruction. Treat exact full local keys as private. Use the public records for wording, with no imports of NPC spawns, reward amounts or route coordinates. The public [raid listing](https://rift.magelo.com/en/zone/1056255872/Hammerknell-Fortress), [Chronicle](https://rift.magelo.com/en/zone/2069368566/Intrepid-Chronicle-Hammerknell-Fortress) and [Valeri Prime quest](https://rift.magelo.com/en/quest/1779334336/Valeri-Prime) illustrate why a shared room name or a similar boss name is insufficient.
+All 77 local Hammerknell quest IDs in that replay had a matching public title and observed instruction. The additional checks cover [An End to the Pain](https://rift.magelo.com/en/quest/1246102943/An-End-to-the-Pain), [Painstalker Broodmother](https://rift.magelo.com/en/quest/-92800535/Painstalker-Broodmother) and both lines of [Runeburst Umbrals](https://rift.magelo.com/en/quest/1838948823/Runeburst-Umbrals). Treat exact full local keys as private. Use the public records for wording, with no imports of NPC spawns, reward amounts or route coordinates. The public [raid listing](https://rift.magelo.com/en/zone/1056255872/Hammerknell-Fortress), [Chronicle](https://rift.magelo.com/en/zone/2069368566/Intrepid-Chronicle-Hammerknell-Fortress) and [Valeri Prime quest](https://rift.magelo.com/en/quest/1779334336/Valeri-Prime) illustrate why a shared room name or a similar boss name is insufficient.
 
 ## Approach and safety
 

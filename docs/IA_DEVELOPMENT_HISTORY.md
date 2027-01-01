@@ -42,6 +42,26 @@ Save the following example as `notes.json` with your digest, event numbers and o
 
 The report rejects mismatched snapshots and inconsistent entries. The notes are observations supplied by the reviewer. The [Hammerknell exercises](IA_HAMMERKNELL.md) demonstrate how to handle delayed receipts and zero-hit group completions without sending game input.
 
+### XP readings around an IA quest
+
+Starting with the 0.7.24 add-on, `--outcome` also displays optional experience observations from the selected character journal. The same recorder serves Standard and Intrepid. An older save can still be reviewed with independent receipts and bar readings.
+
+| Field in the JSON report | Meaning |
+| --- | --- |
+| `first` | Player XP bar on the first sampled frame of this quest occurrence. Joining partway through or changing zones can shorten the window. |
+| `prior` | Most recent later sample before completion. It can be the first available reading if recording began late. |
+| `finish` | Reading during the matching group quest event. XP can arrive earlier or later. |
+| `follow` | One reading 1.5 to 2.5 seconds later if the same player and zone are still observed continuously. A newer finish cancels the previous check. |
+| `listed` | XP displayed in the quest detail, when available. The actual personal payout remains unknown. |
+| `pulses` | Number of XP change notifications during the observation if supported. A pulse has no quest identifier. |
+| `observedXP` | Difference between the first reading and the event. |
+| `latestXP` | Difference from the most recent reading to the event. This interval is usually contained in the previous one. |
+| `laterXP` | Difference from the event to the follow-up. The `overlap` flag records observation of another active IA quest during this interval. |
+
+All bar records contain `at` in seconds on the frame clock, `accumulated` XP and `needed` XP for that level. Missing endpoints, decreasing XP and a change in the required XP can leave a difference unknown. A detected rollover suppresses comparisons across the affected window (`reset` before completion, `lateReset` afterward). A missing measurement is different from a measured zero.
+
+**Do not sum these differences.** Even a gain equal to the listed amount may include unrelated activity. Use the separate unmentored bar readings for net XP across the run. A second snapshot can fill a missing follow-up without creating another completion. Conflicting measurements fail the archive transaction.
+
 ## Everyday use
 
 Run from a checkout, or replace `python -B taxi.py` with `rift-taxi` for an installed wheel. Each uses the archive beside its own managed run directory.

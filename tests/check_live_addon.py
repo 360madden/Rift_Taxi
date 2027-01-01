@@ -61,6 +61,8 @@ def main() -> None:
     os.chdir(installed)
     mapping = LuaRuntime(register_eval=False, register_builtins=False)
     check_map(mapping, harness)
+    experience = LuaRuntime(register_eval=False, register_builtins=False)
+    experience.execute(harness.with_name("live_experience.lua").read_text(encoding="utf-8"))
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
@@ -105,6 +107,9 @@ def main() -> None:
         assert entry["firstStage"]["feet"] == [i, 0, 2]
         assert entry["lastStage"]["marker"] == [i+10, None, 6, 2]
         assert entry["finishFeet"] == [i+1, 0, 2]
+        assert entry["experience"]["first"]["at"] == i
+        assert entry["experience"]["finish"]["accumulated"] == 107
+        assert entry["experience"]["follow"]["accumulated"] == 115
     print("Packaged IA journal preserved 128 visits through reload and inert import")
     expected = {"search": 7, "interact": 8, "decorate": 8, "decorateStarted": 8,
                 "attack": 1, "defend": 1,

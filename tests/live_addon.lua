@@ -8,7 +8,7 @@ local samplesForPython = {}
 local historyForPython = {}
 assert(loadfile("rift_taxi/addon/RiftTaxi/RiftAddon.toc"))()
 assert(Identifier == "RiftTaxi" and Email and Environment == "4.4")
-assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,mapdata.lua,map.lua,model.lua,combat.lua,utility.lua,recovery.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
+assert(table.concat(RunOnStartup, ",") == "objectives.lua,tasks.lua,mapdata.lua,map.lua,model.lua,combat.lua,utility.lua,recovery.lua,experience.lua,client.lua,discovery.lua,survey.lua,actions.lua,link.lua,panel.lua")
 local function loadModule(name)
     assert(loadfile("rift_taxi/addon/RiftTaxi/" .. name .. ".lua"))({toc={Version=Version}}, taxi)
 end
@@ -326,7 +326,7 @@ local interactions={}
 UI = {CreateFrame=make, CreateContext=make, Native={Question=question}}
 Event = {UI={Input={Mouse={Left={Click="click"},Cursor={In="enter",Out="leave"}}}},
     Unit={Availability={Full="full",Partial="partial",None="none"},Detail={Zone="zone"}},
-    Addon={SavedVariables={Load={End="saved"}}},
+    Addon={SavedVariables={Load={End="saved"}}},Experience={Accumulated="experience"},
     System={Update={End="tick"}}, Quest={Complete="complete"}, Combat={Damage="damage"}}
 local slashEvent={}
 Command = {Event={Attach=function(event, f) handlers[event]=f end},
@@ -361,6 +361,7 @@ Inspect = {
         Detail=function(id) if type(id)=="table" then return details end return details[id] end}},
 }
 loadModule("recovery")
+loadModule("experience")
 loadModule("client")
 loadModule("discovery")
 loadModule("survey")
@@ -397,6 +398,8 @@ locked = false
 tick()
 assert(taxi.current.bound and frames.RiftTaxiAction1.macro=="cast Example A2")
 who.id = "u4"
+q.rewardExperience,q.rewardExperienceGuild=37,500
+Inspect.Experience=function() return {accumulated=101,needed=200} end
 tick()
 assert(not taxi.current and not frames.RiftTaxiAction1.visible)
 ids.player = who.id
@@ -428,6 +431,8 @@ local serverReads=0
 Inspect.Time.Server=function() serverReads=serverReads+1 return 1782215000 end
 handlers.complete(nil,{other=true})
 assert(serverReads==0)
+handlers.experience(nil,138)
+Inspect.Experience=function() return {accumulated=138,needed=200} end
 taxi.linkEpoch=765432
 handlers.complete(nil,{q1=true})
 taxi.linkEpoch=nil
@@ -436,6 +441,9 @@ tick()
 assert(RiftTaxiJournal.completions[1].source=="Event.Quest.Complete")
 do
     local c=RiftTaxiJournal.completions[1]
+    assert(c.experience.listed==37 and c.experience.pulses==1)
+    assert(c.experience.first.accumulated==101 and c.experience.finish.accumulated==138)
+    assert(not c.experience.follow and not c.experience.credit)
     assert(serverReads==1 and c.serverTime==1782215000 and c.addonVersion==Version,
         "missing archive time or add-on version")
     assert(c.linkEpoch==765432, "event must retain the link session at confirmation")
@@ -455,6 +463,10 @@ print("Live indicator and changing objective descriptions passed")
 
 -- A reload must preserve historical confirmations for this same character
 -- without rearming a target, counting a new finish or trusting a saved book.
+for i=1,5 do tick() end
+assert(RiftTaxiJournal.completions[1].experience.follow.accumulated==138)
+-- Subsequent checks run without either optional capability.
+Inspect.Experience,Event.Experience,q.rewardExperience,q.rewardExperienceGuild=nil,nil,nil,nil
 local saved = RiftTaxiJournal
 local function reload(previous)
     taxi, frames, handlers = {}, {}, {}
@@ -470,6 +482,9 @@ assert(#restored.completions==1 and restored.completions[1].name==q.name)
 assert(restored.completions[1].lastStage.done==1 and restored.completions[1].firstStage.done==0)
 assert(restored.completions[1].serverTime==1782215000 and restored.completions[1].addonVersion==Version)
 assert(restored.completions[1].linkEpoch==765432 and not taxi.linkEpoch)
+assert(restored.completions[1].experience.pulses==1)
+assert(restored.completions[1].experience.follow.accumulated==138)
+assert(restored.completions[1].experience.first~=saved.completions[1].experience.first)
 assert(restored.completions[1].lastStage~=saved.completions[1].lastStage)
 assert(taxi.current.finished==0 and not taxi.current.quest)
 assert(frames.RiftTaxiLine5.text:find("Previous",1,true))
@@ -491,11 +506,13 @@ do
     local c=saved.completions[1]
     c.serverTime=-1
     c.firstStage.index={}
+    c.experience.finish.at=c.at+1
     c.lastStage.target="other-player"
     c.lastStage.marker.extra="other-player"
     c.lastStage.feet.id="other-player"
     local safe=reload(saved).completions[1]
     assert(safe and not safe.serverTime and not safe.firstStage and not safe.lastStage.target)
+    assert(not safe.experience)
     assert(not safe.lastStage.marker.extra and not safe.lastStage.feet.id and taxi.current.finished==0)
     -- Keep the latest 128 events without allowing a reload to manufacture
     -- a new finish. Personal turn-ins remain entirely separate.
@@ -515,6 +532,12 @@ do
         local arrived=player(who.id)
         arrived.zone,arrived.coordX=who.zone,i+1
         assert(model.finish(key,arrived,i+.1))
+        -- Exercise a populated XP history at the same time as the
+        -- largest completion and placement rings. No ceiling adjustments.
+        state.log[#state.log].experience={listed=5,pulses=1,
+            first={at=i,accumulated=100,needed=200},prior={at=i+.05,accumulated=102,needed=200},
+            finish={at=i+.1,accumulated=107,needed=200},follow={at=i+1.7,accumulated=115,needed=200},
+            overlap=true}
     end
     assert(#state.log==128 and state.log[1].id=="q0000000000000004" and state.log[128].id=="q0000000000000083")
     local many=reload({version=2,player=saved.player,completions=state.log})

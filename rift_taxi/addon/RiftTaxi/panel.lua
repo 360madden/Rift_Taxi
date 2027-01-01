@@ -134,6 +134,7 @@ local function waiting(msg)
     taxi.syncTarget(nil,false)
     taxi.syncUtilities(nil,false)
     taxi.invalidate()
+    taxi.xpFrame(nil)
     showSelectors(false)
     lines[1]:SetText("RIFT TAXI    |    Waiting")
     lines[2]:SetText(fit(msg,57))
@@ -526,6 +527,9 @@ local function update()
         study,studyOwner=nil,nil
     end
     if saved then
+        -- Optional progression reads run after the core observations and
+        -- secure controls. Missing XP data cannot invalidate a good frame.
+        if not pcall(taxi.xpFrame,s) then taxi.xpFrame(nil) end
         RiftTaxiJournal = {version=2, at=now, seq=seq, player=s.player, abilities=s.abilities,
             learned=s.learned, quests=s.quests, completions=s.log, changes=s.changes, turnIns=s.turnIns,
             slots=s.slots, interrupt=s.interrupt, bound=s.bound, discovery=study, recovery=incident}
@@ -535,6 +539,7 @@ end
 Command.Event.Attach(Event.Addon.SavedVariables.Load.End, function(_, id)
     if id == "RiftTaxi" and not saved then saved, prior = true, RiftTaxiJournal end
 end, "RiftTaxi saved observations")
+taxi.xpListen()
 Command.Event.Attach(Event.Quest.Complete, function(_, ids)
     local p, t = taxi.player(), Inspect.Time.Frame()
     for id in pairs(ids) do
@@ -552,6 +557,7 @@ Command.Event.Attach(Event.Quest.Complete, function(_, ids)
             if ok and type(stamp)=="number" and stamp>0 and stamp<253402300800 then
                 entry.serverTime=stamp
             end
+            if not pcall(taxi.xpFinish,s,entry) then taxi.xpFrame(nil) end
         end
     end
 end, "RiftTaxi confirmed quest")

@@ -6,6 +6,32 @@ from rift_taxi.ia.link import Kind
 
 
 class AssignmentTests(TestCase):
+    def test_egg_and_broodmother_in_one_room_are_different_objectives(self):
+        eggs = hk.resolve("An End to the Pain", 1,
+                          "Destroy Painstalker Drake eggs in the Halls of Knowledge 6/8")
+        hunt = hk.resolve("Painstalker Broodmother", 1,
+                          "Kill the Painstalker Broodmother in the Halls of Knowledge")
+        self.assertIsNotNone(eggs)
+        self.assertIsNotNone(hunt)
+        self.assertEqual((eggs.room, eggs.kind, eggs.names),
+                         ("Halls of Knowledge", Kind.PROP, ("Painstalker Drake Egg",)))
+        self.assertEqual((hunt.room, hunt.kind, hunt.names),
+                         (eggs.room, Kind.KILL, ("Painstalker Broodmother",)))
+        self.assertIsNone(hk.resolve("An End to the Pain", 1, hunt.instruction))
+        self.assertIsNone(hk.resolve("Painstalker Broodmother", 1, eggs.instruction))
+
+    def test_umbral_quest_names_alone_would_select_the_wrong_tracker_slot(self):
+        first = hk.resolve("Runeburst Umbrals", 1, "Kill Runeburst Umbrals 1/9")
+        second = hk.resolve("Runeburst Umbrals", 2, "Kill Deepstruck Umbrals 0/2")
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertEqual(first.names, ("Runeburst Umbral",))
+        self.assertEqual(second.names, ("Deepstruck Umbral",))
+        self.assertEqual(second, hk.resolve("Deepstruck Umbrals", 1, "Kill Deepstruck Umbrals"))
+        self.assertIsNone(hk.resolve("Runeburst Umbrals", 1, second.instruction))
+        self.assertIsNone(hk.resolve("Deepstruck Umbrals", 2, second.instruction))
+        self.assertIsNone(hk.resolve("Runeburst Shades", 2, second.instruction))
+
     def test_two_molinar_targets_and_two_different_primes(self):
         king = hk.resolve("Rune King Molinar", 1,
                           "Kill Rune King Molinar and Prince Dollin in the Throne of the Rune King")
