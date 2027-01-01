@@ -42,6 +42,30 @@ Save the following example as `notes.json` with your digest, event numbers and o
 
 The report rejects mismatched snapshots and inconsistent entries. The notes are observations supplied by the reviewer. The [Hammerknell exercises](IA_HAMMERKNELL.md) demonstrate how to handle delayed receipts and zero-hit group completions without sending game input.
 
+### Compare a whole run between two saves
+
+Keep a private copy from before queuing and a new copy after the group ends and the bar settles. Record the actual order of the saves and the start and end of play. The add-on's changes list can reset on reload. The completion history survives across groups.
+
+```powershell
+python -B taxi.py ia research --since-journal .\before.lua --journal .\after.lua --outcome --json
+python -B taxi.py ia research --since-journal .\before.lua --journal .\after.lua --outcome .\notes.json
+```
+
+The first command prints both file hashes, how many earlier entries overlap and any new group finishes with their event numbers in the later copy. Use those numbers for receipts. Replace `first` and `last` in the notes with the reported `baseline` hash. Keep the later `snapshot` hash. The two files now define the window. This example has 2,200 net XP and no itemized reward.
+
+```json
+{
+  "baseline": "<SHA-256 of the earlier file>",
+  "snapshot": "<SHA-256 of the later file>",
+  "bars": [[36, 100, 5000], [36, 885, 5000], [36, 2300, 5000]],
+  "barTimes": [1782215001, 1782215015, 1782215061]
+}
+```
+
+The copies must differ and have the same character, ID and shard. The reader checks the same completion identities used by the archive, including repeated occurrences of one quest. At the 128-event limit, the earlier tail must still match the beginning of the later ring. A gap, missing overlap or reversed timestamp order stops the comparison. Save intermediate copies during a long session. Adjacent copies with no new completions can still measure XP. A new personal receipt or sequence end needs a matching new event.
+
+A difference describes what was **recorded between those saves**. File contents alone cannot prove when each copy was made, whether every event was captured, or whether the player stayed in one group. Separate visits even if they show the same boss. For multiple visits in one pair use the single-journal event range and separate notes for each visit.
+
 ### Measure XP per minute
 
 To compare whole runs, record a bar before queuing and one at the end. Include waiting, transfers and recovery in both runs. A window that starts during a quest measures only that period. Match level range, bonuses and other modifiers before comparing results. Never combine different groups to stand in for one run.

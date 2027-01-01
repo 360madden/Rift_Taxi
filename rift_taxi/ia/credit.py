@@ -161,23 +161,39 @@ class Adventure:
         need not represent a separate bonus. Missing input or a contradictory
         pair of readings must never turn into a negative residual.
         """
-        readings = (self._start, *intermediate, end)
-        deltas = [gain(a, b) for a, b in zip(readings, readings[1:])]
-        total = None if None in deltas else sum(deltas)
-        actions = list(self._actions.values())
-        quest_xp = sum(n for n in self._paid.values() if n is not None)
-        paid = quest_xp + (self._chain_xp or 0)
-        remainder = total-paid if total is not None and total >= paid else None
-        return dict(questsCompleted=len(self._actions), questsCredited=len(self._paid),
-                    questsDenied=len(self._actions.keys() & self._denied),
-                    chainCompleted=self._end is not None, chainCredited=self._chain_credit == "confirmed",
-                    chainCredit=self._chain_credit, chainXP=self._chain_xp, questXPAttributed=quest_xp,
-                    terminalQuestXP=self._paid.get(self._end) if self._end else None,
-                    xpGained=total, xpAttributed=paid, xpUnassigned=remainder,
-                    xpReconciled=None if total is None else paid <= total,
-                    personalActions=None if None in actions else sum(actions), stopped=self._stopped,
-                    events=[dict(quest=b.quest, occurrence=b.occurrence, zone=b.zone,
-                                 personalActions=actions, participationNotice=b in self._notices,
-                                 credit="confirmed" if b in self._paid else "denied" if b in self._denied else "unknown",
-                                 xp=self._paid.get(b), final=self._end == b)
-                            for b, actions in self._actions.items()])
+        events = [dict(quest=b.quest, occurrence=b.occurrence, zone=b.zone,
+                       personalActions=count, participationNotice=b in self._notices,
+                       credit="confirmed" if b in self._paid else "denied" if b in self._denied else "unknown",
+                       xp=self._paid.get(b), final=self._end == b)
+                  for b, count in self._actions.items()]
+        return _totals((self._start, *intermediate, end), events, self._chain_credit, self._chain_xp, self._stopped)
+
+
+def unfinished(readings: list[XP]) -> dict:
+    """No new quest records in this window. There can still be measurable XP.
+
+    There is no binding to attach a receipt to. Absence of a record also
+    gives no information about how many personal actions were taken.
+    """
+    result = _totals(readings, [], "unknown", None, "")
+    result["personalActions"] = None
+    return result
+
+
+def _totals(readings, events, chain_credit, chain_xp, stopped):
+    deltas = [gain(a, b) for a, b in zip(readings, readings[1:])]
+    total = sum(deltas) if deltas and None not in deltas else None
+    actions = [e["personalActions"] for e in events]
+    quest_xp = sum(e["xp"] for e in events if e["xp"] is not None)
+    paid = quest_xp + (chain_xp or 0)
+    remainder = total-paid if total is not None and total >= paid else None
+    final = events[-1] if events and events[-1]["final"] else None
+    return dict(questsCompleted=len(events), questsCredited=sum(e["credit"] == "confirmed" for e in events),
+                questsDenied=sum(e["credit"] == "denied" for e in events),
+                chainCompleted=final is not None, chainCredited=chain_credit == "confirmed",
+                chainCredit=chain_credit, chainXP=chain_xp, questXPAttributed=quest_xp,
+                terminalQuestXP=final["xp"] if final else None,
+                xpGained=total, xpAttributed=paid, xpUnassigned=remainder,
+                xpReconciled=None if total is None else paid <= total,
+                personalActions=None if None in actions else sum(actions), stopped=stopped,
+                events=events)

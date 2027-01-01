@@ -49,6 +49,17 @@ class LabTests(TestCase):
         self.assertEqual(umbrals["defeated"], ["Deepstruck Umbral"])
         self.assertTrue(umbrals["gameEvent"])
 
+    def test_library_spines_at_five_of_eight_require_three_fresh_interactions(self):
+        library = [c for c in CASES if c.title == "Unholy Growths" and c.room == "Library of the Runemasters"]
+        self.assertEqual(len(library), 1)
+        finished = exercise(library[0], progress=((5, 8),))
+        self.assertEqual(finished["interactions"], 3)
+        self.assertTrue(finished["gameEvent"])
+        self.assertEqual(finished["defeated"], [])
+        spent = exercise(library[0], conditions=Conditions(tooltip=False), progress=((5, 8),))
+        self.assertFalse(spent["gameEvent"])
+        self.assertEqual(spent["interactions"], 0)
+
     def test_murdantix_reaches_correct_floor_moves_around_hazard_and_engages(self):
         for style in ("ranged", "melee"):
             result = exercise(case("Murdantix"), style)

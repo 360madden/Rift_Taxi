@@ -125,6 +125,14 @@ def exercise(runtime: Path):
                                      bars=[[2, 9, 10], [3, 6, 20]])), encoding="utf8")
     observed = json.loads(run(*args, str(notes), "--json"))["credit"]
     assert observed["xpGained"] == 7 and observed["questsCredited"] == 0 and not observed["chainCompleted"]
+    earlier = runtime.parent/"earlier.lua"
+    earlier.write_bytes(saved.read_bytes()+b"\n")
+    paired = json.loads(run(*args, "--since-journal", str(earlier), "--json"))
+    assert paired["retained"] == 1 and not paired["events"] and paired["snapshot"] == group["snapshot"]
+    notes.write_text(json.dumps(dict(snapshot=paired["snapshot"], baseline=paired["baseline"],
+                                     bars=[[3, 6, 20], [3, 10, 20]], barTimes=[10, 70])), encoding="utf8")
+    observed = json.loads(run(*args, str(notes), "--since-journal", str(earlier), "--json"))
+    assert observed["timing"]["xpPerMinute"] == 4 and observed["credit"]["questsCompleted"] == 0
     assert not (installation.run_directory().parent/"ia-research.sqlite3").exists()
     # The self-contained report must use only files bundled in the wheel.
     report = runtime.parent/"empty.html"

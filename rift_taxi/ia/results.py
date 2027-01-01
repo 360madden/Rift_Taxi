@@ -12,7 +12,7 @@ from bisect import bisect_left
 from pathlib import Path
 
 from . import journal, runs
-from .credit import Adventure, Binding, XP, gain
+from .credit import Adventure, Binding, XP, gain, unfinished
 
 
 def _require(ok, text="Check the fields and values in the private IA notes."):
@@ -46,19 +46,56 @@ def _changes(measures):
     return dict(measures, observedXP=observed, latestXP=latest, laterXP=later)
 
 
-def _load(file: Path) -> dict:
+def _read(file: Path):
     _require(runs._plain(file), "Choose a regular copy of one character journal.")
     with file.open("rb") as stream:
         raw = stream.read(journal.MAX_BYTES+1)
-    rows, _ = journal.evidence(raw)
+    doc = journal.literal(raw)
+    rows, _ = journal.evidence_from_document(doc)
     _require(len(set(row[0] for row in rows)) == len(rows), "Duplicate IA completion in the saved journal.")
+    owner = tuple(doc["player"][key] for key in ("id", "name", "shard"))
+    return hashlib.sha256(raw).hexdigest(), owner, rows
+
+
+def _overlap(before, after) -> int:
+    """Find the exact retained tail of the earlier 128-event ring.
+
+    A repeated name, quest key or server second cannot anchor the window.
+    Use the same immutable event identities as the archive. A restored
+    record may carry fewer fields. Never infer an event across a gap.
+    """
+    old = [row[0] for row in before]
+    new = [row[0] for row in after]
+    for rows in (before, after):
+        stamps = [row[-1]["serverTime"] for row in rows if row[-1]["serverTime"] is not None]
+        _require(stamps == sorted(stamps), "The journal events are out of order.")
+    if not old:
+        _require(len(new) < 128, "The later ring is full and the earlier journal has no anchor.")
+        return 0
+    _require(new and new[0] in old, "The saved journals have no shared event boundary.")
+    offset = old.index(new[0])
+    retained = len(old)-offset
+    _require((not offset or len(new) == 128) and new[:retained] == old[offset:]
+             and set(old).isdisjoint(new[retained:]),
+             "The later journal does not continue the earlier completion history.")
+    return retained
+
+
+def _load(file: Path, before: Path | None = None) -> dict:
+    digest, owner, rows = _read(file)
     events = [dict(event=i, quest=e["quest"], zone=e["zone"], name=e["name"], feet=e["finishFeet"],
                    serverTime=e["serverTime"], objectiveHits=e["objectiveHits"], hits=e["hits"])
               for i, (*_, e) in enumerate(rows, 1)]
     for event, (*_, record) in zip(events, rows):
         if "experience" in record:
             event["experience"] = _changes(record["experience"])
-    return dict(snapshot=hashlib.sha256(raw).hexdigest(), gameInputSent=False, scope="journal", events=events)
+    data = dict(snapshot=digest, gameInputSent=False, scope="journal", events=events)
+    if before is not None:
+        baseline, prior_owner, prior = _read(before)
+        _require(owner == prior_owner and digest != baseline,
+                 "Use two distinct journal snapshots from the same character and shard.")
+        data.update(baseline=baseline, retained=_overlap(prior, rows), scope="journal difference")
+    return data
 
 
 def _receipt(row, first, last, *, finale=False):
@@ -117,10 +154,16 @@ def _timing(times, bars, net, events, first, last):
 
 def _apply(data: dict, notes: dict):
     _require(notes.get("snapshot") == data["snapshot"], "The notes do not match this journal snapshot.")
-    _require(notes.keys() <= {"snapshot", "first", "last", "bars", "barTimes", "receipts", "finale"})
-    first, last = notes.get("first"), notes.get("last")
-    _require(type(first) is int and type(last) is int and 1 <= first <= last <= len(data["events"]),
-             "Choose a contiguous interval of displayed event numbers.")
+    shared = {"snapshot", "bars", "barTimes", "receipts", "finale"}
+    if "baseline" in data:
+        _require(notes.keys() <= shared | {"baseline"} and notes.get("baseline") == data["baseline"],
+                 "Use the matching baseline hash instead of first and last for a journal pair.")
+        first, last = data["retained"]+1, len(data["events"])
+    else:
+        _require(notes.keys() <= shared | {"first", "last"})
+        first, last = notes.get("first"), notes.get("last")
+        _require(type(first) is int and type(last) is int and 1 <= first <= last <= len(data["events"]),
+                 "Choose a contiguous interval of displayed event numbers.")
     events = data["events"][first-1:last]
     stamps = [e["serverTime"] for e in events if e["serverTime"] is not None]
     _require(stamps == sorted(stamps), "The event interval is out of order.")
@@ -157,6 +200,7 @@ def _apply(data: dict, notes: dict):
     # Only an explicit observed end of this sequence qualifies. The
     # last event in a file by itself has no terminal meaning.
     if "finale" in notes:
+        _require(events, "A finale requires a new shared completion.")
         end = notes["finale"]
         _receipt(end, last, last, finale=True)
         _require(book.finish(key))
@@ -164,7 +208,10 @@ def _apply(data: dict, notes: dict):
             book.deny_chain(key)
         if end["evidence"] in ("cache", "reward"):
             book.award_chain(key, end.get("xp"))
-    credit = book.summary(readings[-1] if len(readings) >= 2 else None, intermediate=tuple(readings[1:-1]))
+    if events:
+        credit = book.summary(readings[-1] if len(readings) >= 2 else None, intermediate=tuple(readings[1:-1]))
+    else:
+        credit = unfinished(readings)
     for event, settled in zip(events, credit["events"]):
         settled["event"] = event["event"]
     if "barTimes" in notes:
@@ -176,6 +223,11 @@ def _apply(data: dict, notes: dict):
 def _show(data, term):
     term.line("IA outcomes   /   Private, read only")
     term.line("Snapshot "+data["snapshot"])
+    if "baseline" in data:
+        term.line("Baseline "+data["baseline"])
+        term.line(f"Retained earlier events   {data['retained']}")
+        if not data["events"]:
+            term.line("No new shared completion was recorded between saves.")
     if "credit" in data:
         book = data["credit"]
         term.line("Personal receipts and XP are from observer notes.")
@@ -220,13 +272,15 @@ def _show(data, term):
 
 def review(args, term):
     """Divert before opening any archive. No default path, database or client."""
-    _require(len(args.journal) == 1 and not (args.folder or args.sync or args.check or args.report
-             or args.before_point or args.offset) and args.limit == 20,
+    _require(args.outcome is not None and len(args.journal) == 1 and args.limit == 20
+             and not (args.folder or args.sync or args.check or args.report or args.before_point or args.offset),
              "Use --outcome with one --journal and no index, export or paging options.")
     try:
-        data = _load(args.journal[0])
+        data = _load(args.journal[0], args.since_journal)
         if args.outcome is not True:
             _apply(data, runs.record(args.outcome))
+        elif "retained" in data:
+            data["events"] = data["events"][data["retained"]:]
     except (OSError, UnicodeError, RecursionError, KeyError, TypeError, IndexError, ArithmeticError) as exc:
         raise ValueError("Could not read the private journal or notes.") from exc
     if not args.json:

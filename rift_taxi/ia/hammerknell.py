@@ -167,6 +167,7 @@ CASES = (
          "Lost Weapon", Kind.COLLECT, "Lost Weapon"),
     _one("Tome Raider", _LIBRARY, "Recover Tomes of Lost Knowledge in the {room}", "Tome of Lost Knowledge"),
     _one("Unholy Growths", _SHAPING, "Destroy Death Spines in the {room}", "Death Spine"),
+    _one("Unholy Growths", _LIBRARY, "Destroy Death Spines in the {room}", "Death Spine"),
 )
 
 def _index():

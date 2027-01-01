@@ -161,6 +161,8 @@ def options(argv: list[str]) -> argparse.Namespace:
         detail = parser.add_mutually_exclusive_group()
         detail.add_argument("--outcome", nargs="?", type=Path, const=True, metavar="NOTES.json",
                             help="read one --journal without importing, optionally apply private XP notes")
+        parser.add_argument("--since-journal", type=Path, metavar="BEFORE.lua",
+                            help="with --outcome, restrict results to new events since an earlier saved copy")
         detail.add_argument("--case", type=int, metavar="ID", help="show one route, targets and actions")
         detail.add_argument("--survey", type=int, metavar="ID",
                             help="show one survey snapshot, search evidence and saved locations")
@@ -635,7 +637,7 @@ def run(argv: list[str]) -> int:
             if (args.command == "last" and args.verify_hunt
                     and data["verification"]["allKillStepsMatched"] is not True):
                 code = 1
-        elif args.command == "research" and args.outcome is not None:
+        elif args.command == "research" and (args.outcome is not None or args.since_journal is not None):
             from .results import review
             data = review(args, term)
         elif args.command == "research":

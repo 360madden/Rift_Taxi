@@ -6,6 +6,18 @@ from rift_taxi.ia.link import Kind
 
 
 class AssignmentTests(TestCase):
+    def test_same_spines_in_two_rooms_keep_separate_search_areas(self):
+        title = "Unholy Growths"
+        for room in ("Library of the Runemasters", "Halls of Shaping"):
+            for counter in ("0/8", "5/8", "#/#"):
+                task = f"Destroy Death Spines in the {room} {counter}"
+                line = hk.resolve(title, 1, task)
+                self.assertIsNotNone(line, task)
+                self.assertEqual((line.room, line.kind, line.names), (room, Kind.PROP, ("Death Spine",)))
+                self.assertIsNone(hk.resolve(title, 2, task))
+        # The player can arrive in this corridor before the Library door opens.
+        self.assertIsNone(hk.resolve(title, 1, "Destroy Death Spines in the Halls of Knowledge 0/8"))
+
     def test_egg_and_broodmother_in_one_room_are_different_objectives(self):
         eggs = hk.resolve("An End to the Pain", 1,
                           "Destroy Painstalker Drake eggs in the Halls of Knowledge 6/8")
