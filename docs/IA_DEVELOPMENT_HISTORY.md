@@ -1,5 +1,7 @@
 # Instant Adventure development history
 
+With a reviewed local map, [look up static objects](IA_MAP_DISCOVERY.md#look-up-static-objects-offline) around a saved position and all highlights from that observation. Choose the stage and point IDs from the same archive. The map lookup adds no evidence to the journal.
+
 Use the local archive to answer three questions after a change.
 
 1. Which transfers, approaches and objective stages failed, and where?
@@ -135,6 +137,9 @@ python -B taxi.py ia research --case 3 --json
 # Read one survey save or a stage across saves. IDs are local.
 python -B taxi.py ia research --survey 1 --json
 python -B taxi.py ia research --stage 1 --json
+
+# With a private static catalog, inspect the same sample and all of its highlights.
+python -B taxi.py ia objects --catalog $catalog --stage $stage --point $point --json
 
 # Export a private snapshot of this page to a new local file.
 python -B taxi.py ia research --report .\visit-review.html

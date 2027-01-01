@@ -34,6 +34,7 @@ START = {
     "ia last": "Review a run. Use --verify to check its logs offline.",
     "ia history": "List recent runs and their IDs.",
     "ia research": "Review saved IA evidence and locations offline.",
+    "ia objects": "Find mapped objects near IA positions offline.",
     "ui": "Open the optional Windows launcher.",
 }
 OFFLINE = {

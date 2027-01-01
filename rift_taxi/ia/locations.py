@@ -266,6 +266,26 @@ def for_export(db, stage, surveys):
     return dict(stage, surveySaves=linked)
 
 
+def observation(db, number, point_id):
+    """Read one exact sample and its marker conflicts without paging older rows.
+
+    Match the pair even though a point ID is unique. This catches stale
+    selections from a different stage. Use the same representative digest
+    and shared-marker rule as detail(), scoped to just this observation.
+    """
+    row = _present(db) and db.execute(
+        """SELECT s.body,p.body,(SELECT min(digest) FROM point_sources WHERE point=p.id),
+                  (SELECT count(*) FROM point_sources WHERE point=p.id)
+           FROM journal_points p JOIN journal_stages s ON p.stage=s.id
+           WHERE p.id=? AND s.id=?""", (point_id, number)).fetchone()
+    if not row or not row[2]:
+        raise ValueError("Unknown IA stage and point combination. Check the research archive.")
+    stage = dict(json.loads(row[0]), id=number)
+    point = dict(json.loads(row[1]), id=point_id, sourceSHA256=row[2], copies=row[3])
+    shared = {tuple(w["marker"]) for w in _shared_markers(db, dict(stage, points=[point]))}
+    return stage, point, _seen_markers(point), shared
+
+
 def detail(db, number, before=None):
     """Return at most one ring, oldest import first, with a stable older cursor.
 

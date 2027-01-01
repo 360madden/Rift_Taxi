@@ -4,6 +4,34 @@
 
 The [0.7.23 room review](#intrepid-rooms-in-0723) adds the 0.7.22 field evidence for Hammerknell Fortress and Mind of Madness.
 
+## Look up static objects offline
+
+Use `ia objects` to review one archived position and **all** recorded highlights for that sample, or inspect a specific XYZ location. Choose the private outdoor or Intrepid `objects.sqlite` catalog from the build 1185 field study. The catalog and archive stay local. The command cannot generate them or switch to live data. A stock checkout has neither map.
+
+```powershell
+# The sample and stage IDs come from the same research archive.
+python -B taxi.py ia objects --catalog $catalog --stage $stage --point $point
+python -B taxi.py ia objects --catalog $catalog --archive $backup --stage $stage --point $point --json
+
+# With a measured location, supply the full zone key and world coordinates in metres.
+python -B taxi.py ia objects --catalog $catalog --zone $zone --xyz $x $height $z --radius 8 --vertical 1 --match bridge
+```
+
+The output separates each search. Check the zone and elevation before using the results.
+
+- **Position** means user-supplied XYZ. **Observer** means the saved player's feet. The default range is a horizontal disk of radius 12 m with elevation within 2 m of Y. Use the full `z` key followed by 16 hex digits. An outdoor zone selects a shared world. An instance stays isolated from every other map.
+- **Circle** uses the recorded radius on every floor. **Point** uses the requested inspection radius on every floor. A missing elevation displays as `?`. Neither a point marker nor a player's location supplies a prop's elevation. A marker visible for the same task from multiple zones in a common save is withheld. A warning also flags an incomplete original list.
+- **Origin**, **bounds** and **both** identify which tests passed. A large floor can intersect the search area with its origin tens of metres away. Height and horizontal distance must agree for the same test. The displayed distance is horizontal to the nearer qualifying origin or box, in metres. Zero can just mean the box extends over the query centre. The box may contain air.
+- `--match` filters model labels by literal case-insensitive text before sorting. `--limit` defaults to 20 and accepts 1 to 128. `--offset` applies separately to each search. The JSON schema `taxi.objects/1` includes exact origins, available box corners, source digests, total counts and per-search `nextOffset` values. Treat the output as private.
+
+The reader checks the catalog digest against [the two reviewed files](../rift_taxi/ia/objects.py) before loading the same bytes in memory. It requires SQLite with R-tree and deserialize support. No code runs in the add-on or controller. Follow a match with a review of the actual triangles and current conditions. A static label cannot establish an active objective, a closed door or a safe step.
+
+### Validation on build 1185
+
+The extended Intrepid catalog covers 151 nonempty tiles across Hammerknell Fortress and The Mind of Madness, with 4,270 positions and 1,060,575 triangles. The outdoor sample covers 108 tiles across 15 zones. In 83 stages, 233 position searches, 93 circles and five point markers matched independent full scans on all 15,424 results. Bounds alone added results at 198 of the 233 positions. Replaying 873 original samples kept 919 marker searches and withheld 24 ambiguous ones. Counts include repeated observations.
+
+On one Windows replay the median position lookup took 0.239 ms and the 95th percentile took 0.489 ms with an open catalog. A full sample review including reopening both sources, checking the digest, resolving zone conflicts and searching the highlights took 15.73 ms at the median and 25.85 ms at the 95th percentile. These are offline timings excluding program startup and printing. The add-on did no additional polling.
+
 ## Floor coverage for a room approach
 
 A clear body sweep can pass directly over an open lift shaft. The [offline approach graph](../rift_taxi/ia/approach.py) accepts a separate [floor mesh](../rift_taxi/ia/footing.py) for this reason. The [Hammerknell rehearsal](IA_HAMMERKNELL.md#missing-floor-on-the-approach-to-murdantix) now supplies one. Other callers can still supply authored passage evidence alone.

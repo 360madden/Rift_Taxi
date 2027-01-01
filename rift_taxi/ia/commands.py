@@ -88,6 +88,8 @@ def options(argv: list[str]) -> argparse.Namespace:
                      "Uses the local adventure policy. No game, desktop or network access."),
         "last": "Review the newest attempt or one exact ID from ia history. No game access.",
         "history": "Show recent attempts in UTC, newest first. No game access.",
+        "objects": ("Inspect static scenery offline at XYZ or a saved point and its map highlights. "
+                    "Uses a private build 1185 catalog. No live object or route confirmation."),
         "research": ("Review IA cases and completion evidence offline. Only explicit imports "
                      "write the local index. Contains private coordinates."),
         "stop": "Request a stop. Hold F12 in RIFT for an immediate stop. Review release separately.",
@@ -150,6 +152,9 @@ def options(argv: list[str]) -> argparse.Namespace:
                                 help="also require each kill counter from zero with hits on every step")
     if command == "history":
         parser.add_argument("--limit", type=int, default=5, help="show 1 to 50 runs (default 5)")
+    if command == "objects":
+        from .objects import options as object_options
+        object_options(parser)
     if command == "research":
         parser.add_argument("--journal", type=Path, action="append", default=[],
                             help="index a saved character journal without running Lua (repeatable)")
@@ -639,6 +644,9 @@ def run(argv: list[str]) -> int:
                 code = 1
         elif args.command == "research" and (args.outcome is not None or args.since_journal is not None):
             from .results import review
+            data = review(args, term)
+        elif args.command == "objects":
+            from .objects import review
             data = review(args, term)
         elif args.command == "research":
             from .research import review
