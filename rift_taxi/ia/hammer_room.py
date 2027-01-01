@@ -45,7 +45,7 @@ _EDGES = (
 
 
 @lru_cache(maxsize=2)
-def _graph(stair_gap: bool) -> Approach:
+def _deck(stair_gap: bool) -> LevelFloor:
     """Build each synthetic floor once. Door, party and beam state stay local.
 
     The flat rooms are connected by a four metre wide sloping surface.
@@ -64,7 +64,13 @@ def _graph(stair_gap: bool) -> Approach:
         a, b = (43., 8.25, -3.), (43., 8.25, 3.)
         c, d = (47., 8.25, 3.), (47., 8.25, -3.)
         faces.extend((Surface("below", (a, b, c)), Surface("below", (a, c, d))))
-    return Approach(_POINTS, _EDGES, (_ROCK,), floor=LevelFloor(tuple(faces)))
+    return LevelFloor(tuple(faces))
+
+
+@lru_cache(maxsize=2)
+def _graph(stair_gap: bool) -> Approach:
+    """Share only precomputed static graph evidence across the simulations."""
+    return Approach(_POINTS, _EDGES, (_ROCK,), floor=_deck(stair_gap))
 
 
 class Entrance:
@@ -133,6 +139,39 @@ class Entrance:
                 self.ready = True
                 return None
         return _POINTS[self.route[0]]
+
+    def nest(self, ordinal: int, *, clearance: bool) -> Point:
+        """Fixture locations for newly identified nests on the lower floor.
+
+        Alternate rows near the marker to exercise a fresh takeoff for
+        every nest. Neither a marker position nor reaching a previous
+        nest would identify another one in a real room.
+        """
+        x, y, z = self.target
+        destination = (x, y, z+(.75 if ordinal % 2 else -.75))
+        a, floor, b = self.feet
+        # Require a continuous same-level approach even for a jump.
+        # The conservative high band includes one metre above the body.
+        if (not self.ready or not self.open or clearance is not True
+                or abs(floor-y) > .05 or horizontal(self.feet, destination) > 3.
+                or not _deck(self.stair_gap).covers(self.feet, destination)
+                or any(s.touches((a, b), (x, destination[2]), .55, y, y+3.)
+                       for s in (_ROCK, *self.hazards))):
+            raise Stop("no clear approach and landing at this nest")
+        return destination
+
+    def jump_sample(self, start: Point, nest: Point, tick: int) -> None:
+        """Advance one tenth of a second of a synthetic 0.8 second arc.
+
+        The vertical velocity changes under constant gravity. Both ends
+        are on the same deck. This model provides no jump input mechanism
+        or live calibration. Travel continues to measure horizontal metres.
+        """
+        t = tick/10
+        x, y, z = start
+        landing = (x+(nest[0]-x)*t/.8, y+4.905*t*(.8-t), z+(nest[2]-z)*t/.8)
+        self.travel += horizontal(self.feet, landing)
+        self.feet = landing
 
     def move(self, step: Move, duration: float):
         """This model does not know which waypoint the pilot was aiming at."""

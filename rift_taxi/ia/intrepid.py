@@ -79,7 +79,9 @@ def decide(board: Board, ranked: tuple[Candidate, ...]) -> Candidate | None:
         if type(board.done) is not int or type(board.total) is not int or not 0 <= board.done < board.total:
             return None
     line = resolve(board.title, board.slot, board.label)
-    if not line:
+    # No selectable token represents a landing on a nest. Keep unknown
+    # mechanisms away from both the hover and unit paths.
+    if not line or line.landing or line.kind in (Kind.UNKNOWN, Kind.TRAVEL):
         return None
     # Historical #/# and a live tracker with stale counts can be recognized
     # in a report. Neither is current authority for an action.

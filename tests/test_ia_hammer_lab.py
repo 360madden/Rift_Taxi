@@ -22,6 +22,80 @@ class LabTests(TestCase):
             trap.start()
             self.addCleanup(trap.stop)
 
+    def test_guarded_visit_box_keeps_barrels_separate_from_personal_supplies(self):
+        box = case("You Don't Want to Know What's in the Box")
+        counts = ((1, 1), (7, 15))
+        # A group can have completed collection without us holding an item.
+        missing = exercise(box, progress=counts)
+        self.assertFalse(missing["gameEvent"])
+        self.assertEqual(missing["personalActions"], 0)
+        used = exercise(box, progress=counts, carried="Explosive Barrel")
+        self.assertFalse(used["gameEvent"])
+        self.assertEqual((used["interactions"], used["itemsHeld"]), (1, {}))
+        repeat = exercise(box, progress=counts, carried="Explosive Barrel",
+                          conditions=Conditions(resupply=True))
+        self.assertTrue(repeat["gameEvent"])
+        self.assertEqual((repeat["interactions"], repeat["propEffects"]), (15, 7))
+        self.assertEqual(repeat["slotsFinished"], [2])
+        for cfg in (Conditions(grant=False), Conditions(tooltip=False), Conditions(cast_cancelled=True)):
+            self.assertFalse(exercise(box, conditions=cfg)["gameEvent"])
+        with self.assertRaises(ValueError):
+            exercise(box, carried="Explosive Barrel")
+        with self.assertRaises(ValueError):
+            exercise(box, carried="Explosive Barrel", progress=((1, 1), (15, 15)))
+
+    def test_guarded_visit_quarry_harbor_and_corridor_use_their_own_evidence(self):
+        # Require confirmation for the ore model even when progress is close.
+        ore = case("More Than Mere Rocks")
+        self.assertFalse(exercise(ore, conditions=Conditions(tooltip=False))["gameEvent"])
+        self.assertEqual(exercise(ore, progress=((4, 5),))["propEffects"], 1)
+        harbor = exercise(case("Abyssal Assault: Stoneborn Harbor"))
+        self.assertEqual(harbor["defeated"], ["Planar Invader", "Planar Invader"])
+        self.assertTrue(harbor["gameEvent"])
+        for title, done in (("Some Disassembly Required", 9), ("Barrel Bashers", 3)):
+            q = next(c for c in CASES if c.title == title and c.room == "Mason's Corridor")
+            task = exercise(q, progress=((done, 11),))
+            self.assertTrue(task["modelCompleted"])
+            self.assertEqual(task["interactions"], 11-done)
+            self.assertEqual(task["playerHits"], 0)
+            self.assertFalse(exercise(q, conditions=Conditions(target=False))["gameEvent"])
+
+    def test_guarded_visit_nests_require_a_supported_landing_and_a_later_event(self):
+        # A jumping task must never be synthesized as a click, loot, cast,
+        # targeting operation or hover interaction. No jump enters the link.
+        q, counters = case("Bug Stompers"), ((4, 20),)
+        run = exercise(q, progress=counters)
+        self.assertTrue(run["gameEvent"])
+        self.assertEqual((run["landings"], run["personalActions"]), (16, 16))
+        self.assertEqual((run["casts"], run["selections"], run["interactions"], run["playerHits"]),
+                         (0, 0, 0, 0))
+        for cfg in (Conditions(target=False), Conditions(support=False), Conditions(landing=False),
+                    Conditions(clearance=False), Conditions(passive=True)):
+            stopped = exercise(q, conditions=cfg, progress=counters)
+            self.assertFalse(stopped["gameEvent"])
+            self.assertEqual(stopped["landings"], 0)
+        absent = exercise(q, conditions=Conditions(quest_event=False), progress=((19, 20),))
+        self.assertEqual(absent["landings"], 1)
+        self.assertFalse(absent["gameEvent"])
+        shared = exercise(q, conditions=Conditions(shared=True, passive=True), progress=counters)
+        self.assertTrue(shared["gameEvent"])
+        self.assertEqual((shared["landings"], shared["personalActions"]), (0, 0))
+
+    def test_guarded_visit_group_event_can_preempt_a_jump_but_never_give_a_personal_landing(self):
+        q = case("Bug Stompers")
+        base = exercise(q, progress=((19, 20),))
+        first = next(row["seconds"] for row in base["timeline"] if "Began a jump" in row["event"])
+        takeoff = round(first*10)
+        for tick in (takeoff, takeoff+1, takeoff+4, takeoff+8):
+            with self.subTest(tick=tick):
+                result = exercise(q, conditions=Conditions(shared=True, shared_tick=tick), progress=((19, 20),))
+                self.assertTrue(result["gameEvent"])
+                self.assertEqual((result["landings"], result["personalActions"], result["slotsFinished"]),
+                                 (0, 0, []))
+        later = exercise(q, conditions=Conditions(shared=True, shared_tick=takeoff+9), progress=((19, 20),))
+        self.assertTrue(later["gameEvent"])
+        self.assertEqual((later["landings"], later["personalActions"]), (1, 1))
+
     def test_real_controller_both_styles_finish_every_observed_variant_offline(self):
         for style in ("ranged", "melee"):
             for q in CASES:

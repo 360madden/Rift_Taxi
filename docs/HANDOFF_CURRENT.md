@@ -4,6 +4,8 @@
 
 **0.7.26 was installed and reloaded with the private profile.** The field check confirmed normal health in Sanctum and verified the XP bar against the saved journal. A shared quest event can appear in town without a personal reward. The private field checkpoint tracks the current observation and any interruptions. A journal cannot authorize another attempt.
 
+The [updated Hammerknell catalogue](IA_HAMMERKNELL.md#assignment-coverage) adds ten recent Intrepid variants. All 51 distinct instructions in the new saves resolved. Keep a checked group collection separate from available personal supplies. Treat a landing on a nest as a synthetic movement event. No live jump, combat or interaction is added. Both practice styles passed all 68 cases in the isolated wheel, including separate passive and missing-target runs. The 102 Hammerknell tests, 2,441 local regression tests, standalone CLI, packaged Lua checks and 720 controller simulations passed.
+
 **Offline map work** now checks [support under the full approach](IA_MAP_DISCOVERY.md#floor-coverage-for-a-room-approach), including the landing and the first step. A missing two-metre span stops the [Murdantix rehearsal](IA_HAMMERKNELL.md#missing-floor-on-the-approach-to-murdantix) even with a clear body sweep and an open gate. The complete ramp still permits the simulated encounter. Static object bounds, floor heights and marker circles are useful for reviewing a landing. They cannot identify a spawned quest prop, moving lift or current door state. No add-on or driver changes in this work.
 
 The approach checkpoint passed 16 floor tests, 96 Hammerknell tests and all 2,435 local regression tests. The isolated package passed the standalone runtime and Lua checks, 720 controller simulations and both Murdantix approaches with the ramp intact and broken. The circular floor test agreed with the offline reference on 1,752 short segments.
@@ -22,7 +24,7 @@ The 0.7.26 Lua 5.1 and standalone wheel checks, 93 focused tests and 2,416 local
 
 **0.7.24 introduced [sparse observations of the player XP bar](IA_DEVELOPMENT_HISTORY.md#xp-readings-around-an-ia-quest)**, separately from the listed quest reward and confirmed credit. Its offline event budget held across 61,440 simulated notifications with the same unit and quest query counts as 0.7.23. The recorder still needs a live comparison against the XP bar and personal messages.
 
-The [Hammerknell practice guide](IA_HAMMERKNELL.md) covers 58 known cases for 53 titles, including a long Murdantix approach and active and group-driven sequence examples. Scenarios and example XP amounts are synthetic. No additional live targeting, combat, interaction or movement is enabled. Confirm future cases against the exact tracker and current floor. Personal credit in live autonomous play, distant objective discovery beyond 120 m and live Hammerknell completion remain open. Keep dungeons deferred.
+The [Hammerknell practice guide](IA_HAMMERKNELL.md) covers [68 known cases for 61 titles](IA_HAMMERKNELL.md#assignment-coverage), including a long Murdantix approach and active and group-driven sequence examples. Scenarios and example XP amounts are synthetic. No additional live targeting, combat, interaction or movement is enabled. Confirm future cases against the exact tracker and current floor. Personal credit in live autonomous play, distant objective discovery beyond 120 m and live Hammerknell completion remain open. Keep dungeons deferred.
 
 ## Before the 0.7.23 deployment, 1 January 2027 UTC
 

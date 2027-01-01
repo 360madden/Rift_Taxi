@@ -16,7 +16,7 @@ from .guard import Guard, Scope, Stop
 from .hammer_room import Entrance
 from .hammerknell import CASES, Case
 from .intrepid import Board, Candidate, Cast, decide, verify_prop
-from .link import Frame, Kind, Source, fingerprint
+from .link import Frame, Kind, Point, Source, fingerprint
 from .navigation import Move
 from .policy import Click, Pilot, can_continue, permits
 from .teleport import stable_pair
@@ -51,6 +51,8 @@ class Conditions:
     disconnected: bool = False
     arrival_changed: bool = False
     stair_gap: bool = False
+    clearance: bool = True
+    landing: bool = True
 
     def __post_init__(self):
         if type(self.shared_tick) is not int or not 1 <= self.shared_tick < 1500:
@@ -113,13 +115,19 @@ class _Encounter:
         self.hits = self.named_hits = self.interactions = self.prop_effects = 0
         self.token, self.hp, self.enemy = 400, 100, 100
         self.item = carried
-        if carried != "" and (carried != "Explosive Barrel" or case.title != "Dark Idolatry"
-                              or 1 not in self.already_done):
+        # Collection credit may be shared. Carrying a personal supply
+        # needs a matching unfinished use phase in the same assignment.
+        if carried != "" and not (
+                carried == "Explosive Barrel" and len(case.lines) == 2
+                and case.lines[0].kind == Kind.COLLECT and case.lines[1].kind == Kind.USE
+                and case.lines[0].item == case.lines[1].item == carried and self.already_done == [1]):
             raise ValueError("carried item does not match the active use phase")
         self.selected = False
         self.confirm_at: int | None = None
         self.cast_at: int | None = None
         self.prop_at: int | None = None
+        self.flight: tuple[int, Point, Point] | None = None
+        self.landings = 0
         self.banner_at: float | None = None
         self.last_hit = None
         self.defeated: list[str] = []
@@ -165,7 +173,8 @@ class _Encounter:
             self.done, self.total = counter
             self.note(f"Slot {self.index+1} starts at {self.done}/{self.total}")
         self.kind = self.line.kind
-        if self.kind == Kind.DEFEND and self.case.title.startswith("Abyssal Assault"):
+        # Only the Ingenuity encounter supplied names for these roles.
+        if self.kind == Kind.DEFEND and self.case.title == "Abyssal Assault: The Halls of Ingenuity":
             self.names = ("Crocodilian Assailant", "Abyssal Spellblade", "Abyssal Spellweaver")
             self.total = len(self.names)
         if self.kind == Kind.COLLECT and self.line.item == "Explosive Barrel":
@@ -180,7 +189,7 @@ class _Encounter:
                       tuple(self.defeated) if ln.boss else (), self.item, self.cfg.grant,
                       self.token if self.kind == Kind.LOOT else None, passive=self.cfg.passive,
                       wave=(self.token,) if self.kind == Kind.DEFEND else ())
-        if self.cfg.passive or self.confirm_at is not None or not self.room.ready:
+        if self.cfg.passive or self.confirm_at is not None or not self.room.ready or ln.landing:
             return board, None
         if self.supplying:
             supply = Board(self.binding, self.case.title, 1, self.case.lines[0].instruction)
@@ -219,6 +228,18 @@ class _Encounter:
         else:
             self.confirm_at = self.tick + 5
 
+    def try_nest(self):
+        """Start a synthetic jump only after admission and a settled approach.
+
+        The fixture supplies an identified nest. There is no selectable
+        candidate, optical action or shared credit for merely taking off.
+        """
+        if self.cfg.target is not True:
+            raise Stop("no identified nest")
+        goal = self.room.nest(self.done, clearance=self.cfg.clearance)
+        self.flight = self.tick, self.room.feet, goal
+        self.note("Began a jump to a verified nest")
+
     def update(self, *, settled: bool):
         """Independent events can preempt a held movement or an outstanding cast."""
         if self.tick == 12:
@@ -232,7 +253,18 @@ class _Encounter:
             # Stop before applying any pending personal action at or
             # after the group event. A prop cast may be in flight.
             self.confirm_at = self.cfg.shared_tick
-            self.prop_at = self.cast_at = None
+            self.prop_at = self.cast_at = self.flight = None
+        if self.flight:
+            first, start, nest = self.flight
+            self.room.jump_sample(start, nest, self.tick-first)
+            if self.tick-first == 8:
+                self.flight = None
+                # Feedback is separate from the predicted end of flight.
+                if self.cfg.landing is not True or math.dist(self.room.feet, nest) > .05:
+                    raise Stop("landing effect unknown")
+                self.landings += 1
+                self.note("Confirmed nest on landing")
+                self._advance()
         if self.prop_at is not None and self.tick >= self.prop_at:
             self.prop_at = None
             if self.cfg.cast_cancelled:
@@ -421,6 +453,7 @@ def exercise(case: Case, style="ranged", *, conditions=Conditions(), ordinal=1,
             now = world.tick/10.
             if conditions.disconnected and world.tick >= 1:
                 raise Stop("disconnected before arrival")
+            airborne = world.flight is not None
             waypoint = world.update(settled=not pending and not pilot.nav.settling)
             board, candidate = world.context()
             frame = world.observe(waypoint, board, candidate)
@@ -433,7 +466,7 @@ def exercise(case: Case, style="ranged", *, conditions=Conditions(), ordinal=1,
                 guard = Guard(world.scope, frame, start=0., seconds=150)
             if conditions.stale and world.tick >= 12:
                 frame = last
-            ready = guard.accept(frame, now, step_in_progress=bool(pending) or pilot.nav.settling)
+            ready = guard.accept(frame, now, step_in_progress=airborne or bool(pending) or pilot.nav.settling)
             if ready and not arrived:
                 if not last or not stable_pair(last, frame) or frame.objective != last.objective:
                     raise Stop("unsettled destination")
@@ -450,7 +483,14 @@ def exercise(case: Case, style="ranged", *, conditions=Conditions(), ordinal=1,
                     room.move(move, move.seconds)
                     pilot.sent(origin, move, release, move.seconds)
                     pending = None
+            elif airborne:
+                if not ready:
+                    raise Stop("stale observation during a jump")
             elif ready and not conditions.passive and world.confirm_at is None:
+                if room.ready and world.line.landing and not pilot.nav.settling and world.done < world.total:
+                    world.try_nest()
+                    world.tick += 1
+                    continue
                 if room.ready and candidate is None:
                     if missing is None:
                         missing = now
@@ -490,7 +530,8 @@ def exercise(case: Case, style="ranged", *, conditions=Conditions(), ordinal=1,
                     casts=pilot.casts, heals=pilot.heals, placements=0, contacts=room.contacts,
                     itemsHeld={world.item: 1} if world.item else {}, playerHits=world.hits,
                     objectiveHits=world.named_hits, interactions=world.interactions+world.prop_effects,
-                    personalActions=world.hits+world.interactions+world.prop_effects+len(world.interrupts),
+                    personalActions=world.hits+world.interactions+world.prop_effects+len(world.interrupts)+world.landings,
+                    landings=world.landings,
                     propEffects=world.prop_effects, alreadyDone=world.already_done,
                     slotsFinished=world.slots, defeated=world.defeated,
                     hitDistances=world.distances, interrupts=world.interrupts, lastHit=world.last_hit,
@@ -502,7 +543,7 @@ def exercise(case: Case, style="ranged", *, conditions=Conditions(), ordinal=1,
 def _summary(scenario: str, results: list[dict], ok: bool, reason: str) -> dict:
     """Summarize independent outcomes without inventing a continuous journey."""
     counters = ("turns", "recoveries", "selections", "casts", "heals", "placements", "playerHits",
-                "objectiveHits", "interactions", "personalActions", "replans", "contacts")
+                "objectiveHits", "interactions", "personalActions", "landings", "replans", "contacts")
     elapsed = 0.
     timeline = []
     for r in results:

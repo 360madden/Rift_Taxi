@@ -29,6 +29,7 @@ class Line:
     kind: Kind
     item: str = ""
     boss: bool = False
+    landing: bool = False
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,36 @@ CASES = (
     _one("Tome Raider", _LIBRARY, "Recover Tomes of Lost Knowledge in the {room}", "Tome of Lost Knowledge"),
     _one("Unholy Growths", _SHAPING, "Destroy Death Spines in the {room}", "Death Spine"),
     _one("Unholy Growths", _LIBRARY, "Destroy Death Spines in the {room}", "Death Spine"),
+    # Append the new Intrepid cases so earlier synthetic practice keys
+    # keep their indices. Evidence for these comes from the tracker and
+    # the matching quest slots, not the raid's list of encounters.
+    _boss("Vladmal Prime", _QUARRY, verb="Defeat"),
+    Case("Burning Cognizance", _KNOWLEDGE, (
+        Line("Defeat the Burning Cognizance in the Halls of Knowledge",
+             ("Burning Cognizance",), _KNOWLEDGE, Kind.KILL, boss=True),
+    )),
+    _hunt("Ebon Runewings", "Ebon Runewing"),
+    # The live label does not say how the ore is exposed. Rehearse only
+    # the case where a matching ore prop was positively identified.
+    _one("More Than Mere Rocks", _QUARRY, "Recover Rich Ore in the {room}", "Rich Ore"),
+    _one("Barrel Bashers", _MASON, "Smash open the Tainted Kegs of Hammerknell Ale in the {room}",
+         "Tainted Keg of Hammerknell Ale"),
+    _one("Some Disassembly Required", _MASON, "Sabotage deactivated Golems in the {room}",
+         "Deactivated Golem", Kind.OPERATE),
+    _one("Abyssal Assault: Stoneborn Harbor", _HARBOR, "Defend {room} from the Planar Invaders",
+         "Planar Invader", Kind.DEFEND),
+    _wave("Onslaught of Death", _LIBRARY),
+    Case("You Don't Want to Know What's in the Box", _HARBOR, (
+        Line("Collect an Explosive Barrel", (_BARREL,), _HARBOR, Kind.COLLECT, _BARREL),
+        Line("Use Explosive Barrels to blowup otherworldly supply crates in the Stoneborn Harbor",
+             ("Otherworldly Supply Crate",), _HARBOR, Kind.USE, _BARREL),
+    )),
+    # Jumping has no equivalent action on the live link. It needs a
+    # separate model of a landing over an identified nest, never a click.
+    Case("Bug Stompers", _MAUSOLEUM, (
+        Line("Crush all the Creep Eggs by jumping on the nests in the Mausoleum",
+             ("Creep Egg Nest",), _MAUSOLEUM, Kind.TRAVEL, landing=True),
+    )),
 )
 
 def _index():

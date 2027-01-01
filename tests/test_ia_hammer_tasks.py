@@ -13,6 +13,21 @@ class TaskTests(TestCase):
         self.boss = Board(self.key, "Murdantix", 1, "Kill Murdantix in the Great Hall")
         self.unit = Candidate(self.key, 1, 11, "Murdantix", Kind.KILL, (10, 5, 0), hostile=True)
 
+    def test_guarded_visit_nests_are_never_targeted_and_wave_names_stay_local(self):
+        # The jumping task has no unit or prop mechanism in the optical link.
+        board = Board(self.key, "Bug Stompers", 1,
+                      "Crush all the Creep Eggs by jumping on the nests in the Mausoleum 4/20", 4, 20)
+        for kind in Kind:
+            c = replace(self.unit, kind=kind, name="Creep Egg Nest", hostile=False, hover=kind == Kind.PROP)
+            self.assertIsNone(decide(board, (c,)))
+        harbor = Board(self.key, "Abyssal Assault: Stoneborn Harbor", 1,
+                       "Defend Stoneborn Harbor from the Planar Invaders", wave=(11,))
+        caster = replace(self.unit, name="Abyssal Spellweaver", kind=Kind.DEFEND)
+        self.assertIsNone(decide(harbor, (caster,)))
+        member = replace(caster, name="Planar Invader")
+        self.assertEqual(decide(harbor, (member,)), member)
+        self.assertIsNone(decide(replace(harbor, wave=()), (member,)))
+
     def test_wrong_add_dead_player_stale_or_ambiguous_identity_cannot_be_engaged(self):
         for alt in (dict(name="Armored Murdantix"), dict(name="Murdantix Pup"), dict(hostile=False),
                     dict(alive=False), dict(slot=2), dict(player=True), dict(eligible=False),

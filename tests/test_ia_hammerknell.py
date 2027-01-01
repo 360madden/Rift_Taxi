@@ -6,6 +6,58 @@ from rift_taxi.ia.link import Kind
 
 
 class AssignmentTests(TestCase):
+    def test_guarded_visit_labels_match_only_their_room_role_and_slot(self):
+        # Independent tracker lines. A similarly named boss, duplicate
+        # room, checked first step or unseen use step must stay distinct.
+        cases = (
+            ("Vladmal Prime", 1,
+             "Defeat Vladmal Prime in the Boundless Quarry",
+             "Boundless Quarry", Kind.KILL, "Vladmal Prime", True),
+            ("Burning Cognizance", 1,
+             "Defeat the Burning Cognizance in the Halls of Knowledge",
+             "Halls of Knowledge", Kind.KILL, "Burning Cognizance", True),
+            ("Ebon Runewings", 1,
+             "Kill Ebon Runewings",
+             "", Kind.KILL, "Ebon Runewing", False),
+            ("More Than Mere Rocks", 1,
+             "Recover Rich Ore in the Boundless Quarry",
+             "Boundless Quarry", Kind.PROP, "Rich Ore", False),
+            ("Barrel Bashers", 1,
+             "Smash open the Tainted Kegs of Hammerknell Ale in the Mason's Corridor",
+             "Mason's Corridor", Kind.PROP, "Tainted Keg of Hammerknell Ale", False),
+            ("Some Disassembly Required", 1,
+             "Sabotage deactivated Golems in the Mason's Corridor",
+             "Mason's Corridor", Kind.OPERATE, "Deactivated Golem", False),
+            ("Abyssal Assault: Stoneborn Harbor", 1,
+             "Defend Stoneborn Harbor from the Planar Invaders",
+             "Stoneborn Harbor", Kind.DEFEND, "Planar Invader", False),
+            ("Onslaught of Death: The Library of the Runemasters", 1,
+             "Defend the Library of the Runemasters from the Planar Invaders",
+             "Library of the Runemasters", Kind.DEFEND, "Planar Invader", False),
+            ("You Don't Want to Know What's in the Box", 1,
+             "Collect an Explosive Barrel",
+             "Stoneborn Harbor", Kind.COLLECT, "Explosive Barrel", False),
+            ("You Don't Want to Know What's in the Box", 2,
+             "Use Explosive Barrels to blowup otherworldly supply crates in the Stoneborn Harbor",
+             "Stoneborn Harbor", Kind.USE, "Otherworldly Supply Crate", False),
+            ("Bug Stompers", 1,
+             "Crush all the Creep Eggs by jumping on the nests in the Mausoleum",
+             "Mausoleum", Kind.TRAVEL, "Creep Egg Nest", False),
+        )
+        for title, slot, label, room, kind, name, boss in cases:
+            with self.subTest(title=title, slot=slot):
+                line = hk.resolve(title, slot, label)
+                self.assertIsNotNone(line)
+                self.assertEqual((line.room, line.kind, line.names, line.boss),
+                                 (room, kind, (name,), boss))
+                self.assertIsNone(hk.resolve(title, 3-slot, label))
+                self.assertIsNone(hk.resolve(title, slot, label+" elsewhere"))
+        self.assertIsNone(hk.resolve("Vladmal Prime", 1, "Kill Valeri Prime in the Great Hall"))
+        self.assertIsNone(hk.resolve("Abyssal Assault: Stoneborn Harbor", 1,
+                                     "Defend the Stoneborn Harbor from the Planar Invaders"))
+        self.assertIsNone(hk.resolve("Some Disassembly Required", 1,
+                                     "Sabotage deactivated Golems in the Mausoleum"))
+
     def test_same_spines_in_two_rooms_keep_separate_search_areas(self):
         title = "Unholy Growths"
         for room in ("Library of the Runemasters", "Halls of Shaping"):
