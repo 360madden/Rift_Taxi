@@ -585,6 +585,32 @@ x=9,y=5,z=15,px=4,py=0,pz=12,mx=10,my=5,mz=20,radius=60,zoneKnown=false,hover=tr
                 self.journal.write_text(raw.replace(old, new), encoding="utf8")
                 self.cli("--journal", self.journal, error=True)
 
+    def test_plain_smash_can_yield_a_private_prop_without_changing_the_combat_mode(self):
+        raw = SURVEY.replace("Kill guards", "Smash Glass Vessels in the Hall").replace(
+            'mode="hunt"', '''mode="destructible",
+prop={checks=4,hover=1,bound=2,listed=1,lookupErrors=1,hints=1,zoned=0,examples={{name="Glass Vessel",
+x=9,y=5,z=15,px=4,py=0,pz=12,mx=10,my=5,mz=20,radius=60,zoneKnown=false,hover=true}}}''')
+        self.journal.write_text(raw, encoding="utf8")
+        result, = self.cli("--journal", self.journal)["surveys"]
+        stage, = self.cli("--survey", result["id"])["survey"]["stages"]
+        self.assertEqual(stage["search"], "prop_hint")
+        self.assertEqual(stage["prop"]["examples"][0]["xyz"], [9, 5, 15])
+        self.assertEqual(stage["prop"]["bound"], 2)
+        self.assertEqual(stage["prop"]["listed"], 1)
+        self.assertEqual(stage["prop"]["lookupErrors"], 1)
+        code, text, err = invoke("ia", "research", "--survey", str(result["id"]))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Mouseover   bound 2   listed 1   no ID 1   errors 1", text)
+        for old, new in (("Smash", "Destroy"), ("Smash", "Smash open"), ("Smash", "Kill"),
+                         ("Smash", "Sabotage"), ("Smash", "Smash with a hammer"),
+                         ("in the Hall", "using the Hammer"), ("destructible", "operate"),
+                         ("destructible", "hunt"), ("bound=2", "bound=1"), ("bound=2", "bound=4"),
+                         ("bound=2", "bound=true"), ("listed=1,lookupErrors", "listed=2,lookupErrors"),
+                         ("lookupErrors=1,", ""), ("lookupErrors=1", "lookupErrors=0.5")):
+            with self.subTest(new=new):
+                self.journal.write_text(raw.replace(old, new), encoding="utf8")
+                self.cli("--journal", self.journal, error=True)
+
     def test_harvest_position_keeps_its_own_zone_status_and_checks_circle(self):
         # Project into the second highlight without treating coordinates
         # or a delayed zone notification as proof of a matching zone.

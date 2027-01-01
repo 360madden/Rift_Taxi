@@ -73,6 +73,22 @@ The **Journal** filter distinguishes objective hits, unmatched hits only, no rec
 
 When saving a manual run, preserve the original observations and times separately from the add-on journal. A player position between two readings cannot establish a unit's position even when the player stayed still. Treat a map pair as X and Z with Y for height. Leave gaps, unavailable poses and transitions unconnected. A saved journal from before travel supplies no evidence about the later instance.
 
+### Interpreting cursor checks and early stops
+
+On 0.7.23, a plain **Smash** instruction can also yield a private prop clue while retaining its destructible checks. Inspect the cursor counts under `prop` or `harvest`. One check occurs at a successful scheduled unit list with an active area. The same ID can appear in many checks.
+
+| Field | Meaning |
+| --- | --- |
+| `bound` | Checks returning a nonempty unit ID other than the player |
+| `listed` | Bound checks where the ID was already a key in the list, including a false specifier |
+| `hover` | Additional admissions for an unlisted cursor ID, including an allowed delayed retry |
+| `lookupErrors` | Checks where the lookup raised an error |
+| `checks - bound - lookupErrors` | Checks without a usable ID, including a cursor over the player |
+
+An old record with only `checks` and `hover` cannot distinguish these outcomes. Keep the missing counters unknown. A tooltip can exist without usable unit data.
+
+A `health_loss` interruption records the previous HP, reduced positive HP, maximum HP and the new observer location when available. The report displays health at stop separately from health at save. A fall alone cannot identify the cause or establish a death. Preserve the actual elapsed time. The interrupted window cannot establish that a site was empty.
+
 ### Harvest clues and delayed zones
 
 Starting with 0.7.21, open a survey and select **Possible harvest object** to review a matching neutral, healthless object inside a broad quest highlight. The report keeps up to four locations per scene. Each point has the object name, XYZ, observer, containing marker, mouseover source and its own zone status. A later whole reading can replace an unknown-zone example at the same name and XYZ. Two nodes with the same name at different positions stay distinct. The count includes repeats. Hovering an object does not demonstrate that RIFT makes it available as a unit, that it can be harvested, or that it awards credit.

@@ -4,6 +4,54 @@
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
 
+## Intrepid vessel study and 0.7.23
+
+### What the client showed
+
+The 0.7.22 companion on build 1185 used the private 54-journal profile. Of 29 Intrepid assignments, eight involved travel. Twenty of the 21 groups left from town were exited within 20 seconds. An interruption while reviewing one assignment left the player grouped for 150 seconds and triggered a nonparticipation warning. Rewards can arrive in town. Complete long reviews between groups. A prior Great Hall visit ended in a fatal Energy Beam and verified recovery before any timer started.
+
+In the Mason's Corridor, a hand cursor and a tooltip identified a **Corrupted Rune Vessel** near a stone bench. The tooltip stayed at 8/15 as the tracker advanced. The journal's first reading was 10/15, 131 ms old. The first visible tracker check after starting showed 11/15. Party progress continued to 14/15 in the survey.
+
+| Saved evidence | Result |
+| --- | --- |
+| Vessel stage | 129 fresh readings through 25.958 s. A 100 m highlight. No personal interaction. |
+| Soulrender Zilas | 139 readings from 26.372 s. Initially no marker, then a 20 m circle. Boss damage reached the player about 37 m beyond the edge. |
+| Single observation | Combat stopped it at 54.721 s of 60. The player had already lost HP. The group was left and recovery verified in Sanctum. |
+| Ten lists and five batches | 18 detail rows. Ten players and eight named replies without a unit zone. No qualifying nearby or distant target. |
+| Live timing | Two of 13 measured slices exceeded both 250 and 500 µs. The maximum was 976.5625 µs. This small, coarse sample cannot establish FPS impact. |
+
+The task used **Smash** without **open**. It stayed on the destructible path and bypassed the specialized cursor check. This leaves cursor availability unknown. See the [room comparison](IA_MAP_DISCOVERY.md#intrepid-rooms-in-0723) for the bench, overlapping stages, terrain exclusions and model-name false leads.
+
+### Offline follow-up
+
+The 0.7.23 candidate keeps the destructible checks and adds a passive clue for a matching neutral, healthless object inside a broad current highlight. It separates [cursor outcomes](IA_DEVELOPMENT_HISTORY.md#interpreting-cursor-checks-and-early-stops). The first measured comparable fall in positive HP stops a survey using the existing player reads. A zero reading or combat in the same sample takes priority. The historical endpoints cannot establish exactly when the new guard would have fired.
+
+A replay used both recorded stage endpoints and circles, interpolated intermediate samples and synthetic unit responses. The 52 combinations covered two wheels, two clock offsets and 13 cursor conditions. With no cursor ID, 0.7.23 made five checks during the vessel task and zero during the boss task. The ten roster calls stayed unchanged. The synthetic matching prop could appear as a private clue. A blocked, wrong-zone, rebound or healthy namesake did not qualify. The earlier Standard replay retained both Ashora searches and suppressed searches at all 37 departure observations.
+
+A separate stress test crossed 27 synthetic cases with nine roster loads. An early trial lost a brief hover when the single zone retry waited behind 192 arrivals. Moving every new cursor to the front lost six late-zone results. Giving only a matching unlisted clue's retry the next urgent slot preserved all 55 previous Harvest recoveries and gained one. Initial checks retain their place in the queue.
+
+| 243 timed trials per path | Zoned examples | Total requested rows | List calls |
+| --- | ---: | ---: | ---: |
+| 0.7.22 Harvest | 55 | 436,389 | 2,512 |
+| 0.7.23 Harvest or Smash open, each | 56 | 436,054 | 2,457 |
+| 0.7.22 plain Smash | 0 | 435,834 | 2,511 |
+| 0.7.23 plain Smash | 56 | 436,054 | 2,457 |
+
+Plain Smash added at most three rows in a trial. None of the unlisted objects became targets. The burst combined with steady arrivals and the deliberate overload still exceeded event or queue capacity. At 64 new IDs/s, the added Smash work displaced 34 other admissions across 27 saturated trials. Keep these records incomplete. No rate or queue cap was raised.
+
+### Timed panel comparison
+
+[Run the clocked benchmark](../scripts/ia_field/README.md#compare-the-timed-panel-path) with the 0.7.22 and 0.7.23 staged add-ons. The panel defers Detail after a List even if the clock has not advanced. It rechecks eligibility on the next frame. The timing unit below is a frame with either request, including model, map, Lua and Python boundary work and simulated API calls. Separating two requests changes the number of timed frames.
+
+| Paired simulated minutes | 0.7.22 frames | 0.7.23 frames | 0.7.22 p95 / p99, µs | 0.7.23 p95 / p99, µs |
+| ---: | ---: | ---: | ---: | ---: |
+| 198 | 36,108 | 36,768 | 153.9 / 371.9 | 143.5 / 310.0 |
+| 396 | 72,216 | 73,536 | 149.5 / 345.7 | 137.5 / 296.8 |
+
+The repeat retained all 72 repeat matches and the same list and batch counts in each pair. First detection could move up to one frame later at 60 Hz. Peak batch size was eight and peak rolling rate was 48 rows/s. These eleven workloads recorded zero unsafe reads, errors, overflows or false matches. The sparse p95 fell from 447.8 to 204.3 µs. **Crowd p99 still exceeded 500 µs** at 525.9 µs, down from 602.6 µs. Individual candidate frames reached 2.37 ms. An additional instrumented check found the synthetic roster copy alone could exceed the budget. No live cost for 0.7.23 is established.
+
+A separate profile comparison used the 15 added stages and an unknown quest. Over 491,520 lookups per profile, p95 of 128-call batch means changed from 2.62 to 2.70 µs while stationary, 8.65 to 8.72 µs with 15 cm motion and 29.58 to 32.27 µs when rebuilding geometry. Retained Lua memory for map code and data rose from 639.7 to 652.8 KiB. The compiled profile stays private.
+
 ## Standard and Intrepid in 0.7.22
 
 | Client 1185 | Evidence | Supported conclusion |

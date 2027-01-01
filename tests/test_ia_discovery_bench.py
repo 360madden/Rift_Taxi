@@ -6,12 +6,46 @@ job runs the separate Lua semantic contract and API budget tests.
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rift_taxi.ia.catalog import Catalog
-from scripts.ia_field import bench_discovery as bench
+from scripts.ia_field import bench_discovery as bench, bench_map
 
 
 class DiscoveryBenchTests(unittest.TestCase):
+    def test_clocked_pairs_keep_both_schedules_and_alternate_build_order(self):
+        calls = []
+
+        def model(vm, fixture, folder, case, mode, position, options, seconds, timing):
+            self.assertEqual((case, mode, seconds), ("sparse", 8, 60))
+            self.assertEqual(options, dict(areas=2, sites=8, moving=True, clocked=True))
+            calls.append((folder, position))
+            delay = int(folder == "new")
+            timing["bulk"].append(6 + delay)
+            return dict(modelSamples=5, mapSamples=5, historySamples=5, lists=1,
+                        pairs=0, overflows=0, first=delay/60, deferred=delay), {"retained": 0}
+
+        with patch.object(bench_map, "trial", side_effect=model):
+            data = bench_map.compare_clocked(None, "old", "new", cases=("sparse",))
+        self.assertEqual(calls, [("old", .25), ("new", .25), ("new", .5),
+                                 ("old", .5), ("old", .95), ("new", .95)])
+        self.assertEqual(data["paired"], 3)
+        self.assertEqual(data["timings"]["candidate"]["bulk"]["p95"], 7)
+        self.assertEqual(data["perCase"]["sparse"]["baseline"]["bulk"]["n"], 3)
+        self.assertEqual(data["details"][1]["baseline"]["first"], 0)
+        self.assertEqual(data["details"][1]["candidate"]["deferred"], 1)
+
+    def test_clocked_comparison_rejects_lost_matches_and_incomplete_map_work(self):
+        good = dict(modelSamples=5, mapSamples=5, historySamples=5, lists=1, first=.1,
+                    distant=.2, pairs=1, overflows=0, deferred=1)
+        for key in ("first", "distant", "pairs", "historySamples", "deferred"):
+            candidate = good.copy()
+            del candidate[key]
+            with self.subTest(key=key), patch.object(bench_map, "trial", side_effect=[
+                (good, {}), (candidate, {})
+            ]), self.assertRaises(ValueError):
+                bench_map.compare_clocked(None, "old", "new", cases=("sparse",))
+
     def test_percentiles_use_nearest_rank_and_report_empty_distributions(self):
         result = bench.summary(range(1, 101))
         self.assertEqual(result, dict(n=100, p50=50, p95=95, p99=99, maximum=100))

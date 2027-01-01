@@ -4,6 +4,8 @@
 
 Build 1185 has no verified method here for identifying a relevant entity beyond 120. The first [0.7.13 hunt](IA_SURVEY_RESULTS.md#live-observation-on-0713) returned only players. A [second hunt with four visible NPCs](IA_SURVEY_RESULTS.md#visible-npcs-in-scarwood-reach) still yielded no usable NPC names. In [Wayward Thicket](IA_SURVEY_RESULTS.md#restoring-sanity-in-wayward-thicket) the 0.7.14 survey showed why that window lacked coverage. Eight named replies lacked unit zones, so the distance check never ran. In [Kingsward](IA_SURVEY_RESULTS.md#halcyon-gates) the 0.7.16 observer saw two named replies for one ID inside the objective area, both without a unit zone. The selected Devotee was a separate observation. A range study needs an API name paired with a position, task eligibility and repeat observations. [Performance comparison](IA_SURVEY_RESULTS.md) · [Current handoff](HANDOFF_CURRENT.md) · [Reproduction](../scripts/ia_field/README.md#reproduce-discovery-checks)
 
+The [0.7.22 Intrepid field study and 0.7.23 replay](IA_SURVEY_RESULTS.md#intrepid-vessel-study-and-0723) distinguish a visible prop from a usable mouseover ID. The [room checks](IA_MAP_DISCOVERY.md#intrepid-rooms-in-0723) explain why the same highlight can include many similarly named models and why the terrain under an indoor encounter can be unreliable. No new unit range or verified interaction site follows from those observations.
+
 ## What the available readers can establish
 
 | Client | Player observation | Loaded candidates | Use in Taxi |

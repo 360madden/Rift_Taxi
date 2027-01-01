@@ -469,7 +469,8 @@
     $("subtitle").textContent=s ? instruction(s) : "Independent samples from this survey";
     metrics($("stats"),[["Elapsed",t(k.elapsed)],["Unit lists",k.lists],["Sweeps",s?.sweeps],
       ["Rows",s?.rows ?? k.rows],["Usable names",s?.named]]);
-    $("finding").textContent=c.interruption ? (c.stop==="combat"?"Combat interruption":"Player down")
+    const interruptions={combat:"Combat interruption",player_down:"Player down",health_loss:"Health loss"};
+    $("finding").textContent=c.interruption ? interruptions[c.stop]
       : saved?.health===0?"Zero health at save":objects(s)?.hints?outcomes[s.search]
       :s?.detail?.namedNoZone?"Missing unit zone"
       : outcomes[s?.search] || "Survey evidence";
@@ -503,6 +504,9 @@
     if (s?.zoneRetry) lines.push(["Zone confirmed / queued",counter(s.zoneRetry.confirmed,s.zoneRetry.queued)]);
     if (clues) lines.push(["Extra IDs / hover checks",counter(clues.hover,clues.checks)],
       ["Zoned / "+category+" clues",counter(clues.zoned,clues.hints)]);
+    if (clues?.bound!=null) lines.push(["Cursor IDs",counter(clues.bound,clues.checks)],
+      ["On unit list",clues.listed],["No ID",clues.checks-clues.bound-clues.lookupErrors],
+      ["Lookup errors",clues.lookupErrors]);
     if (s?.observer) {
       const {first,last,samples}=s.observer;
       lines.push(["Observer samples",samples],["First / last",t(first.elapsedMs/1000)+" / "+(last?t(last.elapsedMs/1000):"—")]);
@@ -513,6 +517,8 @@
     if (s?.selection) lines.push(["Listed / checks",counter(s.selection.listed,s.selection.checks)],
       ["Same name / requests",counter(s.selection.sameName,s.selection.requests)]);
     if (saved) lines.push(["Health at save",counter(saved.health,saved.healthMax)]);
+    if (c.interruption?.previousHealth!=null)
+      lines.push(["Previous health",counter(c.interruption.previousHealth,c.interruption.healthMax)]);
     if (c.interruption) lines.push(["Health at stop",counter(c.interruption.health,c.interruption.healthMax)]);
     facts($("facts"),lines);
     const timing=c.slice_targets?"p95 "+yes(c.slice_targets.p95)+" · p99 "+yes(c.slice_targets.p99):"Unresolved";

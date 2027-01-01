@@ -1004,6 +1004,25 @@ do
 end
 
 do
+    -- With a coarse timer, zero measured List time does not mean a
+    -- free scan. Keep the two bulk requests on distinct rendered frames.
+    local s=roster(24)
+    local q=taxi.newSurvey(8)
+    Inspect.Time.Real=function() return 901 end
+    q:update(s,0,901)
+    assert(lists==1 and #requests==0 and q.stats.deferred==1,"combined bulk calls at clock resolution")
+    q:update(s,.016,901)
+    assert(lists==1 and #requests==1 and requests[1].n==8)
+    -- Combat between the list and next frame must discard pending IDs.
+    s=roster(24)
+    q=taxi.newSurvey(8)
+    q:update(s,0,0)
+    s.player.combat=true
+    q:update(s,.016,0)
+    assert(lists==1 and #requests==0 and not q.scene)
+end
+
+do
     -- A slow List result cannot be preempted. Never stack Detail on it
     -- if the real elapsed time has spent the allowance. Normal progress
     -- resumes on the very next frame even under a large time offset.
@@ -1316,7 +1335,12 @@ end
 
 local function objectBook(literal,prop)
     local s,t,q=harvestScene()
-    if prop then
+    if prop=="smash" then
+        s.objective.description="Smash Enchanted Vessels in the Passage 1/5"
+        s.map=assert(taxi.mapSearch(s))
+        t.name="Enchanted Vessel"
+        assert(taxi.surveyPlan(s,0).mode=="destructible")
+    elseif prop then
         s.objective.description="Smash open the Sealed Kegs of Apples in the Hall 1/5"
         s.map=assert(taxi.mapSearch(s))
         t.name="Sealed Keg of Apples"
@@ -1337,11 +1361,151 @@ local function objectBook(literal,prop)
     assert(a.zoneRetry[key]==1 and book.examples[1].zoneKnown and #book.examples==1)
     assert(book.hints==2 and book.zoned==1 and a.candidate+a.distant==0 and #q.book.rows==0)
     assert(not s.target and not s.nearby and not taxi.interactTarget(q.scene.lens,t,true))
+    assert(not taxi.targetReason(q.scene.lens,t))
     q.book.stop="off"
     local raw="RiftTaxiJournal="..literal({version=2,discovery=q.book,
         player={id="syntheticOwner",name="Demo",shard="Example"}})
     assert(not raw:find("privateNode"))
     return raw
+end
+
+do
+    -- A held, unlisted clue needs its one retry before the cursor moves.
+    -- All 192 Full arrivals precede the first Detail on the timed path.
+    local s,t,q=harvestScene()
+    owners.mouseover=t.id
+    for i=1,720 do list["other"..i]=false end
+    for i=0,3599 do
+        clock,s.at=i/60,i/60
+        if i==1 then
+            for wave=1,3 do
+                local full={}
+                for n=1,64 do full["wave"..wave.."unit"..n]=false end
+                q:notify("full",full,clock)
+            end
+        elseif i==10 then t.zone=s.player.zone
+        elseif i==22 then owners.mouseover=nil end
+        q:update(s,clock,clock)
+    end
+    local g=q.book.stages[1]
+    assert(g.harvest.zoned==1 and g.zoneRetry.confirmed==1,"brief hover lost behind Full burst")
+    assert(seen.privateNode==2 and q.stats.urgentRows==194 and q.stats.normalRows==1440)
+    assert(lists==10 and q.stats.overflows==0 and #q.book.rows==0)
+end
+
+do
+    -- A new cursor has no name or role evidence yet. Keep earlier Full
+    -- deliveries ahead of it until a matching object actually needs a retry.
+    local s,t,q=harvestScene()
+    for i=0,371 do
+        clock,s.at=i/60,i/60
+        if i==360 then
+            owners.mouseover=t.id
+            local full={}
+            for n=1,12 do full["release"..n]=false end
+            q:notify("full",full,clock)
+        elseif i==362 then t.zone=s.player.zone end
+        q:update(s,clock,clock)
+        if i==361 then assert(not seen.privateNode and q.stats.urgentRows==8,"unverified cursor passed earlier Full arrivals") end
+    end
+    local g=q.book.stages[1]
+    assert(seen.privateNode==1 and g.harvest.zoned==1 and not g.zoneRetry)
+    assert(lists==2 and q.stats.rows==13)
+end
+
+do
+    -- Two regular IDs remain when the next full pass is due. A
+    -- comparison now would push that pass back by another five seconds.
+    local s,_,q=harvestScene()
+    for i=1,722 do list["other"..i]=false end
+    for i=0,3599 do
+        clock,s.at=i/60,i/60
+        if i%30==1 then
+            local full={}
+            for n=1,12 do full["new"..i.."unit"..n]=false end
+            q:notify("full",full,clock)
+        end
+        q:update(s,clock,clock)
+    end
+    assert(lists==10 and q.stats.overflows==0,"redundant comparison delayed the full pass")
+    assert(q.stats.normalRows>=1436 and q.stats.urgentRows>=1436 and q.stats.rows<=2880)
+end
+
+do
+    -- The broad-area clue already queued its single zone retry. A late
+    -- Zone callback cannot recover anything. Charging it against the
+    -- next three Full groups would drop one arrival and force a new scan.
+    local s,t,q=harvestScene()
+    s.objective.description="Smash Enchanted Vessels 1/5"
+    s.map=assert(taxi.mapSearch(s))
+    owners.mouseover,t.name=t.id,"Enchanted Vessel"
+    for i=1,720 do list["other"..i]=false end
+    pulse(q,s,0)
+    q:notify("zone",{privateNode=s.player.zone},1/60)
+    for wave=1,3 do
+        local full={}
+        for i=1,64 do full["wave"..wave.."unit"..i]=false end
+        q:notify("full",full,1/60)
+    end
+    t.zone=s.player.zone
+    for i=1,3599 do pulse(q,s,i/60) end
+    assert(q.stats.overflows==0 and lists==10,"redundant zone event forced another roster pass")
+    assert(seen.privateNode==2 and q.book.stages[1].zoneRetry.confirmed==1)
+    for wave=1,3 do
+        for i=1,64 do assert(seen["wave"..wave.."unit"..i]==1) end
+    end
+    assert(q.stats.rows==2*720+192+2)
+end
+
+do
+    -- A tooltip need not expose a usable specifier. One lookup per
+    -- scheduled list, including failures, player and already-listed IDs.
+    local s,t,q=harvestScene()
+    local lookup=Inspect.Unit.Lookup
+    local checks=0
+    list[t.id],t.zone=false,s.player.zone
+    Inspect.Unit.Lookup=function(spec)
+        if spec~="mouseover" then return lookup(spec) end
+        checks=checks+1
+        if checks==1 then error("lookup failed") end
+        if checks==2 then return s.player.id end
+        if checks==3 or checks==4 then return t.id end
+    end
+    for i=0,599 do pulse(q,s,i/10) end
+    Inspect.Unit.Lookup=lookup
+    local h=q.book.stages[1].harvest
+    assert(h.bound==2 and h.listed==2 and h.lookupErrors==1,"lost mouseover outcomes")
+    assert(h.checks==10 and checks==10 and lists==10 and h.hover==0 and #requests==2)
+    assert(h.hints==2 and h.zoned==2 and not h.examples[1].hover)
+end
+
+do
+    -- Plain Smash can also have an attackable subject. A listed hostile
+    -- keeps its original selection, zone and distance evidence. The
+    -- supplemental cursor must never turn a live namesake into a prop.
+    for _,case in ipairs({"missingZone","near","far","unlisted"}) do
+        local s,t,q=harvestScene()
+        s.objective.description="Smash Enchanted Vessels near the South Gate 1/5"
+        s.map=assert(taxi.mapSearch(s))
+        t.name,t.relation,t.health,t.healthMax="Enchanted Vessel","hostile",90,100
+        if case~="missingZone" then t.zone=s.player.zone end
+        if case=="near" then t.coordX=35 end
+        if case~="unlisted" then list[t.id]=false end
+        s.target,owners.mouseover=t,t.id
+        pulse(q,s,0)
+        local a=q.book.stages[1]
+        assert(a.selection.hints==1 and a.mode=="destructible" and #requests==1)
+        if case=="missingZone" then
+            assert(a.unzoned.hints==1 and not a.zoneRetry and #q.book.rows==0)
+        elseif case=="unlisted" then
+            assert(a.candidate+a.distant==0 and #q.book.rows==0)
+        else
+            assert(a[case=="near" and "candidate" or "distant"]==1 and #q.book.rows==1)
+        end
+        assert(a.prop and a.prop.checks==1 and a.prop.hints==0,"plain Smash lost cursor observation")
+        assert(a.prop.bound==1 and a.prop.listed==(case=="unlisted" and 0 or 1))
+        assert(a.prop.hover==(case=="unlisted" and 1 or 0))
+    end
 end
 
 do
@@ -1565,5 +1729,5 @@ do
     end
     return "RiftTaxiJournal="..literal({version=2,discovery=q.book,
         player={id="syntheticOwner",name="Demo",shard="Example"}}),rosterBooks(literal),
-        objectBook(literal,false),objectBook(literal,true)
+        objectBook(literal,false),objectBook(literal,true),objectBook(literal,"smash")
 end

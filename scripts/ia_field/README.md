@@ -19,6 +19,18 @@ python -B -m scripts.ia_field.bench_map --lupa $deps --baseline $oldAddon --cand
 
 The second command uses Lupa 2.9 and two **trusted** staged add-on directories containing their own `RiftAddon.toc`. Use 0.7.18 as the baseline. It runs Lua on synthetic scenes and rejects changed scan behavior or exceeded survey quotas. Keep private data and generated add-on copies outside Git.
 
+### Compare the timed panel path
+
+To compare two map-capable companions such as 0.7.22 and 0.7.23, supply trusted staged add-on directories and a new file in an ignored folder.
+
+```powershell
+python -B -m scripts.ia_field.bench_map --clocked --lupa $deps --baseline $oldAddon --candidate $newAddon --repeat 36 --out $paired
+```
+
+This mode exercises the eight-row hidden survey at 48 rows/s alongside the moving model, two areas and eight synthetic sites per area. It alternates the builds and rotates three target positions through eleven workloads. The deterministic 60 Hz clock holds its value during each frame. A separate host timer measures elapsed microseconds. The unclocked comparison above cannot reproduce the panel's separation of list and detail requests.
+
+Review `timings` across all workloads and `perCase` for individual outliers. A `bulk` frame includes a unit list or a detail request. Separating the calls can raise the number of measured frames. The `details` rows keep each build's first and distant matches, deferred reads, batches, queue peaks, overflows, rolling rate and memory. Check both sides before interpreting a timing improvement. The script rejects changes in detection presence or repeat pairs, missing map exercise, unsafe reads, false matches, scan errors and excess detail rates.
+
 ### Reviewed departure points
 
 With 0.7.22, supply up to eight distinct `--departure ZONE X Y Z` arguments to mark reviewed waiting positions. Use the full observer zone ID and a real player sample. Y is height. Keep the game map's X,Z pair in the correct order. Retain all original journals and keep the generated profile private.
@@ -276,6 +288,8 @@ In 0.7.22, direct English Harvest, Smash open and Sabotage tasks with an area ma
 Only matching neutral, healthless objects inside broad highlights can produce the private object examples. A separate selected enemy cannot supply their name, zone or position. An ordinary Smash remains a destructible. A tool clause retains its own checks. A broad circle alone never enables an interaction. Neither changing group progress nor a bystander roster establishes a failed site.
 
 Run the packaged `tests/check_live_addon.py` as described above to exercise the Lua fixtures and both importers. The reconstruction in `tests/live_discovery.lua` uses invented names and positions with the recorded roster shape. The ordinary Python regression in `tests/test_ia_research.py` checks private projection, counter bounds and terminal output.
+
+Version 0.7.23 also checks plain Smash destructibles for a matching neutral object. The first unlisted cursor check respects earlier arrivals. Only a matching unlisted clue can move its single zone retry to the next urgent slot. The panel separates unit lists and batch detail reads even if the timer reports zero cost. Eligibility and the deadline are checked again before reading. The [history guide](../../docs/IA_DEVELOPMENT_HISTORY.md#interpreting-cursor-checks-and-early-stops) explains the new optional counters and the `health_loss` stop.
 
 ### Roster diagnostics
 

@@ -59,6 +59,26 @@ for _,case in ipairs({"sparse","crowd","missed","loading","none","far","hunt"}) 
     end
 end
 
+-- The panel passes a start clock even when List takes less than a
+-- single clock tick. Compare both modes on exactly the same roster.
+do
+    local function trial(timed)
+        local setup,tick,finish=exercise("sparse",8,.25,48,{areas=2,sites=8,moving=true,clocked=timed})
+        setup(0)
+        local _,_,rows=tick()
+        local start=finish()
+        assert(start.lists==1 and rows==(timed and 0 or 8),"wrong first frame for timed survey")
+        for i=1,179 do setup(i) tick() end
+        return finish()
+    end
+    local basic,clocked=trial(false),trial(true)
+    assert(basic.deferred==nil and clocked.deferred==1)
+    assert(clocked.first-basic.first>0 and clocked.first-basic.first<=1/60+1e-8)
+    for _,key in ipairs({"rows","batches","lists","pairs","observed","mapSamples","historySamples"}) do
+        assert(clocked[key]==basic[key],"clocked regression in "..key)
+    end
+end
+
 -- Visible, unlinked hunts follow findNearby at 5 Hz. This is a different
 -- workload from both the hidden survey and the linked controller.
 for _,case in ipairs({"far","hunt","none","loading","combat"}) do

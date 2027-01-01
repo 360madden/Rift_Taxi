@@ -101,15 +101,58 @@ def compare(runtime, baseline, candidate, *, repeats=3, seconds=60, cases=CASES)
                 timings=comparisons, details=details)
 
 
+def compare_clocked(runtime, baseline, candidate, *, repeats=3, seconds=60, cases=CASES):
+    """Compare two map-capable surveys under a coarse 60 Hz panel clock.
+
+    A split can move a detail request to another frame. Retain both
+    sets of counters and compare the detected objectives independently.
+    """
+    fixture = Path(__file__).with_name("bench_discovery.lua").read_text(encoding="utf8")
+    folders = {"baseline": baseline, "candidate": candidate}
+    options = dict(areas=2, sites=8, moving=True, clocked=True)
+    pooled = {key: defaultdict(list) for key in folders}
+    details, per_case = [], {}
+    for case in cases:
+        timing = {key: defaultdict(list) for key in folders}
+        for i in range(repeats):
+            position = (.25, .5, .95)[i % 3]
+            row = dict(case=case, run=i, position=position, memory={})
+            for key in list(folders)[::1 if i % 2 == 0 else -1]:
+                r, mem = trial(runtime, fixture, folders[key], case, 8, position, options, seconds, timing[key])
+                if (not r.get("modelSamples") or r.get("mapSamples") != r["modelSamples"]
+                        or r.get("historySamples") != r["modelSamples"] or "deferred" not in r):
+                    raise ValueError(f"Incomplete map or clock exercise for {case}, {key}.")
+                row[key], row["memory"][key] = r, mem
+            a, b = row["baseline"], row["candidate"]
+            if (a.get("pairs") != b.get("pairs") or
+                    any((k in a) != (k in b) for k in ("first", "distant"))):
+                raise ValueError(f"Objective detection changed for {case}, pair {i}.")
+            details.append(row)
+        per_case[case] = {}
+        for key, metrics in timing.items():
+            per_case[case][key] = {name: summary(items) for name, items in metrics.items()}
+            for name, items in metrics.items():
+                pooled[key][name].extend(items)
+    timings = {k: {n: summary(v) for n, v in data.items()} for k, data in pooled.items()}
+    return dict(seconds=seconds, repeats=repeats, lua="5.1", timingUnit="microseconds",
+                memoryUnit="KiB", python=platform.python_version(), paired=len(details),
+                clocked=True, fps=60, batch=8, timings=timings, perCase=per_case, details=details)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("lupa", "baseline", "candidate", "out"):
         parser.add_argument("--"+arg, type=Path, required=True)
-    parser.add_argument("--repeat", type=int, choices=(3, 6, 9), default=3)
+    parser.add_argument("--clocked", action="store_true",
+                        help="compare two map-capable hidden surveys with a 60 Hz panel clock")
+    parser.add_argument("--repeat", type=int, choices=(3, 6, 9, 18, 36), default=3)
     args = parser.parse_args()
+    if args.out.exists():
+        parser.error("choose a new report path")
     sys.path.insert(0, str(args.lupa.resolve()))
     from lupa.lua51 import LuaRuntime
-    data = compare(LuaRuntime, args.baseline.resolve(), args.candidate.resolve(), repeats=args.repeat)
+    run = compare_clocked if args.clocked else compare
+    data = run(LuaRuntime, args.baseline.resolve(), args.candidate.resolve(), repeats=args.repeat)
     with args.out.open("x", encoding="utf8") as f:
         json.dump(data, f, allow_nan=False, sort_keys=True)
     print(json.dumps(dict(paired=data["paired"], timings=data["timings"])))

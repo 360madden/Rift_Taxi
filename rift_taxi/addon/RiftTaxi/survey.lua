@@ -29,7 +29,7 @@ local function retryLater(self,g,now)
     self.stats.overflows=self.stats.overflows+1
 end
 
-local function insert(self,g,id,spec,at,urgent)
+local function insert(self,g,id,spec,at,urgent,front)
     if type(id)~="string" or id==g.actor then return end
     local q=urgent and g.urgent or g.normal
     local n=g.pending[id]
@@ -45,9 +45,19 @@ local function insert(self,g,id,spec,at,urgent)
         g.pending[id]=n
     end
     if urgent then n.urgentAt=at end
-    n.queue,n.next,n.prev=q,nil,q.last
-    if q.last then q.last.next=n else q.first=n end
-    q.last,q.size=n,q.size+1
+    -- A matching unlisted clue can disappear before a Full burst
+    -- drains. Only its single zone retry can take the next urgent slot.
+    -- Initial cursor checks and all regular arrivals retain FIFO order.
+    if front then
+        n.queue,n.next,n.prev=q,q.first,nil
+        if q.first then q.first.prev=n else q.last=n end
+        q.first=n
+    else
+        n.queue,n.next,n.prev=q,nil,q.last
+        if q.last then q.last.next=n else q.first=n end
+        q.last=n
+    end
+    q.size=q.size+1
     self.stats.peak=math.max(self.stats.peak,g.normal.size+g.urgent.size)
 end
 
@@ -92,10 +102,11 @@ local function retryZone(self,g,id,now,clue)
     local prior=g.unzonedIDs and g.unzonedIDs[id]
     if type(prior)~="table" or g.pending[id]
         or (self.zoneReads or 0)>=8 or g.urgent.size>=urgentCap then return end
-    insert(self,g,id,prior.spec,now,true)
+    insert(self,g,id,prior.spec,now,true,clue and prior.hover)
     local n=g.pending[id]
     n.retry,n.hover=prior,prior.hover
     g.unzonedIDs[id]=true
+    g.waitingZone=g.waitingZone-1
     self.zoneReads=(self.zoneReads or 0)+1
     local a=g.summary
     a.zoneRetry=a.zoneRetry or {queued=0,confirmed=0,[g.clueKey or "harvest"]=0}
@@ -110,7 +121,10 @@ end
 function Survey:notify(event,units,now)
     local g=self.scene
     if not g or not g.plan.subject then return end
-    if event=="zone" and (not g.unzonedIDs or (self.zoneReads or 0)>=8) then return end
+    -- Consumed or invalidated IDs stay in the distinct count. Ignore
+    -- redundant Zone notifications before they can crowd out Full or
+    -- invalidation work and force an otherwise unnecessary roster pass.
+    if event=="zone" and ((g.waitingZone or 0)==0 or (self.zoneReads or 0)>=8) then return end
     self.stats.events=self.stats.events+1
     if self.eventFrame~=now then self.eventFrame,self.visited=now,0 end
     local count=0
@@ -129,7 +143,10 @@ function Survey:notify(event,units,now)
             if spec==g.zone then retryZone(self,g,id,now) end
         else
             -- Identity transitions invalidate the previous omission.
-            if g.unzonedIDs and g.unzonedIDs[id] then g.unzonedIDs[id]=true end
+            if g.unzonedIDs and type(g.unzonedIDs[id])=="table" then
+                g.unzonedIDs[id]=true
+                g.waitingZone=g.waitingZone-1
+            end
             if g.incompleteHover==id then g.incompleteHover=nil end
             local n=g.pending[id]
             if n then n.retry,n.hover=nil,nil end
@@ -209,7 +226,7 @@ local function compareSelection(g,members,details)
     if listed then a.listed=a.listed+1 end
     -- A hostile selection cannot corroborate a cursor over a neutral
     -- object. The field role also requires a current area and zone.
-    if g.clueKey=="prop" then return end
+    if g.clueKey=="prop" and not g.plan.hunt then return end
     local reason=taxi.discoveryHint(g.plan,t.name)
     if not reason then return end
     if reason=="name_variant" and g.plan.role and (not t.zone or not finite(t.coordY)
@@ -262,6 +279,11 @@ end
 local function seed(self,g,now)
     local full=not g.snapshot and g.normal.size==0 and now>=g.refresh
     local compare=g.base and not g.diff and now>=g.compareAt
+    -- When the full pass is due and only one normal slice remains,
+    -- let it finish. An interim comparison would spend the same List
+    -- call and postpone the full pass for another five seconds.
+    if compare and not full and not g.snapshot and now>=g.refresh
+        and g.normal.size<=self.batch/2 then return end
     if (full or compare) and now>=self.allowList then
         self.stats.lists=self.stats.lists+1
         self.allowList=now+retry
@@ -280,8 +302,12 @@ local function seed(self,g,now)
             -- on a normal list boundary. No new poll or zone allowance.
             local delayed=g.incompleteHover and g.incompleteHover==id
             g.incompleteHover=nil
-            if found and type(id)=="string" and id~="" and id~=g.actor
-                and (id~=g.hover or delayed) and list[id]==nil and not g.pending[id] then
+            local bound=found and type(id)=="string" and id~="" and id~=g.actor
+            local listed=bound and list[id]~=nil
+            if not found then clues.lookupErrors=clues.lookupErrors+1 end
+            if bound then clues.bound=clues.bound+1 end
+            if listed then clues.listed=clues.listed+1 end
+            if bound and not listed and (id~=g.hover or delayed) and not g.pending[id] then
                 if g.urgent.size<urgentCap then
                     insert(self,g,id,"mouseover",now,true)
                     g.pending[id].hover=true
@@ -462,16 +488,18 @@ local function bind(self,s,now)
             farXZ=0,far3D=0,candidate=0,distant=0,sweeps=0,pairs=0,rechecks=0,expired=0}
         self.book.stages[self.stageSlot]=g.summary
         -- One object category per scene. Both share the original list,
-        -- batch, retry and sample caps. An explicit tool, pickup from a
-        -- named source or ordinary destructible never enables this path.
+        -- batch, retry and sample caps. Plain Smash also permits an
+        -- attackable subject. Keep its original combat and selection
+        -- checks separate from any healthless prop under the pointer.
         if plan.mode=="collect" and plan.subject and plan.label:match("^harvest ")
             and lens.task.item==plan.subject and not lens.task.friendly then
             g.clueKey="harvest"
-        elseif plan.mode=="operate" and plan.subject and (plan.propOnly or plan.label:match("^sabotage ")) then
+        elseif plan.subject and ((plan.mode=="operate" and (plan.propOnly or plan.label:match("^sabotage ")))
+            or (plan.mode=="destructible" and plan.label:match("^smash "))) then
             g.clueKey="prop"
         end
         if g.clueKey then
-            g.clues={checks=0,hover=0,hints=0,zoned=0,examples={}}
+            g.clues={checks=0,bound=0,listed=0,lookupErrors=0,hover=0,hints=0,zoned=0,examples={}}
             g.summary[g.clueKey]=g.clues
         end
     end
@@ -505,7 +533,7 @@ local function unzoned(g,t,item,clue)
     if not a then
         a={distinctIDs=0,limitedIDs=false,xz=0,xyz=0,farXZ=0,far3D=0,inside=0,
             checked=0,hints=0,variants=0,hintXYZ=0,hintInside=0,examples={}}
-        g.summary.unzoned,g.unzonedIDs=a,{}
+        g.summary.unzoned,g.unzonedIDs,g.waitingZone=a,{},0
     end
     -- Private runtime IDs live only in the current queue generation.
     -- After the cap, the count is a lower bound. Samples still count.
@@ -513,8 +541,10 @@ local function unzoned(g,t,item,clue)
         if a.distinctIDs<64 then
             -- Retain identity only in the existing bounded scene set.
             -- No runtime keys or specifiers are serialized.
-            g.unzonedIDs[t.id]=#t.name<=64 and not t.owner and not t.offline and not t.pvp
-                and {name=t.name,template=t.type,spec=item.spec,hover=item.hover} or true
+            if #t.name<=64 and not t.owner and not t.offline and not t.pvp then
+                g.unzonedIDs[t.id]={name=t.name,template=t.type,spec=item.spec,hover=item.hover}
+                g.waitingZone=g.waitingZone+1
+            else g.unzonedIDs[t.id]=true end
             a.distinctIDs=a.distinctIDs+1
         else a.limitedIDs=true end
     end
@@ -540,7 +570,7 @@ local function unzoned(g,t,item,clue)
     -- Long distinct strings are expensive in Lua 5.1. Count skipped
     -- labels in namedNoZone but keep them out of the checked denominator.
     if t.owner or t.pvp or t.offline or #t.name>64 then return end
-    if g.clueKey=="prop" and not clue then return end
+    if g.clueKey=="prop" and not clue and (not g.plan.hunt or item.hover) then return end
     a.checked=a.checked+1
     local reason=taxi.discoveryHint(g.plan,t.name)
     if not reason or (reason=="name_variant" and g.plan.role) then return end
@@ -815,13 +845,14 @@ function Survey:update(s,now,start)
     end
     if now+1e-8>=self.due and (g.normal.first or g.urgent.first
         or (g.follow and g.sampleTime>g.follow.sample)) then
-        -- List is indivisible. If it already used most of the provisional
-        -- 250 us target, defer Detail to the next frame. Lists are spaced
-        -- by at least five seconds, so this cannot indefinitely defer IDs.
+        -- The panel supplies a real clock, but a whole roster call can
+        -- fit in one clock tick. Separate its bulk work from Detail even
+        -- then. The next update rechecks the deadline and eligibility.
+        -- Lists are at least five seconds apart, so this cannot starve IDs.
         local currentReal=start and Inspect.Time.Real()
         if self.stopReal and (not finite(currentReal) or currentReal<start or currentReal>=self.stopReal) then
             return
-        elseif before~=self.stats.lists and start and currentReal-start>=.00015 then
+        elseif before~=self.stats.lists and start then
             self.stats.deferred=self.stats.deferred+1
         else inspect(self,g,now) end
     end

@@ -376,17 +376,25 @@ local function measure(stats,start,event)
     end
 end
 
--- A passive minute ends at the first observed danger. Unlike Secure,
--- combat and a measured player zero are evidence to stop even when
--- another part of this observation fails. Keep the first stop and its
--- own position. The real deadline always wins over a late notification.
+-- Reuse both player reads even if another part of the sample fails.
+-- A boss can hurt the observer before the combat flag changes. Compare
+-- measured HP at the same scale, never across a role or zone change.
 local function watchPlayer(p)
     if not survey or not sameStudyOwner(p) then return end
-    local down=taxi.life(p)=="down"
-    if not (down or p.combat) or not inWindow() then return end
-    stopStudy(down and "player_down" or "combat")
+    local life,prior=taxi.life(p),survey.vitals
+    local reason=life=="down" and "player_down" or p.combat and "combat"
+    if not reason and life=="alive" and p.health<=p.healthMax then
+        if prior and prior.zone==p.zone and prior.role==p.role and prior.healthMax==p.healthMax
+            and p.health<prior.health then reason="health_loss" end
+        survey.vitals=p
+    end
+    if not reason or not inWindow() then return end
+    stopStudy(reason)
     study.interruption=taxi.recoveryPoint(p,Inspect.Time.Frame())
-    if down then print("RIFT Taxi   Survey stopped at zero HP. Check /rifttaxi recovery.")
+    if reason=="health_loss" then
+        study.interruption.previousHealth=prior.health
+        print("RIFT Taxi   Survey stopped after HP fell. Take control now.")
+    elseif reason=="player_down" then print("RIFT Taxi   Survey stopped at zero HP. Check /rifttaxi recovery.")
     else print("RIFT Taxi   Survey stopped for combat. Take control now.") end
 end
 
@@ -467,6 +475,7 @@ local function surveyCommand(verb)
         local details=Event.Unit and Event.Unit.Detail
         listen("zone",details and details.Zone)
         survey=taxi.newSurvey(8)
+        if current.health<=current.healthMax then survey.vitals=current end
         started=plan.subject
         survey.startedReal,survey.lastReal,survey.stopReal=start,start,start+studySeconds
         study,studyOwner=survey.book,taxi.current.player

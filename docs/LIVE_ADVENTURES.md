@@ -35,13 +35,17 @@ From 0.7.22, **At departure** means to check the IA travel prompt before looking
 
 The panel distinguishes total tracked hits from hits matched to the objective. A **Group event** can occur without personal credit. The visible IA panel says **Check activity** after 15 continuous seconds without moving a metre, casting, changing selection or recording a hit. Standing still through repeated defense hits is normal. A party counter change or combat flag alone cannot reset the reminder. It never sends input, judges participation or recovers control after a pause.
 
+On 0.7.23 a plain **Smash** task can also produce a private prop clue. Read the active tracker and checkbox before relying on a tooltip. A held tooltip in Hammerknell stayed at 8/15 as the tracker advanced to 14/15. Treat each new objective as a new search even if the room and model still look the same.
+
 ### Choosing a passive observation position
 
 Check the objective and all current highlights from a safe location. Look for a clear view of named objective NPCs, check for unrelated events and patrols, and confirm a clear retreat toward the landing. Keep away from a blind corner or gateway when you would have to cross an active event to see the objective. A distance to the edge measures the search area only. In the [Aqueduct attempt](IA_MAP_DISCOVERY.md#aqueduct-field-check) a hostile reached the player almost 15 m outside the highlight. If no safe position is available, preserve setup evidence with zero timed seconds and leave the timer off.
 
+Prepare the study and record the current start allowance while ungrouped. A reward can arrive before taking the teleport. If the task is unsuitable, leave promptly using the current menu text. A raid leader can see **Reset Instances** where **Leave Party** usually appears. Finish long reviews between groups. A checkpoint cannot leave a group during a pause.
+
 ### When a patrol reaches the observer
 
-With 0.7.16, the first observed player combat or measured zero HP stops a passive survey. The add-on reports the stop in the local console. The study stays off even if combat clears. Take control immediately. The add-on cannot fight or move during an observation. A stopped minute is spent. Preserve the elapsed time and the journal before starting anything else.
+Since 0.7.16, the first observed player combat or measured zero HP stops a passive survey. Version 0.7.23 also stops on a measured drop in positive HP for the same player, zone, role and maximum HP. The console reports the stop. Take control immediately. The add-on cannot fight, move or leave the group for you. Even outside the highlight a boss can still deal damage. A stopped minute is spent. Preserve the elapsed time and journal.
 
 ### Guardian death and return to Sanctum
 

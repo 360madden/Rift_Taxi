@@ -471,6 +471,26 @@ class CatalogTests(unittest.TestCase):
                              ["no_candidate", "no_named_units"])
             self.assertEqual(db.reasons(), {"survey_no_candidate": 1})
 
+    def test_measured_hp_loss_before_first_sweep_is_not_negative_evidence(self):
+        from scripts.ia_field.history import load_survey
+        raw = b'''RiftTaxiJournal={version=2,discovery={version=1,events=true,
+            stop="health_loss",stats={windowSeconds=60,elapsed=0.25,lists=0,rows=0},
+            interruption={zone="z1",previousHealth=88,health=68,healthMax=100},
+            rows={},stages={}}}'''
+        with Catalog(self.path) as db:
+            result = load_survey(db, raw, "1185")
+            self.assertEqual(result["stop"], "health_loss")
+            self.assertEqual(result["interruption"], dict(positioned=False, previousHealth=88,
+                                                          health=68, healthMax=100))
+            self.assertEqual(result["coverage"], [])
+            for old, bad in ((b"previousHealth=88,", b""), (b"88", b"101"), (b"88", b"true"),
+                             (b"68", b"88"), (b"68", b"90"), (b"68", b"0"),
+                             (b"healthMax=100", b"healthMax=0"), (b"0.25", b"60"),
+                             (b"health_loss", b"combat")):
+                with self.subTest(old=old, bad=bad), self.assertRaises(ValueError):
+                    load_survey(db, raw.replace(old, bad), "1185")
+            self.assertEqual(db.counts()["failure"], 0)
+
     def test_empty_search_keeps_marker_and_measured_window_but_never_promotes_it(self):
         from scripts.ia_field.history import load_survey
         # Simulate an IA where the subject was never even listed. Preserve

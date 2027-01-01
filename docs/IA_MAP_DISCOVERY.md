@@ -2,6 +2,8 @@
 
 **1 January 2027.** [Standard and Intrepid observations](IA_SURVEY_RESULTS.md#standard-and-intrepid-in-0722) informed the 0.7.22 offline replay. The [Ashora](#ashora-and-cape-jule) and [Aqueduct](#aqueduct-field-check) field checks below describe 0.7.19. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
 
+The [0.7.23 room review](#intrepid-rooms-in-0723) adds the 0.7.22 field evidence for Hammerknell Fortress and Mind of Madness.
+
 ## Reading the panel
 
 During an unlinked Instant Adventure, `/rifttaxi map` lists the search circles on the active objective. An asterisk marks the recommendation. The command uses a current sample less than 350 ms old and does no unit scan. The panel gives horizontal meters to the near edge, or **Inside** and the area number. `/rifttaxi status` gives the center, radius and any additional advice for the recommended circle. RIFT's map pair is X, Z. Y is elevation. Keep the original Y even if the ground below it differs.
@@ -40,6 +42,22 @@ A ground comparison needs a local band no more than 4 m tall and the player's Y 
 In Hammerknell, two player samples 2.84 m apart on the map differed in height by 12.08 m. For a measured site within the 24 m height band, 0.7.22 skips a direct approach when the rise or drop exceeds both 4 m and 45% of horizontal distance. This matches the navigator's walking limit. Taxi still checks other sites in the circle. The same check applies when finding or rechecking an unsolicited nearby IA approach. It leaves the current selection, defense and the circle itself intact. A center elevation or a terrain interval cannot identify a unit's floor.
 
 To review a departure point, compare pre-travel and destination samples of the same offer. Supply a confirmed waiting position to the [profile builder](../scripts/ia_field/README.md#reviewed-departure-points). The passive panel must be unlinked with no selection and no combat. The player must be within 24 m in 3D, on the same walking grade, in the recorded zone. If all open rows have absent or remote indicators, the panel skips roster work, withholds the survey start and points to the travel prompt. Any valid marker edge within 320 m, including a precise point or a second open bounty, or a malformed indicator cancels the shortcut. The 320 m bound is a travel budget. Search range and marker distances remain unchanged.
+
+### Intrepid rooms in 0.7.23
+
+The 0.7.22 field run used 54 journals. Rebuilding privately from 63 journals increased the offline profile from 43 to 58 stages and from 55 to 72 highlights. It retained the same 46 site leads and 9,464 terrain cells. The compiled Lua grew from 292,755 to 299,304 bytes. No scenery, observer position or group reward became a new destination.
+
+For 16 in-instance stage records, the new profile matched every one of 287 area appearances across 255 readings. The other four readings had no indicator. This checks reconstruction against the input journals. Reversing the indicator order preserved the choice. Each of 1,020 changes to quest, slot, wording or count and 1,020 changes to X, Y, Z or radius prevented the altered match. The Library tasks required either eight or eleven lanterns at the same circle. Barrel Bashers and Reclamation of Lost Souls each supplied two circles. An unmarked Lord Arak step kept no circle from its preceding button step.
+
+**Room geometry on build 1185.** The instance zone keys agreed independently with the two map records. Ten Hammerknell height fields agreed at all 1,677 paired vertices across 13 seams, but none matched the 41 distinct player positions. The height field at the vessel observation point lay 143.37 m above the player. Both Mind of Madness tiles failed the upward triangle check, leaving two more positions without terrain support. Keep the indoor floor unknown.
+
+Of 2,335 static placements in 12 room tiles, 2,322 passed decoding. Seven rotations and six unsupported references were excluded. Five tile names shared content with another instance namespace. The review checked the manifest row, stored name and shared metadata before accepting the extracted content.
+
+- In the Mason's Corridor, the closest bench origin was 10.65 m from the observer between two statues, about 0.06 m below the player. This agrees with the visual landmark. Of 51 similar vessel models inside the highlight, the nearest was 53.11 m away. The actual quest prop position remains unknown.
+- The Library circle included eight similarly named lantern models even on the visit requiring eleven. Neither Barrel Bashers circle contained a model matching the keg filter. A scenery count cannot establish availability or progress.
+- At the boss transition the centre moved only 0.44 m. The radius changed from 100 m to 20 m. The same observer went from 43.19 m inside to 36.99 m outside and still took damage. Recheck the task, hazards and floor at each transition.
+
+The [timed replay](IA_SURVEY_RESULTS.md#intrepid-vessel-study-and-0723) separates map overhead, unit discovery and client observations. All measurements use the working map scale.
 
 ### Cost and storage
 

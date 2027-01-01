@@ -64,7 +64,7 @@ def main() -> None:
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
-    saved_study, rosters, harvest, prop = discovery.execute(
+    saved_study, rosters, harvest, prop, smash = discovery.execute(
         harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
     assert "privateID" not in saved_study
     # Compare API counts and missed-event recovery using the installed
@@ -203,7 +203,8 @@ def main() -> None:
         print("Five roster shapes distinguished with unchanged scan budgets")
         # Broad-area, healthless objects remain private leads. A fresh
         # detail can resolve the zone without clearing action safeguards.
-        for kind, name, book in (("harvest", "Meadow Iris", harvest), ("prop", "Sealed Keg of Apples", prop)):
+        for kind, name, book in (("harvest", "Meadow Iris", harvest), ("prop", "Sealed Keg of Apples", prop),
+                                 ("prop", "Enchanted Vessel", smash)):
             raw = book.encode("utf-8")
             public, = load_survey(db, raw, "synthetic")["coverage"]
             _, _, archive = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())

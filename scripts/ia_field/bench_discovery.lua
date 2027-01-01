@@ -103,6 +103,10 @@ local function newTrial(case,mode,quantile,rate,options)
         return t
     end
     Inspect={System={Secure=function() return false end},Unit={}}
+    -- A coarse panel clock is deterministic even on a slow test host.
+    -- Leave the earlier unclocked comparisons available for replay.
+    local clocked=options and options.clocked
+    if clocked then Inspect.Time={Real=function() return now end} end
     function Inspect.Unit.List()
         r.lists=r.lists+1
         local out={}
@@ -226,7 +230,7 @@ local function newTrial(case,mode,quantile,rate,options)
             -- final in-window timestamp. Only the synthetic frame clock
             -- continues, and no resulting book is a real survey receipt.
             observer.stats.elapsed=math.min(now,59.999)
-            observer:update(not load and s or nil,now)
+            observer:update(not load and s or nil,now,clocked and now or nil)
             work=#events>0 or prior~=observer.scene or inDiff~=nil or prior and prior.cursor~=cursor
             if r.batches>batches then age=observer.stats.age end
             while slot~=observer.slot do
@@ -254,6 +258,7 @@ local function newTrial(case,mode,quantile,rate,options)
             r.overflows,r.errors=observer.stats.overflows,observer.stats.errors
             r.urgentRows,r.normalRows=observer.stats.urgentRows,observer.stats.normalRows
             r.urgentWait,r.cancelled=observer.stats.urgentWait,observer.stats.cancelled
+            if clocked then r.deferred=observer.stats.deferred end
             r.saved=#observer.book.rows
             -- Outside the measured slice, verify that even an empty
             -- roster exercised the timed observer capture path.

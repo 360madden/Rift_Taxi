@@ -775,6 +775,8 @@ do
     assert(started:find("survey on",1,true) and started:find("scouts",1,true),started)
     tick()
     local log=RiftTaxiJournal.discovery
+    assert(log.stats.lists==1 and log.stats.batches==0,"roster and detail reads shared a frame")
+    tick()
     assert(log and log.version==1 and log.stats.rows==6 and log.counts.candidate==2)
     assert(log.zoneEvents and handlers.zone)
     handlers.zone(nil,{unrelated=who.zone})
@@ -884,6 +886,68 @@ do
     Inspect.Time.Real=nil
     assert(slash("survey on"):find("clock",1,true),"missing clock is not a bounded session")
     Inspect.Time.Real=real
+    -- A boss can damage a passive observer before the combat flag.
+    -- Start from the command's fresh health, even on the first partial tick.
+    do
+        local hp,max,n=who.health,who.healthMax,reads
+        local list=Inspect.Quest.List
+        who.health,who.healthMax=100,100
+        tick()
+        who.health=88
+        assert(slash("survey on"):find("survey on",1,true))
+        local loss=RiftTaxiJournal.discovery
+        Inspect.Quest.List=function() return nil end
+        who.health=68
+        tick()
+        Inspect.Quest.List=list
+        assert(loss.stop=="health_loss","health fell before the combat flag")
+        local point=assert(loss.interruption)
+        assert(point.previousHealth==88 and point.health==68 and point.healthMax==100)
+        assert(point.zone==who.zone and point.x==who.coordX)
+        assert(reads==n and loss.stats.lists==0 and loss.stats.elapsed>0 and loss.stats.elapsed<60)
+        who.combat=true
+        tick()
+        who.combat=nil
+        assert(loss.stop=="health_loss" and reads==n)
+
+        -- Scaling can lower both numbers without damage. Healing raises
+        -- the comparison point. Use the second player read as well.
+        tick()
+        assert(slash("survey on"):find("survey on",1,true))
+        local scaled=RiftTaxiJournal.discovery
+        who.health,who.healthMax=35,50
+        tick()
+        who.health=45
+        tick()
+        assert(not scaled.stop)
+        local reader,seen=taxi.player,0
+        taxi.player=function()
+            seen=seen+1
+            local p=reader()
+            if seen==2 then p.health=40 end
+            return p
+        end
+        tick()
+        taxi.player=reader
+        assert(seen==2 and scaled.stop=="health_loss")
+        assert(scaled.interruption.previousHealth==45 and scaled.interruption.health==40)
+
+        -- A simultaneous flag takes precedence. An exact deadline beats both.
+        assert(slash("survey on"):find("survey on",1,true))
+        who.health,who.combat=39,true
+        tick()
+        assert(RiftTaxiJournal.discovery.stop=="combat" and not RiftTaxiJournal.discovery.interruption.previousHealth)
+        who.combat=nil
+        tick()
+        Inspect.Time.Real=function() return wall end
+        assert(slash("survey on"):find("survey on",1,true))
+        wall,who.health=wall+60,32
+        tick()
+        Inspect.Time.Real=real
+        assert(RiftTaxiJournal.discovery.stop=="time_limit" and not RiftTaxiJournal.discovery.interruption)
+        who.health,who.healthMax=hp,max
+        tick()
+    end
     -- A quiet slope is no guarantee the next patrol will miss it. Stop on
     -- the first observed combat sample. Never queue work while fighting,
     -- resurrect the minute after combat, or replace a saved stop on death.

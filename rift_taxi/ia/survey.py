@@ -185,6 +185,22 @@ def _unzoned_counts(table, detail):
     return dict(counts, limitedIDs=limited, examples=len(examples))
 
 
+def _prop_instruction(summary):
+    """Allow the passive object check without widening active target rules."""
+    label, mode = summary.get("label"), summary.get("mode")
+    if "harvest" in summary or not isinstance(label, str) or len(label) > 1024:
+        return False
+    if mode == "operate":
+        return bool(re.match(r"^\W*(?:#/#\W*)?(?:smash\W+open|sabotage)\W+\w", label, re.I))
+    if mode != "destructible":
+        return False
+    # The companion strips the count and punctuation before checking
+    # bare Smash. A tool clause or Smash open uses a different plan.
+    words = re.findall(r"[a-z0-9']+", label.lower())
+    return (len(words) >= 2 and words[0] == "smash" and words[1] != "open"
+            and "with" not in words and "using" not in words)
+
+
 def _object_clues(table, stage, private):
     """Validate broad-area clues without creating catalog notes or filling in zones.
 
@@ -192,9 +208,17 @@ def _object_clues(table, stage, private):
     can change by the time the object is seen. Preserve that distinction.
     """
     fields = "checks hover hints zoned"
+    # Older records measured only checks and new admissions. Absence
+    # of those admissions cannot reconstruct the underlying bindings.
+    outcomes = "bound listed lookupErrors"
+    if isinstance(table, dict) and any(k in table for k in outcomes.split()):
+        fields += " " + outcomes
     data = _counters(table, fields)
     if any(type(data.get(k)) is not int for k in fields.split()):
         raise ValueError("invalid object counts")
+    if "bound" in data and not (data["listed"] + data["hover"] <= data["bound"]
+                                 <= data["checks"] - data["lookupErrors"]):
+        raise ValueError("inconsistent mouseover counts")
     missing = stage.get("detail", {}).get("namedNoZone", 0)
     hints, zoned = data["hints"], data["zoned"]
     if (data["hover"] > data["checks"] or not 0 <= hints-zoned <= missing
@@ -265,6 +289,9 @@ def _selection_counts(table, stage):
     return counts
 
 
+_DANGER_STOPS = ("combat", "player_down", "health_loss")
+
+
 def _interruption(report, stop):
     """Validate the observer at an emergency stop. Withhold private XYZ.
 
@@ -273,16 +300,18 @@ def _interruption(report, stop):
     cannot describe a position. Never turn this observer into a unit.
     """
     point = report.get("interruption")
-    if stop not in ("combat", "player_down"):
+    if stop not in _DANGER_STOPS:
         if point is not None:
             raise ValueError("unexpected survey interruption")
         return None
     if (not isinstance(point, dict) or not isinstance(point.get("zone"), str)
             or not 0 < len(point["zone"]) <= 128):
         raise ValueError("missing survey interruption")
-    hp = _counters(point, "health healthMax")
+    hp = _counters(point, "health healthMax previousHealth")
     if (hp and ("health" not in hp or not hp.get("healthMax"))
-            or (hp.get("health") == 0) != (stop == "player_down")):
+            or (hp.get("health") == 0) != (stop == "player_down")
+            or ("previousHealth" in hp) != (stop == "health_loss")
+            or stop == "health_loss" and not 0 < hp["health"] < hp["previousHealth"] <= hp["healthMax"]):
         raise ValueError("inconsistent survey health")
     positioned = any(axis in point for axis in "xyz")
     if positioned and any(type(point.get(axis)) not in (int, float)
@@ -307,12 +336,12 @@ def _window(report):
     events, stop = report.get("events"), report.get("stop")
     if ((events is not None and type(events) is not bool)
             or stop not in (None, "off", "time_limit", "error", "clock", "display", "identity",
-                            "combat", "player_down")):
+                            *_DANGER_STOPS)):
         raise ValueError("bad survey termination")
     if "windowSeconds" in cost or "elapsed" in cost or stop is not None:
         if (cost.get("windowSeconds") != 60 or not 0 <= cost.get("elapsed", -1) <= 60
                 or stop == "time_limit" and cost["elapsed"] != 60
-                or stop in ("combat", "player_down") and cost["elapsed"] >= 60):
+                or stop in _DANGER_STOPS and cost["elapsed"] >= 60):
             raise ValueError("invalid survey interval")
     n, upper, tail = (cost.get(k, 0) for k in ("timed", "over250", "over500"))
     if any(type(v) is not int for v in (n, upper, tail)) or not tail <= upper <= n:
@@ -586,10 +615,7 @@ def inspect_survey(document, origin, *, positions=False):
         # Older Harvest-only records keep their original keys and totals.
         kind = "prop" if "prop" in summary else "harvest"
         if kind == "prop":
-            label = summary.get("label")
-            if ("harvest" in summary or summary.get("mode") != "operate"
-                    or not isinstance(label, str) or len(label) > 1024
-                    or not re.match(r"^\W*(?:#/#\W*)?(?:smash\W+open|sabotage)\W+\w", label, re.I)):
+            if not _prop_instruction(summary):
                 raise ValueError("invalid prop instruction")
         elif "harvest" in summary and summary.get("mode") != "collect":
             raise ValueError("invalid harvest mode")

@@ -2,6 +2,16 @@
 
 ## Current status, 1 January 2027 UTC
 
+**Last field version 0.7.22. The Intrepid run is closed.** A Corrupted Rune Vessel was visible with the matching tooltip. The group advanced to Soulrender Zilas. Combat interrupted the single 60-second window at 54.721 s. The last view confirmed full health in Sanctum, ungrouped, with no active IA or survey. The [field review](IA_SURVEY_RESULTS.md#intrepid-vessel-study-and-0723) records an earlier beam death and recovery, rewards before travel, a delayed group exit and the limits of the readings. Do not repeat a spent observation.
+
+**0.7.23 is offline only.** Plain Smash can supply private object clues without changing targeting. The [cursor and health records](IA_DEVELOPMENT_HISTORY.md#interpreting-cursor-checks-and-early-stops) distinguish missing IDs from list membership and health loss from death. The panel separates lists and detail batches across frames. The timed comparison retained matches at eight rows per batch and 48 per second. Crowd p99 is still above the 500 µs goal. See [reproduction](../scripts/ia_field/README.md#compare-the-timed-panel-path).
+
+The 662 focused tests, 2,318 full local tests, wheel, Lua, standalone CLI and 720 controller simulations passed. Both readers agreed on 63 journals and ten survey saves. The local history contains 144 stages and 953 samples. The [new private profile](IA_MAP_DISCOVERY.md#intrepid-rooms-in-0723) covers 58 stages and 72 circles. Indoor terrain and decorative placements supplied no new destinations. The wheel contains the empty default map. The field installation still has the 54-journal profile.
+
+The next useful field measurement requires a separate authorization. Observe one visible prop while the live tracker requests that object. Prefer a safe group already on a suitable stage. Confirm cursor binding, list membership, an independent zone and measured costs. Keep the [passive limits](LIVE_ADVENTURES.md#choosing-a-passive-observation-position). Personal completion and useful discovery beyond 120 m remain unverified. Continue with IA before dungeons.
+
+## Earlier status, 1 January 2027 UTC
+
 **IA 0.7.22 passed local offline validation.** The [build comparison and timings](IA_SURVEY_RESULTS.md#standard-and-intrepid-in-0722) cover [departure checks and stairs](IA_MAP_DISCOVERY.md#stairs-and-departure-points), [prop and role guidance](LIVE_ADVENTURES.md#reading-standard-and-intrepid-guidance) and [group evidence](IA_DEVELOPMENT_HISTORY.md#group-events-and-personal-evidence). Both timed comparisons held the survey at eight rows per batch and 48 per rolling second. The 2,314 local tests, wheel and Lua checks, standalone runtime and 720 controller simulations passed. Both readers agreed on 54 journals and nine survey saves.
 
 The last field installation was 0.7.21 with a private profile. No timed survey started during these checks. Preserve the private Standard journal archive and the separate manual Hammerknell record. A later save must be reviewed independently before associating an event or unit with those observations. The user retained control. Nothing in this change starts a session, deploys a profile or changes the game.

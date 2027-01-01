@@ -449,6 +449,10 @@ def _show(data, term):
                 kind = "Prop" if "prop" in stage else "Harvest"
                 term.line(f"{kind}   {objects['zoned']} zoned of {objects['hints']} clues   "
                           f"{objects['hover']} extra IDs from {objects['checks']} hover checks")
+                if "bound" in objects:
+                    missing = objects["checks"] - objects["bound"] - objects["lookupErrors"]
+                    term.line(f"Mouseover   bound {objects['bound']}   listed {objects['listed']}   "
+                              f"no ID {missing}   errors {objects['lookupErrors']}")
                 for clue in objects["examples"]:
                     status = "zone matched" if clue["zoneKnown"] else "zone unknown"
                     term.line(f"{kind} clue   {clue['name']}   {status}   XYZ {clue['xyz']}")
