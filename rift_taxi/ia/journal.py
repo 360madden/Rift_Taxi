@@ -254,6 +254,52 @@ def _point(data, *, marker=False):
     return xyz
 
 
+def post_ia_death(doc):
+    """Return only the observed sequence from the last incident in a save.
+
+    The last IA can be unfinished. Frame times order these points within
+    one UI session only. Never match them to a reward or infer damage.
+    """
+    record = doc.get("recovery")
+    if not isinstance(record, dict) or "afterIA" not in record:
+        return None
+    if doc.get("version") != 2 or "quest" in record or "slot" in record:
+        raise ValueError("Inconsistent death context.")
+    end = _number(doc.get("at"))
+    recent = record["afterIA"]
+    if not isinstance(recent, dict):
+        raise ValueError("Invalid prior IA.")
+    quest, zone = _keys({"id": recent.get("quest"), "zone": recent.get("zone")})
+    fields = {}
+    last = 0
+    for key in ("afterIA", "returnedHurt", "down", "alive", "home"):
+        if key not in record and key in ("returnedHurt", "alive", "home"):
+            continue
+        row = record.get(key)
+        if not isinstance(row, dict) or not re.fullmatch(r"z[0-9a-fA-F]{16}", str(row.get("zone"))):
+            raise ValueError("Invalid recovery sample.")
+        last = _number(row.get("at"), last, end)
+        maximum = _number(row.get("healthMax"), 1)
+        health = _number(row.get("health"))
+        if ((key == "down") != (health == 0)
+                or key == "returnedHurt" and (row["zone"] == zone or health >= maximum)
+                or key == "home" and "alive" not in fields):
+            raise ValueError("Inconsistent recovery sequence.")
+        point = dict(at=last, health=health, healthMax=maximum, zone=row["zone"])
+        if any(axis in row for axis in "xyz"):
+            point["feet"] = _point(row)
+        if "location" in row:
+            point["location"] = _text(row["location"], 128)
+        fields[key] = point
+    if fields["down"]["at"]-fields["afterIA"]["at"] > 30:
+        raise ValueError("Death outside the recent IA window.")
+    fields["afterIA"]["quest"] = quest
+    if "slot" in recent:
+        slot = recent["slot"]
+        fields["afterIA"]["slot"] = _text(slot, 64) if isinstance(slot, str) else _number(slot, 0, 65534, integer=True)
+    return fields
+
+
 def _stage(row, *, change=False):
     """Extract only bounded factual fields. Never interpret feet as a target."""
     if row is None:

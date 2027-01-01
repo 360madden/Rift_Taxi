@@ -58,7 +58,7 @@ def _read(file: Path):
     if bar:
         _require(all(row[-1]["serverTime"] is None or row[-1]["serverTime"] < bar["serverTime"]+1
                      for row in rows), "A quest event is later than the saved bar.")
-    return hashlib.sha256(raw).hexdigest(), owner, rows, bar
+    return hashlib.sha256(raw).hexdigest(), owner, rows, bar, journal.post_ia_death(doc)
 
 
 def _overlap(before, after) -> int:
@@ -90,7 +90,7 @@ def _endpoints(data):
 
 
 def _load(file: Path, before: Path | None = None) -> dict:
-    digest, owner, rows, bar = _read(file)
+    digest, owner, rows, bar, death = _read(file)
     events = [dict(event=i, quest=e["quest"], zone=e["zone"], name=e["name"], feet=e["finishFeet"],
                    serverTime=e["serverTime"], objectiveHits=e["objectiveHits"], hits=e["hits"])
               for i, (*_, e) in enumerate(rows, 1)]
@@ -98,10 +98,12 @@ def _load(file: Path, before: Path | None = None) -> dict:
         if "experience" in record:
             event["experience"] = _changes(record["experience"])
     data = dict(snapshot=digest, gameInputSent=False, scope="journal", events=events)
+    if death:
+        data["postIADeath"] = death
     if bar:
         data["savedBar"] = bar
     if before is not None:
-        baseline, prior_owner, prior, start = _read(before)
+        baseline, prior_owner, prior, start, _ = _read(before)
         _require(owner == prior_owner and digest != baseline,
                  "Use two distinct journal snapshots from the same character and shard.")
         data.update(baseline=baseline, retained=_overlap(prior, rows), scope="journal difference")
@@ -131,6 +133,39 @@ def _receipt(row, first, last, *, finale=False):
     _require(state in ("unknown", "reward", "denied", "cache"))
     _require(amount is None or (state == "reward" and type(amount) is int and amount >= 0))
     return n
+
+
+def _sensitivity(times, windows, net, events):
+    """Shift all known server times together to expose clock boundaries.
+
+    A one-second change can move the same finish to a different bar.
+    Include unselected neighbors when checking the edges. Suppress any
+    alternative sum that would silently change the set of completions.
+    """
+    affected = set()
+
+    def shifted(offset):
+        indices, covered = set(), True
+        for event in events:
+            t = event["serverTime"]
+            if t is None:
+                continue
+            original, moved = bisect_left(times, t), bisect_left(times, t+offset)
+            before, after = 0 < original < len(times), 0 < moved < len(times)
+            if original != moved and (before or after):
+                affected.add(event["event"])
+            if before != after:
+                covered = False
+            if after:
+                indices.add(moved-1)
+        amount = sum(windows[i]["gain"] for i in indices) if covered and net is not None else None
+        return amount, covered
+
+    earlier, left = shifted(-1)
+    later, right = shifted(1)
+    if affected:
+        return dict(events=sorted(affected), earlierXP=earlier, laterXP=later,
+                    earlierCoverage=left, laterCoverage=right)
 
 
 def _timing(times, bars, net, events, first, last):
@@ -169,6 +204,8 @@ def _timing(times, bars, net, events, first, last):
         if net is not None:
             amount = sum(w["gain"] for w in matched)
             result.update(xpInFinishIntervals=amount, xpOutsideFinishIntervals=net-amount)
+        if offsets := _sensitivity(times, windows, net, events):
+            result["clockSensitivity"] = offsets
     return result
 
 
@@ -252,6 +289,13 @@ def _apply(data: dict, notes: dict):
 def _show(data, term):
     term.line("IA outcomes   /   Private, read only")
     term.line("Snapshot "+data["snapshot"])
+    if death := data.get("postIADeath"):
+        down, prior = death["down"], death["afterIA"]
+        place = down.get("location", down["zone"])
+        term.line(f"Latest saved incident   Death in {place} {down['at']-prior['at']:.1f} s after the last IA reading.")
+        term.line("This snapshot alone cannot place the incident in a selected XP window or identify its cause.")
+        if hurt := death.get("returnedHurt"):
+            term.line(f"After transfer   {hurt['health']} / {hurt['healthMax']} HP")
     if "baseline" in data:
         term.line("Baseline "+data["baseline"])
         term.line(f"Retained earlier events   {data['retained']}")
@@ -278,6 +322,7 @@ def _show(data, term):
         term.rows({"Shared completions": str(book["questsCompleted"]),
                    "Personal credit": str(book["questsCredited"]),
                    "Denied": str(book["questsDenied"]),
+                   "Unconfirmed": str(book["questsCompleted"]-book["questsCredited"]-book["questsDenied"]),
                    "Chain end": "observed" if book["chainCompleted"] else "unknown",
                    "Chain credit": book["chainCredit"],
                    "Net XP": str(book["xpGained"]) if book["xpGained"] is not None else "unknown",
@@ -297,6 +342,14 @@ def _show(data, term):
                            "XP in those intervals": str(timing["xpInFinishIntervals"]),
                            "XP outside them": str(timing["xpOutsideFinishIntervals"])})
                 term.line("Intervals with a finish can include other XP.")
+            if check := timing.get("clockSensitivity"):
+                term.line("Moving server events by one second changes which intervals contain a finish.")
+                for side in ("earlier", "later"):
+                    total = check[side+"XP"]
+                    value = f"{total} XP" if total is not None else "unknown"
+                    if not check[side+"Coverage"]:
+                        value = "different set of events"
+                    term.line(f"One second {side}   {value}")
     else:
         term.line("Shared events only. Personal rewards and XP need separate evidence.")
     if any("experience" in e for e in data["events"]):

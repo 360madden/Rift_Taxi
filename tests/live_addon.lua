@@ -361,6 +361,103 @@ Inspect = {
         Detail=function(id) if type(id)=="table" then return details end return details[id] end}},
 }
 loadModule("recovery")
+do
+    -- Arrival in a city and surviving a return are different checks.
+    -- The tested Plaza shares its zone with the rest of the capital.
+    local city=player("returning")
+    city.zone,city.locationName="z487C9102D2EA79BE","Tavril Plaza"
+    local s=sample(0,city,{})
+    s.abilities.home={id="home",name="Soul Recall",
+        description="Returns you to your recall point in Sanctum."}
+    local function advice() return taxi.recoveryGuide(s,city)[1] end
+    assert(advice():find("Alive in Sanctum",1,true),"Plaza credited as away")
+    city.zone="unconfirmed"
+    assert(advice():find("Wait",1,true),"mixed transfer suggested a second recall")
+    city.locationName="Sanctum Watch"
+    assert(advice():find("Cast Soul Recall",1,true))
+    city.zone="z487C9102D2EA79BE"
+    assert(not advice():find("Alive in Sanctum",1,true))
+    city.locationName,city.health="Tavril Plaza",0
+    assert(advice():find("Respawn",1,true))
+    city.health=nil
+    assert(advice():find("Wait",1,true))
+end
+do
+    -- Exercise the lost interval between dropping the IA and a death in
+    -- town. Use a private instance so no incident leaks into the panel.
+    local function rehearsal()
+        local api={sameOwner=taxi.sameOwner}
+        assert(loadfile("rift_taxi/addon/RiftTaxi/recovery.lua"))({},api)
+        local person=player("late")
+        person.role,person.locationName,person.zone=1,"Hall","z0000000100000002"
+        local activeQuest=quest("q0000000300000004",1,3)
+        local function read(at,active)
+            local s=sample(at,person,{})
+            if active==true then s.quest,s.index=activeQuest,3
+            elseif active=="two" then s.ambiguous=true
+            elseif active=="ordinary" then s.personal=regular end
+            return api.observeRecovery(s,false),s.recoveryGuide
+        end
+        return person,read
+    end
+    local original,lines=print,{}
+    print=function(text) lines[#lines+1]=text end
+    local person,read=rehearsal()
+    person.health,person.healthMax=12000,15000
+    assert(not read(10,true))
+    person.zone,person.locationName,person.coordX="z487C9102D2EA79BE","Tavril Plaza",75
+    person.health,person.healthMax=nil,nil
+    assert(not read(14) and #lines==0)
+    person.health,person.healthMax=87,100
+    assert(not read(15))
+    person.health=77
+    assert(not read(18))
+    person.health=0
+    local incident,guide=read(25)
+    assert(incident and guide and guide[1]:find("Respawn",1,true),"death after IA exit was missed")
+    assert(not incident.quest and not incident.slot and incident.down.at==25)
+    assert(incident.down.zone==person.zone and incident.down.x==75)
+    local prior=assert(incident.afterIA)
+    assert(prior.quest=="q0000000300000004" and prior.slot==3 and prior.at==10)
+    assert(prior.zone=="z0000000100000002" and prior.x==2 and prior.health==12000 and prior.healthMax==15000)
+    assert(incident.returnedHurt.at==15 and incident.returnedHurt.health==87)
+    assert(incident.returnedHurt.zone==person.zone and incident.returnedHurt.x==75)
+    assert(lines[1]:find("Check health",1,true) and #lines==4,"missing or repeated warning")
+    assert(read(26)==incident and #lines==4)
+    person.locationName,person.coordX,person.health="Sanctum Watch",40,50
+    assert(read(55)==incident and incident.alive.at==55 and not incident.home)
+    person.locationName,person.coordX="Sanctum of the Vigil",88
+    assert(read(98)==incident and incident.home.x==88)
+    assert(incident.down.x==75 and incident.alive.x==40 and incident.afterIA.x==2)
+    historyForPython[6]={version=2,at=98,player=player("late"),recovery=incident}
+    person.health=0
+    local old,stale=read(99)
+    assert(old==incident and not stale)
+    for _,case in ipairs({"id","name","shard","calling","role","clock","late","two","ordinary"}) do
+        local p,step=rehearsal()
+        assert(not step(10,case=="ordinary" and "ordinary" or true))
+        if case=="late" then
+            for i=11,40 do assert(not step(i)) end
+        elseif case=="two" then assert(not step(11,"two"))
+        elseif case=="clock" then assert(not step(14))
+        elseif case~="ordinary" then p[case]="other" end
+        p.health=0
+        assert(not step(case=="late" and 40.01 or 12),case)
+    end
+    local p,step=rehearsal()
+    assert(not step(1,true))
+    p.health=0
+    local direct=assert(step(3,true))
+    assert(direct.quest=="q0000000300000004" and direct.slot==3 and not direct.afterIA)
+    local same,again=rehearsal()
+    same.locationName=""
+    assert(not again(1,true))
+    same.health=0
+    local late=assert(again(31))
+    assert(late.afterIA and not late.quest and not late.returnedHurt)
+    assert(not late.down.location and not late.afterIA.location,"empty location on a transfer")
+    print=original
+end
 loadModule("experience")
 loadModule("client")
 loadModule("discovery")
@@ -637,7 +734,7 @@ do
         completions=state.log,changes=state.changes})
     historyForPython[2]="RiftTaxiJournal="..literal({version=2,player=who,
         completions=many.completions,changes={}})
-    for i=4,5 do historyForPython[i]="RiftTaxiJournal="..literal(historyForPython[i]) end
+    for i=4,6 do historyForPython[i]="RiftTaxiJournal="..literal(historyForPython[i]) end
     -- Both rings full and every layout replaced. Bound duplicate geometry
     -- across all changes so the offline inert reader still accepts the save.
     for i=1,384 do

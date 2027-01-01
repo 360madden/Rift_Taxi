@@ -2,7 +2,11 @@
 
 ## Current status, 1 January 2027 UTC
 
-**0.7.25 is the current offline candidate.** The [save comparison](IA_DEVELOPMENT_HISTORY.md#read-the-xp-bar-from-the-two-saves) now reads optional XP bars from two unmentored saves outside IA. Count the whole interval including queue, travel and recovery. Verify personal credit separately. The Lua 5.1 harness, standalone wheel, 89 focused tests and 2,412 local regression tests passed. The simulator measured identical player, quest and XP query counts during play compared with 0.7.24. An eligible save adds two player checks and one XP read. The save callback and frame cost still need live verification. No deployment or gameplay change.
+**0.7.26 is the current offline candidate.** [Check health after a return](LIVE_ADVENTURES.md#guardian-death-and-return-to-sanctum). The last setup on 0.7.23 ended after a death in town. Recovery and normal health were verified in Sanctum. The survey had never started. No automatic retry. A 30-second watch now covers injuries on transfer and late deaths using existing player readings. [Review whole-run XP](IA_DEVELOPMENT_HISTORY.md#measure-xp-per-minute) with time through recovery and separate completion receipts. A one-second shift can move a quest event between different XP intervals. The review flags that uncertainty while preserving the net gain.
+
+The 0.7.26 Lua 5.1 and standalone wheel checks, 93 focused tests and 2,416 local regressions passed. Against 0.7.25 the simulator measured unchanged player, quest and XP query counts in 13 cases including active combat and transfers. The 64 simulated deaths after transfer were recorded. This has no live verification yet.
+
+**0.7.25 introduced the [save comparison](IA_DEVELOPMENT_HISTORY.md#read-the-xp-bar-from-the-two-saves)** with optional XP bars from two unmentored saves outside IA. Include queue, travel and recovery. Verify personal credit separately. Compared with 0.7.24 an eligible save adds two player checks and one XP read. The save callback and frame cost still need live verification.
 
 **Compare the complete measurement window.** [Two bracketing saves](IA_DEVELOPMENT_HISTORY.md#compare-a-whole-run-between-two-saves) can identify new shared events without selecting rows by hand. Keep personal XP totals even if no new finish appeared. A Library approach recorded five counter advances, additional XP, one attacker, zero objective hits and no quest finish. The same title in the Halls of Shaping needs a different room. Use the exact assignment wording. No live collector change in this comparison.
 

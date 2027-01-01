@@ -22,7 +22,10 @@ end
 -- Keep partial coordinates out of the journal even in a loading frame.
 function taxi.recoveryPoint(p,at)
     local point={zone=p.zone,at=at}
-    if type(p.locationName)=="string" and #p.locationName<=128 then point.location=p.locationName end
+    local label=p.locationName
+    if type(label)=="string" and #label<=128 and label:find("%S") and not label:find("%c") then
+        point.location=label
+    end
     if taxi.life(p) then point.health,point.healthMax=p.health,p.healthMax end
     if coord(p.coordX) and coord(p.coordY) and coord(p.coordZ) then
         point.x,point.y,point.z=p.coordX,p.coordY,p.coordZ
@@ -60,6 +63,11 @@ function taxi.recoveryGuide(s,p)
         return down
     end
     if p.locationName=="Sanctum of the Vigil" or p.locationName=="Sanctum" then return home end
+    -- A transfer may publish the old location with the new zone. The
+    -- observed Plaza is in the capital, while Sanctum Watch is outside.
+    if p.locationName=="Tavril Plaza" then
+        return p.zone=="z487C9102D2EA79BE" and home or unknown
+    end
     if not s or not taxi.sameOwner(s.player,p) or taxi.life(s.player)~=state
         or type(p.locationName)~="string" or p.locationName==""
         or p.locationName~=s.player.locationName then return unknown end
@@ -77,6 +85,38 @@ function taxi.recoveryGuide(s,p)
     return check
 end
 
+local function changed(a,p)
+    return a.id~=p.id or a.name~=p.name or a.shard~=p.shard or a.calling~=p.calling
+end
+
+-- An IA can disappear before the last damage arrives. Keep just one
+-- recent player sample across a transfer. The limit runs from the last
+-- IA frame, never from an idle tick, a group change or a warning. This
+-- only associates observations in time. It cannot identify the attacker.
+local recent,lastTick,hurt
+local function watchExit(s,p,state)
+    if recent and (s.at<lastTick or s.at-recent.at>30 or s.ambiguous
+        or changed(recent,p) or recent.role~=p.role) then
+        recent,hurt=nil,nil
+    end
+    if s.quest and not s.ambiguous and state=="alive" then
+        -- Copy the few fields we need into a scratch table. No growing
+        -- history or references to mutable quest and player tables.
+        recent=recent or {}
+        recent.id,recent.name,recent.shard,recent.calling=p.id,p.name,p.shard,p.calling
+        recent.at,recent.role,recent.quest,recent.slot=s.at,p.role,s.quest.id,s.index
+        recent.zone,recent.locationName=p.zone,p.locationName
+        recent.coordX,recent.coordY,recent.coordZ=p.coordX,p.coordY,p.coordZ
+        recent.health,recent.healthMax=p.health,p.healthMax
+        hurt=nil
+    elseif recent and not hurt and state=="alive" and p.zone~=recent.zone
+        and p.health<p.healthMax then
+        hurt=taxi.recoveryPoint(p,s.at)
+        print("RIFT Taxi   Check health after the IA transfer. You are below full HP.")
+    end
+    lastTick=s.at
+end
+
 -- Review one same-character incident through transfers. Keep the first
 -- down, first positive HP and first home samples separate. No inferred
 -- graveyard from a change of zone, no claim about who took each step.
@@ -84,14 +124,20 @@ end
 local owner,record,pending,announced
 function taxi.observeRecovery(s,watching)
     local p=s.player
-    if owner and (owner.id~=p.id or owner.name~=p.name or owner.shard~=p.shard
-        or owner.calling~=p.calling or s.at<owner.at) then
+    if owner and (changed(owner,p) or s.at<owner.at) then
         owner,record,pending,announced=nil,nil,nil,nil
     end
     local state=taxi.life(p)
-    if state=="down" and (s.quest or watching or pending) and (not pending or record.alive) then
+    if recent or s.quest then watchExit(s,p,state) end
+    if state=="down" and (s.quest or watching or pending or recent) and (not pending or record.alive) then
         owner={id=p.id,name=p.name,shard=p.shard,calling=p.calling,at=s.at}
         record={down=taxi.recoveryPoint(p,s.at),quest=s.quest and s.quest.id,slot=s.quest and s.index}
+        if recent and not s.quest then
+            record.afterIA=taxi.recoveryPoint(recent,recent.at)
+            record.afterIA.quest,record.afterIA.slot=recent.quest,recent.slot
+            record.returnedHurt=hurt
+        end
+        recent,hurt=nil,nil
         pending,announced=true,{}
     end
     if not pending then return record end

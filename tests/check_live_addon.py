@@ -193,6 +193,16 @@ def main() -> None:
         saved = results._load(after, before)
         assert not saved["events"]
         assert saved["savedWindow"] == dict(seconds=60, xpGained=24, xpPerMinute=24)
+        # A death on the return trip can happen without a quest finish.
+        after.write_bytes(archived[6].encode("utf-8"))
+        record = results._load(after)
+        assert not record["events"] and "credit" not in record
+        incident = record["postIADeath"]
+        assert incident["afterIA"]["quest"] == "q0000000300000004"
+        assert incident["returnedHurt"]["health"] == 87
+        assert incident["down"]["feet"] == [75, 0, 2]
+        assert incident["alive"]["feet"] == [40, 0, 2]
+        assert incident["home"]["feet"] == [88, 0, 2]
 
         review = load_survey(db, saved_study.encode("utf-8"), "synthetic")
         # Both offline consumers must agree on the same actual Lua book.

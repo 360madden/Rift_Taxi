@@ -58,6 +58,40 @@ class OutcomeTests(TestCase):
         self.assertNotIn("credit", data)
         self.assertEqual(list(self.root.iterdir()), [self.journal])
 
+    def test_recent_ia_death_survives_a_quest_change_without_becoming_credit(self):
+        field = 'zone="z0000000100000002"'
+        city = 'zone="z0000000100000003"'
+        note = ('at=924,recovery={afterIA={' + field + ',at=905,quest="q0000000300000004",slot="3",'
+                'health=125000,healthMax=125000,x=2,y=1,z=3},returnedHurt={' + city +
+                ',at=910,health=870,healthMax=1000},down={' + city +
+                ',at=922,health=0,healthMax=1000,location="Town",x=30,y=10,z=25}},')
+        self.journal.write_text(saved().replace("player=", note+"player="), encoding="utf8")
+        report = self.check()
+        self.assertEqual(len(report["events"]), 2)
+        self.assertNotIn("credit", report)
+        incident = report["postIADeath"]
+        self.assertEqual(incident["afterIA"]["slot"], "3")
+        self.assertEqual(incident["afterIA"]["feet"], [2, 1, 3])
+        self.assertEqual(incident["down"]["feet"], [30, 10, 25])
+        self.assertEqual(incident["down"]["location"], "Town")
+        self.assertEqual(incident["returnedHurt"]["health"], 870)
+        self.assertNotIn("home", incident)
+        code, text, _ = invoke("ia", "research", "--journal", str(self.journal), "--outcome")
+        self.assertEqual(code, 0)
+        self.assertIn("17.0 s", text)
+        self.assertIn("Town", text)
+        for old, new in (("at=905", "at=890"), ("at=910", "at=923"), ("at=922", "at=925"),
+                         ("health=0", "health=1"), ("health=870", "health=1000"), ("x=30", "junk=30"),
+                         ("q0000000300000004", "invalid"), ("Town", "hidden\\nline"),
+                         ("slot=\"3\"", "slot=false"), (city, field)):
+            with self.subTest(old=old):
+                self.journal.write_text(saved().replace("player=", note.replace(old, new)+"player="),
+                                        encoding="utf8")
+                self.check(error=True)
+        # Older records can describe a death with an active quest.
+        self.journal.write_text(saved().replace("player=", "recovery={down={at=3}},player="), encoding="utf8")
+        self.assertNotIn("postIADeath", self.check())
+
     def test_measured_xp_independent_from_a_paid_quest_a_denial_and_the_chain(self):
         data = self.check(self.data)
         self.assertEqual(data["scope"], "observed window")
@@ -147,6 +181,49 @@ class OutcomeTests(TestCase):
         self.assertIn("23.33", out)
         self.assertIn("XP per minute", out)
         self.assertIn("can include other XP", out)
+
+    def test_boundary_warning_shifts_all_finishes_together_and_preserves_net_gain(self):
+        # One shared second is also the last bar before the visible change
+        # of quest. A one-second offset moves the finish to a different bar.
+        notes = dict(self.data, first=2, receipts=[], barTimes=[1782215038, 1782215060, 1782215066, 1782215200],
+                     bars=[[36, 100, 9000], [36, 166, 9000], [36, 2121, 9000], [36, 6501, 9000]])
+        report = self.check(notes)
+        timing = report["timing"]
+        self.assertEqual(timing["xpInFinishIntervals"], 66)
+        self.assertEqual(timing["clockSensitivity"], dict(events=[2], earlierXP=66, laterXP=1955,
+                                                          earlierCoverage=True, laterCoverage=True))
+        self.assertEqual(report["credit"]["xpGained"], 6401)
+        self.assertEqual(report["credit"]["questsCredited"], 0)
+        code, text, _ = invoke("ia", "research", "--journal", str(self.journal),
+                               "--outcome", str(self.notes), width=60)
+        self.assertEqual(code, 0)
+        self.assertIn("one second", text)
+        self.assertIn("1955", text)
+        self.assertIn("Unconfirmed", text)
+        self.assertLessEqual(max(map(len, text.splitlines())), 60)
+        # The event stays in the same interval. No warning is needed.
+        notes["barTimes"][1] -= 2
+        self.assertNotIn("clockSensitivity", self.check(notes)["timing"])
+
+    def test_time_shift_never_borrows_a_finish_from_another_window(self):
+        late = dict(self.data, first=2, receipts=[], barTimes=[1782215000, 1782215060])
+        timing = self.check(late)["timing"]
+        # Moving earlier finish 1 forward would include an unselected
+        # event. Moving finish 2 forward would also lose a selected one.
+        self.assertEqual(timing["clockSensitivity"], dict(events=[1, 2], earlierXP=70, laterXP=None,
+                                                          earlierCoverage=True, laterCoverage=False))
+        self.assertEqual(timing["intervals"][0]["events"], [2])
+        self.assertEqual(timing["xpPerMinute"], 70)
+        r = self.check(dict(late, bars=[[34, 90, 100], [36, 80, 130]]))
+        self.assertIsNone(r["timing"]["clockSensitivity"]["earlierXP"])
+
+    def test_two_finishes_cannot_double_count_shifted_bars(self):
+        notes = dict(self.data, barTimes=[1782214900, 1782215000, 1782215090],
+                     bars=[[34, 90, 100], [34, 95, 100], [35, 60, 120]])
+        timing = self.check(notes)["timing"]
+        self.assertEqual(timing["xpInFinishIntervals"], 70)
+        self.assertEqual(timing["clockSensitivity"]["laterXP"], 65)
+        self.assertEqual(timing["clockSensitivity"]["events"], [1])
 
     def test_invalid_time_bounds_cannot_reassign_an_event_or_omit_it_from_coverage(self):
         self.assertNotIn("timing", self.check(self.data))

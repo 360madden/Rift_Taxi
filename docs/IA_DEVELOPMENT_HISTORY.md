@@ -87,6 +87,12 @@ The `timing` report divides **net XP** by the full elapsed time. It also places 
 
 Without a server time for a selected finish the split stays unknown, but the window can still yield a rate. If a bar difference cannot be reconstructed, net XP and the rate stay unknown. Preserve any earlier notes and use a separate copy for timed comparisons.
 
+If shifting the server clock by one second in either direction changes the intervals, `timing.clockSensitivity` lists the affected event numbers. The earlier and later totals each count every overlapping interval once. A shift across the first or last reading may change the event set, including a previously excluded neighbor. That direction reports a coverage change and no alternative total. This check measures sensitivity to rounding. Actual clock differences and notification delays can be larger. Never pick the offset that gives the greatest award.
+
+**Charge recovery to the run.** Keep the first reading before queueing and the last one after normal health returns. In one field visit, the visible completion and the next hunt appeared between the same two XP readings. A single second moved the apparent finish from an ordinary gain to a much larger one. Neither interval proves the amount paid for that quest. The net XP is unchanged, while including the time recovering from a death sharply lowers XP per minute.
+
+Starting with 0.7.26, `postIADeath` can describe the last death observed within 30 seconds of losing the IA, even when no quest finished. It preserves the previous quest and observer position in `afterIA`, then `returnedHurt` when available, `down`, and any later `alive` and `home` readings. A time gives the add-on frame clock within that session. Do not compare it to Unix timestamps or subtract clocks across reloads. The record belongs to the latest save and can predate a chosen XP window. Neither the cause of death nor a reward follows from these samples. Older journals can lack the incident altogether.
+
 ### XP readings around an IA quest
 
 Starting with the 0.7.24 add-on, `--outcome` also displays optional experience observations from the selected character journal. The same recorder serves Standard and Intrepid. An older save can still be reviewed with independent receipts and bar readings.
