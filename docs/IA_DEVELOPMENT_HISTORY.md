@@ -10,6 +10,38 @@ Field and transfer receipts already persist in the private launcher directory. T
 
 For a passive IA, preserve the study with its original stage and marker set. Version 0.7.17 adds [selection comparisons](../scripts/ia_field/README.md#selected-unit-comparisons). A nameplate, selected unit, returned detail and credited action describe different evidence. Retain their positions separately. The [Kingsward visit](IA_SURVEY_RESULTS.md#halcyon-gates) illustrates why a nearby selection cannot identify an earlier anonymous survey row.
 
+## Review XP and personal credit
+
+Use one unchanged private copy of the character journal and a small local JSON file. This read-only report works for Standard and Intrepid. It does not open the game, launcher directory or history database. Keep the files and the resulting locations private.
+
+```powershell
+python -B taxi.py ia research --journal .\saved.lua --outcome --json
+python -B taxi.py ia research --journal .\saved.lua --outcome .\notes.json --json
+```
+
+The first command prints the snapshot SHA-256 and numbered group completions. Choose a consecutive interval from **one observed run**. Verify the times, full quest IDs, zone and locations against your notes. The observer's position can still be in town. If the group changed, travel failed, or the journal rolled over, review the windows separately. The tool cannot recover a missing event or tell when an unobserved group changed.
+
+Save the following example as `notes.json` with your digest, event numbers and observations substituted.
+
+```json
+{
+  "snapshot": "replace with the 64 hexadecimal characters from the first report",
+  "first": 1,
+  "last": 2,
+  "bars": [[34, 90, 100], [35, 60, 120]],
+  "receipts": [
+    {"event": 1, "evidence": "denied", "notice": true},
+    {"event": 2, "evidence": "reward", "xp": 25}
+  ]
+}
+```
+
+- Each bar holds the character's unmentored level, current XP and bar maximum in time order. Include the starting and ending bars and one reading in each intervening level. Missing data can leave the gain unknown. This example crosses a level for a net gain of 70 XP. Only 25 XP are attributed, leaving 45 unassigned. Never add a receipt to the measured gain.
+- Provide at most one combined receipt per event. Use `unknown` or omit it when only the group completion is established. A provisional participation message sets `notice`. Use `denied` for an explicit denial, `cache` for an attributable personal cache and `reward` for an explicit personal award. Only a reward may include itemized `xp`. A bar change can also include kills or discovery. The reported hits describe the journal sample, which does not count every interaction.
+- Only when you independently witnessed the end of the **whole sequence**, add a top-level `"finale": {"event": 2, "evidence": "unknown"}` with the last event number. Record a separate personal receipt there if one was observed. Never copy the final quest reward into both places. A last boss, queue prompt, departure or end of file alone supplies no such evidence.
+
+The report rejects mismatched snapshots and inconsistent entries. The notes are observations supplied by the reviewer. The [Hammerknell exercises](IA_HAMMERKNELL.md) demonstrate how to handle delayed receipts and zero-hit group completions without sending game input.
+
 ## Everyday use
 
 Run from a checkout, or replace `python -B taxi.py` with `rift-taxi` for an installed wheel. Each uses the archive beside its own managed run directory.

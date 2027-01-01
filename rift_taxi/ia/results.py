@@ -1,0 +1,143 @@
+"""Read-only event and XP review for either type of Instant Adventure.
+
+A cumulative journal may span many groups, reloads and play sessions. It
+does not record personal XP. Treat a selected window as an observer's
+claim, bind it to one immutable snapshot, and preserve each server event
+by its 1-based position. Never import the notes into the source database.
+"""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+from . import journal, runs
+from .credit import Adventure, Binding, XP
+
+
+def _require(ok, text="Check the fields and values in the private IA notes."):
+    if not ok:
+        raise ValueError(text)
+
+
+def _load(file: Path) -> dict:
+    _require(runs._plain(file), "Choose a regular copy of one character journal.")
+    with file.open("rb") as stream:
+        raw = stream.read(journal.MAX_BYTES+1)
+    rows, _ = journal.evidence(raw)
+    _require(len(set(row[0] for row in rows)) == len(rows), "Duplicate IA completion in the saved journal.")
+    events = [dict(event=i, quest=e["quest"], zone=e["zone"], name=e["name"], feet=e["finishFeet"],
+                   serverTime=e["serverTime"], objectiveHits=e["objectiveHits"], hits=e["hits"])
+              for i, (*_, e) in enumerate(rows, 1)]
+    return dict(snapshot=hashlib.sha256(raw).hexdigest(), gameInputSent=False, scope="journal", events=events)
+
+
+def _receipt(row, first, last, *, finale=False):
+    """The evidence kind determines what a numeric amount can mean.
+
+    A participation notice is inherently provisional. A cache can confirm a
+    reward but has no numeric XP content. Require separately itemized XP.
+    """
+    allowed = {"event", "evidence", "xp"} if finale else {"event", "evidence", "xp", "notice"}
+    _require(type(row) is dict and row.keys() <= allowed)
+    n, state, amount = row.get("event"), row.get("evidence"), row.get("xp")
+    _require(type(n) is int and first <= n <= last and type(row.get("notice", False)) is bool)
+    _require(state in ("unknown", "reward", "denied", "cache"))
+    _require(amount is None or (state == "reward" and type(amount) is int and amount >= 0))
+    return n
+
+
+def _apply(data: dict, notes: dict):
+    _require(notes.get("snapshot") == data["snapshot"], "The notes do not match this journal snapshot.")
+    _require(notes.keys() <= {"snapshot", "first", "last", "bars", "receipts", "finale"})
+    first, last = notes.get("first"), notes.get("last")
+    _require(type(first) is int and type(last) is int and 1 <= first <= last <= len(data["events"]),
+             "Choose a contiguous interval of displayed event numbers.")
+    events = data["events"][first-1:last]
+    stamps = [e["serverTime"] for e in events if e["serverTime"] is not None]
+    _require(stamps == sorted(stamps), "The event interval is out of order.")
+    rows, receipts = notes.get("receipts", []), {}
+    _require(type(rows) is list and len(rows) <= len(events))
+    for row in rows:
+        event = _receipt(row, first, last)
+        _require(event not in receipts, "Use one combined personal receipt per quest.")
+        receipts[event] = row
+    bars = notes.get("bars", [])
+    _require(type(bars) is list and len(bars) <= 256
+             and all(type(p) is list and len(p) == 3 for p in bars))
+    readings = [XP(*bar) for bar in bars]
+
+    # Never derive an action count from hits or treat one server quest
+    # event as another player's participation. A repeating quest ID gets
+    # a new occurrence even in the same zone.
+    for index, event in enumerate(events, 1):
+        key = Binding("journal owner", data["snapshot"], f"{first}-{last}", index, event["zone"],
+                      "q"+event["quest"][1:].upper())
+        if index == 1:
+            book = Adventure(key, readings[0] if readings else None)
+        else:
+            book.advance(key)
+        note = receipts.get(event["event"], {})
+        state = note.get("evidence", "unknown")
+        if note.get("notice"):
+            book.participating(key)
+        _require(book.confirm(key, personal_actions=None))
+        if state == "denied":
+            book.deny(key)
+        if state in ("cache", "reward"):
+            book.award(key, note.get("xp"))
+    # Only an explicit observed end of this sequence qualifies. The
+    # last event in a file by itself has no terminal meaning.
+    if "finale" in notes:
+        end = notes["finale"]
+        _receipt(end, last, last, finale=True)
+        _require(book.finish(key))
+        if end["evidence"] == "denied":
+            book.deny_chain(key)
+        if end["evidence"] in ("cache", "reward"):
+            book.award_chain(key, end.get("xp"))
+    credit = book.summary(readings[-1] if len(readings) >= 2 else None, intermediate=tuple(readings[1:-1]))
+    for event, settled in zip(events, credit["events"]):
+        settled["event"] = event["event"]
+    data.update(scope="observed window", events=events, credit=credit,
+                source="Journal events with observer-supplied personal evidence and XP")
+
+
+def _show(data, term):
+    term.line("IA outcomes   /   Private, read only")
+    term.line("Snapshot "+data["snapshot"])
+    if "credit" in data:
+        book = data["credit"]
+        term.line("Personal receipts and XP are from observer notes.")
+        term.rows({"Shared completions": str(book["questsCompleted"]),
+                   "Personal credit": str(book["questsCredited"]),
+                   "Denied": str(book["questsDenied"]),
+                   "Chain end": "observed" if book["chainCompleted"] else "unknown",
+                   "Chain credit": book["chainCredit"],
+                   "Net XP": str(book["xpGained"]) if book["xpGained"] is not None else "unknown",
+                   "Itemized XP": str(book["xpAttributed"]),
+                   "Other XP": str(book["xpUnassigned"]) if book["xpUnassigned"] is not None else "unknown"})
+        if book["xpReconciled"] is False:
+            term.line("Check receipts. Itemized XP exceeds the bar change.")
+    else:
+        term.line("Shared events only. Personal rewards and XP need separate evidence.")
+    for i, event in enumerate(data["events"]):
+        state = data["credit"]["events"][i]["credit"] if "credit" in data else "unknown"
+        term.line(f"#{event['event']}   {event['name']}   {state}")
+        if event["feet"]:
+            term.line(f"Observer XYZ   {event['feet']}")
+
+
+def review(args, term):
+    """Divert before opening any archive. No default path, database or client."""
+    _require(len(args.journal) == 1 and not (args.folder or args.sync or args.check or args.report
+             or args.before_point or args.offset) and args.limit == 20,
+             "Use --outcome with one --journal and no index, export or paging options.")
+    try:
+        data = _load(args.journal[0])
+        if args.outcome is not True:
+            _apply(data, runs.record(args.outcome))
+    except (OSError, UnicodeError, RecursionError, KeyError, TypeError, IndexError, ArithmeticError) as exc:
+        raise ValueError("Could not read the private journal or notes.") from exc
+    if not args.json:
+        _show(data, term)
+    return data

@@ -45,6 +45,10 @@ PRACTICE_SCENARIOS = {
     "winterguard": ("Winterguard Assassins", "Clear an angled wall and find all eight enemies from a standing start."),
     "gustriders": ("Rimetaloned Gustriders", "Clear a wildcat, round cover, defeat six enemies and the empowered target."),
     "snow-furies": ("Snow Furies", "Close on an out-of-range patrol, get past cover and defeat eight enemies."),
+    "murdantix": ("Murdantix", "Use a side approach, wait for the door, descend the stairs and face the boss."),
+    "hammerknell": ("Hammerknell", "Practice each known Intrepid assignment and room variant independently."),
+    "hammerknell-chain": ("Hammerknell chain", "Follow an example quest sequence through a modeled finale."),
+    "hammerknell-group": ("Hammerknell group", "Check shared completions and synthetic XP with zero actions."),
     "movement": ("Movement", "Follow a guide around three bends while holding forward."),
     "missing-credit": ("No quest credit", "Withhold quest credit after the rescue to check the timeout."),
 }
@@ -155,6 +159,8 @@ def options(argv: list[str]) -> argparse.Namespace:
         parser.add_argument("--check", action="store_true",
                             help="compare original receipts and replay with the index, read only")
         detail = parser.add_mutually_exclusive_group()
+        detail.add_argument("--outcome", nargs="?", type=Path, const=True, metavar="NOTES.json",
+                            help="read one --journal without importing, optionally apply private XP notes")
         detail.add_argument("--case", type=int, metavar="ID", help="show one route, targets and actions")
         detail.add_argument("--survey", type=int, metavar="ID",
                             help="show one survey snapshot, search evidence and saved locations")
@@ -339,6 +345,9 @@ def practice_data(args: argparse.Namespace) -> dict:
     if args.scenario == "gustriders":
         from .gustriders import Gustriders
         return Gustriders(args.style).run()
+    if args.scenario in ("murdantix", "hammerknell", "hammerknell-chain", "hammerknell-group"):
+        from .hammer_lab import rehearse
+        return rehearse(args.style, args.scenario)
     if args.scenario == "snow-furies":
         from .snow_furies import SnowFuries
         return SnowFuries(args.style, facing=getattr(args, "facing", False),
@@ -382,7 +391,15 @@ def _practice(args, term):
         term.line(label+"    /    "+result["reason"], code="1;32" if result["modelCompleted"] else "1;33")
         if sight := result.get("sight"):
             term.line(f"Predicted cover    {sight['plans']} plans, {sight['openings']} openings")
-        term.rows({"Travel": f"{result['travel']:.1f} units, {result['turns']} turns",
+        if book := result.get("credit"):
+            term.rows({"Quest events": str(book["questsCompleted"]),
+                       "Personal credit": str(book["questsCredited"]),
+                       "Chain credit": book["chainCredit"].capitalize(),
+                       "Example XP": str(book["xpGained"])+" (synthetic)",
+                       "From quests": str(book["questXPAttributed"]),
+                       "From chain": str(book["chainXP"]) if book["chainXP"] is not None else "Unknown"})
+        unit = result.get("distanceUnit", "units")
+        term.rows({"Travel": f"{result['travel']:.1f} {unit}, {result['turns']} turns",
                    "Combat": f"{result['casts']} casts, {result['playerHits']} hits, "
                              f"{result['objectiveHits']} on named targets",
                    "Placements": str(result["placements"]),
@@ -618,6 +635,9 @@ def run(argv: list[str]) -> int:
             if (args.command == "last" and args.verify_hunt
                     and data["verification"]["allKillStepsMatched"] is not True):
                 code = 1
+        elif args.command == "research" and args.outcome is not None:
+            from .results import review
+            data = review(args, term)
         elif args.command == "research":
             from .research import review
             data = review(args, term)

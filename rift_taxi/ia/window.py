@@ -595,7 +595,12 @@ class Window:
                             f"{data['playerHits']} hits   /   {data['objectiveHits']} on named targets")
                 extra = (commands.items_held(data) if data["itemsHeld"] else f"Self-heals   {data['heals']}")
                 interactions = "1 interaction" if data["interactions"] == 1 else f"{data['interactions']} interactions"
-                summary = f"{data['travel']:.1f} units   /   {activity}\n{interactions}   /   {extra}"
+                if credit := data.get("credit"):
+                    activity = (f"{credit['questsCompleted']} quest events   /   "
+                                f"{credit['questsCredited']} credited")
+                    extra = f"{credit['xpGained']} synthetic XP"
+                unit = data.get("distanceUnit", "units")
+                summary = f"{data['travel']:.1f} {unit}   /   {activity}\n{interactions}   /   {extra}"
             self.show(head+f"   /   {data['seconds']:.1f} s", summary+"\n"+data["reason"].capitalize()+".",
                       self.green if ok else self.amber)
             return

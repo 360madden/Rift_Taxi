@@ -96,6 +96,9 @@ class WindowTests(TestCase):
                 ("Goblin War Council", "council", ("6 hits", "4 on named targets")),
                 ("Winterguard Assassins", "winterguard", ("16 hits", "16 on named targets")),
                 ("Rimetaloned Gustriders", "gustriders", ("68 hits", "60 on named targets")),
+                ("Murdantix", "murdantix", ("4 hits", " m ")),
+                ("Hammerknell group", "hammerknell-group", ("5 quest events", "5 credited", "synthetic XP")),
+                ("Hammerknell chain", "hammerknell-chain", ("5 quest events", "5 credited", "synthetic XP")),
                 ("Movement", "movement", ("running turns", "released")),
                 ("No quest credit", "missing-credit", ("4 hits",))):
             app.reach.get.return_value = "Melee"

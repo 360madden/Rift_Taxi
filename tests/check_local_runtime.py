@@ -92,6 +92,14 @@ def exercise(runtime: Path):
     assert (village["firstTotal"], village["lastTotal"], village["distinctObjectiveTargets"]) == (6, 1, 7)
     assert village["playerHits"] == 68 and village["objectiveHits"] == 60
     assert village["killStageCounts"] == [6, 1]
+    # Exercise the two-level approach and a separate zero-action chain
+    # in the installed standard-library-only package, outside the checkout.
+    boss = json.loads(run("ia", "practice", "--scenario", "murdantix", "--json"))
+    assert boss["modelCompleted"] and not boss["gameInputSent"] and boss["defeated"] == ["Murdantix"]
+    assert boss["replans"] > 0 and boss["objectiveHits"] > 0 and boss["contacts"] == 0
+    group = json.loads(run("ia", "practice", "--scenario", "hammerknell-group", "--json"))
+    assert group["modelCompleted"] and not group["gameInputSent"] and group["personalActions"] == 0
+    assert group["credit"]["chainCredited"] and group["credit"]["xpReconciled"]
     for name, held in (("drill", {"gem": 8}), ("probe", {"bellygem": 10}), ("defense", {})):
         field = json.loads(run("ia", "practice", "--scenario", name, "--json"))
         assert field["modelCompleted"] and not field["gameInputSent"] and field["itemsHeld"] == held
@@ -105,6 +113,19 @@ def exercise(runtime: Path):
     # development scripts, a game, optional libraries or a writable home.
     history = json.loads(run("ia", "research", "--json"))
     assert history["totals"]["attempts"] == history["totals"]["journalEvents"] == 0
+    saved = runtime.parent/"practice.lua"
+    saved.write_text('RiftTaxiJournal={version=2,player={id="A",name="B",shard="C"},'
+                     'completions={{id="q0000000300000004",zone="z0000000100000002",name="Example",'
+                     'source="Event.Quest.Complete",started=1,at=2,hits=0,damage=0}}}', encoding="utf8")
+    args = ("ia", "research", "--journal", str(saved), "--outcome")
+    group = json.loads(run(*args, "--json"))
+    assert not group["gameInputSent"] and "credit" not in group and len(group["events"]) == 1
+    notes = runtime.parent/"notes.json"
+    notes.write_text(json.dumps(dict(snapshot=group["snapshot"], first=1, last=1,
+                                     bars=[[2, 9, 10], [3, 6, 20]])), encoding="utf8")
+    observed = json.loads(run(*args, str(notes), "--json"))["credit"]
+    assert observed["xpGained"] == 7 and observed["questsCredited"] == 0 and not observed["chainCompleted"]
+    assert not (installation.run_directory().parent/"ia-research.sqlite3").exists()
     # The self-contained report must use only files bundled in the wheel.
     report = runtime.parent/"empty.html"
     run("ia", "research", "--report", str(report))

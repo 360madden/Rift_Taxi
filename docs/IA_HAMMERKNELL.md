@@ -1,0 +1,87 @@
+# Hammerknell Intrepid Adventures
+
+Measure **personal credit for each completed adventure and the change in the player's XP**. Keep contributions, group completions, individual rewards and any observed end of a longer sequence separate. The offline practice environment exercises decisions and failure handling. It has no access to a game client or account.
+
+## Try it locally
+
+Use Python 3.14 from the checkout or replace `python -B taxi.py` with `rift-taxi` in an installed wheel.
+
+```powershell
+python -B taxi.py ia practice --scenario murdantix
+python -B taxi.py ia practice --scenario murdantix --style melee --json
+python -B taxi.py ia practice --scenario hammerknell
+python -B taxi.py ia practice --scenario hammerknell-chain --json
+python -B taxi.py ia practice --scenario hammerknell-group --json
+```
+
+The Windows practice selector offers the same choices. All four produce `SYNTHETIC_MODEL_ONLY` results with `gameInputSent=false`. The add-on, live movement, activation and targeting rules are unchanged. The new modules do no work on a live frame. No private journal, terrain file or client installation is required.
+
+| Scenario | What to inspect |
+| --- | --- |
+| `murdantix` | Side route, door state, stair approach, new hazard, healing, attack ranges, defeat and the later matching event. |
+| `hammerknell` | Independent cases for the supported assignments. Each begins in a fresh scene. A recorded quest never carries a target or supply into another. |
+| `hammerknell-chain` | One example sequence with active decisions, separate player rewards and an explicitly simulated finale. |
+| `hammerknell-group` | The same assignments with synthetic group completions during passive observation. Inspect actions, quest receipts and end credit independently. |
+
+The two sequence examples use Lost Treasures of Hammerknell, Murdantix, Dark Idolatry, Inquisitor Garau and Akylios. Their order, timing, ten XP per example quest and seven XP for an additional example receipt are deliberately artificial. The last event in a journal, a boss death, a quiet tracker or another teleport prompt cannot establish a finale.
+
+## How to measure success
+
+[Gamigo's overview](https://support.gamigo.com/en/support/solutions/articles/201000105424-rift-instant-adventures) describes daily bonus XP per completed adventure quest, scaling and a chance of other rewards. [CADRIFT's levelling guide](https://www.cadrift.net/gameplay/character/levelling/) describes repeated travel, groups and bosses. Neither establishes a universal credit radius, a minimum hit count or a guaranteed separate payout for the entire sequence.
+
+1. Keep an unmentored character XP reading just before entry and another at the end. Retain intermediate readings across level-ups. A mentor level change can look much larger than actual progress.
+2. Match each shared completion to its full quest key, observer zone and occurrence using the journal. Preserve the final player coordinates, any matching objective hits, and the exact tracker slot. A late join can have an entire line checked off already.
+3. Record a personal reward or explicit denial for that occurrence separately. A positive participation message can arrive in town and later be revoked. No recorded damage is compatible with credit. Missing evidence stays unknown. A reward with no XP breakdown can confirm credit without explaining the bar change.
+4. Keep the total net XP, itemized quest XP, additional confirmed XP and unresolved difference visible. Combat, exploration and group activity can all happen in the same measurement window. Avoid counting one award as both a final quest and an additional bonus.
+5. When there is an explicit end to a longer sequence, record it and its individual outcome separately. Stop on withdrawal, removal, a warning, loss of identity, death or uncertain recovery. Preserve earlier confirmed events.
+
+Use the [private outcome command](IA_DEVELOPMENT_HISTORY.md#review-xp-and-personal-credit) for Standard or Intrepid journals. It never opens the history database or writes to the journal. Run the [development archive](IA_DEVELOPMENT_HISTORY.md#everyday-use) separately to preserve maps and stage evidence.
+
+## Assignment coverage
+
+The [catalogue](../rift_taxi/ia/hammerknell.py) has 50 observed English quest titles with 54 room or wording variants. A title can refer to more than one room or first instruction. The 72 slots represent 71 distinct combinations of title, slot and instruction. Two variants share a second line. A replay of the first 58 field checks and prior saved history found 63 combinations directly in saved stage or completion records. The other eight use secondary lines checked against the public quest pages. This is the known sample. Unseen variants, other languages, new game builds and different activities require new evidence.
+
+| Task | Decision exercised |
+| --- | --- |
+| Named bosses | Match a fresh hostile to the assigned name. [Murdantix](https://rift.magelo.com/en/quest/196906250/Murdantix) is in the Great Hall. The paired [Rune King Molinar assignment](https://rift.magelo.com/en/quest/935542965/Rune-King-Molinar) requires both the king and Prince Dollin in either order. |
+| Multiple targets | [Inquisitor Garau](https://rift.magelo.com/en/quest/1203653830/Inquisitor-Garau) has separate crawler, construct and boss lines. Skip finished slots. Resist selecting an unrelated closer unit. |
+| Different wording | One [Cultists quest](https://rift.magelo.com/en/quest/970700647/Abyssal-Darktide-Cultists) requests Cultists, [another](https://rift.magelo.com/en/quest/1367529839/Abyssal-Darktide-Cultists) requests Minions. A differently named Warblade needs the current Cultists tooltip and progress in the model. The live add-on retains its existing advisory only. |
+| Encounter mechanics | Test a time-limited interrupt of Devour on an eligible [Akylios](https://rift.magelo.com/en/quest/1861851103/Akylios). [Historical Intrepid hotfix notes](https://riftgrate.wordpress.com/2015/05/13/rift-3-2-hotfix-6/) inform the exercise. They do not calibrate current damage, cast timing, waves or positioning. |
+| Defense | Confirm membership in the active wave. An invader banner can appear before the Wardstone assignment ends. Keep assisted damage distinct from hits on the named target. |
+| Interactions | Test two matching fresh hover samples and a modeled prop cast for a keg or vessel, supply before use for [Death Icons](https://rift.magelo.com/en/quest/1578971973/Dark-Idolatry), a lootable corpse for ore, and a separate delivery after picking up a weapon. A cancelled cast supplies nothing. |
+| Replacements | Validate the next destination and two advancing samples. Discard the previous selection and pending cast. A group event can preempt an action. A missing quest event stops the exercise. |
+
+All 74 local Hammerknell quest IDs in that replay had a matching public title and observed instruction. Treat exact full local keys as private. Use the public records for wording, with no imports of NPC spawns, reward amounts or route coordinates. The public [raid listing](https://rift.magelo.com/en/zone/1056255872/Hammerknell-Fortress), [Chronicle](https://rift.magelo.com/en/zone/2069368566/Intrepid-Chronicle-Hammerknell-Fortress) and [Valeri Prime quest](https://rift.magelo.com/en/quest/1779334336/Valeri-Prime) illustrate why a shared room name or a similar boss name is insufficient.
+
+## Approach and safety
+
+Coordinates use XYZ in metres with Y vertical. [Map guidance](IA_MAP_DISCOVERY.md) explains horizontal distance to the edge of the highlighted areas. A marker is a search region. Its elevation may be well above the observed floor. The [offline approach graph](../rift_taxi/ia/approach.py) accepts independently supported directed edges and checks body clearance, stair entry, gates, active obstacles and reach. There is no inferred connection between two surfaces stacked at the same XZ.
+
+- Evaluate all supplied circles. A current local vertical probe can distinguish the player's observed floor from a staircase at the same XZ. Keep the source marker and the witnessed height separate. Reject missing or competing support. This cannot locate an object.
+- Static surfaces are checked during construction. Search a room only after a goal, obstacle or passage change. A historical hint can improve a candidate's score by at most 3 m. It cannot bypass a closed door, an unavailable direction, wrong height, missing support or range.
+- Treat an opening door and a descending lift as dynamic. Keep a near-side stop. Feed the next waypoint only after the previous motion settles. Distinguish a click intercepted by a player or corpse from no movement, movement away and an unexpected climb. None alone proves a collision.
+- At the end of travel, require an independently verified candidate with the correct role and occurrence. A lantern, rubble, pillar, corpse or door on the right tile alone supplies no action. Keep the two-second missing-target stop and the 150-second limit confined to the practice environment.
+
+The synthetic long entrance reflects an observed horizontal separation of about 97.3 m and an 11.75 m drop to the Murdantix marker. All waypoints, solids, actor dimensions, waits, enemy positions, damage and cast timings are fixtures. Other exercises use a short final approach with successive candidates at a shared modeled location. A fresh admission represents a new scene. No live transfer, navmesh, boss kill, timed prop action, recovery or XP farming is demonstrated by those fixtures.
+
+## Reproduce the checks
+
+```powershell
+python -B -m unittest discover -s tests -p "test_ia_hammer*.py" -v
+python -B -m unittest discover -s tests -p "test_ia_window.py" -v
+```
+
+To reproduce a partially completed assignment programmatically, pass counters in original tracker order. A missing count uses the small synthetic default. A full count on first sight cannot manufacture a completion. The available failure fixtures and mixed chains are shown in [the lab tests](../tests/test_ia_hammer_lab.py).
+
+```python
+from rift_taxi.ia.hammerknell import CASES
+from rift_taxi.ia.hammer_lab import exercise
+
+task = next(c for c in CASES if c.title == "Tomb Scavengers")
+result = exercise(task, progress=((16, 16), (3, 4)))
+assert result["alreadyDone"] == [1]
+assert result["defeated"] == ["Crypt Overseer"]
+assert result["gameEvent"] and not result["gameInputSent"]
+```
+
+A new live observation needs the current objective, verified arrival, a safe position and the appropriate scope described in [live adventures](LIVE_ADVENTURES.md). Keep all intervention decisions outside passive sampling.

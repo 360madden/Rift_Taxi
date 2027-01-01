@@ -2,6 +2,14 @@
 
 ## Current status, 1 January 2027 UTC
 
+**Intrepid IA on 0.7.23.** The field installation now has the private profile built from 63 earlier journals. The add-on was reloaded and recovery verified in Sanctum. Consult the local field checkpoint for the state of the single passive observation. Do not infer permission for another observation from a saved journal. The earlier 0.7.22 window was spent. Live play remains separate from the offline work below.
+
+**Prioritize measured player outcomes.** [Review group events, receipts and net XP](IA_DEVELOPMENT_HISTORY.md#review-xp-and-personal-credit) for a single continuous Standard or Intrepid run. A historical interval includes personal boss caches, a denial despite increasing XP and several unknown outcomes. A group completion in town can leave the bar unchanged. No independent final sequence receipt or fixed credit radius was established.
+
+The [Hammerknell practice guide](IA_HAMMERKNELL.md) covers 54 known cases, including a long Murdantix approach and active and group-driven sequence examples. The 66 focused tests, 2,384 local regression tests and standalone wheel checks passed. Scenarios and example rewards are synthetic. No new live targeting, combat, interaction, movement or background work is enabled. Confirm future cases against the exact tracker and current floor. Personal credit in live autonomous play, distant objective discovery beyond 120 m and live Hammerknell completion remain open. Keep dungeons deferred.
+
+## Before the 0.7.23 deployment, 1 January 2027 UTC
+
 **Last field version 0.7.22. The Intrepid run is closed.** A Corrupted Rune Vessel was visible with the matching tooltip. The group advanced to Soulrender Zilas. Combat interrupted the single 60-second window at 54.721 s. The last view confirmed full health in Sanctum, ungrouped, with no active IA or survey. The [field review](IA_SURVEY_RESULTS.md#intrepid-vessel-study-and-0723) records an earlier beam death and recovery, rewards before travel, a delayed group exit and the limits of the readings. Do not repeat a spent observation.
 
 **0.7.23 is offline only.** Plain Smash can supply private object clues without changing targeting. The [cursor and health records](IA_DEVELOPMENT_HISTORY.md#interpreting-cursor-checks-and-early-stops) distinguish missing IDs from list membership and health loss from death. The panel separates lists and detail batches across frames. The timed comparison retained matches at eight rows per batch and 48 per second. Crowd p99 is still above the 500 µs goal. See [reproduction](../scripts/ia_field/README.md#compare-the-timed-panel-path).

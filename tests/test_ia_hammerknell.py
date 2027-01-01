@@ -1,0 +1,84 @@
+"""Exercise the offline Hammerknell resolver against independent field cases."""
+from unittest import TestCase
+
+from rift_taxi.ia import hammerknell as hk
+from rift_taxi.ia.link import Kind
+
+
+class AssignmentTests(TestCase):
+    def test_two_molinar_targets_and_two_different_primes(self):
+        king = hk.resolve("Rune King Molinar", 1,
+                          "Kill Rune King Molinar and Prince Dollin in the Throne of the Rune King")
+        self.assertEqual(king.names, ("Rune King Molinar", "Prince Dollin"))
+        self.assertEqual(king.room, "Throne of the Rune King")
+        self.assertEqual(king.kind, Kind.KILL)
+        valeri = hk.resolve("Valeri Prime", 1, "Kill Valeri Prime in the Great Hall")
+        self.assertEqual(valeri.names, ("Valeri Prime",))
+        self.assertIsNone(hk.resolve("Valeri Prime", 1, "Kill Vladmal Prime in the Great Hall"))
+        self.assertEqual(hk.resolve("Akylios", 1, "Defeat Akylios in the Stoneborn Harbor").names,
+                         ("Akylios",))
+
+    def test_name_alone_and_whole_quest_progress_are_insufficient(self):
+        for slot, task in ((0, "Kill Murdantix in the Great Hall"), (True, "Kill Murdantix in the Great Hall"),
+                           (2, "Kill Murdantix in the Great Hall"), (1, "Kill Murdantix in the Harbor"),
+                           (1, "Kill Murdantix in the Great Hall and wait"), (1, "Kill Armored Murdantix"),
+                           (1, ""), (1, None)):
+            self.assertIsNone(hk.resolve("Murdantix", slot, task), task)
+        self.assertIsNone(hk.resolve("Unknown", 1, "Kill Murdantix in the Great Hall"))
+        self.assertEqual(hk.resolve("Murdantix", 1, "Kill Murdantix in the Great Hall").names, ("Murdantix",))
+
+    def test_garau_requires_distinct_slots_not_three_boss_attacks(self):
+        lines = ("Kill the Infused Crawlers in the Construct Foundry 2/7",
+                 "Kill the Awakened Constructs #/#", "Kill Inquisitor Garau")
+        self.assertEqual([hk.resolve("Inquisitor Garau", i, line).names for i, line in enumerate(lines, 1)],
+                         [("Infused Crawler",), ("Awakened Construct",), ("Inquisitor Garau",)])
+        self.assertIsNone(hk.resolve("Inquisitor Garau", 1, lines[-1]))
+
+    def test_incomplete_history_and_different_venues(self):
+        for room in ("Great Hall", "Throne of the Rune King"):
+            for count in ("", " #/#", " 0/1", " 3/10", " 15/15"):
+                task = hk.resolve("Lost Treasures of Hammerknell", 1, "Collect Lost Treasure in the "+room+count)
+                self.assertEqual((task.names, task.room), (("Lost Treasure",), room))
+        for count in (" -2/9", " 0/0", " 15/1", " 2/3 4/5", " 0/9 in the Great Hall"):
+            self.assertIsNone(hk.resolve("Corrupted Rune Vessels", 1,
+                                        "Smash Corrupted Rune Vessels in the Mason's Corridor"+count))
+        self.assertEqual(hk.resolve("Revoking the Abyssal Claim", 1,
+                                    "Destroy the Abyssal Totems defiling the Stoneborn Harbor").names,
+                         ("Abyssal Totem",))
+
+    def test_do_not_drop_the_second_line_or_use_a_carried_item_before_pickup(self):
+        step = hk.resolve("Dark Idolatry", 2, "Use Explosive Barrels to blowup Death Icons in the Mausoleum 1/8")
+        self.assertEqual((step.kind, step.names, step.item), (Kind.USE, ("Death Icon",), "Explosive Barrel"))
+        self.assertEqual(hk.resolve("Risen Minions of Death in Hammerknell", 2, "Kill Runebone Commanders").names,
+                         ("Runebone Commander",))
+        self.assertEqual(hk.resolve("Corpse Harvester", 2, "Kill Bone Weavers").names, ("Bone Weaver",))
+
+    def test_same_subject_can_be_first_or_second(self):
+        task = "Kill Runevoid Tormentors 2/8"
+        self.assertEqual(hk.resolve("Runevoid Tormentors", 1, task),
+                         hk.resolve("Runevoid Constructs", 2, task))
+        self.assertIsNone(hk.resolve("Runevoid Constructs", 1, task))
+
+    def test_catalog_distinguishes_rooms_and_complete_slots(self):
+        self.assertGreaterEqual(len({case.title for case in hk.CASES}), 49)
+        self.assertEqual(len(hk.CASES), len({(c.title, c.room, c.lines[0].instruction) for c in hk.CASES}))
+        for case in hk.CASES:
+            with self.subTest(case=case.title, room=case.room):
+                self.assertTrue(case.lines)
+                for i, line in enumerate(case.lines, 1):
+                    self.assertEqual(hk.resolve(case.title, i, line.instruction), line)
+                    self.assertTrue(line.names)
+                    self.assertEqual(line.room, case.room)
+                    self.assertNotIn(line.kind, (Kind.UNKNOWN, Kind.IDLE))
+
+    def test_two_assignments_with_one_title_and_different_first_lines(self):
+        title = "Abyssal Darktide Cultists"
+        for label, name in (("Kill Abyssal Darktide Cultists 1/22", "Abyssal Darktide Cultist"),
+                            ("Kill Abyssal Darktide Minions", "Abyssal Darktide Minion")):
+            self.assertEqual(hk.resolve(title, 1, label).names, (name,))
+        self.assertEqual(hk.resolve(title, 2, "Kill Cruel Cephalords 4/5").names, ("Cruel Cephalord",))
+        self.assertIsNone(hk.resolve("Abyssal Darktide Minions", 1, "Kill Abyssal Darktide Cultists"))
+        # The same title, slot and text must mean the same thing in each variant.
+        for c in hk.CASES:
+            for i, line in enumerate(c.lines, 1):
+                self.assertEqual(hk.resolve(c.title, i, line.instruction), line)

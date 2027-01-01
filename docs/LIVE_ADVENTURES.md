@@ -2,6 +2,8 @@
 
 RIFT Taxi includes a RIFT 4.4 add-on in [rift_taxi/addon/RiftTaxi](../rift_taxi/addon/RiftTaxi). The game runs it locally. It uses public add-on events and Inspect functions. It has no dependency on a previous character, private maps, sibling tools, a service, the desktop planner or game memory addresses.
 
+For offline practice, see [Hammerknell and Murdantix](IA_HAMMERKNELL.md). After play, [review XP and personal credit](IA_DEVELOPMENT_HISTORY.md#review-xp-and-personal-credit) with an unchanged journal and private observations. A completed group quest can appear before arrival and does not establish the player's reward.
+
 ## Using it
 
 Run `python taxi.py install-addon` or copy that folder into RIFT's AddOns directory. Use `python taxi.py install-addon --update` to back up and replace an older installation. In RIFT, open **Options → Addons → Refresh**, verify **RIFT Taxi** is enabled and reload the interface. Keep the folder name and files together. `/rifttaxi` toggles the panel outside combat. A newly added character is detected when the add-on loads for that character. The offline practice selector has no authority here.
