@@ -13,13 +13,14 @@ local function fields(d, names)
     return out
 end
 
-function taxi.player()
+function taxi.player(checkMentor)
     local id = Inspect.Unit.Lookup("player")
     local p = id and detail(Inspect.Unit.Detail, id)
     if not p or p.id ~= id or not p.zone or not p.name or not p.calling
         or p.offline or p.availability ~= "full" then return end
     local me = fields(p, "id name calling level role zone locationName health healthMax combat " ..
         "coordX coordY coordZ combo mana power energy charge spirit focus afk pvp")
+    if checkMentor then me.mentoring=p.mentoring end
     me.shard = (Inspect.Shard() or {}).name
     if me.shard then return me end
 end

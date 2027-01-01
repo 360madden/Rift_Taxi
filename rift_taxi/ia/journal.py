@@ -183,6 +183,29 @@ def _number(value, minimum=0, maximum=1e12, *, integer=False):
     return value
 
 
+def saved_bar(doc):
+    """Read an optional save boundary, never a recovered quest reward.
+
+    A player change, stale frame or mentor level invalidates the endpoint.
+    The private frame time has no meaning across client sessions.
+    """
+    if "saveXP" not in doc:
+        return None
+    p, u = doc["saveXP"], doc.get("player")
+    fields = {"at", "serverTime", "level", "unmentored", "needed", "accumulated"}
+    if (type(p) is not dict or p.keys() != fields or type(u) is not dict
+            or doc.get("version") != 2 or p["unmentored"] is not True
+            or u.get("mentoring") is not None and u["mentoring"] is not False):
+        raise ValueError("Invalid XP save boundary.")
+    tick = _number(doc.get("at"))
+    _number(p["at"], tick, tick+.351)
+    level = _number(u.get("level"), 1, 2147483647, integer=True)
+    cap = _number(p["needed"], 1, 2147483647, integer=True)
+    return dict(level=_number(p["level"], level, level, integer=True), needed=cap,
+                accumulated=_number(p["accumulated"], 0, cap, integer=True),
+                serverTime=_number(p["serverTime"], 1, 253402300799, integer=True))
+
+
 def _experience(row, start, end):
     """Accept only the four sparse bar readings from this occurrence.
 

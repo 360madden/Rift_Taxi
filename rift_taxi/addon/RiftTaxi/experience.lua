@@ -21,6 +21,31 @@ local function inspect(t)
     if ok then return bar(t,raw) end
 end
 
+-- Called only at the character save boundary. Do not repurpose the
+-- current combat sample or a restored bar as one end of a new window.
+-- Recheck the player on both sides of the optional experience read.
+function taxi.saveXP(book)
+    local s=taxi.current
+    if not s or s.quest or s.ambiguous or s.player~=book.player or s.at~=book.at
+        or s.log~=book.completions or not whole(s.player.level) or s.player.level<1 then return end
+    for _,q in pairs(s.quests) do
+        if q.domain=="instant" then return end
+    end
+    local now=Inspect.Time.Frame()
+    if not (now>=s.at and now-s.at<=.35) then return end
+    local function matches()
+        local u=taxi.player(true)
+        return taxi.sameOwner(s.player,u) and u.level==s.player.level and not u.mentoring
+    end
+    if not matches() then return end
+    local p=inspect(now)
+    if not p then return end
+    local stamp=Inspect.Time.Server()
+    if type(stamp)~="number" or not (stamp>=1 and stamp<253402300800) or not matches() then return end
+    p.level,p.serverTime,p.unmentored=s.player.level,math.floor(stamp),true
+    return p
+end
+
 -- Historical copies have no callbacks, links or identity in live state.
 -- Only copy the documented fields, with times tied to the event containing
 -- them. Restoring a save cannot schedule a delayed reading.

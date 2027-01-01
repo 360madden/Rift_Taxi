@@ -537,8 +537,21 @@ local function update()
 end
 
 Command.Event.Attach(Event.Addon.SavedVariables.Load.End, function(_, id)
-    if id == "RiftTaxi" and not saved then saved, prior = true, RiftTaxiJournal end
+    if id == "RiftTaxi" and not saved then
+        saved,prior=true,RiftTaxiJournal
+        if type(prior)=="table" then prior.saveXP=nil end
+    end
 end, "RiftTaxi saved observations")
+local saving=Event.Addon.SavedVariables.Save
+if saving and saving.Begin then
+    pcall(Command.Event.Attach,saving.Begin,function(_,id)
+        local book=RiftTaxiJournal
+        if id~="RiftTaxi" or not saved or type(book)~="table" then return end
+        book.saveXP=nil
+        local ok,reading=pcall(taxi.saveXP,book)
+        if ok then book.saveXP=reading end
+    end,"RiftTaxi save experience")
+end
 taxi.xpListen()
 Command.Event.Attach(Event.Quest.Complete, function(_, ids)
     local p, t = taxi.player(), Inspect.Time.Frame()

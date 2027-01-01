@@ -54,7 +54,11 @@ def _read(file: Path):
     rows, _ = journal.evidence_from_document(doc)
     _require(len(set(row[0] for row in rows)) == len(rows), "Duplicate IA completion in the saved journal.")
     owner = tuple(doc["player"][key] for key in ("id", "name", "shard"))
-    return hashlib.sha256(raw).hexdigest(), owner, rows
+    bar = journal.saved_bar(doc)
+    if bar:
+        _require(all(row[-1]["serverTime"] is None or row[-1]["serverTime"] < bar["serverTime"]+1
+                     for row in rows), "A quest event is later than the saved bar.")
+    return hashlib.sha256(raw).hexdigest(), owner, rows, bar
 
 
 def _overlap(before, after) -> int:
@@ -81,8 +85,12 @@ def _overlap(before, after) -> int:
     return retained
 
 
+def _endpoints(data):
+    return [XP(p["level"], p["accumulated"], p["needed"]) for p in (data["baselineBar"], data["savedBar"])]
+
+
 def _load(file: Path, before: Path | None = None) -> dict:
-    digest, owner, rows = _read(file)
+    digest, owner, rows, bar = _read(file)
     events = [dict(event=i, quest=e["quest"], zone=e["zone"], name=e["name"], feet=e["finishFeet"],
                    serverTime=e["serverTime"], objectiveHits=e["objectiveHits"], hits=e["hits"])
               for i, (*_, e) in enumerate(rows, 1)]
@@ -90,11 +98,23 @@ def _load(file: Path, before: Path | None = None) -> dict:
         if "experience" in record:
             event["experience"] = _changes(record["experience"])
     data = dict(snapshot=digest, gameInputSent=False, scope="journal", events=events)
+    if bar:
+        data["savedBar"] = bar
     if before is not None:
-        baseline, prior_owner, prior = _read(before)
+        baseline, prior_owner, prior, start = _read(before)
         _require(owner == prior_owner and digest != baseline,
                  "Use two distinct journal snapshots from the same character and shard.")
         data.update(baseline=baseline, retained=_overlap(prior, rows), scope="journal difference")
+        if start:
+            data["baselineBar"] = start
+            _require(all(e["serverTime"] is None or e["serverTime"] >= start["serverTime"]
+                         for e in events[data["retained"]:]), "A new event predates the earlier save.")
+            if bar:
+                seconds = bar["serverTime"]-start["serverTime"]
+                _require(seconds > 0, "The save times must be distinct and in increasing order.")
+                amount = gain(*_endpoints(data))
+                data["savedWindow"] = dict(seconds=seconds, xpGained=amount,
+                                           xpPerMinute=None if amount is None else round(amount*60/seconds, 2))
     return data
 
 
@@ -177,6 +197,13 @@ def _apply(data: dict, notes: dict):
     _require(type(bars) is list and len(bars) <= 256
              and all(type(p) is list and len(p) == 3 for p in bars))
     readings = [XP(*bar) for bar in bars]
+    if "savedWindow" in data:
+        if "bars" in notes:
+            data["xpSource"] = "notes"
+        else:
+            _require("barTimes" not in notes, "Provide observed bars with their own timestamps.")
+            readings = _endpoints(data)
+            data["xpSource"] = "saves"
 
     # Never derive an action count from hits or treat one server quest
     # event as another player's participation. A repeating quest ID gets
@@ -218,6 +245,8 @@ def _apply(data: dict, notes: dict):
         data["timing"] = _timing(notes["barTimes"], readings, credit["xpGained"], data["events"], first, last)
     data.update(scope="observed window", events=events, credit=credit,
                 source="Journal events with observer-supplied personal evidence and XP")
+    if data.get("xpSource") == "saves":
+        data["source"] = "Journal events and save boundaries with any separately supplied personal receipts"
 
 
 def _show(data, term):
@@ -228,9 +257,24 @@ def _show(data, term):
         term.line(f"Retained earlier events   {data['retained']}")
         if not data["events"]:
             term.line("No new shared completion was recorded between saves.")
+    if window := data.get("savedWindow"):
+        amount, rate = window["xpGained"], window["xpPerMinute"]
+        term.rows({"XP between saves": str(amount) if amount is not None else "unknown",
+                   "Elapsed seconds": str(window["seconds"]),
+                   "XP per minute": f"{rate:.2f}" if rate is not None else "unknown"})
+        term.line("Includes waits and all other gains between saves.")
+        if amount is None:
+            term.line("Check for a level gap, reset or changed XP cap.")
+    elif bar := data.get("savedBar"):
+        term.line(f"Saved level {bar['level']}   XP {bar['accumulated']} / {bar['needed']}")
     if "credit" in data:
         book = data["credit"]
-        term.line("Personal receipts and XP are from observer notes.")
+        if data.get("xpSource") == "saves":
+            term.line("Personal credit needs separate evidence.")
+        elif window:
+            term.line("Review uses the supplied bars. Do not add these totals.")
+        else:
+            term.line("Personal receipts and XP are from observer notes.")
         term.rows({"Shared completions": str(book["questsCompleted"]),
                    "Personal credit": str(book["questsCredited"]),
                    "Denied": str(book["questsDenied"]),
@@ -279,6 +323,8 @@ def review(args, term):
         data = _load(args.journal[0], args.since_journal)
         if args.outcome is not True:
             _apply(data, runs.record(args.outcome))
+        elif "savedWindow" in data:
+            _apply(data, dict(baseline=data["baseline"], snapshot=data["snapshot"]))
         elif "retained" in data:
             data["events"] = data["events"][data["retained"]:]
     except (OSError, UnicodeError, RecursionError, KeyError, TypeError, IndexError, ArithmeticError) as exc:

@@ -326,7 +326,7 @@ local interactions={}
 UI = {CreateFrame=make, CreateContext=make, Native={Question=question}}
 Event = {UI={Input={Mouse={Left={Click="click"},Cursor={In="enter",Out="leave"}}}},
     Unit={Availability={Full="full",Partial="partial",None="none"},Detail={Zone="zone"}},
-    Addon={SavedVariables={Load={End="saved"}}},Experience={Accumulated="experience"},
+    Addon={SavedVariables={Load={End="saved"},Save={Begin="saving"}}},Experience={Accumulated="experience"},
     System={Update={End="tick"}}, Quest={Complete="complete"}, Combat={Damage="damage"}}
 local slashEvent={}
 Command = {Event={Attach=function(event, f) handlers[event]=f end},
@@ -430,6 +430,9 @@ assert(#RiftTaxiJournal.changes == n)
 local serverReads=0
 Inspect.Time.Server=function() serverReads=serverReads+1 return 1782215000 end
 handlers.complete(nil,{other=true})
+assert(handlers.saving,"missing save boundary")
+handlers.saving(nil,"RiftTaxi")
+assert(not RiftTaxiJournal.saveXP,"in an IA")
 assert(serverReads==0)
 handlers.experience(nil,138)
 Inspect.Experience=function() return {accumulated=138,needed=200} end
@@ -465,6 +468,79 @@ print("Live indicator and changing objective descriptions passed")
 -- without rearming a target, counting a new finish or trusting a saved book.
 for i=1,5 do tick() end
 assert(RiftTaxiJournal.completions[1].experience.follow.accumulated==138)
+do
+    -- One optional read when this add-on is saved outside IA. It must
+    -- describe this sample and cannot persist through a failed recheck.
+    local book,frame=RiftTaxiJournal,taxi.current
+    local raw,reads,details=Inspect.Unit.Detail,0,0
+    Inspect.Unit.Detail=function(id)
+        details=details+1
+        return raw(id)
+    end
+    Inspect.Time.Server=function() return 1782215006 end
+    local function read()
+        reads=reads+1
+        return {accumulated=142,needed=200,rested=999}
+    end
+    Inspect.Experience=read
+    handlers.saving(nil,"OtherAddon")
+    assert(reads==0 and not book.saveXP and details==0)
+    handlers.saving(nil,"RiftTaxi")
+    local xp=book.saveXP
+    assert(xp and xp.accumulated==142 and xp.needed==200 and not xp.rested)
+    assert(xp.at==now and xp.serverTime==1782215006 and xp.level==12 and xp.unmentored)
+    assert(reads==1 and details==2)
+    historyForPython[4]={version=2,at=book.at,player=book.player,saveXP=xp}
+    handlers.saving(nil,"OtherAddon")
+    assert(book.saveXP==xp)
+    Inspect.Time.Server=function() return 1782215066 end
+    Inspect.Experience=function() return {accumulated=166,needed=200} end
+    handlers.saving(nil,"RiftTaxi")
+    historyForPython[5]={version=2,at=book.at,player=book.player,saveXP=book.saveXP}
+    Inspect.Experience=read
+    local function refused()
+        book.saveXP=xp
+        handlers.saving(nil,"RiftTaxi")
+        assert(not book.saveXP and taxi.current==frame and RiftTaxiJournal==book)
+        assert(book.completions[1].experience.follow.accumulated==138)
+    end
+    who.mentoring=true
+    refused()
+    who.mentoring=nil
+    who.level=65
+    refused()
+    who.level=12
+    who.zone="transition"
+    refused()
+    who.zone="z1"
+    who.availability="partial"
+    refused()
+    who.availability="full"
+    local t=now
+    now=t+.36
+    refused()
+    now=t-.01
+    refused()
+    now=t
+    assert(reads==1)
+    Inspect.Experience=function() error("unavailable") end
+    refused()
+    Inspect.Experience=function() who.mentoring=true return read() end
+    refused()
+    who.mentoring=nil
+    Inspect.Experience=function() who.shard="elsewhere" return read() end
+    refused()
+    who.shard="World"
+    Inspect.Experience=function() return {accumulated=201,needed=200} end
+    refused()
+    Inspect.Experience=read
+    Inspect.Time.Server=function() error("clock unavailable") end
+    refused()
+    Inspect.Time.Server=nil
+    refused()
+    Inspect.Unit.Detail=raw
+    book.saveXP=xp
+end
 -- Subsequent checks run without either optional capability.
 Inspect.Experience,Event.Experience,q.rewardExperience,q.rewardExperienceGuild=nil,nil,nil,nil
 local saved = RiftTaxiJournal
@@ -473,11 +549,14 @@ local function reload(previous)
     RiftTaxiJournal = previous
     for _, file in ipairs(RunOnStartup) do loadModule(file:match("^(%a+)%.lua$")) end
     handlers.saved(nil, "RiftTaxi")
+    if previous and previous.saveXP then error("old bar survived a fresh load") end
     tick()
     assert(taxi.current,frames.RiftTaxiLine2.text)
     return RiftTaxiJournal
 end
 local restored = reload(saved)
+assert(not restored.saveXP)
+Event.Addon.SavedVariables.Save=nil -- optional event missing on later reloads
 assert(#restored.completions==1 and restored.completions[1].name==q.name)
 assert(restored.completions[1].lastStage.done==1 and restored.completions[1].firstStage.done==0)
 assert(restored.completions[1].serverTime==1782215000 and restored.completions[1].addonVersion==Version)
@@ -558,6 +637,7 @@ do
         completions=state.log,changes=state.changes})
     historyForPython[2]="RiftTaxiJournal="..literal({version=2,player=who,
         completions=many.completions,changes={}})
+    for i=4,5 do historyForPython[i]="RiftTaxiJournal="..literal(historyForPython[i]) end
     -- Both rings full and every layout replaced. Bound duplicate geometry
     -- across all changes so the offline inert reader still accepts the save.
     for i=1,384 do

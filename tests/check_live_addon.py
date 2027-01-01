@@ -184,6 +184,16 @@ def main() -> None:
     from scripts.ia_field.history import load_survey
     from rift_taxi.ia.catalog import Catalog
     with tempfile.TemporaryDirectory() as tmp, Catalog(Path(tmp)/"study.sqlite") as db:
+        # Both readings came through the installed save callback. Neither
+        # the host's current time nor the file modification time participates.
+        from rift_taxi.ia import results
+        before, after = Path(tmp)/"before.lua", Path(tmp)/"after.lua"
+        before.write_bytes(archived[4].encode("utf-8"))
+        after.write_bytes(archived[5].encode("utf-8"))
+        saved = results._load(after, before)
+        assert not saved["events"]
+        assert saved["savedWindow"] == dict(seconds=60, xpGained=24, xpPerMinute=24)
+
         review = load_survey(db, saved_study.encode("utf-8"), "synthetic")
         # Both offline consumers must agree on the same actual Lua book.
         # The command summary is aggregate-only. The private projection

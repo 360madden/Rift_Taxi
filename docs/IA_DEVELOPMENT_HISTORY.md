@@ -66,6 +66,17 @@ The copies must differ and have the same character, ID and shard. The reader che
 
 A difference describes what was **recorded between those saves**. File contents alone cannot prove when each copy was made, whether every event was captured, or whether the player stayed in one group. Separate visits even if they show the same boss. For multiple visits in one pair use the single-journal event range and separate notes for each visit.
 
+### Read the XP bar from the two saves
+
+The 0.7.25 offline candidate records one optional, unmentored character bar when RIFT saves this add-on outside IA. Use the same comparison command without notes first. With two valid endpoints, `savedWindow` reports the net XP change, elapsed seconds and XP per minute, including queues, travel, recovery and other gains. An increase is possible with zero new finishes. A group finish can also accompany an unchanged bar. Neither observation assigns a reward.
+
+- Check `baselineBar` and `savedBar`. Each includes the level, accumulated XP, XP needed and the server second. The RIFT server clock supplies the timestamps. A single bar cannot give a rate.
+- A change of one level uses the remaining XP on the earlier bar plus the later reading. Skipped levels, a decrease at the same level or a changed cap at the same level leave the gain unknown. Supply intermediate readings to reconstruct a longer run.
+- Supply both hashes and any receipts to review personal credit. Omitting `bars` uses the saved readings when both are present. An explicit list takes precedence for the receipt review, including an empty list to leave the gain unmeasured. `barTimes` must accompany your own readings. The separate save interval remains visible. Never add the two results.
+- With older journals or a missing save callback, use measured readings in the notes. Check acquisition times before treating a pair as a run. The files may include other activity. A completed sequence and its personal award still require independent observations.
+
+This path has only been tested with simulated saves. The first live comparison must verify that the save callback still has access to a fresh, unmentored player and that the recorded bar agrees with the displayed level, XP and maximum. Keep a separate reading before and after that comparison.
+
 ### Measure XP per minute
 
 To compare whole runs, record a bar before queuing and one at the end. Include waiting, transfers and recovery in both runs. A window that starts during a quest measures only that period. Match level range, bonuses and other modifiers before comparing results. Never combine different groups to stand in for one run.
