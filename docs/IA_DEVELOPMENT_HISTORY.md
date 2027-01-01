@@ -42,6 +42,16 @@ Save the following example as `notes.json` with your digest, event numbers and o
 
 The report rejects mismatched snapshots and inconsistent entries. The notes are observations supplied by the reviewer. The [Hammerknell exercises](IA_HAMMERKNELL.md) demonstrate how to handle delayed receipts and zero-hit group completions without sending game input.
 
+### Measure XP per minute
+
+To compare whole runs, record a bar before queuing and one at the end. Include waiting, transfers and recovery in both runs. A window that starts during a quest measures only that period. Match level range, bonuses and other modifiers before comparing results. Never combine different groups to stand in for one run.
+
+Optionally add `"barTimes": [1782214900, 1782215100]` to the example notes above, replacing both numbers with the actual Unix times in seconds. Give one strictly increasing integer timestamp per bar. Use the same time base as the journal's `serverTime`. The first reading must precede the first selected completion. Each later reading includes events up to and including that timestamp. Check that the selected event numbers cover all timestamped completions in that interval.
+
+The `timing` report divides **net XP** by the full elapsed time. It also places each group finish between two readings. If two quests finish in the same interval the XP counts once. Inspect `intervals` for the original event numbers and the raw net difference. `xpInFinishIntervals` includes combat and any other gains in those intervals. Sparse or imprecise readings can move a finish from one interval to another. The amount attributed to rewards still comes only from explicit receipts.
+
+Without a server time for a selected finish the split stays unknown, but the window can still yield a rate. If a bar difference cannot be reconstructed, net XP and the rate stay unknown. Preserve any earlier notes and use a separate copy for timed comparisons.
+
 ### XP readings around an IA quest
 
 Starting with the 0.7.24 add-on, `--outcome` also displays optional experience observations from the selected character journal. The same recorder serves Standard and Intrepid. An older save can still be reviewed with independent receipts and bar readings.

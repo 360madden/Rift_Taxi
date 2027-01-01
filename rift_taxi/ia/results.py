@@ -1,17 +1,18 @@
 """Read-only event and XP review for either type of Instant Adventure.
 
-A cumulative journal may span many groups, reloads and play sessions. It
-does not record personal XP. Treat a selected window as an observer's
+A cumulative journal may span many groups, reloads and play sessions. Its
+optional XP samples can overlap. Treat a selected window as an observer's
 claim, bind it to one immutable snapshot, and preserve each server event
 by its 1-based position. Never import the notes into the source database.
 """
 from __future__ import annotations
 
 import hashlib
+from bisect import bisect_left
 from pathlib import Path
 
 from . import journal, runs
-from .credit import Adventure, Binding, XP
+from .credit import Adventure, Binding, XP, gain
 
 
 def _require(ok, text="Check the fields and values in the private IA notes."):
@@ -75,9 +76,48 @@ def _receipt(row, first, last, *, finale=False):
     return n
 
 
+def _timing(times, bars, net, events, first, last):
+    """Partition a measured XP window by the observer's own timestamps.
+
+    Each bar follows the events at its timestamp, so (left, right] has a
+    single owner even across simultaneous finishes. Only raw server times
+    can place an event. The add-on frame clock restarts on client changes.
+    Never use these brackets as receipts or exclude travel from the rate.
+    """
+    _require(type(times) is list and len(times) == len(bars) >= 2
+             and all(type(t) is int and 0 < t < 253402300800 for t in times)
+             and all(a < b for a, b in zip(times, times[1:])),
+             "Provide one increasing Unix time in seconds for each XP bar.")
+    windows = [dict(start=lo, end=hi, gain=gain(a, b), events=[])
+               for lo, hi, a, b in zip(times, times[1:], bars, bars[1:])]
+    missing = []
+    for event in events:
+        n, stamp = event["event"], event["serverTime"]
+        chosen = first <= n <= last
+        if stamp is None:
+            if chosen:
+                missing.append(n)
+            continue
+        _require(chosen == (times[0] < stamp <= times[-1]),
+                 "The XP times and selected quest events cover different windows.")
+        if chosen:
+            windows[bisect_left(times, stamp)-1]["events"].append(n)
+    seconds = times[-1]-times[0]
+    result = dict(seconds=seconds, xpPerMinute=None if net is None else round(net*60/seconds, 2),
+                  eventsWithoutTime=missing, intervals=windows, finishIntervals=None,
+                  finishSeconds=None, xpInFinishIntervals=None, xpOutsideFinishIntervals=None)
+    if not missing:
+        matched = [w for w in windows if w["events"]]
+        result.update(finishIntervals=len(matched), finishSeconds=sum(w["end"]-w["start"] for w in matched))
+        if net is not None:
+            amount = sum(w["gain"] for w in matched)
+            result.update(xpInFinishIntervals=amount, xpOutsideFinishIntervals=net-amount)
+    return result
+
+
 def _apply(data: dict, notes: dict):
     _require(notes.get("snapshot") == data["snapshot"], "The notes do not match this journal snapshot.")
-    _require(notes.keys() <= {"snapshot", "first", "last", "bars", "receipts", "finale"})
+    _require(notes.keys() <= {"snapshot", "first", "last", "bars", "barTimes", "receipts", "finale"})
     first, last = notes.get("first"), notes.get("last")
     _require(type(first) is int and type(last) is int and 1 <= first <= last <= len(data["events"]),
              "Choose a contiguous interval of displayed event numbers.")
@@ -127,6 +167,8 @@ def _apply(data: dict, notes: dict):
     credit = book.summary(readings[-1] if len(readings) >= 2 else None, intermediate=tuple(readings[1:-1]))
     for event, settled in zip(events, credit["events"]):
         settled["event"] = event["event"]
+    if "barTimes" in notes:
+        data["timing"] = _timing(notes["barTimes"], readings, credit["xpGained"], data["events"], first, last)
     data.update(scope="observed window", events=events, credit=credit,
                 source="Journal events with observer-supplied personal evidence and XP")
 
@@ -147,6 +189,18 @@ def _show(data, term):
                    "Other XP": str(book["xpUnassigned"]) if book["xpUnassigned"] is not None else "unknown"})
         if book["xpReconciled"] is False:
             term.line("Check receipts. Itemized XP exceeds the bar change.")
+        if timing := data.get("timing"):
+            rate = timing["xpPerMinute"]
+            term.rows({"Measured seconds": str(timing["seconds"]),
+                       "Net XP per minute": "unknown" if rate is None else f"{rate:.2f}"})
+            if timing["eventsWithoutTime"]:
+                term.line("Some finishes have no server time. Interval totals unavailable.")
+            elif rate is not None:
+                term.rows({"Finish intervals": str(timing["finishIntervals"]),
+                           "Seconds covered": str(timing["finishSeconds"]),
+                           "XP in those intervals": str(timing["xpInFinishIntervals"]),
+                           "XP outside them": str(timing["xpOutsideFinishIntervals"])})
+                term.line("Intervals with a finish can include other XP.")
     else:
         term.line("Shared events only. Personal rewards and XP need separate evidence.")
     if any("experience" in e for e in data["events"]):

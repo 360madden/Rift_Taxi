@@ -121,6 +121,87 @@ class OutcomeTests(TestCase):
             self.journal.write_bytes(tampered.encode())
             self.check(dict(self.data, snapshot=hashlib.sha256(tampered.encode()).hexdigest()), error=True)
 
+    def test_measured_window_includes_waiting_and_counts_a_shared_interval_only_once(self):
+        # The observed times are 5000 and 5060. Both are in the middle
+        # interval, inclusive of its right endpoint. That gain includes
+        # a level-up and need not be the listed quest award.
+        notes = dict(self.data, barTimes=[1782214900, 1782214990, 1782215060, 1782215080],
+                     bars=[[34, 90, 100], [34, 95, 100], [35, 40, 120], [35, 60, 120]])
+        data = self.check(notes)
+        timed = data["timing"]
+        self.assertEqual(timed["seconds"], 180)
+        self.assertEqual(timed["xpPerMinute"], 23.33)
+        self.assertEqual(timed["finishIntervals"], 1)
+        self.assertEqual(timed["finishSeconds"], 70)
+        self.assertEqual(timed["xpInFinishIntervals"], 45)
+        self.assertEqual(timed["xpOutsideFinishIntervals"], 25)
+        self.assertEqual(timed["eventsWithoutTime"], [])
+        self.assertEqual([p["events"] for p in timed["intervals"]], [[], [1, 2], []])
+        self.assertEqual([p["gain"] for p in timed["intervals"]], [5, 45, 20])
+        self.assertEqual(data["credit"], self.check(self.data)["credit"])
+        # The ordinary text report exposes the same net rate and scope.
+        self.check(notes)
+        code, out, err = invoke("ia", "research", "--journal", str(self.journal),
+                                "--outcome", str(self.notes))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("23.33", out)
+        self.assertIn("XP per minute", out)
+        self.assertIn("can include other XP", out)
+
+    def test_invalid_time_bounds_cannot_reassign_an_event_or_omit_it_from_coverage(self):
+        self.assertNotIn("timing", self.check(self.data))
+        for times in ([], [1782214900], "bad", None, [1782214900, True], [1, 1],
+                      [1782215000, 1782215100], [1782214900, 1782215059], [1782214900, 1782214899],
+                      [1782214900, 1782215100.5], [0, 1782215100], [1782214900, 253402300800]):
+            with self.subTest(times=times):
+                self.check(dict(self.data, barTimes=times), error=True)
+        for first, last in [(1, 1), (2, 2)]:
+            self.check(dict(self.data, first=first, last=last, receipts=[],
+                            barTimes=[1782214900, 1782215100]), error=True)
+        # Selecting just the last interval keeps the source event number.
+        late = self.check(dict(self.data, first=2, receipts=[], barTimes=[1782215000, 1782215100]))
+        self.assertEqual(late["timing"]["intervals"][0]["events"], [2])
+
+    def test_simultaneous_finishes_do_not_duplicate_the_xp_or_a_finale(self):
+        body = saved().replace("1782215060", "1782215000").encode()
+        self.journal.write_bytes(body)
+        notes = dict(self.data, snapshot=hashlib.sha256(body).hexdigest(),
+                     barTimes=[1782214999, 1782215000, 1782215010],
+                     bars=[[34, 90, 100], [34, 95, 100], [35, 60, 120]],
+                     finale=dict(event=2, evidence="reward", xp=20))
+        result = self.check(notes)
+        self.assertEqual(result["credit"]["xpAttributed"], 45)
+        self.assertEqual(result["credit"]["xpGained"], 70)
+        self.assertEqual(result["timing"]["xpInFinishIntervals"], 5)
+        self.assertEqual(result["timing"]["xpOutsideFinishIntervals"], 65)
+        self.assertEqual(result["timing"]["finishSeconds"], 1)
+        self.assertEqual(result["timing"]["intervals"][0]["events"], [1, 2])
+        self.assertEqual(result["timing"]["intervals"][1]["events"], [])
+        self.check(dict(notes, barTimes=[1782214999, 1782215000, 1782215000]), error=True)
+
+    def test_missing_or_reversed_bars_never_produce_an_invented_rate(self):
+        notes = dict(self.data, barTimes=[1782214900, 1782215100])
+        for bars in ([[34, 90, 100], [36, 60, 120]], [[34, 90, 100], [34, 85, 100]]):
+            timed = self.check(dict(notes, bars=bars))["timing"]
+            self.assertIsNone(timed["xpPerMinute"])
+            self.assertIsNone(timed["xpInFinishIntervals"])
+        flat = self.check(dict(notes, bars=[[34, 90, 100]]*2, receipts=[]))["timing"]
+        self.assertEqual(flat["xpPerMinute"], 0)
+        self.assertEqual(flat["xpInFinishIntervals"], 0)
+
+    def test_missing_server_clock_preserves_rate_but_leaves_the_split_unknown(self):
+        altered = saved().replace("serverTime=1782215000,", "").encode()
+        self.journal.write_bytes(altered)
+        data = self.check(dict(self.data, snapshot=hashlib.sha256(altered).hexdigest(),
+                               barTimes=[1782214900, 1782215100]))
+        timed = data["timing"]
+        self.assertEqual(timed["xpPerMinute"], 21)
+        self.assertEqual(timed["eventsWithoutTime"], [1])
+        self.assertIsNone(timed["finishSeconds"])
+        self.assertIsNone(timed["xpInFinishIntervals"])
+        self.assertIsNone(timed["xpOutsideFinishIntervals"])
+        self.assertEqual(timed["intervals"][0]["events"], [2])
+
     def test_outcome_review_is_never_an_alternate_import_or_live_entry(self):
         for args in (("--sync",), ("--check",), ("--folder", str(self.root)),
                      ("--journal", str(self.journal)), ("--report", str(self.root/"new.html")),
