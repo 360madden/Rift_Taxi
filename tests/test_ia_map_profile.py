@@ -38,6 +38,23 @@ class ProfileTests(unittest.TestCase):
         self.start.start()
         self.addCleanup(self.start.stop)
 
+    def test_optional_departures_are_distinct_bounded_points_with_exact_zones(self):
+        doc = example()
+        old = map_profile.compile_profile(encode(doc))
+        hub = dict(zone="z0000000000000099", point=[50, 10, -50])
+        doc["departures"] = [hub, dict(hub, point=[350, 11, -50])]
+        compiled = map_profile.compile_profile(encode(doc))
+        self.assertNotEqual(compiled, old)
+        doc["departures"].reverse()
+        self.assertEqual(map_profile.compile_profile(encode(doc)), compiled)
+        for wrong in ([hub, hub], [dict(hub, point=[i, 10, -50]) for i in range(9)], [], hub):
+            with self.assertRaises(ValueError):
+                map_profile.compile_profile(encode(dict(doc, departures=wrong)))
+        for change in (dict(zone="Sanctum"), dict(point=[50, None, -50]), dict(point=[50, 10, True]),
+                       dict(point=[0, 0, 1000001]), dict(id="actor"), dict(radius=300)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                map_profile.compile_profile(encode(dict(doc, departures=[{**hub, **change}])))
+
     def test_optional_data_is_verified_by_both_local_install_and_launch(self):
         installer.install(self.addon)
         staged = self.addon/"mapdata.lua"

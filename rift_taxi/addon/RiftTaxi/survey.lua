@@ -88,7 +88,7 @@ end
 -- A Zone notification is a wake-up only. Never copy its value, the
 -- player's zone or a previous detail onto a row. Retry each missing ID
 -- at most once per scene, sharing eight admissions across the minute.
-local function retryZone(self,g,id,now,harvest)
+local function retryZone(self,g,id,now,clue)
     local prior=g.unzonedIDs and g.unzonedIDs[id]
     if type(prior)~="table" or g.pending[id]
         or (self.zoneReads or 0)>=8 or g.urgent.size>=urgentCap then return end
@@ -98,9 +98,9 @@ local function retryZone(self,g,id,now,harvest)
     g.unzonedIDs[id]=true
     self.zoneReads=(self.zoneReads or 0)+1
     local a=g.summary
-    a.zoneRetry=a.zoneRetry or {queued=0,confirmed=0,harvest=0}
+    a.zoneRetry=a.zoneRetry or {queued=0,confirmed=0,[g.clueKey or "harvest"]=0}
     a.zoneRetry.queued=a.zoneRetry.queued+1
-    if harvest then a.zoneRetry.harvest=a.zoneRetry.harvest+1 end
+    if clue then a.zoneRetry[g.clueKey]=a.zoneRetry[g.clueKey]+1 end
 end
 
 -- Availability.Full includes false specifiers. Partial/None cancel even
@@ -130,6 +130,7 @@ function Survey:notify(event,units,now)
         else
             -- Identity transitions invalidate the previous omission.
             if g.unzonedIDs and g.unzonedIDs[id] then g.unzonedIDs[id]=true end
+            if g.incompleteHover==id then g.incompleteHover=nil end
             local n=g.pending[id]
             if n then n.retry,n.hover=nil,nil end
 
@@ -206,8 +207,13 @@ local function compareSelection(g,members,details)
     local listed=members[t.id]~=nil
     a.checks=a.checks+1
     if listed then a.listed=a.listed+1 end
+    -- A hostile selection cannot corroborate a cursor over a neutral
+    -- object. The field role also requires a current area and zone.
+    if g.clueKey=="prop" then return end
     local reason=taxi.discoveryHint(g.plan,t.name)
     if not reason then return end
+    if reason=="name_variant" and g.plan.role and (not t.zone or not finite(t.coordY)
+        or not taxi.mapAt(g.lens,t.coordX,t.coordZ,g.marker)) then return end
     a.hints=a.hints+1
     if listed then a.listedHints=a.listedHints+1 end
     -- One complete selected snapshot per scene, separate from all scan
@@ -265,16 +271,27 @@ local function seed(self,g,now)
         -- Sample a passive mouseover only at existing list boundaries.
         -- Some props may have a specifier without a roster entry.
         -- Deduplicate a stationary cursor and use the normal batch clock.
-        local harvest=g.summary.harvest
-        if success and harvest and g.lens.map then
-            harvest.checks=harvest.checks+1
+        local clues=g.clues
+        if success and clues and g.lens.map then
+            clues.checks=clues.checks+1
             local found,id=pcall(Inspect.Unit.Lookup,"mouseover")
+            -- An unlisted ID can precede its first detail. Give one
+            -- still-bound, incomplete hover per survey a second chance
+            -- on a normal list boundary. No new poll or zone allowance.
+            local delayed=g.incompleteHover and g.incompleteHover==id
+            g.incompleteHover=nil
             if found and type(id)=="string" and id~="" and id~=g.actor
-                and id~=g.hover and list[id]==nil and not g.pending[id]
-                and g.urgent.size<urgentCap then
-                insert(self,g,id,"mouseover",now,true)
-                g.pending[id].hover=true
-                harvest.hover=harvest.hover+1
+                and (id~=g.hover or delayed) and list[id]==nil and not g.pending[id] then
+                if g.urgent.size<urgentCap then
+                    insert(self,g,id,"mouseover",now,true)
+                    g.pending[id].hover=true
+                    clues.hover=clues.hover+1
+                    if delayed then self.hoverRechecked=true end
+                else
+                    -- An admission refused by the cap has not been read.
+                    -- Only reconsider at the next ordinary list boundary.
+                    id=nil
+                end
             end
             g.hover=found and id or nil
         end
@@ -329,7 +346,7 @@ end
 -- or seeds the unit queues. Recompute from the fresh sample on scene entry.
 local function eligible(s,now)
     local p=s and s.player
-    if not p or taxi.linkEpoch or p.combat or taxi.hold(s) or not p.id or not p.zone
+    if not p or taxi.linkEpoch or s.departure or p.combat or taxi.hold(s) or not p.id or not p.zone
         or not s.quest or s.quest.domain~="instant" or not s.quest.id or s.quest.complete or s.quest.failed
         or s.ambiguous or not s.objective or s.index==nil
         or type(s.objective.description)~="string" or #s.objective.description>1024
@@ -424,13 +441,13 @@ local function bind(self,s,now)
     if g and g.sample==s and g.sampleTime==s.at then return g end
     local label=(o.description or ""):gsub("%d+%s*/%s*%d+","#/#")
     if not g or g.actor~=p.id or g.shard~=p.shard or g.name~=p.name or g.zone~=p.zone
-        or g.role~=p.role or g.run~=s.contribution or g.quest~=s.quest.id
+        or g.role~=p.role or g.run~=s.contribution or g.quest~=s.quest.id or g.title~=s.quest.name
         or g.label~=label or g.total~=o.count or g.index~=s.index
         or (p.coordX-g.x)^2+(p.coordY-g.y)^2+(p.coordZ-g.z)^2>24^2 then
         self.stats.resets=self.stats.resets+1
         local plan,lens=resolve(s)
         g={actor=p.id,shard=p.shard,name=p.name,zone=p.zone,role=p.role,
-            run=s.contribution,quest=s.quest.id,label=label,total=o.count,index=s.index,
+            run=s.contribution,quest=s.quest.id,title=s.quest.name,label=label,total=o.count,index=s.index,
             lens=lens,plan=plan,pending={},normal={size=0},
             urgent={size=0},refresh=now,farIDs={}}
         self.scene=g
@@ -444,11 +461,18 @@ local function bind(self,s,now)
             namedFarXZ=0,namedFar3D=0,maxNamed3D=0,distinctFarIDs=0,limitedIDs=false,
             farXZ=0,far3D=0,candidate=0,distant=0,sweeps=0,pairs=0,rechecks=0,expired=0}
         self.book.stages[self.stageSlot]=g.summary
-        -- A harvest from a named enemy or container is a different task.
-        -- Keep this path separate from ordinary pickups and bag checks.
+        -- One object category per scene. Both share the original list,
+        -- batch, retry and sample caps. An explicit tool, pickup from a
+        -- named source or ordinary destructible never enables this path.
         if plan.mode=="collect" and plan.subject and plan.label:match("^harvest ")
             and lens.task.item==plan.subject and not lens.task.friendly then
-            g.summary.harvest={checks=0,hover=0,hints=0,zoned=0,examples={}}
+            g.clueKey="harvest"
+        elseif plan.mode=="operate" and plan.subject and (plan.propOnly or plan.label:match("^sabotage ")) then
+            g.clueKey="prop"
+        end
+        if g.clueKey then
+            g.clues={checks=0,hover=0,hints=0,zoned=0,examples={}}
+            g.summary[g.clueKey]=g.clues
         end
     end
     g.sample,g.sampleTime,g.x,g.y,g.z=s,s.at,p.coordX,p.coordY,p.coordZ
@@ -476,7 +500,7 @@ end
 -- under the observer's scene, separate from all eligible rows. XZ/XYZ and
 -- the marker comparison describe the numbers returned by this one call.
 -- They cannot establish co-location or the range of a confirmed NPC.
-local function unzoned(g,t,item)
+local function unzoned(g,t,item,clue)
     local a=g.summary.unzoned
     if not a then
         a={distinctIDs=0,limitedIDs=false,xz=0,xyz=0,farXZ=0,far3D=0,inside=0,
@@ -516,9 +540,10 @@ local function unzoned(g,t,item)
     -- Long distinct strings are expensive in Lua 5.1. Count skipped
     -- labels in namedNoZone but keep them out of the checked denominator.
     if t.owner or t.pvp or t.offline or #t.name>64 then return end
+    if g.clueKey=="prop" and not clue then return end
     a.checked=a.checked+1
     local reason=taxi.discoveryHint(g.plan,t.name)
-    if not reason then return end
+    if not reason or (reason=="name_variant" and g.plan.role) then return end
     a.hints=a.hints+1
     if reason=="name_variant" then a.variants=a.variants+1 end
     if xyz then a.hintXYZ=a.hintXYZ+1 end
@@ -544,16 +569,17 @@ local function unzoned(g,t,item)
     a.examples[slot]=row
 end
 
--- A broad harvest highlight is insufficient for markedProp. Preserve
+-- A broad object highlight is insufficient for markedProp. Preserve
 -- up to four distinct neutral, healthless positions privately, including
 -- a second object with the same name. Never feed these to navigation.
-local function harvestHint(g,t,item,reason)
-    local h=g.summary.harvest
+local function objectHint(g,t,item,reason)
+    local h=g.clues
     if not h or not g.lens.map or t.health~=nil or t.healthMax~=nil or t.relation
         or t.owner or t.pvp or t.offline or t.blocked or t.combat or t.tagged or t.loot
         or (t.zone~=nil and t.zone~=g.zone) or type(t.name)~="string" or #t.name>64
-        or not finite(t.coordY) or math.abs(t.coordY)>1e6
-        or not taxi.exactSubject(g.plan.subject,t.name) then return end
+        or not finite(t.coordY) or math.abs(t.coordY)>1e6 then return end
+    local match=g.plan.propOnly and taxi.propMatch or taxi.exactSubject
+    if not match(g.plan.subject,t.name) then return end
     local m=taxi.mapAt(g.lens,t.coordX,t.coordZ,g.marker)
     if not m or m.radius<=3 then return end
     -- reviewUnit already checked owner and binding for ordinary zoned
@@ -609,14 +635,14 @@ local function record(self,g,item,now,t,reason,kind,distance)
         if item.retry and t.zone==g.zone and t.name==item.retry.name and t.type==item.retry.template then
             stage.zoneRetry.confirmed=stage.zoneRetry.confirmed+1
         end
-        local clue=stage.harvest and (reason=="zone" or reason=="mouseover" or reason=="unproved_prop")
-            and harvestHint(g,t,item,reason)
+        local clue=g.clues and (reason=="zone" or reason=="mouseover" or reason=="unproved_prop")
+            and objectHint(g,t,item,reason)
         if reason=="zone" then
             if t.zone==nil then
                 d.noZone=d.noZone+1
                 if named then
                     d.namedNoZone=d.namedNoZone+1
-                    unzoned(g,t,item)
+                    unzoned(g,t,item,clue)
                     -- An exact prop may never send a Zone notification.
                     -- Request once on a later batch, without polling or
                     -- treating a changed group count as personal credit.
@@ -660,7 +686,7 @@ local function record(self,g,item,now,t,reason,kind,distance)
         stage.uncheckedVariants=(stage.uncheckedVariants or 0)+1
         return
     end
-    if stage.harvest and reason=="unproved_prop" then return end
+    if g.clues and reason=="unproved_prop" then return end
     if reason=="mouseover" or reason=="player" or reason=="unrelated" or reason=="missing"
         or reason=="partial" or reason=="no_subject" then return end
     if type(t.name)~="string" or #t.name>256 or #g.label>1024 then return end
@@ -749,7 +775,14 @@ local function inspect(self,g,now)
         local t=results[item.id]
         -- An unlisted mouseover can disappear while waiting for space.
         -- Never credit the old ID after the cursor changes.
-        if item.hover and Inspect.Unit.Lookup("mouseover")~=item.id then t=nil end
+        if item.hover then
+            if Inspect.Unit.Lookup("mouseover")~=item.id then t=nil
+            elseif not self.hoverRechecked and not item.retry and (not t or
+                (type(t)=="table" and t.id==item.id and not t.player and not t.owner
+                 and t.availability=="partial")) then
+                g.incompleteHover=item.id
+            end
+        end
         if item.retry and type(t)=="table" and (t.name~=item.retry.name or t.type~=item.retry.template) then
             -- A rebound must not supply a zone for the earlier object.
             -- Leave rediscovery to the next independent list or event.

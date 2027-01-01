@@ -61,6 +61,43 @@ class BuilderTests(unittest.TestCase):
         self.assertNotIn("secretID", json.dumps(data))
         self.assertTrue(map_profile.compile_profile(json.dumps(data).encode()))
 
+    def test_departure_removes_remote_offer_geometry_only_at_the_reviewed_site(self):
+        # One stage can show the very same highlight on both sides of
+        # travel. Preserve actual observations even in the departure zone.
+        from scripts.ia_field.map_build import build
+        from test_ia_research import CHANGE
+        other = "z0000000000000033"
+        remote = CHANGE.replace(AREA2, AREA1).replace("hits=9", "hits=0")
+        home = dict(zone=Z, point=[4, 0, 12])
+        self.path.write_text(with_points(remote, remote.replace(Z, other)), encoding="utf8")
+        unfiltered = build([self.path])
+        self.assertEqual(len(unfiltered["stages"]), 2)
+        data = build([self.path], departures=[home])
+        self.assertEqual([s["stage"]["zone"] for s in data["stages"]], [other])
+        self.assertEqual(data["departures"], [home])
+        self.assertTrue(map_profile.compile_profile(json.dumps(data).encode()))
+        # A genuine local circle and another view of the distant area
+        # from outside the hub must both survive, in the original zone.
+        outside = remote.replace("at=20,x=4", "at=21,x=100")
+        self.path.write_text(with_points(remote, outside, CHANGE.replace("at=20", "at=22")), encoding="utf8")
+        stage, = build([self.path], departures=[home])["stages"]
+        self.assertEqual(stage["stage"]["zone"], Z)
+        self.assertEqual(len(stage["areas"]), 2)
+        second = dict(zone=Z, point=[100, 0, 12])
+        only, = build([self.path], departures=[home, second])["stages"]
+        self.assertEqual([a["marker"] for a in only["areas"]], [[10, 5, 20, 60]])
+
+    def test_departure_requires_actual_observer_and_zero_hits(self):
+        from scripts.ia_field.map_build import build, _remote_offer
+        from test_ia_research import CHANGE
+        home = dict(zone=Z, point=[4, 0, 12])
+        for x in (True, "4", None, float("nan")):
+            self.assertFalse(_remote_offer([(Z, home["point"])], Z, [x, 0, 12], [[400, 0, 500, 20]]))
+        older = CHANGE.replace(AREA2, AREA1).replace("hits=9,objectiveHits=0,", "")
+        self.path.write_text(with_points(older, CHANGE.replace("at=20", "at=22")), encoding="utf8")
+        stage, = build([self.path], departures=[home])["stages"]
+        self.assertEqual(len(stage["areas"]), 2)
+
     def test_mixed_precise_point_is_not_the_chosen_search_circle(self):
         row = mapped().replace("marker=", 'marker={x=3,y=0,z=14},areaMarker=')
         point = next(locations.changes(journal.literal(with_points(row).encode()), "d"*64))[-1]

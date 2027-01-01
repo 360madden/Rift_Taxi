@@ -27,6 +27,14 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 
 The distance at the right of the title is horizontal. During passive IA search guidance, it reads **m to edge** or **Inside** followed by the area number. Other markers show distance to the marker itself. A long name can be shortened on the panel. Use `status` to see the original. A missing objective count stays unknown. An explicit zero is shown. The selector checks for a fresh player, role and quest sample and leaves the game's own watch list alone.
 
+### Reading Standard and Intrepid guidance
+
+From 0.7.22, **At departure** means to check the IA travel prompt before looking for targets. This requires an optional [reviewed waiting point](IA_MAP_DISCOVERY.md#stairs-and-departure-points). **Check floor** means an earlier measured site is above or below a reasonable direct approach.
+
+**Smash open** refers to an object. A hand cursor and a cast can appear without a selected enemy. An explicit tool still takes precedence. For the Darktide Cultists instruction, **Possible match** asks you to check the selected Warblade's tooltip. The suggestion alone cannot enable an attack. A separate open bounty still uses its own target and count.
+
+The panel distinguishes total tracked hits from hits matched to the objective. A **Group event** can occur without personal credit. The visible IA panel says **Check activity** after 15 continuous seconds without moving a metre, casting, changing selection or recording a hit. Standing still through repeated defense hits is normal. A party counter change or combat flag alone cannot reset the reminder. It never sends input, judges participation or recovers control after a pause.
+
 ### Choosing a passive observation position
 
 Check the objective and all current highlights from a safe location. Look for a clear view of named objective NPCs, check for unrelated events and patrols, and confirm a clear retreat toward the landing. Keep away from a blind corner or gateway when you would have to cross an active event to see the objective. A distance to the edge measures the search area only. In the [Aqueduct attempt](IA_MAP_DISCOVERY.md#aqueduct-field-check) a hostile reached the player almost 15 m outside the highlight. If no safe position is available, preserve setup evidence with zero timed seconds and leave the timer off.

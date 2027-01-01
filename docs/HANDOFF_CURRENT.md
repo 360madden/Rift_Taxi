@@ -1,6 +1,14 @@
 # Current RIFT Taxi handoff
 
-## Current status, 31 December 2026 UTC
+## Current status, 1 January 2027 UTC
+
+**IA 0.7.22 passed local offline validation.** The [build comparison and timings](IA_SURVEY_RESULTS.md#standard-and-intrepid-in-0722) cover [departure checks and stairs](IA_MAP_DISCOVERY.md#stairs-and-departure-points), [prop and role guidance](LIVE_ADVENTURES.md#reading-standard-and-intrepid-guidance) and [group evidence](IA_DEVELOPMENT_HISTORY.md#group-events-and-personal-evidence). Both timed comparisons held the survey at eight rows per batch and 48 per rolling second. The 2,314 local tests, wheel and Lua checks, standalone runtime and 720 controller simulations passed. Both readers agreed on 54 journals and nine survey saves.
+
+The last field installation was 0.7.21 with a private profile. No timed survey started during these checks. Preserve the private Standard journal archive and the separate manual Hammerknell record. A later save must be reviewed independently before associating an event or unit with those observations. The user retained control. Nothing in this change starts a session, deploys a profile or changes the game.
+
+For a future authorized check, pair 0.7.22 with the reviewed profile. Inspect the departure hint, then confirm it clears after travel. Prefer a direct Smash open or Sabotage instruction with a visible prop in a safe highlight. Verify the name, live indicator and its own zone if available. Keep the link off. Live timing, actual unit exposure, the exact quest title behind the Warblade tooltip and personal completion are unresolved.
+
+## Previous status, 31 December 2026 UTC
 
 **IA 0.7.21 passed offline validation.** The [survey comparison](IA_SURVEY_RESULTS.md#passive-harvest-checks-in-0721) covers delayed zone information, an exact harvest clue in a secondary highlight and an object missing from the list. The observer requests fresh evidence without assigning the player's zone. See [reviewing private harvest locations](IA_DEVELOPMENT_HISTORY.md#harvest-clues-and-delayed-zones). The 2,309 local tests, staged Lua and import checks, standalone runtime and 720 controller simulations passed. All nine archived surveys reproduced exactly.
 

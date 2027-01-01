@@ -31,6 +31,9 @@ local function instruction(o)
     text=text:gsub(" and then "," and "):gsub(" then "," and ")
         :gsub(" and pick up "," and collect "):gsub(" to pick up "," to collect ")
     local verb,tail=text:match("^(%a+) (.+)$")
+    if verb=="smash" and taxi.smashOpen(text) then
+        return "open",tail:match("^open (.+)$"),true
+    end
     if pickups[verb] or deliveries[verb] or operations[verb] or verb=="use"
         or taxi.interactSubject(o) or taxi.killSubject(o) then return verb,tail end
     local goods,result,source=text:match("^(.+) (%a+) from (.+)$")
@@ -287,7 +290,7 @@ function taxi.planTask(s,observeOnly)
         s.contribution.pendingPickup=nil
     end
     if taxi.riftDefense(o) then return end
-    local verb,tail=instruction(o)
+    local verb,tail,propOnly=instruction(o)
     if not tail then return end
     -- The existing water-barrel instruction names an implement in the
     -- world. It is neither a cast nor an attack against the bonfire.
@@ -331,7 +334,7 @@ function taxi.planTask(s,observeOnly)
         local name=tail
         if observeOnly then name=surveyObject(tail) end
         local subject=noun(name)
-        if subject then return {mode="operate",subject=subject} end
+        if subject then return {mode="operate",subject=subject,propOnly=propOnly} end
     end
     return acquisition(o,verb,tail,observeOnly)
 end
@@ -408,6 +411,22 @@ function taxi.taskSubject(job)
     return job.subject or job.supply
 end
 
+-- In "Kegs of ...", only the head of the phrase changes number.
+-- Keep both the modifiers and the contents intact. Restrict this
+-- exception to props so it cannot widen a bounty or a bag match.
+function taxi.propMatch(subject,name)
+    local head,contents=subject:match("^(.-) of (.+)$")
+    if head then
+        if head=="keg" or head:match(" keg$") then return taxi.words(name)==subject end
+        local prefix=head=="kegs" and "" or head:match("^(.* )kegs$")
+        if prefix then
+            local full=taxi.words(name)
+            return full==subject or full==prefix.."keg of "..contents
+        end
+    end
+    return taxi.exactSubject(subject,name)
+end
+
 -- No family or prefix matching. Living drops require a hostile selection
 -- in targetReason. A dead source requires the current character's actual
 -- loot ID. A friendly recipient may not be an enemy, player or owned unit.
@@ -428,7 +447,9 @@ function taxi.interactTarget(s,t,readOnly)
             subject,mode=taxi.killSubject(s.objective),"operate"
         end
     end
-    if not taxi.exactSubject(subject,t.name) then return end
+    if job and job.propOnly then
+        if not taxi.propMatch(subject,t.name) or not markedProp(s.objective,t) then return end
+    elseif not taxi.exactSubject(subject,t.name) then return end
     local site=job and job.pickupAt
     if site and not (type(t.coordX)=="number" and type(t.coordY)=="number"
         and type(t.coordZ)=="number"
@@ -438,6 +459,7 @@ function taxi.interactTarget(s,t,readOnly)
         if readOnly then return nil,"spent" end
         return
     end
+    if job and job.propOnly then return "prop" end
     if (mode=="drop" or (job and job.corpse)) and t.health==0 and t.loot==p.id
         and (not t.relation or t.relation=="hostile") then return "loot" end
     if mode=="drop" then

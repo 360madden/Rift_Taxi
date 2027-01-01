@@ -19,6 +19,7 @@ local function sample(areas,options)
     local o={description=c.text or "Kill the scouts 0/5",count=c.total or 5,
         countDone=c.done or 0,indicator=areas}
     local q={id=c.id or id,name="Same title",domain="instant",objective={[c.slot or 3]=o}}
+    if c.secondary then q.objective.extra=c.secondary end
     if c.personal then q.domain=nil q.track=true end
     local s={at=now,quests={q,c.other},player=p,abilities={},learned=0,slots={}}
     return taxi.observe(s,nil,c.scan)
@@ -192,6 +193,35 @@ do
 end
 
 do
+    -- A 2.8 m horizontal separation can hide twelve metres of stairs
+    -- within a single highlight. Match the walking grade, never marker Y.
+    local circle=area(0,40,70)
+    local profile=area(0,40,70)
+    local deck={x=2.8,y=22,z=0,source="journal"}
+    profile.leads={deck}
+    taxi.mapData[zone]={quests={[id]={[3]={["Kill the scouts #/#"]={[5]={profile}}}}}}
+    taxi.invalidate()
+    local below=sample({circle})
+    assert(below.map.inside and not below.map.lead,"overhead history received a proximity bonus")
+    assert(taxi.mapLines(below)[1]:find("above",1,true) and not below.changes[#below.changes].areaLead)
+    -- Reusing the same layout after ascending must recompute the grade.
+    local here=sample({circle},{y=22})
+    assert(here.map.layout==below.map.layout and here.map.lead==deck)
+    local above=sample({circle},{y=34})
+    assert(not above.map.lead and taxi.mapLines(above)[1]:find("below",1,true))
+    -- Another lead, including a lower-weight one, can still win. A
+    -- distant point that satisfies the slope limit remains useful.
+    local same={x=9,y=10,z=0,source="map"}
+    profile.leads[2]=same
+    taxi.invalidate()
+    assert(sample({circle}).map.lead==same)
+    assert(sample({circle},{x=-30}).map.lead==deck)
+    assert(sample({circle},{y=18}).map.lead==deck,"4 m at close range is allowed")
+    assert(not sample({circle},{y=17.9}).map.lead,"neither lead passes from between floors")
+    taxi.mapData[zone]=nil
+end
+
+do
     -- A fresh objective detail already paid for in the 48-row scan can
     -- fall in a second, distant area. It must never gain target semantics.
     local a={area(-50,20),area(210,50)}
@@ -227,6 +257,41 @@ do
     local linked=sample(a)
     assert(not linked.map and not linked.mapSight and taxi.activeMarker(linked).x==-50)
     taxi.linkEpoch=nil
+end
+
+do
+    -- A remote offer can advance in a hub while waiting for travel.
+    -- Keep every raw circle but spend no roster work at this site.
+    local scans=0
+    local function scanned() scans=scans+1 end
+    local opts={scan=scanned}
+    local far={area(4000,80),area(4900,100)}
+    taxi.mapData[zone]={quests={},ground={},departures={{x=0,y=10,z=0},{x=250,y=10,z=0}}}
+    local hub=sample(far,opts)
+    assert(hub.departure and scans==0,"searched the departure hub")
+    assert(sample(far,{x=248,scan=scanned}).departure and scans==0,"lost second waiting point")
+    assert(hub.map.count==2 and #hub.changes[#hub.changes].areas==2)
+    local later=sample(far,{scan=scanned,done=2})
+    assert(later.progress==2 and later.contribution.hits==0 and scans==0)
+    assert(sample(nil,opts).departure and scans==0,"unmarked offer spent a scan")
+    assert(not sample({far[1],area(400,90)},opts).departure and scans==1,"ignored local edge")
+    assert(not sample({far[1],area(6,0)},opts).departure and scans==2,"ignored precise local point")
+    assert(not sample(far,{x=25,scan=scanned}).departure and scans==3,"same-zone travel suppressed")
+    assert(not sample(far,{y=22,scan=scanned}).departure and scans==4,"different floor suppressed")
+    assert(not sample(far,{zone="new",scan=scanned}).departure and scans==5)
+    taxi.linkEpoch=1
+    assert(not sample(far,opts).departure and scans==6,"profile changed linked behavior")
+    taxi.linkEpoch=nil
+    local second={description="Kill the guards",indicator={area(340,20)},countDone=1,count=2}
+    local mixed=sample(far,{secondary=second,scan=scanned})
+    assert(mixed.index==3 and not mixed.departure and scans==7,"missed the second open objective")
+    second.countDone=2
+    assert(sample(far,{secondary=second,scan=scanned}).departure and scans==7)
+    second.countDone=1
+    second.indicator[1].radius=19
+    assert(sample(far,{secondary=second,scan=scanned}).departure and scans==7)
+    taxi.mapData[zone]=nil
+    taxi.invalidate()
 end
 
 -- Let the installed-wheel check feed the real compiler's literal into

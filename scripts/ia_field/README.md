@@ -19,6 +19,16 @@ python -B -m scripts.ia_field.bench_map --lupa $deps --baseline $oldAddon --cand
 
 The second command uses Lupa 2.9 and two **trusted** staged add-on directories containing their own `RiftAddon.toc`. Use 0.7.18 as the baseline. It runs Lua on synthetic scenes and rejects changed scan behavior or exceeded survey quotas. Keep private data and generated add-on copies outside Git.
 
+### Reviewed departure points
+
+With 0.7.22, supply up to eight distinct `--departure ZONE X Y Z` arguments to mark reviewed waiting positions. Use the full observer zone ID and a real player sample. Y is height. Keep the game map's X,Z pair in the correct order. Retain all original journals and keep the generated profile private.
+
+```powershell
+python -B -m scripts.ia_field.map_build --build 1185 --departure $origin $x $height $z --out $profile $books
+```
+
+Compare with a build without this option. Check that only pre-travel areas were omitted, and that every measured lead survived. The builder treats the recorded stage as a unit. A nearby indicator, measured unit, sighting, nonzero or unavailable hit count, or truncated map protects a historical change. Current quest indicators use their own observer sample. No destination zone is inferred. The old compiler cannot read a profile containing departure points. See [panel behavior](../../docs/IA_MAP_DISCOVERY.md#stairs-and-departure-points).
+
 ### Compare arrivals across zones
 
 From the checkout, set `$books` to an array of private character journal paths. The first command uses only saved markers and player positions. For the second, supply the full departure zone key in `$origin` and the reviewed 1185 numerical file in `$ground`. Save stdout in a fresh private file if needed.
@@ -261,7 +271,9 @@ The 60-second panel window records elapsed real seconds and a stop reason. Check
 
 0.7.21 listens for optional `Event.Unit.Detail.Zone` notifications while the passive observer runs. After a named omission the observer can queue a fresh read for that ID if the event supplies the current zone. An in-area harvest clue can request the same check without an event. Both use the ordinary eight-row batches and share eight extra admissions per survey, at most once per tracked ID per scene. Only the first 64 distinct named omissions in a scene can participate. Availability changes invalidate the previous association. Never assign a unit the player's zone based on a map overlap.
 
-Only a direct English harvest instruction with a current area map adds a mouseover check at each successful list call. A new, unlisted mouseover can join the batch queue. Recheck its binding before accepting the reply. A stationary cursor does not cause repeated polling of the same unlisted ID. The observer never moves the cursor or targets anything. Healthless objects inside a broad highlight are private clues. The existing tight-marker interaction checks still apply. Neither group progress nor an empty roster establishes a failed harvest site.
+In 0.7.22, direct English Harvest, Smash open and Sabotage tasks with an area map can check the mouseover at each successful list call. The observer never moves the cursor or targets anything. A new unlisted ID can join the normal batch schedule. A missing or partial reply can be retried **once per survey**, only if the same mouseover is still bound at the next scheduled list. This cannot schedule a list call. Zone retries share the existing eight admissions across all tasks.
+
+Only matching neutral, healthless objects inside broad highlights can produce the private object examples. A separate selected enemy cannot supply their name, zone or position. An ordinary Smash remains a destructible. A tool clause retains its own checks. A broad circle alone never enables an interaction. Neither changing group progress nor a bystander roster establishes a failed site.
 
 Run the packaged `tests/check_live_addon.py` as described above to exercise the Lua fixtures and both importers. The reconstruction in `tests/live_discovery.lua` uses invented names and positions with the recorded roster shape. The ordinary Python regression in `tests/test_ia_research.py` checks private projection, counter bounds and terminal output.
 

@@ -185,7 +185,7 @@ def _unzoned_counts(table, detail):
     return dict(counts, limitedIDs=limited, examples=len(examples))
 
 
-def _harvest(table, stage, private):
+def _object_clues(table, stage, private):
     """Validate broad-area clues without creating catalog notes or filling in zones.
 
     The marker is the one measured alongside this object. Entry geometry
@@ -194,12 +194,12 @@ def _harvest(table, stage, private):
     fields = "checks hover hints zoned"
     data = _counters(table, fields)
     if any(type(data.get(k)) is not int for k in fields.split()):
-        raise ValueError("invalid harvest counts")
+        raise ValueError("invalid object counts")
     missing = stage.get("detail", {}).get("namedNoZone", 0)
     hints, zoned = data["hints"], data["zoned"]
     if (data["hover"] > data["checks"] or not 0 <= hints-zoned <= missing
             or zoned > stage.get("named", 0)):
-        raise ValueError("inconsistent harvest counts")
+        raise ValueError("inconsistent object counts")
     examples = []
     for row in journal._rows(table.get("examples"), 4):
         xyz = journal._point(row)
@@ -208,13 +208,13 @@ def _harvest(table, stage, private):
         if (type(row.get("zoneKnown")) is not bool or type(row.get("hover")) is not bool
                 or "zone" in row or not marker or not 3 < (marker[3] or 0) < 255
                 or math.hypot(xyz[0]-marker[0], xyz[2]-marker[2]) > marker[3]+1e-6):
-            raise ValueError("invalid harvest projection")
+            raise ValueError("invalid object projection")
         examples.append(dict(name=journal._text(row.get("name"), 64), xyz=xyz, observer=observer,
                              marker=marker, zoneKnown=row["zoneKnown"], hover=row["hover"]))
     known = sum(e["zoneKnown"] for e in examples)
     if (bool(examples) != bool(hints) or known > zoned or len(examples)-known > hints-zoned
             or any(e["hover"] for e in examples) and not data["hover"]):
-        raise ValueError("inconsistent harvest examples")
+        raise ValueError("inconsistent object examples")
     if private:
         data["examples"] = examples
     return data
@@ -581,10 +581,23 @@ def inspect_survey(document, origin, *, positions=False):
         detail = values.get("detail", {})
         if "unzoned" in summary:
             values["unzoned"] = _unzoned_counts(summary["unzoned"], detail)
+        # The opt-in observer has one list clock and one eight-ID retry
+        # allowance for the entire survey, including across task types.
+        # Older Harvest-only records keep their original keys and totals.
+        kind = "prop" if "prop" in summary else "harvest"
+        if kind == "prop":
+            label = summary.get("label")
+            if ("harvest" in summary or summary.get("mode") != "operate"
+                    or not isinstance(label, str) or len(label) > 1024
+                    or not re.match(r"^\W*(?:#/#\W*)?(?:smash\W+open|sabotage)\W+\w", label, re.I)):
+                raise ValueError("invalid prop instruction")
+        elif "harvest" in summary and summary.get("mode") != "collect":
+            raise ValueError("invalid harvest mode")
         if "zoneRetry" in summary:
-            retry = _counters(summary["zoneRetry"], "queued confirmed harvest")
-            speculative = retry.get("harvest", 0)
+            retry = _counters(summary["zoneRetry"], "queued confirmed harvest prop")
+            speculative = retry.get(kind, 0)
             if (type(retry.get("queued")) is not int or type(retry.get("confirmed")) is not int
+                    or retry.get("harvest" if kind == "prop" else "prop", 0)
                     or type(speculative) is not int or speculative > retry["queued"]
                     or window.get("zoneEvents") is False and speculative != retry["queued"]
                     or not 1 <= retry["queued"] <= values.get("unzoned", {}).get("distinctIDs", 0)
@@ -594,16 +607,14 @@ def inspect_survey(document, origin, *, positions=False):
             if zone_reads > 8:
                 raise ValueError("zone refresh budget exceeded")
             values["zoneRetry"] = retry
-        if "harvest" in summary:
-            if summary.get("mode") != "collect":
-                raise ValueError("invalid harvest mode")
-            values["harvest"] = _harvest(summary["harvest"], values, positions)
-            hover_checks += values["harvest"]["checks"]
+        if kind in summary:
+            values[kind] = _object_clues(summary[kind], values, positions)
+            hover_checks += values[kind]["checks"]
             if type(cost.get("lists")) is not int or hover_checks > cost["lists"]:
-                raise ValueError("harvest checks exceed list budget")
-        harvest = values.get("harvest", {})
-        if values.get("zoneRetry", {}).get("harvest", 0) > harvest.get("hints", 0)-harvest.get("zoned", 0):
-            raise ValueError("harvest refreshes exceed missing-zone clues")
+                raise ValueError("object checks exceed list budget")
+        clues = values.get(kind, {})
+        if values.get("zoneRetry", {}).get(kind, 0) > clues.get("hints", 0)-clues.get("zoned", 0):
+            raise ValueError("object refreshes exceed missing-zone clues")
         if "selection" in summary:
             selection = _selection_counts(summary["selection"], values)
             values["selection"] = selection
@@ -630,8 +641,8 @@ def inspect_survey(document, origin, *, positions=False):
             values["search"] = "no_subject" if no_subject else "no_rows"
         elif summary["candidate"] or summary["distant"]:
             values["search"] = "observed_match"
-        elif values.get("harvest", {}).get("hints"):
-            values["search"] = "harvest_hint"
+        elif clues.get("hints"):
+            values["search"] = kind + "_hint"
         elif variants:
             values["search"] = "name_variant"
         elif unchecked:
@@ -651,7 +662,7 @@ def inspect_survey(document, origin, *, positions=False):
             # survey.lua excludes players, missing, partial and cross-zone
             # details from named. None of them tests the objective name.
             values["search"] = "no_named_units"
-        elif "harvest" in values:
+        elif kind in values:
             # A roster of bystanders says nothing about unlisted objects.
             values["search"] = "inconclusive"
         elif seen_names and intact and searchable and not (marker and marker["changed"]) and summary["sweeps"]:

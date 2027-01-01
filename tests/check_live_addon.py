@@ -21,6 +21,7 @@ def check_map(mapping, harness):
     doc = fixtures["example"]()
     label = 'Épreuve "}; error("injection") -- 1/5'
     doc["stages"][0]["stage"].update(slot="3", label=label)
+    doc["departures"] = [dict(zone=doc["stages"][0]["stage"]["zone"], point=[800, 10, 0])]
     raw = compile_profile(fixtures["encode"](doc))
     mapping.execute(raw, None, taxi)
     mapping.execute("""
@@ -32,6 +33,8 @@ def check_map(mapping, harness):
         local mapped=sample(circles,{text=label,slot="3"}).map
         assert(mapped.marker.x==-35 and mapped.ground=="band" and mapped.cautions==1)
         assert(mapped.lead.x==-34 and not mapped.lead.y and mapped.lead.source=="map")
+        assert(sample(circles,{x=800,text=label,slot="3"}).departure)
+        assert(not sample(circles,{x=500,text=label,slot="3"}).departure)
     """, taxi, sample, area, label)
 
 
@@ -61,7 +64,8 @@ def main() -> None:
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
-    saved_study, rosters, harvest = discovery.execute(harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
+    saved_study, rosters, harvest, prop = discovery.execute(
+        harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
     assert "privateID" not in saved_study
     # Compare API counts and missed-event recovery using the installed
     # add-on. Wall-clock targets are measured separately on a named host.
@@ -199,16 +203,17 @@ def main() -> None:
         print("Five roster shapes distinguished with unchanged scan budgets")
         # Broad-area, healthless objects remain private leads. A fresh
         # detail can resolve the zone without clearing action safeguards.
-        raw = harvest.encode("utf-8")
-        public, = load_survey(db, raw, "synthetic")["coverage"]
-        _, _, archive = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())
-        record, = archive["stages"]
-        assert public["search"] == record["search"] == "harvest_hint"
-        assert public["zoneRetry"]["confirmed"] == 1 and "Meadow Iris" not in str(public)
-        assert public["harvest"]["hints"] == 2 and not archive["samples"]
-        example, = record["harvest"]["examples"]
-        assert example["xyz"] == [175, 10, 0] and example["zoneKnown"]
-        assert example["marker"] == [200, 3, 0, 60]
+        for kind, name, book in (("harvest", "Meadow Iris", harvest), ("prop", "Sealed Keg of Apples", prop)):
+            raw = book.encode("utf-8")
+            public, = load_survey(db, raw, "synthetic")["coverage"]
+            _, _, archive = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())
+            record, = archive["stages"]
+            assert public["search"] == record["search"] == kind + "_hint"
+            assert public["zoneRetry"]["confirmed"] == 1 and name not in str(public)
+            assert public[kind]["hints"] == 2 and not archive["samples"]
+            example, = record[kind]["examples"]
+            assert example["name"] == name and example["xyz"] == [175, 10, 0] and example["zoneKnown"]
+            assert example["marker"] == [200, 3, 0, 60]
         raw = saved_study.encode("utf-8")
         _, _, private = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())
         assert private["addonVersion"] == review["addonVersion"]

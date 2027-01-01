@@ -735,6 +735,20 @@ do
     local original,readCount,listing=q.objective[3].description,reads,Inspect.Unit.List
     local listCalls=0
     Inspect.Unit.List=function() listCalls=listCalls+1 return listing() end
+    -- A preview and start at a reviewed hub consume no survey clock.
+    -- Ordinary display returns immediately after leaving that scene.
+    taxi.mapData[who.zone]={quests={},ground={},departures={{x=who.coordX,y=who.coordY,z=who.coordZ}}}
+    local indicators=q.objective[3].indicator
+    q.objective[3].indicator={{x=4200,z=700,radius=55}}
+    tick()
+    assert(slash("survey check"):find("departure") and slash("survey on"):find("Timer off"))
+    slash("show")
+    tick()
+    assert(frames.RiftTaxiLine6.text:find("travel prompt",1,true) and not frames.RiftTaxiAction1.visible)
+    assert(not handlers.full and not RiftTaxiJournal.discovery and listCalls==0)
+    slash("hide")
+    taxi.mapData[who.zone]=nil
+    q.objective[3].indicator=indicators
     q.objective[3].description="Light Lamps so Harbor Keepers can guide returning ships through the eastern channel 2/3"
     tick()
     local ready=slash("survey check")
@@ -1050,6 +1064,110 @@ now=now+1
 tick()
 assert(taxi.current and not taxi.current.nearby)
 assert(frames.RiftTaxiLine6.text:find("Select",1,true))
+do
+    -- A prop cast may have no selected unit at all. The visible panel
+    -- must not ask for a combat target, or keep a previous attack ready.
+    local old,listCalls=q.objective,0
+    local original=Inspect.Unit.List
+    Inspect.Unit.List=function() listCalls=listCalls+1 return {} end
+    q.objective={[1]={description="Smash open the Green Kegs of Juice in the Garden",
+        count=9,countDone=4,indicator={{x=3,z=2,radius=5},{x=40,z=10,radius=18}}}}
+    tick()
+    assert(frames.RiftTaxiLine6.text:find("Smash open",1,true),frames.RiftTaxiLine6.text)
+    assert(taxi.current.map.count==2 and not taxi.current.bound and not frames.RiftTaxiAction1.visible)
+    assert(listCalls==0 and not taxi.current.nearby and not pick(taxi.current))
+    q.objective,Inspect.Unit.List=old,original
+end
+do
+    -- Party counters and selection churn cannot prove a personal hit.
+    -- The quiet timer is advisory and leaves the task on the next line.
+    local old,cast=q.objective,Inspect.Unit.Castbar
+    local busy
+    Inspect.Unit.Castbar=function(id) if id==who.id then return busy end end
+    local current={description="Collect the crates",count=20,countDone=0}
+    q.objective={[3]=current}
+    local function quiet() return frames.RiftTaxiLine5.text:find("Check activity",1,true) end
+    now=now+2
+    tick()
+    for i=1,59 do
+        if i==50 then current.countDone=7 end
+        tick()
+        assert(not quiet())
+    end
+    tick()
+    assert(quiet() and frames.RiftTaxiLine6.text:find("Collect",1,true),frames.RiftTaxiLine5.text)
+    local rows=#taxi.current.changes
+    busy=true
+    tick()
+    assert(not quiet() and #taxi.current.changes==rows and taxi.current.contribution.hits==0)
+    busy=nil
+    for _=1,60 do tick() end
+    assert(quiet())
+    who.coordX=who.coordX+2
+    tick()
+    assert(not quiet())
+    who.coordX=who.coordX-2
+    for _=1,65 do tick() end
+    assert(quiet())
+    now=now+2
+    tick()
+    assert(not quiet(),"an observation gap is unknown")
+    q.objective,Inspect.Unit.Castbar=old,cast
+end
+do
+    -- A player can defend one position for several waves. Only the
+    -- player's actual hits count here. They do not become kill credit.
+    local old,name,relation,combat,fighting=q.objective,mob.name,mob.relation,who.combat,mob.combat
+    local prior,priorTarget=ids["player.target"],ids["player.target.target"]
+    q.objective={[3]={description="Defend the hall from invaders"}}
+    ids["player.target"],ids["player.target.target"]=mob.id,who.id
+    mob.name,mob.relation,who.combat,mob.combat="Wave Guard","hostile",true,true
+    now=now+2
+    tick()
+    for i=1,192 do
+        if i%20==0 then handlers.damage(nil,{caster=who.id,target=mob.id,damage=10}) end
+        tick()
+        assert(not frames.RiftTaxiLine5.text:find("Check activity",1,true))
+    end
+    local c=taxi.current.contribution
+    assert(c.hits==9 and c.objectiveHits==0 and taxi.current.objective)
+    for _=1,60 do
+        handlers.damage(nil,{caster="ally",target=mob.id,damage=10})
+        tick()
+    end
+    assert(frames.RiftTaxiLine5.text:find("Check activity",1,true))
+    assert(taxi.current.finished==iaCount and not taxi.finish("wave",who,now))
+    q.objective,mob.name,mob.relation,who.combat,mob.combat=old,name,relation,combat,fighting
+    ids["player.target"],ids["player.target.target"]=prior,priorTarget
+    now=now+2
+end
+do
+    -- The selected role and second bounty can both be present. Only a
+    -- fresh, open IA can show a possible match. The second exact enemy
+    -- must still select its own goal and the ordinary combat advice.
+    local old,title=q.objective,q.name
+    q.name="Abyssal Darktide Cultists"
+    q.objective={
+        [2]={description="Kill Abyssal Darktide Cultists 11/22",count=22,countDone=11,
+            indicator={{x=3,z=2,radius=5},{x=30,z=2,radius=10}}},
+        [4]={description="Kill Cruel Cephalords",count=5,countDone=1}}
+    local unit=visible("role","Darktide Warblade",31)
+    unit.relation,seen.role,ids["player.target"]="hostile",unit,"role"
+    tick()
+    assert(frames.RiftTaxiLine6.text:find("Possible",1,true),frames.RiftTaxiLine6.text)
+    assert(not pick(taxi.current) and not taxi.targetReason(taxi.current,taxi.current.target))
+    assert(not taxi.current.changes[#taxi.current.changes].target)
+    unit.health=0
+    tick()
+    assert(not frames.RiftTaxiLine6.text:find("Possible",1,true))
+    unit.name,unit.health="Cruel Cephalord",90
+    tick()
+    assert(taxi.current.index==4 and taxi.targetReason(taxi.current,taxi.current.target)=="objective")
+    q.objective[2].countDone,unit.name=22,"Darktide Warblade"
+    tick()
+    assert(taxi.current.index==4 and not frames.RiftTaxiLine6.text:find("Possible",1,true))
+    q.objective,q.name,seen.role,ids["player.target"]=old,title,nil,nil
+end
 -- A new, non-combat stage must replace the old suggestion at once. Credit
 -- is authoritative only in a later journal update, independent of distance.
 local pickup={description="Collect crates 0/2",countDone=0,count=2,indicator={{x=3,z=2,radius=5}}}
@@ -1417,6 +1535,7 @@ directHit(9)
 tick()
 local part=taxi.current.contribution
 assert(part.hits==2 and part.damage==20 and part.objectiveHits==1 and part.objectiveDamage==9)
+assert(frames.RiftTaxiLine5.text:find("1 obj",1,true),frames.RiftTaxiLine5.text)
 local trail=taxi.current.changes
 assert(trail[#trail].reason=="objective" and trail[#trail].objectiveDamage==9)
 assert(trail[#trail-2].reason=="attacker")
@@ -1429,6 +1548,10 @@ assert(taxi.current.log[1].objectiveHits==2 and taxi.current.log[1].hits==3)
 journal={}
 tick()
 assert(who.combat and frames.RiftTaxiLine6.text:find("Still in combat",1,true))
+who.combat=false
+tick()
+assert(frames.RiftTaxiLine6.text:find("Credit unknown",1,true))
+who.combat=true
 assert(reload(RiftTaxiJournal).completions[1].objectiveDamage==11)
 -- An ally's incidental fight does not convert dialogue into a fight.
 local assist=encounter("Talk to the guide", "Stray","hostile")

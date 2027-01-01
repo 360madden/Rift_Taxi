@@ -44,6 +44,58 @@ local function review(s,t,reason,kind,spec)
 end
 
 do
+    local s=scene("Smash open the Sealed Kegs of Apples in the Mill 0/5")
+    local t=unit("keg","Sealed Keg of Apples",210)
+    t.health,t.healthMax=nil,nil
+    s.task=taxi.planTask(s,true)
+    assert(taxi.discoveryPlan(s).mode=="operate","smash open advertised combat")
+    review(s,t,"unproved_prop","operate")
+    packet(s,1,0)
+    assert(not taxi.targetReason(s,t) and not taxi.interactTarget(s,t))
+    review(s,unit("keg","Sealed Keg of Apple"),"unrelated")
+    review(s,unit("keg","Sealed Keg of Apples"),"ineligible")
+end
+
+do
+    -- Synthetic rows with the two observed English labels. Only the
+    -- specific live hostile inside a current circle is a research hint.
+    local label="Kill Abyssal Darktide Cultists 11/22"
+    local s=scene(label)
+    s.quest.name="Abyssal Darktide Cultists"
+    local t=unit("role","Darktide Warblade",205)
+    t.relation="hostile"
+    local function check(expected)
+        local plan=taxi.discoveryPlan(s)
+        local got=taxi.reviewUnit(plan,s,t,t.id,false,s.objective.indicator[1])
+        assert(got==expected,tostring(got).." for "..t.name)
+    end
+    s.target=t
+    local before=packet(s,1,0)
+    check("name_variant")
+    assert(not taxi.targetReason(s,t) and packet(s,1,0)==before)
+    for _,pair in ipairs({{"name","Darktide Keeper"},{"name","Darktide Warblade Guard"},
+        {"health",0},{"relation","friendly"},{"coordX",0},{"owner","owner"}}) do
+        local key,value=unpack(pair)
+        local old=t[key]
+        t[key]=value
+        check("unrelated")
+        t[key]=old
+    end
+    t.zone="other"
+    check("zone")
+    t.zone="z1"
+    s.quest.name="Another hunt"
+    check("unrelated")
+    s.quest.name="Abyssal Darktide Cultists"
+    for _,description in ipairs({"Kill Abyssal Darktide Cultists near the Gate",
+        "Defeat Abyssal Darktide Cultists","Sabotage deactivated Golems"}) do
+        s.objective.description=description
+        s.task=taxi.planTask(s,true)
+        check("unrelated")
+    end
+end
+
+do
     local s=scene()
     local singular=unit("u1","Storm Legion Automaton")
     assert(s.task.mode=="operate" and s.task.subject=="storm legion automata")
@@ -88,6 +140,23 @@ do
     s.contribution.attempts={["3/disable storm legion automata"]={a=true}}
     review(s,t,"spent")
     assert(select("#",taxi.interactTarget(s,t))==0,"active call leaked review result")
+end
+
+do
+    -- The closest walking candidate may be on the other side of a
+    -- ceiling. A real selection still has independent combat evidence.
+    local s=scene("Kill Scouts")
+    local upper=unit("up","Scout",2.8)
+    upper.coordY,upper.relation=22,"hostile"
+    units,list={up=upper,flat=unit("flat","Scout",18)},{up=false,flat=false}
+    local best=taxi.findNearby(s)
+    assert(best and best.id=="flat","closer target on another floor won")
+    assert(taxi.targetReason(s,upper)=="objective")
+    units.flat.coordY=27
+    s.at=1.2
+    assert(not taxi.findNearby(s),"cached candidate crossed a floor")
+    s.at,s.player.coordY=2.2,22
+    assert(taxi.findNearby(s).id=="up","failed to reacquire after climbing")
 end
 
 do
@@ -163,6 +232,29 @@ local function pulse(observer,s,t)
     observer:update(s,t)
 end
 assert(taxi.newSurvey,"missing bounded observer")
+
+do
+    -- Keep the one field alias scoped to the current title, area and
+    -- zone, including independent private selection and name probes.
+    local s=roster(1)
+    s.objective.description="Kill Abyssal Darktide Cultists"
+    s.quest.name="Abyssal Darktide Cultists"
+    local t=units.unit1
+    t.name,t.zone,t.relation,t.coordX="Darktide Warblade",nil,"hostile",205
+    s.target=t
+    local q=taxi.newSurvey(8)
+    pulse(q,s,0)
+    local stage=q.book.stages[1]
+    assert(stage.unzoned.hints==0 and stage.selection.hints==0,"role without a zone")
+    t.zone=s.player.zone
+    s.quest.name="A different title"
+    for i=1,30 do pulse(q,s,i/5) end
+    assert(q.book.stages[2] and not q.scene.plan.role and #q.book.rows==0,"stale role")
+    s.quest.name="Abyssal Darktide Cultists"
+    t.coordX=10
+    for i=31,60 do pulse(q,s,i/5) end
+    assert(q.book.stages[3].selection.hints==0 and #q.book.rows==0)
+end
 
 do
     -- The normalizer is shared with live matching and action labels.
@@ -1222,27 +1314,51 @@ local function harvestScene()
     return s,t,q
 end
 
-local function harvestBook(literal)
+local function objectBook(literal,prop)
     local s,t,q=harvestScene()
+    if prop then
+        s.objective.description="Smash open the Sealed Kegs of Apples in the Hall 1/5"
+        s.map=assert(taxi.mapSearch(s))
+        t.name="Sealed Keg of Apples"
+    end
     owners.mouseover=t.id
     pulse(q,s,0)
     local a=q.book.stages[1]
-    assert(q.stats.rows==1 and a.harvest and a.harvest.hover==1,"unlisted harvest mouseover lost")
-    assert(a.harvest.examples[1].mx==200 and not a.harvest.examples[1].zoneKnown)
+    local key=prop and "prop" or "harvest"
+    local book=assert(a[key],"unlisted "..key.." mouseover lost")
+    assert(not a[prop and "harvest" or "prop"] and q.stats.rows==1 and book.hover==1)
+    assert(book.examples[1].mx==200 and not book.examples[1].zoneKnown)
     q:notify("zone",{privateNode=s.player.zone},.01)
     assert(t.zone==nil and #requests==1 and #q.book.rows==0)
     t.zone=s.player.zone
     q.stats.elapsed=.2
     pulse(q,s,.2)
     assert(#requests==2 and lists==1 and a.zoneRetry.confirmed==1)
-    assert(a.harvest.examples[1].zoneKnown and #a.harvest.examples==1)
-    assert(a.harvest.hints==2 and a.harvest.zoned==1 and a.candidate+a.distant==0 and #q.book.rows==0)
+    assert(a.zoneRetry[key]==1 and book.examples[1].zoneKnown and #book.examples==1)
+    assert(book.hints==2 and book.zoned==1 and a.candidate+a.distant==0 and #q.book.rows==0)
     assert(not s.target and not s.nearby and not taxi.interactTarget(q.scene.lens,t,true))
     q.book.stop="off"
     local raw="RiftTaxiJournal="..literal({version=2,discovery=q.book,
         player={id="syntheticOwner",name="Demo",shard="Example"}})
     assert(not raw:find("privateNode"))
     return raw
+end
+
+do
+    -- A stale quest tooltip over a corpse, a live namesake, a different
+    -- object and an unbound mouseover must not become prop evidence.
+    for _,field in ipairs({"loot","health","relation","owner","name","zone","player","coordX"}) do
+        local s,t,q=harvestScene()
+        s.objective.description="Sabotage the deactivated Golems in the Hall"
+        s.map=assert(taxi.mapSearch(s))
+        owners.mouseover,t.name=t.id,"Deactivated Golem"
+        t[field]=({loot="me",health=0,relation="friendly",owner="someone",name="Reactivated Golem",
+            zone="elsewhere",player=true,coordX=500})[field]
+        pulse(q,s,0)
+        local a=q.book.stages[1]
+        assert(a.prop and a.prop.hints==0 and not a.zoneRetry and #q.book.rows==0,field)
+        assert(not a.unzoned or a.unzoned.hints==0,"rejected prop persisted as a name hint "..field)
+    end
 end
 
 do
@@ -1276,6 +1392,32 @@ do
     for i=4,9 do pulse(q,s,i*.2) end
     assert(q.stats.rows==28 and q.book.stages[1].zoneRetry.queued==8)
     assert(not q.book.rows[1] and q.stats.errors==0)
+end
+
+for _,first in ipairs({"absent","partial","gone","stillAbsent","invalidated","unrelated"}) do
+    -- A hand cursor can appear before Detail loads. One fresh admission
+    -- on the ordinary six-second List boundary can recover the example.
+    -- Losing the binding, an identity event or a real mismatch cancels it.
+    local s,t,q=harvestScene()
+    owners.mouseover,t.zone=t.id,s.player.zone
+    if first=="partial" then t.availability="partial"
+    elseif first=="unrelated" then t.name="Other"
+    else units[t.id]=nil end
+    pulse(q,s,0)
+    if first=="gone" then owners.mouseover=nil end
+    if first=="invalidated" then q:notify("none",{privateNode=false},.01) end
+    if first~="stillAbsent" then
+        t.availability,t.name="full","Meadow Iris"
+        units[t.id]=t
+    end
+    for i=1,59 do pulse(q,s,i/10) end
+    assert(#requests==1 and lists==1)
+    for i=60,599 do pulse(q,s,i/10) end
+    local a=q.book.stages[1]
+    local recovered=first=="absent" or first=="partial"
+    assert(a.harvest.zoned==(recovered and 1 or 0),first.." detail recovery")
+    assert(#requests==((recovered or first=="stillAbsent") and 2 or 1),first.." extra reads")
+    assert(lists==10 and a.harvest.checks==10 and not a.zoneRetry and #q.book.rows==0)
 end
 
 for _,event in ipairs({"none","partial","change","rebound"}) do
@@ -1422,5 +1564,6 @@ do
         return "{"..table.concat(parts,",").."}"
     end
     return "RiftTaxiJournal="..literal({version=2,discovery=q.book,
-        player={id="syntheticOwner",name="Demo",shard="Example"}}),rosterBooks(literal),harvestBook(literal)
+        player={id="syntheticOwner",name="Demo",shard="Example"}}),rosterBooks(literal),
+        objectBook(literal,false),objectBook(literal,true)
 end

@@ -1,6 +1,6 @@
-# IA map discovery in 0.7.19
+# IA map discovery
 
-**Status on 31 December 2026.** The latest retained 0.7.19 receipt covers a passive minute in [Ashora](#ashora-and-cape-jule) after the [Aqueduct field check](#aqueduct-field-check). A new offline comparison measures range and terrain from the recorded positions. The linked controller retains its existing objective, range, travel and interaction decisions. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
+**1 January 2027.** [Standard and Intrepid observations](IA_SURVEY_RESULTS.md#standard-and-intrepid-in-0722) informed the 0.7.22 offline replay. The [Ashora](#ashora-and-cape-jule) and [Aqueduct](#aqueduct-field-check) field checks below describe 0.7.19. See [earlier research](IA_DISCOVERY.md) for the limits of the observations.
 
 ## Reading the panel
 
@@ -10,6 +10,8 @@ During an unlinked Instant Adventure, `/rifttaxi map` lists the search circles o
 | --- | --- |
 | **Seen** | A fresh, eligible hunt detail over 120 m away inside a current circle. This may be a different circle from the recommendation. |
 | **Historical** | An earlier location or area report associated with the same objective. A site can be old, empty or on another level. |
+| **Check floor** | A measured historical location is too steep for a direct approach. Look for a different level or another site. |
+| **At departure** | A reviewed waiting spot has no nearby objective indicator. Verify travel before starting a survey. |
 | **ground high** or **low** | Terrain near the entry point lies wholly beyond the 24 m vertical allowance. Check elevation and another approach. |
 | **ground band** | The height interval overlaps that allowance. Walls, water, bridges, drops and walkability remain unresolved. |
 | **ground inside** | A supported observer is already within the horizontal circle. |
@@ -32,6 +34,12 @@ Only the reviewed 1185 ground pack and its five pinned extensions are accepted b
 A ground comparison needs a local band no more than 4 m tall and the player's Y within its bounds plus 0.55 m tolerance. Sample the near radius 8 m inside the rim, clamped at the center for small circles. This is a single height check. Render terrain cannot establish collision, the correct deck or a safe route.
 
 [Historical locations](../scripts/ia_field/map_build.py) come from reviewed journal and survey records, an optional read-only history catalog, or explicit map notes. Require objective role, compatible build and stage, and circle containment. Preserve missing Y for map notes only. Rejected units, unzoned examples, attackers, observation positions and earlier suggestions cannot generate a positive sighting. The builder keeps up to 32 distinct sites per circle, favoring measured sites and using spatial separation to cover the rest.
+
+### Stairs and departure points
+
+In Hammerknell, two player samples 2.84 m apart on the map differed in height by 12.08 m. For a measured site within the 24 m height band, 0.7.22 skips a direct approach when the rise or drop exceeds both 4 m and 45% of horizontal distance. This matches the navigator's walking limit. Taxi still checks other sites in the circle. The same check applies when finding or rechecking an unsolicited nearby IA approach. It leaves the current selection, defense and the circle itself intact. A center elevation or a terrain interval cannot identify a unit's floor.
+
+To review a departure point, compare pre-travel and destination samples of the same offer. Supply a confirmed waiting position to the [profile builder](../scripts/ia_field/README.md#reviewed-departure-points). The passive panel must be unlinked with no selection and no combat. The player must be within 24 m in 3D, on the same walking grade, in the recorded zone. If all open rows have absent or remote indicators, the panel skips roster work, withholds the survey start and points to the travel prompt. Any valid marker edge within 320 m, including a precise point or a second open bounty, or a malformed indicator cancels the shortcut. The 320 m bound is a travel budget. Search range and marker distances remain unchanged.
 
 ### Cost and storage
 

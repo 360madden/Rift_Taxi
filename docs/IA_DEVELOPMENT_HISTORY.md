@@ -67,11 +67,19 @@ A stage detail contains up to 192 observations, ordered by local import ID. If `
 
 The survey context requires a single matching instant quest in the saved zone, the exact objective key, normalized label and total, and an unambiguous matching marker. Numeric and text keys remain distinct. Earlier samples must also match a saved indicator. Locations recorded during a stop, by an earlier change and at the later save can differ. Missing unit zones stay unknown. A selected name with no corresponding list row is still a clue for research. No marker, player location, hint or negative result enters active targeting through this archive.
 
+### Group events and personal evidence
+
+The **Journal** filter distinguishes objective hits, unmatched hits only, no recorded hits and older saves with an unknown breakdown. A hit can go unmatched when a target's name differs from the quest wording. The group can finish while the player is still waiting for travel. Conversely, an interaction can count without any damage. Keep explicit participation and denial messages separate from group events and XP. A wave banner alone does not close an adventure.
+
+When saving a manual run, preserve the original observations and times separately from the add-on journal. A player position between two readings cannot establish a unit's position even when the player stayed still. Treat a map pair as X and Z with Y for height. Leave gaps, unavailable poses and transitions unconnected. A saved journal from before travel supplies no evidence about the later instance.
+
 ### Harvest clues and delayed zones
 
 Starting with 0.7.21, open a survey and select **Possible harvest object** to review a matching neutral, healthless object inside a broad quest highlight. The report keeps up to four locations per scene. Each point has the object name, XYZ, observer, containing marker, mouseover source and its own zone status. A later whole reading can replace an unknown-zone example at the same name and XYZ. Two nodes with the same name at different positions stay distinct. The count includes repeats. Hovering an object does not demonstrate that RIFT makes it available as a unit, that it can be harvested, or that it awards credit.
 
-In `ia research --survey ID --json`, compare `zoneRetry.queued` with `zoneRetry.confirmed`. Only a new full non-player detail with matching ID, name, template value and current observer zone counts as confirmed. Earlier missing replies remain missing. A cancelled request can leave a queued count without a reply. `zoneRetry.harvest` counts requests prompted by an exact harvest clue. The other requests follow a zone notification. Older saves cannot reconstruct these counts. The ordinary survey summary contains counts only. Private examples appear under `harvest.examples`.
+In `ia research --survey ID --json`, compare `zoneRetry.queued` with `zoneRetry.confirmed`. Only a new full non-player detail with matching ID, name, template value and current observer zone counts as confirmed. Earlier missing replies remain missing. A cancelled request can leave a queued count without a reply. `zoneRetry.harvest` and `zoneRetry.prop` count requests prompted by an exact clue. The remaining requests follow a zone notification. Older saves cannot reconstruct these counts.
+
+In 0.7.22, **Possible prop** covers direct Smash open and Sabotage instructions. Private examples appear under `prop.examples` or `harvest.examples`. The ordinary summary keeps counts only. An unrelated selection, a corpse with an old quest tooltip, or an empty roster cannot establish an object's location. A clue inside a broad circle never publishes an interaction or a positive or negative catalog site.
 
 The survey and catalog use the same [bounded validator](../rift_taxi/ia/survey.py). Only the explicit [catalog import](../scripts/ia_field/README.md#retained-observation-study) applies catalog operations. A timed study stopped early by an operator, display change or identity change cannot supply a negative location. Earlier negative entries in a separate catalog are never silently erased.
 

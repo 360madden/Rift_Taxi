@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import re
 import stat
 
 from ..contracts import _read_bounded, _strict_json
@@ -70,9 +71,26 @@ def _areas(rows):
     return [areas[k] for k in sorted(areas, key=repr)]
 
 
+def departure_points(rows):
+    """Validate up to eight opt-in waiting spots. No name or runtime identity."""
+    anchors = set()
+    for value in _items(rows, 8, 1):
+        _fields(value, "zone point")
+        zone = value["zone"]
+        if not isinstance(zone, str) or not re.fullmatch(r"z[0-9a-fA-F]{16}", zone):
+            raise ValueError("Invalid IA departure zone.")
+        point = _coords(tuple(_items(value["point"], 3, 3)), unknown=False)
+        if (zone, point) in anchors:
+            raise ValueError("Duplicate IA departure point.")
+        anchors.add((zone, point))
+    return sorted(anchors)
+
+
 def _zones(doc):
     """Use nested typed keys. No title, lossy tag or concatenated-key lookup."""
-    _fields(doc, "schema build manifest stages ground")
+    fields = "schema build manifest stages ground"
+    has_departures = isinstance(doc, dict) and "departures" in doc
+    _fields(doc, fields + " departures" if has_departures else fields)
     if (doc["schema"] != "taxi.ia-map/1" or doc["build"] != BUILD or doc["manifest"] != MANIFEST
             or not isinstance(doc["ground"], dict)):
         raise ValueError("Unsupported IA map profile.")
@@ -114,6 +132,11 @@ def _zones(doc):
             # number. Round outwards to avoid inventing a height veto.
             grid[key] = (math.floor(low*10)+10**7)*2**25 + math.ceil(high*10)+10**7
             remaining -= 1
+    # Waiting points cannot create terrain, quests or historical leads.
+    if has_departures:
+        for zone, xyz in departure_points(doc["departures"]):
+            data = zones.setdefault(zone, dict(quests={}, ground={}))
+            data.setdefault("departures", []).append(_shape(xyz))
     return zones
 
 

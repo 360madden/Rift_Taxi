@@ -1,8 +1,38 @@
 # IA discovery performance on LEGION
 
-31 December 2026 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
+1 January 2027 UTC · [Evidence, build matrix and limitations](IA_DISCOVERY.md) · [Reproduction](../scripts/ia_field/README.md#compare-the-scanners)
 
 **Recommendation** · Keep the passive budget at eight rows per batch and 48 rows per second. Check whether the API supplies usable names and positions before changing the 120 cutoff. A visible nameplate alone did not establish that coverage.
+
+## Standard and Intrepid in 0.7.22
+
+| Client 1185 | Evidence | Supported conclusion |
+| --- | --- | --- |
+| Standard IA, 0.7.21 | 22 checks, 20 with journal evidence and two on screen only. 37 of 39 samples at departure. Two in Ashora. | Destination circles and party progress can appear before travel. One event completed in Sanctum at zero hits. No direct Harvest assignment appeared. |
+| Intrepid IA, 0.7.21 | Hammerknell Fortress, 45 screen observations including the pre-travel baseline, 203 player positions, 11 observed stages. | The display reached ten group events. One explicit denial and one participation message at zero hits show why damage alone cannot establish personal credit. No timed survey ran. |
+| Standard IA, 0.7.22 offline | Replayed each of the 39 saved changes independently with a fresh empty roster and the corresponding private profile. | At departure, list calls fell from 21 to zero and ready-to-start survey states from 26 to zero. Both Ashora list checks and both ready states survived. |
+| Intrepid IA, 0.7.22 offline | Replayed observed wording with synthetic units, real height differences and synthetic panel updates. | The keg instruction requests a prop. The Warblade yields a tooltip check. A second bounty retains its row. A 48 s stationary defense with repeated hits produces no activity reminder. |
+
+The live observations mixed earlier movement and later player-controlled combat. Screen, player and journal records remain separate. The last available character save preceded Hammerknell. No unit coordinate was derived from a player coordinate. No group event was promoted to an automated completion.
+
+The private profile comparison used 54 journals. [Reviewed departure points](IA_MAP_DISCOVERY.md#stairs-and-departure-points) removed seven stages and nine circles from the provisional profile. All 46 existing leads survived. Compared with the deployed profile, the new one has 55 versus 52 areas and 9,464 versus 8,703 terrain cells. The original journals keep their complete observations.
+
+### Replay costs
+
+Two alternating 0.7.21 and 0.7.22 wheel comparisons ran the same 11 synthetic Lua 5.1 workloads at 60 frames/s for one simulated minute per trial. Model, map, Python boundary and API doubles were included. Each pair returned identical workload counters. Peak batch size was eight, peak rolling rate 48 detail rows/s, with zero unsafe reads, overflows, false matches or errors. The largest per-workload median increase in retained Lua memory was 0.156 KiB.
+
+| Comparison | Paired minutes | List or batch slices per build | 0.7.21 p95 / p99, µs | 0.7.22 p95 / p99, µs |
+| --- | ---: | ---: | ---: | ---: |
+| First | 198 | 36,108 | 72.5 / 189.1 | 74.0 / 186.9 |
+| Independent repeat | 396 | 72,216 | 76.5 / 187.6 | 76.6 / 189.7 |
+
+The repeat's highest workload p95 was 172.4 µs on sparse lists and highest p99 was 345.7 µs in crowds. Individual slices reached 1.33 ms in the repeat and 1.40 ms in the first test. The 250 and 500 µs goals apply to percentiles. These host timings cannot establish live frame cost. Compare builds within a test, since machine load varies.
+
+The private map test ran 184,320 lookups per profile in interleaved 128-call batches. The p95 of batch means rose from 1.43 to 1.53 µs when stationary, 5.27 to 5.55 µs with 15 cm movement and 14.23 to 16.09 µs when rebuilding geometry. Map code and profile memory after collection rose from 594.4 to 639.7 KiB. This comparison includes the additional field coverage.
+
+The separate cursor stress test crossed nine roster loads with 27 synthetic cases, including deliberate negatives. Confirmed zones for Harvest rose from 29 to 55 of 243 trials, with no losses. The new prop path matched the new Harvest results. Total detail rows rose from 436,361 to 436,389 for Harvest, at most two extra per trial. List counts were unchanged. A partial or missing mouseover gets one additional opportunity at an already scheduled list check. Neither a corpse nor an unrelated hostile selection can confirm a prop.
+
+Reproduce the [map and discovery checks](../scripts/ia_field/README.md) with staged builds and the Lua fixtures in `tests/check_live_addon.py`. The private inputs, recorded coordinates and full timing receipts stay outside Git. For live verification, check the departure hint first. After arriving, compare actual objective text, indicator set, name, height, zone and timing in one safe passive observation. Do not infer a personal clear from the display.
 
 ## Passive harvest checks in 0.7.21
 

@@ -135,6 +135,25 @@ class StudyTests(unittest.TestCase):
         self.cli("--journal", self.journal, error=True)
         self.assertEqual(self.cli()["totals"]["journalEvents"], 4)
 
+    def test_group_events_keep_defense_zero_and_legacy_hits_distinct(self):
+        # A shared completion can follow a credit denial. The converse
+        # is also possible for a contribution without combat. No one of
+        # these hit summaries can be promoted to an eligibility verdict.
+        for i, (contents, expected) in enumerate((
+                (BASE, "hits without an objective match"),
+                (BASE.replace("objectiveHits=0", "objectiveHits=2"), "objective hits 2"),
+                (BASE.replace("hits=3,damage=119", "hits=0,damage=0"), "no hits recorded"),
+                (BASE.replace(",\nobjectiveHits=0,objectiveDamage=0", ""), "hit type unknown"))):
+            raw = contents.replace("at=844.5", f"at={850+i}").replace('name="Camp"', f'name="Wave {i}"')
+            self.journal.write_text(raw, encoding="utf8")
+            self.cli("--journal", self.journal)
+            code, out, err = invoke("ia", "research")
+            self.assertEqual((code, err), (0, ""))
+            line, = (row for row in out.splitlines() if f"Wave {i}" in row)
+            self.assertIn(expected, line)
+            self.assertIn("personal credit", " ".join(out.split()))
+        self.assertEqual(self.cli()["totals"]["matchedTrips"], 0)
+
     def test_recover_endpoints_only_from_an_exact_confirmed_change(self):
         # Older snapshots lose the original changes when the UI reloads.
         restored = BASE.replace("started=842", "historical=true,started=842")
@@ -540,6 +559,31 @@ class StudyTests(unittest.TestCase):
                      'index=3,label="Wait for an ally",total=0,done=0}')
         self.journal.write_text(BASE.replace("changes={}", "changes={"+uncounted+"}"), encoding="utf8")
         self.assertEqual(self.cli("--journal", self.journal)["totals"]["journalEvents"], 1)
+
+    def test_prop_clue_is_distinct_from_harvest_and_enforces_the_shared_budget(self):
+        # Disjoint counters preserve older Harvest receipts. A second
+        # object category must never buy a second retry or hover budget.
+        raw = SURVEY.replace("Kill guards", "Smash open the Red Chests").replace('mode="hunt"', '''mode="operate",
+zoneRetry={queued=1,confirmed=0,prop=1},
+prop={checks=4,hover=1,hints=1,zoned=0,examples={{name="Red Chest",id="private-unit",
+x=9,y=5,z=15,px=4,py=0,pz=12,mx=10,my=5,mz=20,radius=60,zoneKnown=false,hover=true}}}''')
+        self.journal.write_text(raw, encoding="utf8")
+        result, = self.cli("--journal", self.journal)["surveys"]
+        scene, = self.cli("--survey", result["id"])["survey"]["stages"]
+        self.assertEqual(scene["search"], "prop_hint")
+        self.assertNotIn("harvest", scene)
+        self.assertEqual(scene["zoneRetry"]["prop"], 1)
+        self.assertEqual(scene["prop"]["examples"][0]["observer"], [4, 0, 12])
+        code, text, err = invoke("ia", "research", "--survey", str(result["id"]))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Prop clue   Red Chest   zone unknown", text)
+        for old, new in (("prop=1", "prop=2"), ("prop=1", "prop=1,harvest=1"),
+                         ("prop={checks", "harvest={},prop={checks"), ("checks=4", "checks=5"),
+                         ('mode="operate"', 'mode="collect"'), ("Smash open", "Destroy"),
+                         ("x=9,y=5", "x=999,y=5"), ("zoneKnown=false,hover", "zoneKnown=true,hover")):
+            with self.subTest(new=new):
+                self.journal.write_text(raw.replace(old, new), encoding="utf8")
+                self.cli("--journal", self.journal, error=True)
 
     def test_harvest_position_keeps_its_own_zone_status_and_checks_circle(self):
         # Project into the second highlight without treating coordinates

@@ -152,12 +152,53 @@ local function approach(grid,p,a,d)
     return "band"
 end
 
+-- Mirror Navigator.approach's direct walking limit of max(4 m, 45%
+-- grade). Use squared horizontal span. The centre height of an IA
+-- circle says nothing about a unit's floor and never goes here.
+function taxi.steep(rise,span)
+    return math.abs(rise)>4 and rise*rise>.2025*span
+end
+
+local function remote(p,o)
+    if o.indicator==nil then return true end
+    if type(o.indicator)~="table" then return end
+    for _,m in pairs(o.indicator) do
+        if not indicator(m) or (m.x-p.coordX)^2+(m.z-p.coordZ)^2<=(320+(m.radius or 0))^2 then return end
+    end
+    return true
+end
+
+-- At an explicitly reviewed waiting point an offer can show the remote
+-- destination's circles or none at all. Suppress passive roster work only
+-- in this small 3D scene. One indicator within the full 320 m walking
+-- budget cancels the hint. Keep every original circle in the journal.
+function taxi.atDeparture(s)
+    local p,o=s.player,s.objective
+    local zone=taxi.mapData[p.zone]
+    local hubs=zone and zone.departures
+    if not hubs or not o or s.target or p.combat or not coord(p.coordX)
+        or not coord(p.coordY) or not coord(p.coordZ) then return end
+    local waiting
+    for _,home in ipairs(hubs) do
+        local span=(p.coordX-home.x)^2+(p.coordZ-home.z)^2
+        local rise=p.coordY-home.y
+        if span+rise*rise<=24^2 and not taxi.steep(rise,span) then waiting=true break end
+    end
+    if not waiting or not remote(p,o) then return end
+    -- The first row can be remote while another open bounty is local.
+    for _,other in pairs(s.quest.objective) do
+        if other~=o and taxi.objectiveOpen(other) and not remote(p,other) then return end
+    end
+    return true
+end
+
 -- At most 32 distinct sites per matched circle. A surveyed or
 -- journaled unit takes precedence over a public reference. No number of
 -- duplicate reports can amplify a site's influence. Keep missing Y nil.
 local function history(grid,p,a,leads)
     local best,weight,distance=nil,0
-    if not coord(p.coordY) then return nil,0 end
+    local elevation
+    if not leads or not coord(p.coordY) then return nil,0 end
     for _,v in ipairs(leads) do
         local low,high=v.y,v.y
         if not low then low,high=floorAt(grid,v.x,v.z) end
@@ -165,12 +206,20 @@ local function history(grid,p,a,leads)
             and (v.x-a.x)^2+(v.z-a.z)^2<=a.radius^2 then
             local w=v.source=="map" and 4 or 8
             local span=(v.x-p.coordX)^2+(v.z-p.coordZ)^2
-            if w>weight or (w==weight and span<distance) then
+            -- Only a measured site gets a direct grade check. An
+            -- unknown floor or a terrain interval cannot locate a
+            -- reported object on one of several decks. Keep the 24 m
+            -- outer band and continue looking for an alternative.
+            if v.y and taxi.steep(v.y-p.coordY,span) then
+                local rise=v.y-p.coordY
+                if not elevation or math.abs(rise)<math.abs(elevation) then elevation=rise end
+            elseif w>weight or (w==weight and span<distance) then
                 best,weight,distance=v,w,span
             end
         end
     end
-    return best,weight
+    if best then return best,weight end
+    return nil,0,elevation
 end
 
 function taxi.mapSearch(s,previous)
@@ -201,7 +250,7 @@ function taxi.mapSearch(s,previous)
     local choice,gap,distance,score
     local closest,span
     local supported=support(layout.ground,p)
-    local ground,lead,reference,cautions=nil,nil,nil,0
+    local ground,lead,reference,cautions,elevation=nil,nil,nil,0,nil
     for i,a in ipairs(layout.areas) do
         local d=math.sqrt((a.x-p.coordX)^2+(a.z-p.coordZ)^2)
         if not closest or d<span or (d==span and earlier(a,layout.areas[closest])) then closest,span=i,d end
@@ -211,7 +260,7 @@ function taxi.mapSearch(s,previous)
         local profile=layout.matches and layout.matches[i]
         local status=profile and supported and approach(layout.ground,p,a,d) or "unknown"
         local caution=status=="high" or status=="low"
-        local site,credit=nil,0
+        local site,credit,rise=nil,0
         local cost=edge-(i==held and 2 or 0)
         -- Even the strongest site can change the score by only 8 m.
         -- Skip its lookup if the full credit would still lose. Always
@@ -219,7 +268,7 @@ function taxi.mapSearch(s,previous)
         if caution then cautions=cautions+1
         elseif profile and profile.leads and (not choice or (edge==0 and gap>0)
             or ((edge==0)==(gap==0) and cost-8<=score)) then
-            site,credit=history(layout.ground,p,a,profile.leads)
+            site,credit,rise=history(layout.ground,p,a,profile.leads)
         end
         local report=not caution and profile and profile.reference
         if report and not site then credit=2 end
@@ -228,7 +277,7 @@ function taxi.mapSearch(s,previous)
             and (cost<score or (cost==score and (d<distance or
                 (d==distance and earlier(a,layout.areas[choice])))))) then
             choice,gap,distance,score=i,edge,d,cost
-            ground,lead,reference=status,site,report
+            ground,lead,reference,elevation=status,site,report,rise
         end
     end
     local marker=measure(p,layout.areas[choice],distance)
@@ -236,7 +285,11 @@ function taxi.mapSearch(s,previous)
     local center=mixed and taxi.nearest(s) or choice==closest and marker or measure(p,layout.areas[closest],span)
     return {layout=layout,choice=choice,marker=marker,center=center,count=#layout.areas,mixed=mixed,
         edge=gap,inside=gap==0,ground=ground,lead=lead,reference=reference,cautions=cautions,
-        x=p.coordX,y=p.coordY,z=p.coordZ}
+        x=p.coordX,y=p.coordY,z=p.coordZ,historyRise=elevation}
+end
+
+function taxi.floorAdvice(rise)
+    return string.format("History %.0f m %s   /   Check floor",math.abs(rise),rise>0 and "above" or "below")
 end
 
 -- Compute details for the local slash command only. This includes the
@@ -253,8 +306,9 @@ function taxi.mapLines(s)
         local detail=string.format("%sArea %d/%d   %.0f, %.0f   radius %.0f m   edge %d m   ground %s",
             i==m.choice and "* " or "",i,m.count,a.x,a.z,a.radius,edge,floor)
         if profile and floor~="high" and floor~="low" then
-            local v=profile.leads and history(layout.ground,p,a,profile.leads)
+            local v,_,rise=history(layout.ground,p,a,profile.leads)
             if v then detail=detail..string.format("   Historical %s %.0f, %.0f",v.source,v.x,v.z)
+            elseif rise then detail=detail.."   "..taxi.floorAdvice(rise)
             elseif profile.reference then detail=detail.."   Historical area report" end
         end
         lines[#lines+1]=detail

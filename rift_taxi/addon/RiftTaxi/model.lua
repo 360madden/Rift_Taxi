@@ -345,8 +345,11 @@ function taxi.observe(s, saved, scan)
             if taxi.linkEpoch and s.quest then verifiedGrant=resolveLinked(s,priorGrant,continuing) end
             -- A passive scan can associate fresh, distant details with
             -- highlights. A linked scan retains its own bounty selection.
-            if not taxi.linkEpoch and s.quest then s.map=taxi.mapSearch(s,continuing and previous) end
-            if scan then
+            if not taxi.linkEpoch and s.quest then
+                s.map=taxi.mapSearch(s,continuing and previous)
+                s.departure=taxi.atDeparture(s)
+            end
+            if scan and not s.departure then
                 s.nearby=scan(s)
                 -- A second open bounty can be visible before the first.
                 -- Use its actual journal row for recording and controls.

@@ -43,7 +43,24 @@ def _stage(row):
     return Stage(*(row[k] for k in ("zone", "quest", "slot", "label", "total")))
 
 
-def _read(doc, digest, shapes, feet, sites):
+def _remote_offer(departures, zone, observer, indicators):
+    """Separate geometry seen at a reviewed travel point from a destination.
+
+    Mirror the Lua scene radius, walking grade and 320 m travel budget.
+    Compare every edge, including precise points. One local marker keeps
+    the whole set. No inference from a title, group progress or terrain.
+    """
+    if not departures or not observer or len(observer) != 3 or any(
+            type(v) not in (int, float) or not -1e6 <= v <= 1e6 for v in observer):
+        return False
+    if not any(place == zone and math.dist(observer, home) <= 24
+               and abs(observer[1]-home[1]) <= max(4., .45*math.dist(observer[::2], home[::2]))
+               for place, home in departures):
+        return False
+    return not any(m and math.dist(observer[::2], m[:3:2]) <= 320+(m[3] or 0) for m in indicators)
+
+
+def _read(doc, digest, shapes, feet, sites, departures=()):
     """Extract distinct circles independently of current quest title or position."""
     journal.evidence_from_document(doc)
 
@@ -55,6 +72,14 @@ def _read(doc, digest, shapes, feet, sites):
 
     for _, _, stage, _, point in locations.changes(doc, digest):
         key = _stage(stage)
+        context = point.get("map", {})
+        # A positive local observation or a truncated set of indicators
+        # prevents exclusion. Raw archive rows are never rewritten.
+        if (not point["unit"] and not context.get("sighting") and point["hits"] == 0
+                and not context.get("limited") and _remote_offer(
+                    departures, key.zone, point["feet"],
+                    [point["marker"], context.get("marker"), *context.get("areas", ())])):
+            continue
         add(key, point["marker"], point["feet"])
         if advice := point.get("map"):
             add(key, advice["marker"], point["feet"])
@@ -85,8 +110,11 @@ def _read(doc, digest, shapes, feet, sites):
             key = Stage(p["zone"], q["id"], slot, obj["description"], obj.get("count") or None)
             if not isinstance(obj["indicator"], dict) or len(obj["indicator"]) > 64:
                 raise ValueError("Invalid saved IA areas.")
-            for raw in obj["indicator"].values():
-                add(key, journal._point(raw, marker=True))
+            indicators = [journal._point(raw, marker=True) for raw in obj["indicator"].values()]
+            observer = [p.get("coord"+k) for k in "XYZ"]
+            if not _remote_offer(departures, key.zone, observer, indicators):
+                for area in indicators:
+                    add(key, area)
 
     study = survey_record.extract(doc, digest)
     if not study:
@@ -182,8 +210,9 @@ def _shortlist(notes, area):
         yield dict(point=list(p), origin=asdict(sites.pop(p)[1].origin))
 
 
-def build(journals, *, notes=(), layers=None):
-    """Bind by full typed stage, then intersect each independent circle."""
+def build(journals, *, notes=(), layers=None, departures=()):
+    """Bind by full typed stage, optionally excluding offers at reviewed hubs."""
+    anchors = map_profile.departure_points(list(departures)) if departures else []
     seen, shapes, feet, sites = set(), defaultdict(set), defaultdict(set), defaultdict(list)
     for note in notes:
         sites[note.stage].append(note)
@@ -193,7 +222,7 @@ def build(journals, *, notes=(), layers=None):
         if digest in seen:
             continue
         seen.add(digest)
-        _read(journal.literal(raw), digest, shapes, feet, sites)
+        _read(journal.literal(raw), digest, shapes, feet, sites, anchors)
         if len(seen) > 256 or sum(map(len, shapes.values())) > map_profile.AREA_LIMIT:
             raise ValueError("Split the private map into smaller regional studies.")
     stages, ground = [], {}
@@ -216,8 +245,11 @@ def build(journals, *, notes=(), layers=None):
     for zone, scene in (layers or {}).items():
         if zone in areas:
             ground[zone] = list(_ground(scene, areas[zone], feet[zone], points[zone]))
-    return dict(schema="taxi.ia-map/1", build=terrain_study.BUILD, manifest=terrain_study.MANIFEST,
+    data = dict(schema="taxi.ia-map/1", build=terrain_study.BUILD, manifest=terrain_study.MANIFEST,
                 stages=stages, ground=ground)
+    if anchors:
+        data["departures"] = [dict(zone=z, point=list(point)) for z, point in anchors]
+    return data
 
 
 def main():
@@ -228,6 +260,8 @@ def main():
     parser.add_argument("--extension", type=Path, action="append", default=[])
     parser.add_argument("--references", type=Path, help="reviewed map notes in private JSON")
     parser.add_argument("--catalog", type=Path, help="read an existing local IA history catalog")
+    parser.add_argument("--departure", nargs=4, action="append", default=[], metavar=("ZONE", "X", "Y", "Z"),
+                        help="reviewed waiting point before IA travel (Y is height), repeat up to eight times")
     parser.add_argument("--out", type=Path, required=True, help="fresh profile file outside AddOns")
     args = parser.parse_args()
     if args.extension and not args.ground:
@@ -239,7 +273,8 @@ def main():
         notes = references(args.references) if args.references else []
         if args.catalog:
             notes.extend(map_sites(args.catalog))
-        data = build(args.journals, notes=notes, layers=terrain)
+        departures = [dict(zone=z, point=list(map(float, point))) for z, *point in args.departure]
+        data = build(args.journals, notes=notes, layers=terrain, departures=departures)
         raw = json.dumps(data, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
         lua = map_profile.compile_profile(raw)
         with args.out.open("xb") as f:

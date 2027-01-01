@@ -13,6 +13,16 @@ local awakened={
     ["awakened devotee"]=true,["awakened corruptor"]=true,["awakened patrolman"]=true
 }
 
+-- The game displayed this complete kill instruction on a differently
+-- named live hostile. Bind both strings, never just the faction. The
+-- observation supports a tip and the existing private variant bucket,
+-- never targetReason, partial targeting, contribution or the link.
+local cultists="abyssal darktide cultists"
+local warblade="darktide warblade"
+local function observedRole(q,label)
+    if label=="kill abyssal darktide cultists" and taxi.words(q.name)==cultists then return warblade end
+end
+
 -- Resolve once per objective. Preserve the exact slot even for sparse
 -- journals. A placement or area-only task need not have an API unit at all.
 function taxi.discoveryPlan(s)
@@ -42,8 +52,11 @@ function taxi.discoveryPlan(s)
         local root=taxi.searchName(subject)
         if #root>=5 and root~=subject then variant="^"..root.." %a%a%a+$" end
     end
-    return {mode=mode,subject=subject,hint=hint,variant=variant,label=taxi.label(o),index=s.index,quest=s.quest.id,
-        hunt=hunt,leaders=hunt and taxi.leaderGroup(subject),family=hunt and taxi.creatureFamily(subject)}
+    local label=taxi.label(o)
+    return {mode=mode,subject=subject,hint=hint,variant=variant,label=label,index=s.index,quest=s.quest.id,
+        role=mode=="hunt" and observedRole(s.quest,label),
+        hunt=hunt,propOnly=s.task and s.task.propOnly,
+        leaders=hunt and taxi.leaderGroup(subject),family=hunt and taxi.creatureFamily(subject)}
 end
 
 local function finite(n)
@@ -60,6 +73,7 @@ local function possible(plan,name)
     if plan.hint and taxi.words(name)==plan.hint then return true,"spelling" end
     local subject=plan.subject
     if plan.hunt then
+        if plan.role and #name==#plan.role and name:lower()==plan.role then return true,"name_variant" end
         -- These three whole labels are disjoint from the exact and
         -- age forms. Avoid a second normalization in same-role crowds.
         if subject=="awakened" and plan.mode=="hunt" and #name<=64 and awakened[name:lower()] then
@@ -75,6 +89,8 @@ local function possible(plan,name)
                 return true,"name_variant"
             end
         end
+    elseif plan.propOnly then
+        if taxi.propMatch(subject,name) then return true end
     elseif taxi.exactSubject(subject,name) then return true end
     if #name<=256 then plan.miss=name end
     return false
@@ -96,7 +112,7 @@ function taxi.reviewUnit(plan,s,t,id,spec,marker,variantBudget,hover)
     if t.player or id==s.player.id then return "player" end
     if t.availability~="full" then return "partial" end
     if t.zone~=s.player.zone then return "zone" end
-    -- A supplemental harvest mouseover is a private observation only.
+    -- A supplemental object mouseover is a private observation only.
     -- Keep even a healthy, friendly namesake out of the sighting ring.
     if hover then return "mouseover" end
     if not plan or not plan.subject then return "no_subject" end
@@ -143,4 +159,16 @@ function taxi.reviewUnit(plan,s,t,id,spec,marker,variantBudget,hover)
     if t.relation then return "relation",plan.mode,distance end
     if t.health==nil then return "unproved_prop",plan.mode,distance end
     return "ineligible",plan.mode,distance
+end
+
+-- Reuse only the selected detail that sample() already rebound and
+-- owner-checked. No roster scan, query, cache or saved unit. Let a real
+-- attacker, assist or exact second bounty keep its ordinary guidance.
+function taxi.selectedRole(s)
+    local t,q=s.target,s.quest
+    if not t or type(t.name)~="string" or #t.name~=#warblade or t.name:lower()~=warblade
+        or not q or not s.map or not s.player.zone or q.complete or q.failed
+        or not taxi.objectiveOpen(s.objective) or taxi.targetReason(s,t) then return end
+    local plan=taxi.discoveryPlan(s)
+    return plan and plan.role and taxi.reviewUnit(plan,s,t,t.id,nil,s.map.marker)=="name_variant"
 end

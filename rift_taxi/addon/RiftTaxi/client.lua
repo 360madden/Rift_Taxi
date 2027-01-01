@@ -218,6 +218,13 @@ local function candidate(s,t,id,spec,bounties)
     end
     local d=taxi.distance(s.player,t)
     if d and d<=120 then
+        -- Rank approaches on the same grade the navigator can attempt.
+        -- A selected enemy may still be in ranged combat. This filter
+        -- applies only to unsolicited IA destinations and their rechecks.
+        local p=s.player
+        if s.quest and taxi.steep(t.coordY-p.coordY,(t.coordX-p.coordX)^2+(t.coordZ-p.coordZ)^2) then
+            return
+        end
         return {id=id,name=t.name,distance=d,x=t.coordX,y=t.coordY,z=t.coordZ,spec=spec,
             interaction=interaction,bounty=bounty}
     elseif s.map and d and d>120 then

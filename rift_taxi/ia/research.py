@@ -445,12 +445,13 @@ def _show(data, term):
             term.line(f"{stage['sweeps']} sweeps   {stage['rows']} rows   {stage.get('named', '?')} zoned names")
             if retry := stage.get("zoneRetry"):
                 term.line(f"Zone refreshes   {retry['confirmed']} confirmed of {retry['queued']} queued")
-            if harvest := stage.get("harvest"):
-                term.line(f"Harvest   {harvest['zoned']} zoned of {harvest['hints']} clues   "
-                          f"{harvest['hover']} extra IDs from {harvest['checks']} hover checks")
-                for clue in harvest["examples"]:
+            if objects := stage.get("prop") or stage.get("harvest"):
+                kind = "Prop" if "prop" in stage else "Harvest"
+                term.line(f"{kind}   {objects['zoned']} zoned of {objects['hints']} clues   "
+                          f"{objects['hover']} extra IDs from {objects['checks']} hover checks")
+                for clue in objects["examples"]:
                     status = "zone matched" if clue["zoneKnown"] else "zone unknown"
-                    term.line(f"Harvest clue   {clue['name']}   {status}   XYZ {clue['xyz']}")
+                    term.line(f"{kind} clue   {clue['name']}   {status}   XYZ {clue['xyz']}")
             # Keep issuance order. A stopped cursor can have zero visits
             # without ever having observed the end of an empty table.
             if "roster" not in stage:
@@ -507,8 +508,18 @@ def _show(data, term):
         for item in data["runs"]:
             term.line(f"#{item['id']}   {item['name'] or 'Unknown IA'}   {item['review']}   {item['reason']}")
         for event in data["events"]:
-            term.line(f"Event {event['id']}   {event['name']}   {event['observedSeconds']} s   "
-                      f"objective hits {event['objectiveHits'] if event['objectiveHits'] is not None else '?'}")
+            # A group completion can coexist with a denial of personal
+            # credit, and a noncombat contribution can have no damage.
+            direct, hits = event["objectiveHits"], event["hits"]
+            if not hits:
+                observed = "no hits recorded"
+            elif direct is None:
+                observed = f"{hits} hits, hit type unknown"
+            elif direct:
+                observed = f"objective hits {direct} of {hits}"
+            else:
+                observed = f"{hits} hits without an objective match"
+            term.line(f"Group event {event['id']}   {event['name']}   {event['observedSeconds']} s   {observed}")
         for row in data["surveys"]:
             names = ", ".join(s["name"] or s["quest"] for s in row["stages"]) or "No stages"
             term.line(f"Survey {row['id']}   {names}   {row['stop'] or 'legacy'}   {row['elapsed']} s")
@@ -518,7 +529,7 @@ def _show(data, term):
             term.line(f"Stage {row['id']}   {row['name']}   {row['label']}   {row['samples']} samples")
         if data["stages"]:
             term.line("Use --stage ID for observed locations. Samples can overlap surveys or events.")
-        term.line("Newest imports first. A journal event can reflect group credit.")
+        term.line("Newest imports first. Group events and hits cannot prove personal credit.")
         term.line("Use --case ID for a route or --sync to index finished launcher receipts.")
 
 

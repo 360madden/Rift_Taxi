@@ -24,9 +24,9 @@
     none:"No destination", history:"Earlier observer", saved:"At save", interruption:"Emergency stop",
     observed:"Observer", confirmed:"At group event", startObserver:"First survey sample", endObserver:"Last survey sample",
     observer:"Hint observer", selected:"Selected hint", missing_zone:"Missing zone", sample:"Scan sample",
-    harvest:"Harvest clue",
+    harvest:"Harvest clue", prop:"Prop clue",
     mapLead:"Historical lead", mapSight:"Distant sighting"};
-  const colors = {harvest:"#b8ea77", route:"#7ce5cc", marker:"#f4c768", objective:"#81bfef", nearby:"#cccde0", attacker:"#ff887b",
+  const colors = {harvest:"#b8ea77", prop:"#e6a4ff", route:"#7ce5cc", marker:"#f4c768", objective:"#81bfef", nearby:"#cccde0", attacker:"#ff887b",
     mapLead:"#e2bcff", mapSight:"#9adaff", observed:"#7ce5cc", confirmed:"#f0a4de", history:"#80bde8", saved:"#7ce5cc", interruption:"#ff887b", selected:"#edb6ff", missing_zone:"#ffb26c",
     startObserver:"#b4ea7a", endObserver:"#f2aeec", observer:"#8eeaff", sample:"#dbd5ff", assist:"#d3a7fa", interaction:"#c0ea70", verified_use:"#eeff97", progress:"#8eeaff", hit:"#fec9c6"};
   const yes = v => v == null ? "—" : v ? "Yes" : "No";
@@ -38,6 +38,10 @@
   const words = x => (x || "").replaceAll("_"," ");
   const label = x => labels[x] || words(x);
   const title = c => c.name || (c.review==="transfer_only" ? "Transfer attempt" : "Unlabelled adventure");
+  // A group can finish despite a personal denial. Zero recorded damage
+  // cannot distinguish missed combat from a successful noncombat task.
+  const hitLabels={direct:"Objective hits",other:"Unmatched hits only",none:"No hits recorded",legacy:"Hit type unknown"};
+  const hitType=c=>!c.hits?"none":c.objectiveHits==null?"legacy":c.objectiveHits?"direct":"other";
   const stop = c => reasons[c.reason] || words(c.reason);
   const instruction = s => s?.label?.replaceAll("#/#","").trim();
   const group = r => colors[r] ? r : "route";
@@ -91,7 +95,8 @@
       : isSurvey ? [["","All survey saves"],["missing","Names without a zone"],
       ["multi","Multiple areas"],["selected","Selected hints"],["health","Combat or zero health"],
       ...Object.entries(outcomes).filter(([k])=>surveys.some(r=>r.stages.some(s=>s.search===k)))]
-      : isJournal ? [["","All journal events"],["linked","Linked to a case"],["unlinked","Unlinked events"]]
+      : isJournal ? [["","All journal events"],["linked","Linked to a case"],["unlinked","Unlinked events"],
+          ...Object.entries(hitLabels).filter(([k])=>events.some(e=>hitType(e)===k))]
       : [["","All outcomes"],...Object.entries(states).filter(([k])=>runs.some(r=>r.review===k))
         .map(([k,v])=>[k,v+" ("+runs.filter(r=>r.review===k).length+")"]),
         ...Array.from(new Set(runs.filter(r=>!r.event).map(r=>r.reason))).map(k=>["."+k,
@@ -118,7 +123,7 @@
                     ...((c.stages || []).map(s=>s.label))];
       if (query && !fields.join(" ").toLowerCase().includes(query)) return false;
       if (!filter) return true;
-      if (isJournal) return !!c.attempt===(filter==="linked");
+      if (isJournal) return filter in hitLabels ? hitType(c)===filter : !!c.attempt===(filter==="linked");
       return filter.startsWith(".") ? c.reason===filter.slice(1) : c.review===filter;
     });
     $("listlabel").textContent=activeList.length+" of "+list.length+" in this copy";
@@ -136,7 +141,7 @@
       if (isStage) extra=c.samples+" sample"+(c.samples===1?"":"s")+" · "+c.zone;
       else if (isSurvey) extra=[scene?.region || scene?.context?.region, outcomes[scene?.search] || words(c.stop),
         c.copies>1?"Record "+c.study:""].filter(Boolean).join(" · ");
-      else if (isJournal) extra=(c.attempt ? "Case "+c.attempt : "Unlinked")+" · "+c.hits+" hits";
+      else if (isJournal) extra=(c.attempt ? "Case "+c.attempt : "Unlinked")+" · "+hitLabels[hitType(c)];
       else extra=c.event ? states[c.review]+" · "+(c.observed.objectiveHits ?? "—")+" objective hits" : stop(c);
       el.append(name,item("span",extra)); view.append(el);
     }
@@ -273,14 +278,19 @@
   function journalInfo(c) {
     $("eyebrow").textContent="Journal event "+c.id+"   ·   "+when(c.serverTime);
     $("name").textContent=title(c);
-    $("review").textContent="Journal confirmation"; $("review").className="";
+    $("review").textContent="Group event"; $("review").className="";
     $("subtitle").textContent=c.lastStage?.label || c.firstStage?.label || "No objective stage saved";
     metrics($("stats"),[["Observed time",t(c.observedSeconds)],["Player hits",c.hits],["Objective hits",c.objectiveHits],
       ["Damage",c.damage],["Objective damage",c.objectiveDamage]]);
     $("finding").textContent=c.attempt?"Linked to case "+c.attempt:"No field link";
-    $("summary").textContent="RIFT confirmed the group event. A journal entry alone cannot prove personal completion.";
+    const evidence={direct:"At least one hit matched an objective target.",
+      other:"Taxi could not match any recorded hit to the objective.",
+      none:"A noncombat contribution can have zero hits.",
+      legacy:"This journal has no breakdown by target."};
+    $("summary").textContent=evidence[hitType(c)]+" Personal credit remains unverified.";
     facts($("facts"),[["First count",counter(c.firstStage?.done,c.firstStage?.total)],
       ["Last count",counter(c.lastStage?.done,c.lastStage?.total)],["Event position",c.finishFeet?"Saved":"Unknown"],
+      ["Hit evidence",hitLabels[hitType(c)]],
       ["Add-on",c.addonVersion]]);
     facts($("meta"),[["Quest",c.quest],["Zone",c.zone],["First instruction",c.firstStage?.label],
       ["Last instruction",c.lastStage?.label],["UTC",when(c.serverTime)]]);
@@ -299,16 +309,19 @@
   const outcomes={no_subject:"No search subject",no_rows:"No rows returned",
     observed_match:"Subject observed",name_variant:"Name variant",variant_unchecked:"Variant unchecked",
     unverified_zone:"Zone unverified",selection_hint:"Selected hint",no_named_units:"No usable names",
-    harvest_hint:"Possible harvest object",
+    harvest_hint:"Possible harvest object",prop_hint:"Possible prop",
     no_candidate:"No match in sample",inconclusive:"Inconclusive"};
   const meters=v=>v==null?"—":fmt(v)+" m";
   const sceneName=s=>s.questName || s.context?.name || instruction(s) || s.quest;
+  // A scene has one optional, private object sample. Keep the marker
+  // and independent unit-zone status attached through map and search.
+  const objects=s=>s?.prop || s?.harvest;
   // Preserve the saved indicator order used by earlier change rows.
   // Keep additional entry, late and hint markers even after a transfer.
   function circles(s) {
     const result=[...(s?.context?.areas || [])];
     for (const a of [...(s?.entryAreas || []),s?.marker,s?.observer?.last?.marker,
-      ...(s?.examples || []).map(e=>e.marker),...(s?.harvest?.examples || []).map(e=>e.marker)]) {
+      ...(s?.examples || []).map(e=>e.marker),...(objects(s)?.examples || []).map(e=>e.marker)]) {
       if (a && !result.some(v=>v.every((x,i)=>x===a[i]))) result.push(a);
     }
     return result;
@@ -320,7 +333,7 @@
     if (filter && !(by[filter] || filter===s.search)) return false;
     return !query || ["#"+c.id,s.quest,s.zone,s.public_id,s.label,ctx?.name,ctx?.region,
       ctx?.observer.location,s.region,s.questName,s.observer?.first.place,s.observer?.last?.place,s.search,outcomes[s.search],c.stop,...s.examples.map(p=>p.name),
-      ...(s.harvest?.examples || []).map(p=>p.name),...c.samples.map(p=>p.name)].join(" ").toLowerCase().includes(query);
+      ...(objects(s)?.examples || []).map(p=>p.name),...c.samples.map(p=>p.name)].join(" ").toLowerCase().includes(query);
   }
   function areaOrder(c) {
     // A later approach can encounter the second indicator first. Reuse
@@ -457,7 +470,7 @@
     metrics($("stats"),[["Elapsed",t(k.elapsed)],["Unit lists",k.lists],["Sweeps",s?.sweeps],
       ["Rows",s?.rows ?? k.rows],["Usable names",s?.named]]);
     $("finding").textContent=c.interruption ? (c.stop==="combat"?"Combat interruption":"Player down")
-      : saved?.health===0?"Zero health at save":s?.search==="harvest_hint"?outcomes[s.search]
+      : saved?.health===0?"Zero health at save":objects(s)?.hints?outcomes[s.search]
       :s?.detail?.namedNoZone?"Missing unit zone"
       : outcomes[s?.search] || "Survey evidence";
     const notes=[];
@@ -470,7 +483,8 @@
           (s.unzoned.distinctIDs===1?" distinct ID.":" distinct IDs."):""));
     }
     if (s?.selection?.hints) notes.push("Selected hints are separate from unit list results.");
-    if (s?.harvest?.hints) notes.push("A neutral object matched the harvest name inside a highlight. Its use and credit remain unverified.");
+    const clues=objects(s), category=s?.prop?"prop":"harvest";
+    if (clues?.hints) notes.push("A neutral object matched the "+category+" name inside a highlight. Its use and credit remain unverified.");
     if (s?.zoneRetry?.confirmed) notes.push("A fresh detail supplied a matching zone. Earlier omissions remain unknown.");
     if (s?.roster?.some(r=>r.numeric || r.other))
       notes.push("The scanner queues only string keys other than the observer’s own. It counts other key types separately.");
@@ -487,8 +501,8 @@
     if (s) rosterFacts(s,lines);
     if (c.zoneEvents!=null) lines.push(["Zone events supported",yes(c.zoneEvents)]);
     if (s?.zoneRetry) lines.push(["Zone confirmed / queued",counter(s.zoneRetry.confirmed,s.zoneRetry.queued)]);
-    if (s?.harvest) lines.push(["Extra IDs / hover checks",counter(s.harvest.hover,s.harvest.checks)],
-      ["Zoned / harvest clues",counter(s.harvest.zoned,s.harvest.hints)]);
+    if (clues) lines.push(["Extra IDs / hover checks",counter(clues.hover,clues.checks)],
+      ["Zoned / "+category+" clues",counter(clues.zoned,clues.hints)]);
     if (s?.observer) {
       const {first,last,samples}=s.observer;
       lines.push(["Observer samples",samples],["First / last",t(first.elapsedMs/1000)+" / "+(last?t(last.elapsedMs/1000):"—")]);
@@ -522,9 +536,9 @@
           done:p.done,total:s.total,hp:counter(p.health,p.healthMax)});
       }
       point("saved",saved?.xyz,null,{done:ctx?.done,total:s.total,hp:counter(saved?.health,saved?.healthMax)});
-      for (const ex of s.harvest?.examples || []) {
+      for (const ex of clues?.examples || []) {
         point("observer",ex.observer,null);
-        point("harvest",ex.xyz,ex.name+(ex.hover?" · mouseover":"")+(ex.zoneKnown?" · zone matched":" · zone unknown"),
+        point(category,ex.xyz,ex.name+(ex.hover?" · mouseover":"")+(ex.zoneKnown?" · zone matched":" · zone unknown"),
           {area:number(ex.marker)});
       }
       for (const ex of s.examples) {
@@ -686,7 +700,7 @@
     // Keep the bounds stable as the field clock changes. Focus shows a
     // local view around the player's route, even on a stationary attempt.
     const fit=zoom ? all.filter(p=>isSurvey ? ["saved","observer","startObserver","endObserver",
-      "selected","missing_zone","harvest"].includes(p.role) : group(p.role)==="route" && p.role!=="departure") : all;
+      "selected","missing_zone","harvest","prop"].includes(p.role) : group(p.role)==="route" && p.role!=="departure") : all;
     let x0=Infinity,x1=-Infinity,z0=Infinity,z1=-Infinity;
     for (const p of fit.length?fit:shown) {
       const [x,,z]=p.xyz, r=p.role==="marker"?(p.radius||0):0;

@@ -250,7 +250,7 @@ function taxi.sync(s, shown)
     -- The game freezes visibility on combat entry. Keep the learned
     -- buttons available while linked. Approving any action still needs
     -- targetReason and ready() on the current target, every update.
-    local want = q~=nil and not q.complete and (#s.slots>0 or s.interrupt~=nil) and s.objective~=nil
+    local want = q~=nil and not s.departure and not q.complete and (#s.slots>0 or s.interrupt~=nil) and s.objective~=nil
         and (taxi.killSubject(s.objective)~=nil or taxi.targetReason(s,s.target)~=nil
             or (s.quest~=nil and taxi.linkEpoch~=nil))
     if want ~= visible and safe then setVisible(want) end

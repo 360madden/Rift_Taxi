@@ -125,7 +125,7 @@ local function showSelectors(show)
 end
 
 local saved, last, seq, prior = false, -1, 0, nil
-local details, pendingBlock
+local details, pendingBlock, quietColor
 taxi.installLink(card)
 local function waiting(msg)
     details,pendingBlock=nil,nil
@@ -142,7 +142,32 @@ local function waiting(msg)
 end
 waiting("Reading character")
 
-local function draw(s)
+-- This is a local reminder, never an AFK verdict or a credit signal.
+-- Track three DPS windows (15 s) within one continuous IA observation.
+-- A metre from the anchor absorbs jitter while still catching slow walks.
+-- Damage can be meaningful for an entire stationary defense. Conversely
+-- a party counter, combat flag or banner says nothing about local input.
+-- Contribution is in memory only and is replaced on transfer or a gap.
+local function quietIA(s,shown)
+    local c,p=s.contribution,s.player
+    if not c or not s.quest then return end
+    if not shown or not s.objective or s.departure or p.afk or p.pvp or not (p.health and p.health>0)
+        or not (p.coordX and p.coordY and p.coordZ) then
+        c.activeAt=nil
+        return
+    end
+    local target=s.target and s.target.id
+    if not c.activeAt or s.casting or c.activeRole~=p.role or c.activeTarget~=target
+        or (c.lastAt and c.lastAt>=c.activeAt)
+        or (p.coordX-c.activeX)^2+(p.coordY-c.activeY)^2+(p.coordZ-c.activeZ)^2>=1 then
+        c.activeAt,c.activeRole,c.activeTarget=s.at,p.role,target
+        c.activeX,c.activeY,c.activeZ=p.coordX,p.coordY,p.coordZ
+        return
+    end
+    if s.at-c.activeAt>=15 then return math.floor(s.at-c.activeAt) end
+end
+
+local function draw(s,shown)
     local p, q, o = s.player, s.quest or s.personal, s.objective
     local selectable=s.options~=nil and #s.options>0 and not p.combat and Inspect.System.Secure()==false
     showSelectors(selectable)
@@ -170,6 +195,7 @@ local function draw(s)
             advice="Check elevation at the near edge"
         elseif map.lead then
             advice=string.format("Historical %s   /   %.0f, %.0f",map.lead.source,map.lead.x,map.lead.z)
+        elseif map.historyRise then advice=taxi.floorAdvice(map.historyRise)
         elseif map.reference then advice="Historical reports in this area" end
         if advice then mark=mark.."   /   "..advice end
     end
@@ -194,15 +220,22 @@ local function draw(s)
         if tonumber(a)~=o.countDone or tonumber(b)~=o.count then goal=count.."   "..goal end
     end
     lines[4]:SetText(fit(goal,60))
-    local combat = p.combat and "Combat" or "Idle"
+    local combat = p.combat and "Combat" or "Ready"
     local c = s.contribution
     local previous = s.log[#s.log]
     local rate=c and taxi.dps(c,s.at)
-    local stats = c and ((rate and string.format("%.0f",rate) or "--").." DPS (5s)   "
-        ..c.hits.." hits   "..c.damage.." dmg") or
+    local stats = c and ((rate and string.format("%.0f",rate) or "--").." DPS (5s)  "
+        ..c.hits.." hits ("..c.objectiveHits.." obj)  "..c.damage.." dmg") or
         (previous and ((previous.historical and "Previous  " or "Group  ")..previous.name)
         or (s.slots[1] and "Primary  "..s.slots[1].name or "No matching single-target attack"))
-    local live="Live "..seq.."   "..combat.."   "..stats
+    local live="Live "..seq.."  "..combat.."  "..stats
+    local quiet=quietIA(s,shown)
+    if quiet then live="Check activity   /   "..quiet.." s without movement, cast or tracked hit" end
+    if quietColor~=(quiet~=nil) then
+        quietColor=quiet~=nil
+        if quietColor then lines[5]:SetFontColor(1,.66,.35)
+        else lines[5]:SetFontColor(.74,.81,.89) end
+    end
     lines[5]:SetText(fit(live,60))
     local index, hint, utility = taxi.decide(s)
     local hold = taxi.hold(s)
@@ -236,16 +269,20 @@ local function draw(s)
         urgent=true
         hint="Still in combat after IA - take control"
     elseif not q then
-        hint = previous and ("Last IA    "..previous.hits.." hits    "..previous.damage.." damage") or
+        hint = previous and ("Group event   /   "..(previous.objectiveHits or "?").." objective hits   /   Credit unknown") or
             "Join an Instant Adventure or choose a watched quest."
     elseif s.personal and q.complete then
         hint = "Ready to turn in    /    Visit the quest giver"
     elseif not o then
         hint = "Waiting for quest confirmation"
+    elseif s.departure then
+        hint="At departure   /   Check the IA travel prompt"
     elseif s.toolReady then
         hint="Quest    /    "..s.tool.name
     elseif s.grantReady then
         hint="Quest    /    "..s.task.grant.name
+    elseif taxi.selectedRole(s) then
+        hint="Possible match   /   Check tooltip for "..s.target.name
     elseif s.task and not taxi.targetReason(s,s.target) then
         local messages={unverified_bag="Waiting for quest bag details",
             need_tool="Missing matching targeted quest ability",need_items="Missing required quest items",
@@ -271,7 +308,7 @@ local function draw(s)
     elseif s.target and s.target.name then
         hint = hint.."    /    "..s.target.name
     end
-    if advice and not (hold or urgent or p.combat or s.target or s.nearby or s.recoverReady
+    if advice and not (hold or urgent or s.departure or p.combat or s.target or s.nearby or s.recoverReady
         or s.grantReady or s.toolReady or s.interaction) then
         hint="Area "..(observedArea or area).."   /   "..advice
     end
@@ -404,7 +441,10 @@ local function surveyCommand(verb)
         -- A marker alone needs no unit budget and is still recorded in the
         -- ordinary journal. Leave an existing study intact on refusal.
         local plan=taxi.surveyPlan(s,Inspect.Time.Frame())
-        if not plan then
+        if s.departure then
+            print("RIFT Taxi   At departure. Check IA travel before surveying. Timer off.")
+            return
+        elseif not plan then
             print("RIFT Taxi   Wait for a fresh open IA outside combat.")
             return
         elseif not plan.subject then
@@ -462,15 +502,16 @@ local function update()
     local frame, reason = taxi.sample(now,watching and watchPlayer)
     if not frame then waiting(reason) return end
     watching=watching and sameStudyOwner(frame.player)
-    local s = taxi.observe(frame, prior, card:GetVisible() and taxi.life(frame.player)=="alive" and taxi.findNearby)
+    local shown=card:GetVisible()
+    local s = taxi.observe(frame, prior, shown and taxi.life(frame.player)=="alive" and taxi.findNearby)
     prior = nil
     local incident=taxi.observeRecovery(s,watching)
     s.slots, s.eligible, s.interrupt = taxi.profile(s.abilities)
-    s.bound = taxi.sync(s, card:GetVisible())
-    taxi.syncTarget(s,card:GetVisible())
-    taxi.syncUtilities(s,card:GetVisible())
-    draw(s)
-    taxi.showLink(card:GetVisible() and s or nil,seq)
+    s.bound = taxi.sync(s,shown)
+    taxi.syncTarget(s,shown)
+    taxi.syncUtilities(s,shown)
+    draw(s,shown)
+    taxi.showLink(shown and s or nil,seq)
     if study and not sameStudyOwner(s.player) then
         stopStudy("identity")
         study,studyOwner=nil,nil

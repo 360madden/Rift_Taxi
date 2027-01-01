@@ -35,6 +35,42 @@ do
     expect("Harvest Moon Lilies near the road","collect","moon lilies")
     expect("Search the Smuggler's Chests","operate","smuggler's chests")
     expect("Repair the broken consoles","operate","broken consoles")
+    do
+        -- A hand-cursor task can begin with a combat verb. A named NPC
+        -- or a broad highlight must never stand in for the actual prop.
+        local label="Smash open the Sealed Kegs of Red Apples in the Hall 3/8"
+        local s=expect(label,"operate","sealed kegs of red apples")
+        assert(not taxi.killSubject(s.objective) and not taxi.destructible(s.objective))
+        local prop={id="k",zone=who.zone,availability="full",name="Sealed Keg of Red Apples",
+            coordX=4,coordY=1,coordZ=2}
+        local area={x=4,y=1,z=2,radius=40}
+        s.objective.indicator={area}
+        assert(not taxi.interactTarget(s,prop))
+        area.radius=2
+        assert(taxi.interactTarget(s,prop)=="prop")
+        for _,bad in ipairs({"Keg of Red Apples","Sealed Keg of Red Apple",
+                "Sealed Keg of Red Apples Keeper","Sealed Keg of Green Apples"}) do
+            prop.name=bad
+            assert(not taxi.interactTarget(s,prop),bad)
+        end
+        prop.name,prop.health,prop.relation="Sealed Keg of Red Apples",100,"friendly"
+        assert(not taxi.interactTarget(s,prop))
+        prop.relation="hostile"
+        assert(not taxi.interactTarget(s,prop) and not taxi.targetReason(s,prop))
+        expect("1/8 Smash open a Red Chest near the Inn","operate","red chest")
+        local single=expect("Smash open the Sealed Keg of Red Apples","operate","sealed keg of red apples")
+        single.objective.indicator={area}
+        prop.health,prop.relation,prop.name=nil,nil,"Sealed Keg of Red Apple"
+        assert(not taxi.interactTarget(single,prop),"the contents changed")
+        prop.name="Sealed Keg of Red Apples"
+        assert(taxi.interactTarget(single,prop)=="prop")
+        local tool=expect("Smash open Red Chests with the Iron Hammer","need_tool")
+        assert(taxi.interaction(tool.objective):find("tool",1,true))
+        for _,verb in ipairs({"Smash","Destroy"}) do
+            local ordinary=task(verb.." the Red Chests")
+            assert(taxi.killSubject(ordinary.objective)=="red chests" and taxi.destructible(ordinary.objective))
+        end
+    end
     -- Real Iron Pine tracker words. Object names and active spell
     -- records here are hypotheses, never receipts from the game.
     do

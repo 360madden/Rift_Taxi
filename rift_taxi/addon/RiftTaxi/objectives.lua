@@ -60,8 +60,16 @@ local function subjectFor(obj, verbs)
 end
 
 local broken={destroy=true,smash=true,shatter=true,["break"]=true}
+-- The two-word command describes opening a prop. Check the normalized
+-- verb boundary before any combat, partial-name or damage decision. The
+-- same noun after an ordinary "Smash" can still be a destructible.
+function taxi.smashOpen(label)
+    return label:sub(1,11)=="smash open " or label=="smash open"
+end
+
 function taxi.destructible(obj)
     local label=taxi.label(obj)
+    if taxi.smashOpen(label) then return false end
     return broken[label:match("^%a+")] or label:match(" destroyed$")~=nil
 end
 
@@ -69,7 +77,7 @@ function taxi.killSubject(obj)
     local label=taxi.label(obj)
     -- Some structures are attacked, others require the specified grant.
     -- Never drop an explicit tool clause and improvise an ordinary attack.
-    if label:find(" using ",1,true) or label:find(" with ",1,true) then return end
+    if taxi.smashOpen(label) or label:find(" using ",1,true) or label:find(" with ",1,true) then return end
     -- Kingsward combines tracking and killing in one instruction. Only
     -- drop that exact prefix after excluding tool use. Keep the original
     -- journal label for objective identity and multi-row quest ordering.
@@ -417,6 +425,7 @@ end
 local cues={
     collect="Collect the marked items", gather="Gather the marked items",
     loot="Loot the required items", use="Use the indicated item or ability",
+    sabotage="Sabotage the named object", recover="Recover the marked items",
     activate="Activate the marked object", light="Light the marked object",
     decorate="Decorate the named object", assemble="Assemble the named object",
     talk="Talk to the named NPC", speak="Speak to the named NPC",
@@ -431,9 +440,13 @@ local cues={
     bring="Bring the items to the named NPC", ["return"]="Return to the named NPC"
 }
 function taxi.interaction(obj,mark)
-    local text = words(obj.description)
+    local text = taxi.label(obj)
     local verb = text:match("^%a+")
     local action=cues[verb] or "Follow the quest tracker"
+    if taxi.smashOpen(text) then
+        action=(text:find(" with ",1,true) or text:find(" using ",1,true))
+            and "Use the specified quest tool" or "Smash open the named object"
+    end
     if dousingSubject(obj) then action="Use the nearby water barrels" end
     if text:match("^learn about .+ from .+") then action=cues.talk end
     if mark and mark.radius and mark.radius>0 then
