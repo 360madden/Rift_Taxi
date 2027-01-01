@@ -76,6 +76,52 @@ class LabTests(TestCase):
             self.assertLess(result["lastHit"], result["seconds"])
             self.assertTrue(result["gateWait"] > 0)
 
+    def test_missing_ramp_span_stops_even_when_both_landings_and_the_door_are_good(self):
+        # Full health, a supported player, an openable gate and an
+        # unobstructed line do not supply the missing middle of the ramp.
+        q = case("Murdantix")
+        cfg = Conditions(stair_gap=True)
+        run = exercise(q, conditions=cfg)
+        self.assertFalse(run["gameEvent"])
+        self.assertEqual((run["contacts"], run["objectiveHits"], run["heightChange"]), (0, 0, 0))
+        self.assertIn("approach", run["reason"])
+        self.assertFalse(run["gameInputSent"])
+        # A separate replay has the intact floor again.
+        self.assertTrue(exercise(q)["modelCompleted"])
+
+    def test_independent_room_sweep_checks_the_front_of_the_body_at_a_drop(self):
+        from rift_taxi.ia.guard import Stop
+        from rift_taxi.ia.hammer_room import Entrance
+        from rift_taxi.ia.navigation import Move
+
+        # Bypass the graph. A half-metre approach leaves the centre on
+        # the deck at x=43.6 but the front crosses the lip at x=44.
+        # The longer step starts on one side and lands on the other.
+        for start, duration in ((43.1, .5/6), (43.9, .4)):
+            with self.subTest(start=start):
+                room = Entrance(long=True, reach=4., stair_gap=True)
+                room.open, room.heading = True, 0.
+                room.feet = (start, 20.-11.75*(start-30.)/30., 0.)
+                with self.assertRaises(Stop):
+                    room.move(Move("W", duration, "test"), duration)
+                self.assertEqual((room.contacts, room.travel, room.feet[0]), (1, 0., start))
+
+    def test_side_of_ramp_matters_even_if_the_step_ends_on_the_landing(self):
+        from rift_taxi.ia.guard import Stop
+        from rift_taxi.ia.hammer_room import Entrance
+        from rift_taxi.ia.navigation import Move
+
+        # End beyond x=60 on a broad landing. The diagonal step crossed
+        # the right edge z=2 while the narrow section still mattered.
+        for sign in (-1, 1):
+            with self.subTest(side=sign):
+                room = Entrance(long=True, reach=4.)
+                room.open, room.heading = True, sign*.8
+                room.feet = (59., 20.-11.75*29./30., sign*1.2)
+                with self.assertRaises(Stop):
+                    room.move(Move("W", .35, "test"), .35)
+                self.assertEqual((room.contacts, room.travel), (1, 0.))
+
     def test_routes_only_on_supported_floor_and_searches_all_provided_areas(self):
         from rift_taxi.ia.approach import SearchArea
         high = SearchArea((97.3, 20., 0.), 20.)

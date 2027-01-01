@@ -50,6 +50,7 @@ class Conditions:
     wrong_zone: bool = False
     disconnected: bool = False
     arrival_changed: bool = False
+    stair_gap: bool = False
 
     def __post_init__(self):
         if type(self.shared_tick) is not int or not 1 <= self.shared_tick < 1500:
@@ -106,7 +107,8 @@ class _Encounter:
         self.scope = Scope(fingerprint(binding.character), 11, fingerprint(binding.zone),
                            fingerprint(binding.session), self.quest, (binding.occurrence-1) % 256)
         reach = self.reach if all(l.kind in _FIGHT and not l.item for l in case.lines) else 3
-        self.room = Entrance(long=case.title == "Murdantix", reach=reach, areas=areas)
+        self.room = Entrance(long=case.title == "Murdantix", reach=reach, areas=areas,
+                             stair_gap=conditions.stair_gap)
         self.tick = self.index = self.done = self.cooldown = 0
         self.hits = self.named_hits = self.interactions = self.prop_effects = 0
         self.token, self.hp, self.enemy = 400, 100, 100

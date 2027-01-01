@@ -11,6 +11,7 @@ import heapq
 import math
 from dataclasses import dataclass
 
+from .footing import LevelFloor
 from .geometry import Surface
 from .link import Point
 from .steering import horizontal
@@ -117,14 +118,22 @@ class Approach:
     gate states belong to one attempt and cannot poison a subsequent visit.
     """
 
-    def __init__(self, points: tuple[Point, ...], edges: tuple[Edge, ...], solids: tuple[Surface, ...] = ()):
+    def __init__(self, points: tuple[Point, ...], edges: tuple[Edge, ...],
+                 solids: tuple[Surface, ...] = (), *, floor: LevelFloor | None = None):
         if (not 1 <= len(points) <= 256 or len(edges) > 1024 or len(solids) > 256
                 or not all(_finite(p) for p in points)):
             raise ValueError("invalid approach graph")
         self.points = tuple(points)
         self.solids = tuple(solids)
         self._links: list[list[Edge]] = [[] for _ in points]
+        # Optional floor review only removes candidates. Do this once per
+        # room so standing, gate changes and replanning use the same result.
         self._safe = {i for i, p in enumerate(points) if not _blocked(p, p, self.solids)}
+        if floor is not None:
+            for i, p in enumerate(points):
+                if i in self._safe and (SearchArea(p, 0.).grounded(p, floor.heights(p)) is None
+                                        or not floor.covers(p, p)):
+                    self._safe.remove(i)
         for e in edges:
             self._node(e.start)
             self._node(e.end)
@@ -134,7 +143,9 @@ class Approach:
             span = horizontal(a, b)
             if (e.supported is not True or e.width <= 2*_RADIUS or span <= 0
                     or abs(a[1]-b[1]) > span*(.55 if e.stair else .12)
-                    or _blocked(a, b, self.solids)):
+                    or _blocked(a, b, self.solids)
+                    or (floor is not None and (e.start not in self._safe or e.end not in self._safe
+                                               or not floor.covers(a, b, stair=e.stair)))):
                 continue
             self._links[e.start].append(e)
 

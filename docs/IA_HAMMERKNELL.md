@@ -37,6 +37,22 @@ The two sequence examples use Lost Treasures of Hammerknell, Murdantix, Dark Ido
 
 Use the [private outcome command](IA_DEVELOPMENT_HISTORY.md#review-xp-and-personal-credit) for Standard or Intrepid journals. It never opens the history database or writes to the journal. Run the [development archive](IA_DEVELOPMENT_HISTORY.md#everyday-use) separately to preserve maps and stage evidence.
 
+## Missing floor on the approach to Murdantix
+
+The two-level offline entrance now models the upper and lower rooms and the four-metre-wide ramp as separate triangle pairs. A [floor check](IA_MAP_DISCOVERY.md#floor-coverage-for-a-room-approach) can reject an edge even when there is no body obstruction. With two metres missing in the middle of the ramp, the player can approach the gate. The planner then stops on the upper level with no contact, attack or completion. The separate movement model would also stop a step across the opening.
+
+```python
+from rift_taxi.ia.hammerknell import CASES
+from rift_taxi.ia.hammer_lab import Conditions, exercise
+
+boss = next(c for c in CASES if c.title == "Murdantix")
+gap = exercise(boss, conditions=Conditions(stair_gap=True))
+assert not gap["gameEvent"] and gap["contacts"] == gap["objectiveHits"] == 0
+assert exercise(boss)["modelCompleted"]
+```
+
+The room is synthetic. The private game geometry has no authority to open a door or start a journey.
+
 ## Assignment coverage
 
 The [catalogue](../rift_taxi/ia/hammerknell.py) contains 53 observed English titles in 58 room or wording variants, each exercised with both ranged and melee characters offline. There are 77 objective slots and 76 distinct combinations of title, slot and instruction. Two variants share a second instruction. A replay of 66 Intrepid checks and earlier saved history matched 67 combinations in journal records. The remaining nine use secondary instructions checked against the public quest pages. The on-screen tracker also confirmed the secondary Deepstruck Umbrals line. Coverage applies to this sample. New variants, translations and game builds need fresh evidence.

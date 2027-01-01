@@ -4,6 +4,31 @@
 
 The [0.7.23 room review](#intrepid-rooms-in-0723) adds the 0.7.22 field evidence for Hammerknell Fortress and Mind of Madness.
 
+## Floor coverage for a room approach
+
+A clear body sweep can pass directly over an open lift shaft. The [offline approach graph](../rift_taxi/ia/approach.py) accepts a separate [floor mesh](../rift_taxi/ia/footing.py) for this reason. The [Hammerknell rehearsal](IA_HAMMERKNELL.md#missing-floor-on-the-approach-to-murdantix) now supplies one. Other callers can still supply authored passage evidence alone.
+
+Use world-space triangles from a single checked room. Validate build, instance, placement transforms and winding upstream. Select faces by their **bounds**, since a floor’s origin can be outside the room. Only upward-facing triangles with grade at most 45% can contribute. Keep solid obstructions in the separate body check. A box has no measured top face. Omit lift platforms of unknown state and require the current door state separately.
+
+- At each stand the existing height check needs a face within 20 cm of the feet. Heights in that band must agree within 5 cm. Shared diagonal hits are allowed.
+- For each passage and stand, subtract the projected floor union from a rectangle enclosing a swept disk of radius 0.75 m. Test the remaining polygons against the disk including its rounded ends. A narrow slit between regular samples or a hole to one side can veto the whole passage.
+- Clip against a band of ±0.5 m before projection. An ordinary segment may change height by at most 20 cm. Only a declared stair with a nonzero rise and grade at most 45% can tilt the band along its two landings. The existing straight approach to the first step is still required.
+- Supply at most 4,096 local faces. The work limit counts remaining polygon and face pairs per check, up to 4,096. Exhaustion withholds the passage. Build the static graph once. Gate and hazard changes reuse that graph without rescanning the floor. A historical preference cannot restore an excluded stand or edge.
+
+The footprint measures **coverage**. Even full coverage can include disconnected surfaces, a high step or scenery. This is a veto on separately reviewed passages. It cannot establish live walkability, the identity of a quest prop or a safe route.
+
+### Historical comparison on build 1185
+
+The outdoor review covered 108 tiles in 15 zones with earlier IA samples. It found 17,966 positions. Of 104 distinct observer locations, 97 were within 55 cm of terrain. All seven remaining cases matched a static face within 6 cm. The two instance maps covered 45 tiles, 3,547 positions and 798,980 triangles. Static placement and collision geometry alone do not identify currently active props. The maps and journals remain private.
+
+For 73 distinct instance positions with usable floor evidence, the replay checked 24 hypothetical eight-metre segments per position. It withheld eight other positions, including a prior death location. Both body sweeps missed 47 sections where at least one square metre of the broader footprint lacked qualifying support. These overlapping sections cannot estimate a fall probability. No live facing or movement was inferred.
+
+The private reference measured missing area with inscribed and circumscribed polygons. Of 1,752 sections, 473 had missing area greater than 0.0000001 m² in the inner polygon and 1,277 had none in the outer polygon. Two 32-sided enclosures initially straddled the boundary. Both were filled at 64, 128, 256, 512 and 1,024 sides in both face orders. The circular sweep agreed on all 1,752. Reference SHA-256 `0673bfa6b9383be5dd9f595957dac521a7a313f9011aa9e0d898291a8db4caa3`. This comparison reuses the same static geometry.
+
+In one offline pass the median coverage check took 0.123 ms, the 95th percentile 0.790 ms and the maximum 42.84 ms. These timings cover the circular check with local faces in memory. They exclude loading geometry, selecting the local faces and constructing the room. The slowest case is one reason to keep this work out of the frame loop. Replay SHA-256 `9ff59e990471fc1963e7f8a1a028d799771d1e03b53d9e4d425d35eb1907995d`.
+
+Run the [synthetic cases](../tests/test_ia_footing.py) with `python -B -m unittest discover -s tests -p test_ia_footing.py -v`. No new client calls or live movement controls are involved.
+
 ## Reading the panel
 
 During an unlinked Instant Adventure, `/rifttaxi map` lists the search circles on the active objective. An asterisk marks the recommendation. The command uses a current sample less than 350 ms old and does no unit scan. The panel gives horizontal meters to the near edge, or **Inside** and the area number. `/rifttaxi status` gives the center, radius and any additional advice for the recommended circle. RIFT's map pair is X, Z. Y is elevation. Keep the original Y even if the ground below it differs.
