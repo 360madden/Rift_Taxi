@@ -949,6 +949,51 @@ do
     slash("hide")
     taxi.mapData[who.zone]=nil
     q.objective[3].indicator=indicators
+    -- Request a single local notice while in town. A checked first slot can
+    -- appear open for one frame while the tool instruction is loading.
+    do
+        local hp,role,prior=who.health,who.role,journal
+        who.health,who.role,journal=who.healthMax,1,{}
+        tick()
+        local notice=slash("survey alert")
+        assert(notice:find("300",1,true) and notice:find("Timer off",1,true),notice)
+        local outputs,write={},print
+        print=function(line) outputs[#outputs+1]=line end
+        local barrel={description="Collect an Explosive Barrel",indicator={{x=4,z=4,radius=20}}}
+        lookup.preview={id="preview",name="Dark Idolatry",domain="instant",objective={[1]=barrel}}
+        journal={preview=true}
+        tick()
+        tick()
+        tick()
+        assert(#outputs==0,"departure mistaken for arrival without a private map")
+        local origin=who.zone
+        who.zone="away"
+        tick()
+        barrel.complete=true
+        tick()
+        tick()
+        assert(#outputs==0)
+        barrel.complete=nil
+        tick()
+        tick()
+        assert(#outputs==0,"one frame or a pair of samples is insufficient")
+        tick()
+        assert(#outputs==1 and outputs[1]:find("survey ready",1,true)
+            and outputs[1]:find("Dark Idolatry",1,true) and outputs[1]:find("explosive barrel",1,true))
+        tick()
+        assert(#outputs==1 and not handlers.full and not RiftTaxiJournal.discovery)
+        assert(listCalls==0 and reads==readCount and not taxi.linkEpoch)
+        print=write
+        barrel.complete=true
+        tick()
+        barrel.complete=nil
+        tick()
+        assert(slash("survey here"):find("Timer off",1,true),"stale preview authorized a different scene")
+        assert(not handlers.full and not RiftTaxiJournal.discovery and listCalls==0)
+        who.zone=origin
+        lookup.preview,who.health,who.role,journal=nil,hp,role,prior
+        tick()
+    end
     q.objective[3].description="Light Lamps so Harbor Keepers can guide returning ships through the eastern channel 2/3"
     tick()
     local ready=slash("survey check")
@@ -1318,6 +1363,138 @@ do
     tick()
     assert(slash("survey"):find("survey off",1,true))
     assert(RiftTaxiJournal.player.id==who.id)
+end
+-- A manual start after one notice must still belong to the same arrival.
+-- Mutations between ticks exercise the command itself. Others exercise
+-- continuous review, including a change away and back.
+do
+    local hp,role,zone,x,prior=who.health,who.role,who.zone,who.coordX,journal
+    local clock=Inspect.Time.Real
+    local old=RiftTaxiJournal.discovery
+    local lines,write={},print
+    print=function(message) lines[#lines+1]=message end
+    local title="Barrel Bashers"
+    local instruction="Smash open the Tainted Kegs of Hammerknell Ale in the Halls of Ingenuity"
+    local function transfer(delay)
+        lines={}
+        who.zone,who.role,who.health,who.coordX,who.combat=zone,1,100,x,nil
+        journal={}
+        tick()
+        assert(slash("survey alert"):find("300",1,true))
+        local marker={x=40,z=45,radius=50}
+        local object={description=instruction.." 2/11",countDone=2,count=11,indicator={marker}}
+        lookup.kegs={name=title,id="kegs",domain="instant",objective={object}}
+        journal={kegs=true}
+        -- A loading gap is permitted before arrival. It never adds time.
+        now=now+(delay or 7)
+        who.zone="instance"
+        tick()
+        tick()
+        tick()
+        if delay and delay+.75>=300 then
+            assert(#lines==0 and not slash("survey here"):find("survey on",1,true),
+                "loading should not extend the 300-second request")
+            return
+        end
+        assert(#lines==1 and lines[1]:find(instruction,1,true),table.concat(lines))
+        return object,marker
+    end
+    slash("hide")
+    transfer(299.25)
+    transfer(299)
+    tick()
+    assert(not slash("survey here"):find("survey on",1,true),"notice cannot extend the original request")
+    for _,case in ipairs({"off","layout","complete","actor","gap","total","reset","clock","expiry",
+        "missing","damage","afk","role","cast","secure","display","removed","return","jump","jumpBeforeStart",
+        "pvp","pvpBeforeStart","unlisted","detailError","changedArea","newRoom","finished","changedSlot",
+        "doneText","mismatch","freshDamage","freshAFK","unknown","freshCombat","resetBeforeStart",
+        "freshCast","expiredWhileChecking","questFailed","numericError","freshLocked"}) do
+        local object,marker=transfer()
+        local cast,detail=Inspect.Unit.Castbar,Inspect.Quest.Detail
+        if case=="off" then slash("survey off")
+        elseif case=="layout" then marker.x=55 tick() marker.x=40
+        elseif case=="complete" then object.complete=true
+        elseif case=="actor" then
+            local reader,n=taxi.player,0
+            taxi.player=function()
+                local p=reader()
+                n=n+1
+                if n==2 then p.name="Replacement" end
+                return p
+            end
+            tick()
+            taxi.player=reader
+        elseif case=="gap" then now=now+.36
+        elseif case=="total" then object.count=12
+        elseif case=="reset" then object.countDone=1
+        elseif case=="clock" then Inspect.Time.Real=function() return 1 end
+        elseif case=="expiry" then for i=1,120 do tick() end
+        elseif case=="missing" then local list=Inspect.Quest.List
+            Inspect.Quest.List=function() return nil end
+            tick()
+            Inspect.Quest.List=list
+        elseif case=="damage" then who.health=99 tick() who.health=100
+        elseif case=="afk" then who.afk=true tick() who.afk=nil
+        elseif case=="role" then who.role=2 tick() who.role=1
+        elseif case=="cast" then Inspect.Unit.Castbar=function() return {} end
+        elseif case=="secure" then locked=true tick() locked=false
+        elseif case=="display" then slash("show") slash("hide")
+        elseif case=="removed" then journal={} tick() journal={kegs=true}
+        elseif case=="return" then who.zone=zone tick() who.zone="instance"
+        elseif case=="jump" then who.coordX=x+25 tick() who.coordX=x
+        elseif case=="pvp" then who.pvp=true tick() who.pvp=nil
+        elseif case=="doneText" then object.description=instruction.." 11/11"
+        elseif case=="mismatch" then object.description=instruction.." 3/15"
+        end
+        tick()
+        if case=="jumpBeforeStart" then who.coordX=x+25
+        elseif case=="pvpBeforeStart" then who.pvp=true
+        elseif case=="freshCast" then Inspect.Unit.Castbar=function() return {} end
+        elseif case=="freshLocked" then locked=true
+        elseif case=="questFailed" then lookup.kegs.failed=true
+        elseif case=="numericError" then object.countDone=0/0
+        elseif case=="expiredWhileChecking" then
+            Inspect.Quest.Detail=function(id) now=now+.36 return detail(id) end
+        elseif case=="freshDamage" then who.health=99
+        elseif case=="freshAFK" then who.afk=true
+        elseif case=="freshCombat" then who.combat=true
+        elseif case=="unknown" then who.health=nil
+        elseif case=="unlisted" then journal={}
+        elseif case=="detailError" then Inspect.Quest.Detail=function() error("quest changed") end
+        elseif case=="changedArea" then marker.x=59
+        elseif case=="newRoom" then object.description="Smash open the Tainted Kegs of Hammerknell Ale in the Mason's Corridor 2/11"
+        elseif case=="finished" then object.complete=true
+        elseif case=="changedSlot" then lookup.kegs.objective={[2]=object}
+        elseif case=="resetBeforeStart" then object.description,object.countDone=instruction.." 0/11",0 end
+        assert(not slash("survey here"):find("survey on",1,true),case)
+        assert(RiftTaxiJournal.discovery==old and #lines==1 and not taxi.linkEpoch,case)
+        who.afk,who.pvp,locked=nil,nil,false
+        Inspect.Time.Real,Inspect.Unit.Castbar,Inspect.Quest.Detail=clock,cast,detail
+    end
+    local object=transfer()
+    object.description,object.countDone=instruction.." 3/11",3
+    tick()
+    -- The client can supply a dense list of quest keys as well as a set.
+    journal={"kegs"}
+    local times,quests=0,0
+    local detail=Inspect.Quest.Detail
+    Inspect.Time.Real=function() times=times+1 return clock() end
+    Inspect.Quest.Detail=function(id) assert(id=="kegs") quests=quests+1 return detail(id) end
+    assert(slash("survey here"):find("survey on",1,true))
+    Inspect.Time.Real,Inspect.Quest.Detail=clock,detail
+    assert(times==1 and quests==1,"one fresh quest read and one time for confirmation and start")
+    local book=RiftTaxiJournal.discovery
+    assert(book~=old and book.stats.windowSeconds==60 and book.stats.lists==0)
+    tick()
+    assert(book.stages[1].questName==title and book.stats.lists==1)
+    now=now+60
+    assert(slash("survey here"):find("survey off",1,true))
+    assert(book.stop=="time_limit" and book.stats.elapsed==60)
+    assert(not slash("survey here"):find("survey on",1,true) and RiftTaxiJournal.discovery==book)
+    lookup.kegs,who.health,who.role,who.zone,who.coordX,journal=nil,hp,role,zone,x,prior
+    print=write
+    slash("show")
+    tick()
 end
 seen.near.health=0
 now=now+1

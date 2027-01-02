@@ -199,6 +199,7 @@ CASES = (
         Line("Crush all the Creep Eggs by jumping on the nests in the Mausoleum",
              ("Creep Egg Nest",), _MAUSOLEUM, Kind.TRAVEL, landing=True),
     )),
+    _one("Corrupted Rune Vessels", _THRONE, "Smash Corrupted Rune Vessels in the {room}", "Corrupted Rune Vessel"),
 )
 
 def _index():

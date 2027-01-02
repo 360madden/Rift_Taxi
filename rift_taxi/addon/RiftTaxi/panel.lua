@@ -429,18 +429,108 @@ local function listen(kind,event)
     end,"RiftTaxi survey "..kind)
 end
 
+-- Optional, one-shot readiness notice. The player and highlight layout
+-- already exist at the display's 5 Hz cadence. Hold only this observation
+-- in memory. A notice cannot start a survey or survive a reload.
+local alert
+local function healthy(p)
+    return p and not p.combat and not p.afk and not p.pvp and taxi.life(p)=="alive" and p.health==p.healthMax
+end
+
+local function alertPlayer(p)
+    local owner=alert and alert.owner
+    if owner and (not healthy(p) or p.id~=owner.id or p.shard~=owner.shard
+        or p.name~=owner.name or p.calling~=owner.calling or p.role~=owner.role) then alert=nil end
+end
+
+-- Use the survey scene limit, including the command's fresh player
+-- read. A same-zone teleport can leave the map and slot unchanged.
+local function sameSite(a,p)
+    return p.zone==a.zone and type(p.coordX)=="number" and type(p.coordY)=="number"
+        and type(p.coordZ)=="number"
+        and (p.coordX-a.x)^2+(p.coordY-a.y)^2+(p.coordZ-a.z)^2<=24^2
+end
+
+local function samePreview(a,s,wall)
+    local o=s.objective
+    return a.layout and wall>=a.last and wall-a.last<.35 and s.at>=a.at and s.at-a.at<.35
+        and s.map and s.map.layout==a.layout and s.contribution==a.run
+        and s.quest and s.quest.name==a.title and s.quest.id==a.id
+        and sameSite(a,s.player) and not s.departure and not s.tool and s.index==1
+        and o and (o.countDone==a.done or type(a.done)=="number" and type(o.countDone)=="number"
+            and o.countDone>a.done) and taxi.objectiveOpen(o)
+end
+
+local function alertTick(s)
+    local a,wall=alert,studyClock()
+    if not wall or wall<a.last or wall>=a.expires or survey or taxi.linkEpoch or card:GetVisible()
+        or Inspect.System.Secure()~=false then alert=nil return end
+    -- Some assignments publish areas in town before teleport. A changed
+    -- zone is mandatory even when a hub profile is absent or a unit is selected.
+    if not s or s.player.zone==a.owner.zone or not s.map or s.departure or s.index~=1
+        or s.tool or s.casting or not s.quest
+        or s.ambiguous or s.quest.complete or s.quest.failed or not taxi.objectiveOpen(s.objective) then
+        if a.ready then alert=nil else a.layout,a.last=nil,wall end
+        return
+    end
+    if not samePreview(a,s,wall) then
+        if a.ready then alert=nil return end
+        a.first,a.layout,a.run,a.title,a.id,a.zone=wall,s.map.layout,s.contribution,s.quest.name,s.quest.id,s.player.zone
+        a.x,a.y,a.z=s.player.coordX,s.player.coordY,s.player.coordZ
+        a.samples,a.checked=0,false
+    end
+    a.at,a.last,a.done,a.samples=s.at,wall,s.objective.countDone,a.samples+1
+    if a.ready or a.samples<3 or wall-a.first<.35 or a.checked then return end
+    a.checked=true
+    local plan,line=taxi.propPreview(s,Inspect.Time.Frame())
+    if not plan then return end
+    a.ready,a.mode,a.subject,a.line=true,plan.mode,plan.subject,line
+    a.expires=math.min(a.expires,wall+30)
+    print("RIFT Taxi   survey ready   "..plan.mode.."   "..plain(plan.subject)
+        .."   "..plain(a.title).."   "..plain(line).."   Timer off.")
+end
+
+local function requestAlert()
+    local s,p=fresh()
+    local wall=studyClock()
+    if not wall or not s or not healthy(p) or not healthy(s.player) or s.casting
+        or Inspect.Time.Frame()-s.at>=.35 or Inspect.System.Secure()~=false then
+        print("RIFT Taxi   Wait for a fresh player at full HP. Timer off.")
+        return
+    end
+    alert={owner=p,last=wall,expires=wall+300}
+    print("RIFT Taxi   Waiting up to 300 s for a mapped prop objective after transfer. Timer off.")
+end
+
+local function confirmedPlan(a,s,p)
+    if not a or not a.ready or not healthy(p) or not sameSite(a,p) then return end
+    local plan,line=taxi.propPreview(s,Inspect.Time.Frame())
+    if not plan or line~=a.line or plan.mode~=a.mode or plan.subject~=a.subject then return end
+    local observed,cast=pcall(Inspect.Unit.Castbar,p.id)
+    if not observed or cast then return end
+    local ok,same=pcall(taxi.recheckObjective,s)
+    if not ok or not same then return end
+    -- One instant for the final freshness check and the 60-second cap.
+    local wall=studyClock()
+    if wall and wall<a.expires and samePreview(a,s,wall) then return plan,wall end
+end
+
 local function surveyCommand(verb)
     -- Repeating "on" cannot renew a running window, even when a stalled
     -- display has yet to observe that its budget is exhausted.
     local wasRunning=survey~=nil
     local started
     if survey then inWindow() end
+    local here=verb=="survey here"
+    local notice=here and alert
     if verb=="survey off" then stopStudy() end
-    if (verb=="survey on" or verb=="survey check") and not wasRunning then
+    if verb~="survey" and verb~="survey check" then alert=nil end
+    if (verb=="survey on" or verb=="survey check" or verb=="survey alert" or here) and not wasRunning then
         if card:GetVisible() or taxi.linkEpoch then
             print("RIFT Taxi   Turn off IA link and use /rifttaxi hide first.")
             return
         end
+        if verb=="survey alert" then requestAlert() return end
         local s,current=fresh()
         if not s or current.combat or taxi.life(current)~="alive" then
             print("RIFT Taxi   Wait for a fresh player outside combat.")
@@ -449,7 +539,16 @@ local function surveyCommand(verb)
         -- Check again on every start. A preview is never a cached grant.
         -- A marker alone needs no unit budget and is still recorded in the
         -- ordinary journal. Leave an existing study intact on refusal.
-        local plan=taxi.surveyPlan(s,Inspect.Time.Frame())
+        local plan,start
+        if here then
+            plan,start=confirmedPlan(notice,s,current)
+            if not plan then
+                print("RIFT Taxi   No current matching prop notice. Timer off.")
+                return
+            end
+        else
+            plan=taxi.surveyPlan(s,Inspect.Time.Frame())
+        end
         if s.departure then
             print("RIFT Taxi   At departure. Check IA travel before surveying. Timer off.")
             return
@@ -460,7 +559,7 @@ local function surveyCommand(verb)
             print("RIFT Taxi   No searchable unit ("..plan.mode.."). Timer off.")
             return
         end
-        local start=studyClock()
+        start=start or studyClock()
         if not start then
             print("RIFT Taxi   Survey unavailable without a real-time clock.")
             return
@@ -509,8 +608,12 @@ local function update()
     if now >= last and now - last < (taxi.linkEpoch and .10 or .20) then return end
     last, seq = now, seq + 1
     local watching=survey and studyOwner
-    local frame, reason = taxi.sample(now,watching and watchPlayer)
-    if not frame then waiting(reason) return end
+    local frame, reason = taxi.sample(now,watching and watchPlayer or alert and alertPlayer)
+    if not frame then
+        if alert and not pcall(alertTick,nil) then alert=nil end
+        waiting(reason)
+        return
+    end
     watching=watching and sameStudyOwner(frame.player)
     local shown=card:GetVisible()
     local s = taxi.observe(frame, prior, shown and taxi.life(frame.player)=="alive" and taxi.findNearby)
@@ -522,6 +625,7 @@ local function update()
     taxi.syncUtilities(s,shown)
     draw(s,shown)
     taxi.showLink(shown and s or nil,seq)
+    if alert and not pcall(alertTick,s) then alert=nil end
     if study and not sameStudyOwner(s.player) then
         stopStudy("identity")
         study,studyOwner=nil,nil
@@ -589,7 +693,7 @@ Command.Event.Attach(Event.Combat.Damage, function(_, info)
 end, "RiftTaxi own damage")
 Command.Event.Attach(Event.System.Update.End, function()
     local ok, err = pcall(update)
-    if not ok then waiting(err) end
+    if not ok then alert=nil waiting(err) end
     -- Failure here must never invoke waiting(), erase the player sample
     -- or prevent the normal target/release controls from updating.
     if survey and not pcall(studyTick) then
@@ -608,7 +712,9 @@ local function slash(_,args)
         print("next cycles watched quests. auto restores automatic selection.")
         print("recovery   Check live HP, location, party and return guidance.")
         print("survey   survey check   survey on   survey off    60 s hidden panel IA observations only.")
-    elseif verb=="survey" or verb=="survey check" or verb=="survey on" or verb=="survey off" then
+        print("survey alert   Show one mapped prop notice. survey here   Start for that notice only.")
+    elseif verb=="survey" or verb=="survey check" or verb=="survey on" or verb=="survey off"
+        or verb=="survey alert" or verb=="survey here" then
         surveyCommand(verb)
     elseif verb=="recovery" then
         -- Re-read the player, even between panel ticks. A previously
@@ -657,7 +763,7 @@ local function slash(_,args)
         elseif not visible and taxi.linkEpoch then
             print("RIFT Taxi   Turn off IA link before hiding the panel.")
         else
-            if visible then stopStudy("display") end
+            if visible then alert=nil stopStudy("display") end
             card:SetVisible(visible)
         end
     else

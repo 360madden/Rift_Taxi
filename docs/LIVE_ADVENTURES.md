@@ -22,7 +22,9 @@ Type `/rifttaxi help` in the local game console. These commands work on the disp
 | `/rifttaxi survey` | Report the optional [passive study](IA_DISCOVERY.md#passive-ia-survey), including rows, lists, errors and overflows. |
 | `/rifttaxi survey check` | With the link off and panel hidden, preview the current unit search and its mode. This reads the player and current objective without listing nearby units or starting a timer. During a study it reports status. |
 | `/rifttaxi survey on` | Check the current IA again and show the starting search name. A fresh player outside combat, working clock, hidden panel, link off and searchable objective allow a window of up to 60 real seconds. An unavailable search leaves the previous study intact. Repeating the command during the window cannot extend it. Each load starts disabled. |
-| `/rifttaxi survey off` | Stop the survey and discard transient IDs. Keep this character's bounded local evidence for the next journal save. Showing the panel also ends the survey. |
+| `/rifttaxi survey alert` | Request [one local prop notice](#one-prop-notice-after-teleport-in-0728) after changing zone. No survey starts. |
+| `/rifttaxi survey here` | Consume a recent matching notice and recheck the current scene before manually starting the same capped survey. |
+| `/rifttaxi survey off` | Cancel the notice, stop the survey and discard transient IDs. Keep this character's bounded local evidence for the next journal save. Showing the panel also ends the survey. |
 | `/rifttaxi next` | Cycle to the next watched personal quest on the panel. |
 | `/rifttaxi auto` | Resume automatic selection. |
 | `/rifttaxi show`, `/rifttaxi hide` | Set panel visibility outside combat. With no argument, toggle it. Turn off **IA link** before hiding. |
@@ -47,11 +49,20 @@ The survey checks the exact English quest title, numeric slot 1 and the whole ac
 
 The ordinary list tick can check the pointer once and reuse a normal detail slot. There is no new polling loop or permanent highlight scan. Preview uses no list. While the timer runs, the eight-row batch and 48-row-per-second limits still apply. An eligible neutral object must supply its own XYZ inside a current highlighted area. The private report retains up to four examples per stage with their observer and circle. A missing zone stays unknown unless a fresh detail confirms it. No private example supplies a target, movement command, inventory action, safe route or completion receipt.
 
+### One prop notice after teleport in 0.7.28
+
+1. Before joining, hide the panel, leave the IA link off and use `/rifttaxi survey alert` at full HP. This request lasts up to five minutes, including loading. No setting is saved.
+2. After a change of zone, watch for **survey ready** followed by the search mode, subject, title and first instruction, ending in **Timer off**. The notice uses at least three consistent readings spanning 350 ms or more. It can recognize the 16 instructions above and both rooms for each of Barrel Bashers, Corrupted Rune Vessels and Some Disassembly Required. A defense, hunt, checked objective, tool step or missing area is unsuitable.
+3. Independently verify the open tracker line, nearby named object or matching tooltip, stationary player, full health, floor, hazards and exit. A notice identifies the instruction only. It cannot see a model, certify a spawn or judge the route. Leave if the scene is unsafe or unsuitable.
+4. Only for an authorized observation, use `/rifttaxi survey here` once within 30 seconds of the notice and before the original five minutes expire. This reads the player, cast bar, quest list and one quest detail again. A changed count since the last display tick can cause a refusal. So can a changed role, map, slot or quest, a gap of 350 ms, a shift over 24 m from the initial sample or loss of full health. An invalid notice cannot start another kind of survey. Never treat missing feedback as a refusal.
+
+This moves the preview before the start command without spending any of the 60 seconds on setup. While waiting, the notice reuses the ordinary player samples and map. It cannot call the unit list, attach survey listeners, move the player, operate a prop or keep the player active. The same health and combat cutoffs apply after a manual start. Showing the panel, reloading or using `/rifttaxi survey off` clears the request. The original `survey check` and `survey on` remain available independently.
+
 ### Choosing a passive observation position
 
 Check the objective and all current highlights from a safe location. Look for a clear view of named objective NPCs, check for unrelated events and patrols, and confirm a clear retreat toward the landing. Keep away from a blind corner or gateway when you would have to cross an active event to see the objective. A distance to the edge measures the search area only. In the [Aqueduct attempt](IA_MAP_DISCOVERY.md#aqueduct-field-check) a hostile reached the player almost 15 m outside the highlight. If no safe position is available, preserve setup evidence with zero timed seconds and leave the timer off.
 
-Prepare the study and record the current start allowance while ungrouped. A reward can arrive before taking the teleport. If the task is unsuitable, leave promptly using the current menu text. A raid leader can see **Reset Instances** where **Leave Party** usually appears. Finish long reviews between groups. A checkpoint cannot leave a group during a pause.
+Prepare the study and record the current start allowance while ungrouped. A reward can arrive before taking the teleport. If the task is unsuitable, leave promptly using the current menu text. A raid leader can see **Reset Instances** where **Leave Party** usually appears. Finish long reviews between groups. A checkpoint cannot leave a group during a pause. In one field check the game removed an inactive player while the Leave Party menu remained open. The next Join button looked available but the server temporarily refused entry. Recheck the roster, level and tracker before acting on an old menu. Respect the restriction and keep a denied request separate from an admitted visit.
 
 ### When a patrol reaches the observer
 

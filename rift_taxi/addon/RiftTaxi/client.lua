@@ -51,6 +51,34 @@ local function journal()
     return quests
 end
 
+-- Only the manual "survey here" command needs a second journal check.
+-- The player can lose the last object between panel updates. Confirm
+-- membership and read just this IA, without rebuilding the whole book.
+function taxi.recheckObjective(s)
+    local id=s.quest.id
+    local list=Inspect.Quest.List()
+    if type(list)~="table" then return end
+    local present=list[id]~=nil
+    if not present then
+        for key,value in pairs(list) do
+            if type(key)=="number" and value==id then present=true break end
+        end
+    end
+    if not present then return end
+    local q=detail(Inspect.Quest.Detail,id)
+    if not q or q.id~=id or q.name~=s.quest.name or q.domain~="instant" or q.complete or q.failed
+        or type(q.objective)~="table" then return end
+    local o=q.objective[s.index]
+    local seen=s.objective
+    if not taxi.objectiveOpen(o) or o.countDone~=seen.countDone or o.count~=seen.count
+        or o.description~=seen.description then return end
+    -- mapSearch compares all keys, including radii and point markers,
+    -- against its immutable copy. The API table may change in place.
+    local check={quest=q,objective=o,index=s.index,at=s.at,player=s.player}
+    local m=taxi.mapSearch(check,s)
+    return m and m.layout==s.map.layout
+end
+
 -- Some retained books have ranged, learned records without tooltip
 -- text. Try the same public API with the canonical ID alone. Transfer
 -- text only across matching records, and preserve either read's veto.

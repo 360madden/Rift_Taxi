@@ -1333,6 +1333,46 @@ local function harvestScene()
     return s,t,q
 end
 
+-- These use the original prop matcher. A shared subject cannot transfer
+-- readiness across rooms, titles, missing areas or unrelated slots.
+do
+    for _,row in ipairs({
+        {"Barrel Bashers","operate",
+            "Smash open the Tainted Kegs of Hammerknell Ale in the Halls of Ingenuity"},
+        {"Corrupted Rune Vessels","destructible",
+            "Smash Corrupted Rune Vessels in the Mason's Corridor"},
+        {"Corrupted Rune Vessels","destructible",
+            "Smash Corrupted Rune Vessels in the Throne of the Rune King"},
+        {"Some Disassembly Required","operate",
+            "Sabotage deactivated Golems in the Halls of Ingenuity"},
+        {"Some Disassembly Required","operate",
+            "Sabotage deactivated Golems in the Mason's Corridor"},
+        {"Barrel Bashers","operate",
+            "Smash open the Tainted Kegs of Hammerknell Ale in the Mason's Corridor"},
+    }) do
+        local s=harvestScene()
+        s.quest.name,s.quest.objective,s.index=row[1],{s.objective},1
+        s.objective.description,s.objective.countDone=row[3].." 2/5",2
+        s.map=assert(taxi.mapSearch(s))
+        local preview,line=taxi.propPreview(s,0)
+        assert(preview and preview.subject and preview.mode==row[2] and line==row[3],row[3])
+        assert(preview.subject==taxi.surveyPlan(s,0).subject)
+        for _,suffix in ipairs({" 5/5"," 1/5"," 2/6"," 2/0"}) do
+            s.objective.description=row[3]..suffix
+            assert(not taxi.propPreview(s,0),"inconsistent prop counts")
+        end
+        s.objective.description,s.objective.countDone=row[3].." 2/5",nil
+        assert(not taxi.propPreview(s,0),"missing numeric progress")
+        s.objective.countDone=2
+        s.quest.name=row[1].." II"
+        assert(not taxi.propPreview(s,0))
+        s.quest.name,s.index=row[1],2
+        assert(not taxi.propPreview(s,0))
+        s.index,s.map=1,nil
+        assert(not taxi.propPreview(s,0) and not next(requests) and lists==0)
+    end
+end
+
 local function checkIntrepid(title,label,mode,name)
     -- A listed object may have a singular form the normal matcher
     -- intentionally ignores. It still needs a current binding and owner
@@ -1367,6 +1407,7 @@ local function checkIntrepid(title,label,mode,name)
             s.map=taxi.mapSearch(s)
             local preview=taxi.surveyPlan(s,0)
             assert(not preview.propName,title.." offered object checks without a usable area")
+            assert(not taxi.propPreview(s,0))
             pulse(q,s,0)
             assert(not q.book.stages[1].prop)
             if title=="Restored Glory" or title=="They Don't Make Them Like This Anymore!" then
@@ -1382,6 +1423,13 @@ local function checkIntrepid(title,label,mode,name)
             assert(not q.book.stages[3].prop and not q.scene.plan.propName)
             assert(lists<=1 and not s.target and not s.nearby)
         else
+            local preview,line=taxi.propPreview(s,0)
+            if trial=="wrongSlot" or trial=="wrongTitle" or trial=="tool" or trial=="stringSlot" then
+                assert(not preview,title.." emitted a notice for "..trial)
+            else
+                assert(preview and preview.mode==mode and line==label and preview.subject,title)
+            end
+            assert(lists==0 and not next(requests))
             pulse(q,s,0)
             local a=q.book.stages[1]
             if trial=="listed" then

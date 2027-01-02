@@ -55,7 +55,9 @@ The room is synthetic. The private game geometry has no authority to open a door
 
 ## Assignment coverage
 
-The [catalogue](../rift_taxi/ia/hammerknell.py) contains 61 observed English titles in 68 room or wording variants. The two practice styles exercise 88 objective slots and 87 distinct combinations of title, slot and instruction. Two variants share a second instruction. Of the 87 combinations, 79 occur in the archived journal stages. Seven secondary lines come from the earlier public quest comparisons. The Harbor collection step was checked on screen before the journal recorded the second step. Coverage applies to this sample. New variants, translations and game builds need fresh evidence.
+The [catalogue](../rift_taxi/ia/hammerknell.py) contains 61 observed English titles in 69 room or wording variants. The two practice styles exercise 89 objective slots and 88 distinct combinations of title, slot and instruction. Two variants share a second instruction. The January 2 archive contains 81 of the 88 combinations. Seven secondary lines come from public quest comparisons. A very short first-slot record can appear before the tracker settles on a checked barrel collection and an open use step. Never infer inventory from this transition. Coverage applies to this sample. New variants, translations and game builds need fresh evidence.
+
+[Corrupted Rune Vessels in the Throne of the Rune King](https://rift.magelo.com/en/quest/521926319/Corrupted-Rune-Vessels) and its Mason's Corridor variant share a title and singular practice prop. The full first instruction distinguishes them. The Throne case matched the public wording on January 2, 2027. The observed count advanced from 13/15 to 14/15 in town and the group event followed before another update. No vessel position, gate state, player interaction or personal credit follows from that event.
 
 | Task | Decision exercised |
 | --- | --- |

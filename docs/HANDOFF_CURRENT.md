@@ -2,6 +2,14 @@
 
 ## Current status, 2 January 2027 UTC
 
+**0.7.28 passed local offline checks. The field client remains on 0.7.26.** The optional [notice after teleport](LIVE_ADVENTURES.md#one-prop-notice-after-teleport-in-0728) can move one preview out of a short stage. The start remains manual and rechecks the first instruction, player and full marker layout. The [Hammerknell catalogue](IA_HAMMERKNELL.md#assignment-coverage) treats Throne and Mason's Corridor vessels separately. No new automatic gameplay or personal credit claim.
+
+The local wheel, standalone runtime, paired Lua 5.1 tests, 2,451 Python tests and 720 controller simulations passed. Forty independent changes tested invalidation. In a private replay, 120 of 1,410 open records qualified across 19 stages. None of 564 departure records qualified. Each replay supplied three consistent synthetic samples for the recorded objective. This tests recognition only. Across 115,200 synthetic display updates, there were no extra unit lists, detail batches or automatic starts. Median paired differences with the notice requested ranged from −2.5 to +10.8 µs per display update across four workloads. These host timings include noise and cannot predict RIFT frame cost.
+
+Keep the timer off during setup. Allow room for a complete review and exit before joining. A checked box or stale menu can outlast the objective or group. An inactivity removal can block re-entry. Preserve any such outcome separately from group events and personal rewards. Do not repeat an uncertain, interrupted or completed study.
+
+## Earlier status, 2 January 2027 UTC
+
 **0.7.27 has passed offline validation. The client remains on 0.7.26.** The new [Intrepid prop checks](LIVE_ADVENTURES.md#intrepid-prop-checks-in-0727) bind private clues to 16 instructions in Hammerknell and The Mind of Madness. Restored Glory and Lost Weapons can now supply a survey subject with a current highlighted area. No movement, targeting, combat or interaction changes. The [static object lookup](IA_MAP_DISCOVERY.md#look-up-static-objects-offline) is independent of the survey.
 
 All 2,451 local tests, the isolated wheel, standalone runtime, paired Lua 5.1 checks and 720 simulated controller cases passed. An empty-roster comparison of 1,380 archived open observations changed 67 survey plans, including five new subjects. All 534 departure observations still had zero list calls. In 120 simulated minutes the unlisted object contributed one detail to each previously searchable test. The two new subjects now use the normal budget during a survey. No real spawn, successful interaction or live frame cost has been established by these tests.

@@ -443,6 +443,33 @@ function taxi.surveyPlan(s,now)
     if eligible(s,now) then return (resolve(s,areaRule(s))) end
 end
 
+-- The original keg, golem and vessel searches have their own diagnostics.
+-- Keep that search unchanged. Only use these pairs for the optional notice.
+local propTitle={
+    ["Smash open the Tainted Kegs of Hammerknell Ale in the Halls of Ingenuity"]="Barrel Bashers",
+    ["Smash open the Tainted Kegs of Hammerknell Ale in the Mason's Corridor"]="Barrel Bashers",
+    ["Smash Corrupted Rune Vessels in the Mason's Corridor"]="Corrupted Rune Vessels",
+    ["Smash Corrupted Rune Vessels in the Throne of the Rune King"]="Corrupted Rune Vessels",
+    ["Sabotage deactivated Golems in the Halls of Ingenuity"]="Some Disassembly Required",
+    ["Sabotage deactivated Golems in the Mason's Corridor"]="Some Disassembly Required",
+}
+
+function taxi.propPreview(s,now)
+    if not eligible(s,now) or s.index~=1 or s.tool or not s.map then return end
+    local rule=areaRule(s)
+    local o=s.objective
+    local line,done,total=o.description:match("^(.-) (%d+)%s*/%s*(%d+)$")
+    if line and (tonumber(done)~=o.countDone or tonumber(total)~=o.count) then return end
+    if o.count~=nil or o.countDone~=nil then
+        if not finite(o.count) or not finite(o.countDone) or o.count%1~=0 or o.countDone%1~=0
+            or o.countDone<0 or o.countDone>=o.count then return end
+    end
+    line=line or o.description
+    if not (rule and rule.labels[line] or propTitle[line] and propTitle[line]==s.quest.name) then return end
+    local plan=resolve(s,rule)
+    if plan.subject and (plan.propName or propTitle[line]) then return plan,line end
+end
+
 -- Keep text from the quest and location only. Never retain a player
 -- table or its owner fields. Limit both strings and marker copying at
 -- scene entry. A ninth marker sets a flag. The ordinary nearest check
