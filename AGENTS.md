@@ -1,6 +1,19 @@
 # RIFT Taxi — repository working instructions
 Established 2026-11-23. This repository is **Rift_Taxi** at `C:\work\Rift_Taxi`.
 
+## LEGION development tools (2027-01-02)
+
+- In local Codex, use native file tools, PowerShell, Git and project commands.
+  Keep Workbridge MCP out of routine sessions. Use it inside Codex only for
+  a specific capability native tools lack, and state why.
+- Outside Codex, use ChatGPT with Workbridge for remote LEGION access when
+  direct access is unavailable, including when shared quota reaches 0%.
+  Verify the host and repository with a read-only check first. Zero-quota
+  access has worked for Joey but is not guaranteed. Do not assume it is free.
+- When Codex is available again, check HEAD, local edits and pending jobs
+  before resuming natively. Avoid duplicate writers and blind retries.
+  This preference leaves cloud workflows, runtime boundaries and permissions intact.
+
 **Start or resume M1 here:** [Current source-verified M1 handoff](docs/M1_HANDOFF_2026-11-23.md). Read it after this file; maintain the AI-first policy and do not treat A/D turn calibration as M1 acceptance.
 
 ## Mission and acceptance
