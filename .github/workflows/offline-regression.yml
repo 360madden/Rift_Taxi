@@ -38,6 +38,11 @@ jobs:
       - name: Rehearse patch recovery with synthetic manifests
         if: matrix.os == 'windows-latest'
         run: python -B scripts/ci_patch_recovery_rehearsal.py --minimum-tests 556
+      # Require both evidence roots before upload; the rehearsal itself
+      # independently verifies all 29 bound bundle files.
+      - name: Require recovery evidence roots
+        if: matrix.os == 'windows-latest'
+        run: python -B -c "from pathlib import Path; import json; p=Path('artifacts'); s=json.loads((p/'hosted-synthetic-rehearsal-summary.json').read_text(encoding='utf-8')); assert s['verified_file_count']==29 and (p/'patch-check-hosted-synthetic-rehearsal'/'receipt.json').is_file()"
       - name: Upload synthetic recovery rehearsal
         if: always() && matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4
