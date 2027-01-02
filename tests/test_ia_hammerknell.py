@@ -6,6 +6,26 @@ from rift_taxi.ia.link import Kind
 
 
 class AssignmentTests(TestCase):
+    def test_spawns_of_murdantix_counted_hunt_is_separate_from_the_boss(self):
+        # The town journal captured slot 1 up to 7/8 before completion.
+        # Its plural instruction gave neither the unit name nor a room.
+        title = "Spawns of Murdantix"
+        task = "Kill Spawns of Murdantix"
+        for suffix in ("", " 0/8", " 3/8", " 7/8", " #/#", " 1/5"):
+            with self.subTest(suffix=suffix):
+                line = hk.resolve(title, 1, task+suffix)
+                self.assertIsNotNone(line)
+                self.assertEqual((line.instruction, line.kind, line.boss), (task, Kind.KILL, False))
+                self.assertEqual((line.names, line.room), ((), ""))
+        self.assertNotIn(title, {case.title for case in hk.CASES})
+        self.assertIsNone(hk.resolve(title, 2, task))
+        self.assertIsNone(hk.resolve(title, 1, task+" 9/8"))
+        self.assertIsNone(hk.resolve(title, 1, "Kill Spawn of Murdantix 1/8"))
+        boss = "Kill Murdantix in the Great Hall"
+        self.assertIsNone(hk.resolve(title, 1, boss))
+        self.assertIsNone(hk.resolve("Murdantix", 1, task+" 1/8"))
+        self.assertTrue(hk.resolve("Murdantix", 1, boss).boss)
+
     def test_bonfire_is_recognized_for_journals_only(self):
         # In town the counter first showed zero, then caught up to the
         # group. The instruction identifies a room, with no verified target.

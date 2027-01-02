@@ -13,6 +13,15 @@ class TaskTests(TestCase):
         self.boss = Board(self.key, "Murdantix", 1, "Kill Murdantix in the Great Hall")
         self.unit = Candidate(self.key, 1, 11, "Murdantix", Kind.KILL, (10, 5, 0), hostile=True)
 
+    def test_spawn_hunt_does_not_infer_a_target_from_the_plural_or_the_boss(self):
+        # Even current hostile candidates with the right tracker tooltip
+        # cannot supply a missing association between unit and objective.
+        board = Board(self.key, "Spawns of Murdantix", 1, "Kill Spawns of Murdantix 3/8", 3, 8)
+        for name in ("Murdantix", "Spawns of Murdantix", "Spawn of Murdantix"):
+            unit = replace(self.unit, name=name, tooltip=(board.title, board.label))
+            self.assertIsNone(decide(board, (unit,)), name)
+        self.assertEqual(decide(self.boss, (self.unit,)), self.unit)
+
     def test_bonfire_action_icon_cannot_supply_a_target(self):
         # Even a synthetic grant and two consistent matching hovers cannot
         # turn a tracker-only record into a verified selection mechanism.

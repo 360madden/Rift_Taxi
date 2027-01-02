@@ -21,8 +21,8 @@ class Line:
     For an unnamed wave the name is a role, requiring a separate wave
     association. A supply, rescue or destroy verb alone cannot tell us
     whether there is a targetable unit, quest action, or world object.
-    Kind is the mechanism to exercise in the *model*. A tracker-only
-    line has Kind.UNKNOWN and no names until its mechanism is verified.
+    Kind describes the objective when known. Tracker-only lines have
+    no names, even when the instruction clearly identifies a hunt.
     """
     instruction: str
     names: tuple[str, ...]
@@ -203,13 +203,18 @@ CASES = (
     _one("Corrupted Rune Vessels", _THRONE, "Smash Corrupted Rune Vessels in the {room}", "Corrupted Rune Vessel"),
 )
 
-# The January 2 town journal and the public quest agree on slot 1. A
-# visible action icon gives no target name or verified tool behavior.
-# Keep this in the recognition index only. CASES drives the simulator
-# and its ordinals supply stable synthetic quest keys.
+# The January 2 town journals establish these instructions without
+# identifying selectable targets. Keep them in the recognition index
+# only. CASES drives the simulator and supplies stable synthetic keys.
 _TRACKER_ONLY = (
+    # A visible action icon gives no target name or verified tool behavior.
     Case("Bonfire of Forbidden Works", _KNOWLEDGE, (
         Line("Burn piles of books in the Halls of Knowledge", (), _KNOWLEDGE, Kind.UNKNOWN),
+    )),
+    # The counter advanced from 0/8 to 7/8 in town. Do not inherit
+    # Murdantix's boss flag or room, or stem the plural into a unit name.
+    Case("Spawns of Murdantix", "", (
+        Line("Kill Spawns of Murdantix", (), "", Kind.KILL),
     )),
 )
 
@@ -232,7 +237,7 @@ _COUNT = re.compile(r" (?:#/#|([0-9]{1,5})/([0-9]{1,5}))$")
 def resolve(title: str, slot: int, label: str) -> Line | None:
     """Recognize a line, including archived #/# with unknown progress.
 
-    A match with Kind.UNKNOWN carries only an instruction and room. This
+    Empty names mean recognition only, even for Kind.KILL. A match
     never supplies a missing count or authorizes a transition. Use the
     original slot and full quest key when comparing separate observations.
     """

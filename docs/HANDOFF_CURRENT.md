@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Hammerknell tracker update, 2 January 2027 UTC
+
+The [catalogue](IA_HAMMERKNELL.md#assignment-coverage) distinguishes Spawns of Murdantix from the Great Hall boss. A recorded group completion in town left XP unchanged. The hunt has no verified room or selectable target. Both this hunt and Bonfire of Forbidden Works remain outside the 69 practice cases. The field add-on stays at 0.7.28.
+
+The same save now resolves all 19 open tracker readings. Only the eight hunt readings changed classification. The original replay is preserved. All 2,455 local tests passed, plus 28 focused checks against an isolated wheel installation.
+
 ## Field update, 2 January 2027 UTC
 
 **The field client loaded 0.7.28 with the private profile.** A Light to Read By produced the expected timer-off notice on arrival. Moving the camera closer cleared an obstructed view in the Halls of Knowledge. The player was 2.69 m outside the Library circle. The nearest lit wall sconce gave no matching tooltip. XP rose by 2,710 during the visit. Its source remains uncertain. No confirmed prop, survey start or verified personal stage credit followed. Keep map centers, player samples and actual quest props separate.
