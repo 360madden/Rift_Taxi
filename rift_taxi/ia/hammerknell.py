@@ -21,7 +21,8 @@ class Line:
     For an unnamed wave the name is a role, requiring a separate wave
     association. A supply, rescue or destroy verb alone cannot tell us
     whether there is a targetable unit, quest action, or world object.
-    Kind is the mechanism to exercise in the *model*.
+    Kind is the mechanism to exercise in the *model*. A tracker-only
+    line has Kind.UNKNOWN and no names until its mechanism is verified.
     """
     instruction: str
     names: tuple[str, ...]
@@ -202,11 +203,22 @@ CASES = (
     _one("Corrupted Rune Vessels", _THRONE, "Smash Corrupted Rune Vessels in the {room}", "Corrupted Rune Vessel"),
 )
 
+# The January 2 town journal and the public quest agree on slot 1. A
+# visible action icon gives no target name or verified tool behavior.
+# Keep this in the recognition index only. CASES drives the simulator
+# and its ordinals supply stable synthetic quest keys.
+_TRACKER_ONLY = (
+    Case("Bonfire of Forbidden Works", _KNOWLEDGE, (
+        Line("Burn piles of books in the Halls of Knowledge", (), _KNOWLEDGE, Kind.UNKNOWN),
+    )),
+)
+
+
 def _index():
     # Two variants can share a secondary slot. They must agree on its
     # semantics, or the recognizer cannot resolve it from this evidence.
     result = {}
-    for case in CASES:
+    for case in CASES + _TRACKER_ONLY:
         for i, line in enumerate(case.lines, 1):
             if result.setdefault((case.title, i, line.instruction), line) != line:
                 raise ValueError("ambiguous Hammerknell objective")
@@ -220,7 +232,8 @@ _COUNT = re.compile(r" (?:#/#|([0-9]{1,5})/([0-9]{1,5}))$")
 def resolve(title: str, slot: int, label: str) -> Line | None:
     """Recognize a line, including archived #/# with unknown progress.
 
-    This never supplies a missing count or authorizes a transition. Use the
+    A match with Kind.UNKNOWN carries only an instruction and room. This
+    never supplies a missing count or authorizes a transition. Use the
     original slot and full quest key when comparing separate observations.
     """
     if (type(title) is not str or type(slot) is not int or slot < 1 or type(label) is not str

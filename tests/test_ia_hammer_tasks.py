@@ -13,6 +13,17 @@ class TaskTests(TestCase):
         self.boss = Board(self.key, "Murdantix", 1, "Kill Murdantix in the Great Hall")
         self.unit = Candidate(self.key, 1, 11, "Murdantix", Kind.KILL, (10, 5, 0), hostile=True)
 
+    def test_bonfire_action_icon_cannot_supply_a_target(self):
+        # Even a synthetic grant and two consistent matching hovers cannot
+        # turn a tracker-only record into a verified selection mechanism.
+        board = Board(self.key, "Bonfire of Forbidden Works", 1,
+                      "Burn piles of books in the Halls of Knowledge 9/11", 9, 11, grant=True)
+        for kind in (Kind.USE, Kind.TOOL, Kind.PROP, Kind.OPERATE, Kind.UNKNOWN):
+            candidate = Candidate(self.key, 1, 2, "piles of books", kind, (2, 0, 0),
+                                  hover=kind == Kind.PROP, tooltip=(board.title, board.label))
+            self.assertIsNone(decide(board, (candidate,)), kind)
+            self.assertFalse(verify_prop(board, candidate, candidate, (0, 0, 0), .1))
+
     def test_guarded_visit_nests_are_never_targeted_and_wave_names_stay_local(self):
         # The jumping task has no unit or prop mechanism in the optical link.
         board = Board(self.key, "Bug Stompers", 1,

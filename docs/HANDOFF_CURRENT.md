@@ -1,6 +1,12 @@
 # Current RIFT Taxi handoff
 
-## Current status, 2 January 2027 UTC
+## Field update, 2 January 2027 UTC
+
+**The field client loaded 0.7.28 with the private profile.** A Light to Read By produced the expected timer-off notice on arrival. Moving the camera closer cleared an obstructed view in the Halls of Knowledge. The player was 2.69 m outside the Library circle. The nearest lit wall sconce gave no matching tooltip. XP rose by 2,710 during the visit. Its source remains uncertain. No confirmed prop, survey start or verified personal stage credit followed. Keep map centers, player samples and actual quest props separate.
+
+The offline [Hammerknell catalogue](IA_HAMMERKNELL.md#assignment-coverage) now recognizes the first instruction of Bonfire of Forbidden Works. The title and room are known. A quest action icon and group completion still leave the physical object and activation method unresolved. This adds no targeting or live work. The 69 practice cases keep their previous numbers. All 2,453 local Python tests passed.
+
+## Before deployment, 2 January 2027 UTC
 
 **0.7.28 passed local offline checks. The field client remains on 0.7.26.** The optional [notice after teleport](LIVE_ADVENTURES.md#one-prop-notice-after-teleport-in-0728) can move one preview out of a short stage. The start remains manual and rechecks the first instruction, player and full marker layout. The [Hammerknell catalogue](IA_HAMMERKNELL.md#assignment-coverage) treats Throne and Mason's Corridor vessels separately. No new automatic gameplay or personal credit claim.
 

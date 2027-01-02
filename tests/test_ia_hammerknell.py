@@ -6,6 +6,29 @@ from rift_taxi.ia.link import Kind
 
 
 class AssignmentTests(TestCase):
+    def test_bonfire_is_recognized_for_journals_only(self):
+        # In town the counter first showed zero, then caught up to the
+        # group. The instruction identifies a room, with no verified target.
+        title = "Bonfire of Forbidden Works"
+        task = "Burn piles of books in the Halls of Knowledge"
+        for suffix in ("", " 0/11", " 8/11", " 9/11", " 10/11", " #/#", " 2/6"):
+            with self.subTest(suffix=suffix):
+                line = hk.resolve(title, 1, task+suffix)
+                self.assertIsNotNone(line)
+                self.assertEqual((line.instruction, line.room), (task, "Halls of Knowledge"))
+                self.assertEqual((line.kind, line.names, line.item), (Kind.UNKNOWN, (), ""))
+        self.assertNotIn(title, {case.title for case in hk.CASES})
+        self.assertIsNone(hk.resolve(title, 2, task))
+        self.assertIsNone(hk.resolve(title, 1, task+" 12/11"))
+        other_room = task.replace("Halls of Knowledge", "Library of the Runemasters")
+        self.assertIsNone(hk.resolve(title, 1, other_room))
+        # A subsequent hunt reused the room. A shared room never joins
+        # these two titles or authorizes the next assignment.
+        hunt = "Defeat the Burning Cognizance in the Halls of Knowledge"
+        self.assertIsNone(hk.resolve(title, 1, hunt))
+        self.assertIsNone(hk.resolve("Burning Cognizance", 1, task))
+        self.assertTrue(hk.resolve("Burning Cognizance", 1, hunt).boss)
+
     def test_guarded_visit_labels_match_only_their_room_role_and_slot(self):
         # Independent tracker lines. A similarly named boss, duplicate
         # room, checked first step or unseen use step must stay distinct.
