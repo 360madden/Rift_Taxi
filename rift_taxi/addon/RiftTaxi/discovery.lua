@@ -115,7 +115,7 @@ function taxi.reviewUnit(plan,s,t,id,spec,marker,variantBudget,hover)
     -- A supplemental object mouseover is a private observation only.
     -- Keep even a healthy, friendly namesake out of the sighting ring.
     if hover then return "mouseover" end
-    if not plan or not plan.subject then return "no_subject" end
+    if not plan or not plan.subject or plan.cluesOnly then return "no_subject" end
     local match,hint=possible(plan,t.name)
     if not match then return "unrelated" end
     -- Test all current circles, including those farther from the observer.

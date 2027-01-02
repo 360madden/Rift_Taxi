@@ -585,6 +585,28 @@ x=9,y=5,z=15,px=4,py=0,pz=12,mx=10,my=5,mz=20,radius=60,zoneKnown=false,hover=tr
                 self.journal.write_text(raw.replace(old, new), encoding="utf8")
                 self.cli("--journal", self.journal, error=True)
 
+    def test_intrepid_prop_is_bound_to_the_instruction_title_slot_and_observed_name(self):
+        label = "Restore the Desecrated Monuments of Hammerknell to their former glory"
+        raw = SURVEY.replace('slot="ridge",label="Kill guards #/#"',
+                             f'slot=1,questName="Restored Glory",label="{label} #/#"').replace(
+            'mode="hunt"', '''mode="operate",areas={{x=10,y=5,z=20,radius=60}},
+observer={samples=1,first={elapsedMs=0,ageMs=0,x=4,y=0,z=12,health=100,healthMax=100,
+mx=10,my=5,mz=20,radius=60}},
+prop={checks=4,hover=1,hints=1,zoned=0,examples={{name="Desecrated Monument",
+x=9,y=5,z=15,px=4,py=0,pz=12,mx=10,my=5,mz=20,radius=60,zoneKnown=false,hover=true}}}''')
+        self.journal.write_text(raw, encoding="utf8")
+        result, = self.cli("--journal", self.journal)["surveys"]
+        stage, = self.cli("--survey", result["id"])["survey"]["stages"]
+        self.assertEqual(stage["search"], "prop_hint")
+        self.assertEqual(stage["prop"]["examples"][0]["name"], "Desecrated Monument")
+        for old, new in (("Restored Glory", "Restored Glory II"), ("slot=1", "slot=2"),
+                         ("slot=1", 'slot="1"'), ("slot=1", "slot=true"), ("operate", "collect"),
+                         ("former glory", "former glory using a wand"), ("Hammerknell", "Sanctum"),
+                         ('name="Desecrated Monument"', 'name="Monument"')):
+            with self.subTest(new=new):
+                self.journal.write_text(raw.replace(old, new), encoding="utf8")
+                self.cli("--journal", self.journal, error=True)
+
     def test_plain_smash_can_yield_a_private_prop_without_changing_the_combat_mode(self):
         raw = SURVEY.replace("Kill guards", "Smash Glass Vessels in the Hall").replace(
             'mode="hunt"', '''mode="destructible",

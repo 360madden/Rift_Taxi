@@ -1333,9 +1333,83 @@ local function harvestScene()
     return s,t,q
 end
 
-local function objectBook(literal,prop)
+local function checkIntrepid(title,label,mode,name)
+    -- A listed object may have a singular form the normal matcher
+    -- intentionally ignores. It still needs a current binding and owner
+    -- check. Private spelling hints never widen the set of unit targets.
+    for _,trial in ipairs({"listed","rebound","owned","wrongName","corpse","wrongSlot","wrongTitle",
+            "tool","noArea","point","placement","wrongZone","offMap","player","noHeight","stringSlot"}) do
+        local s,t,q=harvestScene()
+        s.quest.name,s.index=title,1
+        s.objective.description=label.." 0/5"
+        t.name,t.zone=name,s.player.zone
+        list[t.id],owners.prop="prop",t.id
+        if trial=="rebound" then owners.prop="other"
+        elseif trial=="owned" then owners["prop.owner"]="other"
+        elseif trial=="wrongName" then t.name=name.." Fragment"
+        elseif trial=="corpse" then t.health=0
+        elseif trial=="wrongSlot" then s.index=2
+        elseif trial=="stringSlot" then s.index="1"
+        elseif trial=="wrongZone" then t.zone="elsewhere"
+        elseif trial=="offMap" then t.coordX=999
+        elseif trial=="player" then t.player=true
+        elseif trial=="noHeight" then t.coordY=nil
+        elseif trial=="wrongTitle" then s.quest.name=title.." II"
+        elseif trial=="tool" then s.objective.description=label.." using a Hammer 1/5" end
+        s.quest.objective={[s.index]=s.objective}
+        s.map=assert(taxi.mapSearch(s))
+        local disabled=trial=="point" or trial=="noArea" or trial=="placement"
+        if disabled then
+            local areas=s.objective.indicator
+            if trial=="placement" then s.tool={id="ground"}
+            elseif trial=="point" then s.objective.indicator={{x=175,y=3,z=0,radius=3}}
+            else s.objective.indicator=nil end
+            s.map=taxi.mapSearch(s)
+            local preview=taxi.surveyPlan(s,0)
+            assert(not preview.propName,title.." offered object checks without a usable area")
+            pulse(q,s,0)
+            assert(not q.book.stages[1].prop)
+            if title=="Restored Glory" or title=="They Don't Make Them Like This Anymore!" then
+                assert(not preview.subject and lists==0 and #requests==0)
+            end
+            -- Indicators can arrive after the assignment itself.
+            s.tool,s.objective.indicator=nil,areas
+            s.map=assert(taxi.mapSearch(s))
+            pulse(q,s,.20)
+            assert(q.book.stages[2].prop and q.scene.plan.propName)
+            s.map,s.objective.indicator=nil,nil
+            pulse(q,s,.40)
+            assert(not q.book.stages[3].prop and not q.scene.plan.propName)
+            assert(lists<=1 and not s.target and not s.nearby)
+        else
+            pulse(q,s,0)
+            local a=q.book.stages[1]
+            if trial=="listed" then
+                assert(a.mode==mode and a.prop.hints==1 and a.prop.zoned==1 and not a.prop.examples[1].hover,
+                    title.." lost a listed neutral prop")
+                assert(a.candidate+a.distant==0 and not q.book.rows[1])
+            elseif trial=="wrongSlot" or trial=="wrongTitle" or trial=="tool" or trial=="stringSlot" then
+                assert(not a.prop,title.." widened "..trial)
+            else
+                assert(a.prop.hints==0 and not a.zoneRetry,title.." trusted "..trial)
+            end
+            assert(lists<=1 and #requests<=1 and not s.target and not s.nearby)
+        end
+    end
+end
+
+local function objectBook(literal,prop,title,label,mode,name)
     local s,t,q=harvestScene()
-    if prop=="smash" then
+    if prop=="intrepid" then
+        s.quest.name,s.quest.objective,s.index=title,{s.objective},1
+        s.objective.description=label.." 1/5"
+        s.map=assert(taxi.mapSearch(s))
+        t.name=name
+        local plan=taxi.surveyPlan(s,0)
+        assert(plan and plan.mode==mode and plan.subject,"missing survey subject for "..title)
+        assert(not s.task and not s.target and not s.nearby and not s.contribution.pendingPickup)
+        assert(not next(requests) and lists==0)
+    elseif prop=="smash" then
         s.objective.description="Smash Enchanted Vessels in the Passage 1/5"
         s.map=assert(taxi.mapSearch(s))
         t.name="Enchanted Vessel"
@@ -1729,5 +1803,9 @@ do
     end
     return "RiftTaxiJournal="..literal({version=2,discovery=q.book,
         player={id="syntheticOwner",name="Demo",shard="Example"}}),rosterBooks(literal),
-        objectBook(literal,false),objectBook(literal,true),objectBook(literal,"smash")
+        objectBook(literal,false),objectBook(literal,true),objectBook(literal,"smash"),
+        function(title,label,mode,name)
+            checkIntrepid(title,label,mode,name)
+            return objectBook(literal,"intrepid",title,label,mode,name)
+        end
 end

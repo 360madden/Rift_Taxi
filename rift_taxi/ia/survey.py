@@ -185,6 +185,32 @@ def _unzoned_counts(table, detail):
     return dict(counts, limitedIDs=limited, examples=len(examples))
 
 
+_INTREPID_PROPS = {
+    "operate": ("A Light to Read By", "Countering the Countermeasures", "Not Entirely Stable",
+                "Restored Glory"),
+    "collect": ("Tome Raider", "Lost Treasures of Hammerknell", "They Don't Make Them Like This Anymore!",
+                "Dark Idolatry", "You Don't Want to Know What's in the Box"),
+    "destructible": ("An End to the Pain", "Revoking the Abyssal Claim", "Unholy Growths"),
+}
+
+
+def _intrepid_prop(summary):
+    """Return the exact first-slot hypothesis without accepting a room or title alone."""
+    slot, title = summary.get("slot"), summary.get("questName")
+    label, mode = summary.get("label"), summary.get("mode")
+    if type(slot) is not int or slot != 1 or not all(isinstance(v, str) for v in (title, label, mode)):
+        return None
+    if title == "Seeds of Destruction" and mode == "destructible":
+        if label.removesuffix(" #/#") == "Destroy the Seeds of Destruction in The Heart of Darkness":
+            return "Seed of Destruction"
+    if title in _INTREPID_PROPS.get(mode, ()):
+        from .hammerknell import resolve
+        line = resolve(title, slot, label)
+        if line and label.removesuffix(" #/#") == line.instruction:
+            return line.names[0]
+    return None
+
+
 def _prop_instruction(summary):
     """Allow the passive object check without widening active target rules."""
     label, mode = summary.get("label"), summary.get("mode")
@@ -201,7 +227,7 @@ def _prop_instruction(summary):
             and "with" not in words and "using" not in words)
 
 
-def _object_clues(table, stage, private):
+def _object_clues(table, stage, private, expected_name=None):
     """Validate broad-area clues without creating catalog notes or filling in zones.
 
     The marker is the one measured alongside this object. Entry geometry
@@ -235,6 +261,8 @@ def _object_clues(table, stage, private):
             raise ValueError("invalid object projection")
         examples.append(dict(name=journal._text(row.get("name"), 64), xyz=xyz, observer=observer,
                              marker=marker, zoneKnown=row["zoneKnown"], hover=row["hover"]))
+    if expected_name and any(e["name"].lower() != expected_name.lower() for e in examples):
+        raise ValueError("unexpected Intrepid prop name")
     known = sum(e["zoneKnown"] for e in examples)
     if (bool(examples) != bool(hints) or known > zoned or len(examples)-known > hints-zoned
             or any(e["hover"] for e in examples) and not data["hover"]):
@@ -614,8 +642,10 @@ def inspect_survey(document, origin, *, positions=False):
         # allowance for the entire survey, including across task types.
         # Older Harvest-only records keep their original keys and totals.
         kind = "prop" if "prop" in summary else "harvest"
+        expected_name = None
         if kind == "prop":
-            if not _prop_instruction(summary):
+            expected_name = _intrepid_prop(summary)
+            if "harvest" in summary or (not expected_name and not _prop_instruction(summary)):
                 raise ValueError("invalid prop instruction")
         elif "harvest" in summary and summary.get("mode") != "collect":
             raise ValueError("invalid harvest mode")
@@ -634,7 +664,7 @@ def inspect_survey(document, origin, *, positions=False):
                 raise ValueError("zone refresh budget exceeded")
             values["zoneRetry"] = retry
         if kind in summary:
-            values[kind] = _object_clues(summary[kind], values, positions)
+            values[kind] = _object_clues(summary[kind], values, positions, expected_name)
             hover_checks += values[kind]["checks"]
             if type(cost.get("lists")) is not int or hover_checks > cost["lists"]:
                 raise ValueError("object checks exceed list budget")

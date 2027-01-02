@@ -39,6 +39,14 @@ The panel distinguishes total tracked hits from hits matched to the objective. A
 
 On 0.7.23 a plain **Smash** task can also produce a private prop clue. Read the active tracker and checkbox before relying on a tooltip. A held tooltip in Hammerknell stayed at 8/15 as the tracker advanced to 14/15. Treat each new objective as a new search even if the room and model still look the same.
 
+### Intrepid prop checks in 0.7.27
+
+Use `/rifttaxi survey check` on the current task first. Two earlier marker-only instructions now have a passive search when the map shows an area. **Restored Glory** looks for a Desecrated Monument. **They Don't Make Them Like This Anymore!** looks for a Lost Weapon. A glimpse of a weapon cannot verify collection, delivery or personal credit.
+
+The survey checks the exact English quest title, numeric slot 1 and the whole active line. The 15 Hammerknell instructions cover lanterns, eggs, weapon controls, explosive barrel pickups, treasure, stabilizers, monuments, totems, weapons, tomes and Death Spines. The Heart of Darkness has a separate **Seeds of Destruction** check. A missing area, a point alone or a placement tool disables these extra clues. A newly visible area can enable them on the next fresh sample. A new room or stage needs fresh evidence. A name inferred from the tracker remains a hypothesis until verified in the client.
+
+The ordinary list tick can check the pointer once and reuse a normal detail slot. There is no new polling loop or permanent highlight scan. Preview uses no list. While the timer runs, the eight-row batch and 48-row-per-second limits still apply. An eligible neutral object must supply its own XYZ inside a current highlighted area. The private report retains up to four examples per stage with their observer and circle. A missing zone stays unknown unless a fresh detail confirms it. No private example supplies a target, movement command, inventory action, safe route or completion receipt.
+
 ### Choosing a passive observation position
 
 Check the objective and all current highlights from a safe location. Look for a clear view of named objective NPCs, check for unrelated events and patrols, and confirm a clear retreat toward the landing. Keep away from a blind corner or gateway when you would have to cross an active event to see the objective. A distance to the edge measures the search area only. In the [Aqueduct attempt](IA_MAP_DISCOVERY.md#aqueduct-field-check) a hostile reached the player almost 15 m outside the highlight. If no safe position is available, preserve setup evidence with zero timed seconds and leave the timer off.

@@ -66,7 +66,7 @@ def main() -> None:
     # A separate VM keeps synthetic availability events and ID reuse out of
     # the paired controller harness. Both read precisely the installed Lua.
     discovery = LuaRuntime(register_eval=False, register_builtins=False)
-    saved_study, rosters, harvest, prop, smash = discovery.execute(
+    saved_study, rosters, harvest, prop, smash, intrepid_book = discovery.execute(
         harness.with_name("live_discovery.lua").read_text(encoding="utf-8"))
     assert "privateID" not in saved_study
     # Compare API counts and missed-event recovery using the installed
@@ -239,6 +239,32 @@ def main() -> None:
             assert public[kind]["hints"] == 2 and not archive["samples"]
             example, = record[kind]["examples"]
             assert example["name"] == name and example["xyz"] == [175, 10, 0] and example["zoneKnown"]
+            assert example["marker"] == [200, 3, 0, 60]
+        # Replay the offline field guide against the actual companion. An
+        # unlisted prop in the second circle must stay a private clue, even
+        # when a later detail fills in the zone.
+        from rift_taxi.ia import hammerknell
+        titles = {
+            "operate": ("A Light to Read By", "Countering the Countermeasures",
+                        "Not Entirely Stable", "Restored Glory"),
+            "collect": ("Tome Raider", "Lost Treasures of Hammerknell",
+                        "They Don't Make Them Like This Anymore!", "Dark Idolatry",
+                        "You Don't Want to Know What's in the Box"),
+            "destructible": ("An End to the Pain", "Revoking the Abyssal Claim", "Unholy Growths"),
+        }
+        variants = [(case.title, case.lines[0].instruction, mode, case.lines[0].names[0])
+                    for mode, names in titles.items() for case in hammerknell.CASES if case.title in names]
+        assert len(variants) == 15
+        variants.append(("Seeds of Destruction", "Destroy the Seeds of Destruction in The Heart of Darkness",
+                         "destructible", "Seed of Destruction"))
+        for title, label, mode, name in variants:
+            raw = intrepid_book(title, label, mode, name).encode("utf-8")
+            digest = hashlib.sha256(raw).hexdigest()
+            _, _, archive = survey_record.extract(literal(raw), digest)
+            stage, = archive["stages"]
+            example, = stage["prop"]["examples"]
+            assert stage["search"] == "prop_hint" and not archive["samples"]
+            assert example["name"] == name and example["zoneKnown"] and example["xyz"] == [175, 10, 0]
             assert example["marker"] == [200, 3, 0, 60]
         raw = saved_study.encode("utf-8")
         _, _, private = survey_record.extract(literal(raw), hashlib.sha256(raw).hexdigest())

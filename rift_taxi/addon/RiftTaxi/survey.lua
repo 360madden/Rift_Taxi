@@ -382,14 +382,65 @@ local function eligible(s,now)
     return true
 end
 
-local function resolve(s)
+-- Private mouseover clues for exact first instructions, looked up only
+-- on preview or scene entry. The tracker establishes a question to test.
+-- The singular names here are hypotheses, never target aliases. Two
+-- instructions have no ordinary subject. Observe only the monument or
+-- weapon, without reading a bag or inferring a completed hand-in.
+local intrepid={
+    ["A Light to Read By"]={mode="operate",name="dwarven lantern",labels={
+        ["Light Dwarven Lanterns in the Library of the Runemasters"]=true}},
+    ["An End to the Pain"]={mode="destructible",name="painstalker drake egg",labels={
+        ["Destroy Painstalker Drake eggs in the Halls of Knowledge"]=true}},
+    ["Countering the Countermeasures"]={mode="operate",name="defensive weaponry controls",labels={
+        ["Disable the Defensive Weaponry Controls in the Great Hall"]=true,
+        ["Disable the Defensive Weaponry Controls in the Throne of the Rune King"]=true}},
+    ["Dark Idolatry"]={mode="collect",name="explosive barrel",labels={
+        ["Collect an Explosive Barrel"]=true}},
+    ["Lost Treasures of Hammerknell"]={mode="collect",name="lost treasure",labels={
+        ["Collect Lost Treasure in the Great Hall"]=true,
+        ["Collect Lost Treasure in the Throne of the Rune King"]=true}},
+    ["Not Entirely Stable"]={mode="operate",name="runic stabilizer",labels={
+        ["Repair the Runic Stabilizers in the Boundless Quarry"]=true}},
+    ["Restored Glory"]={mode="operate",name="desecrated monument",marker=true,labels={
+        ["Restore the Desecrated Monuments of Hammerknell to their former glory"]=true}},
+    ["Revoking the Abyssal Claim"]={mode="destructible",name="abyssal totem",labels={
+        ["Destroy the Abyssal Totems defiling the Stoneborn Harbor"]=true}},
+    ["They Don't Make Them Like This Anymore!"]={mode="collect",name="lost weapon",marker=true,labels={
+        ["Recover Lost Weapons and deliver them to the Runeguard staging area in the Throne of the Rune King"]=true}},
+    ["Tome Raider"]={mode="collect",name="tome of lost knowledge",labels={
+        ["Recover Tomes of Lost Knowledge in the Library of the Runemasters"]=true}},
+    ["Unholy Growths"]={mode="destructible",name="death spine",labels={
+        ["Destroy Death Spines in the Halls of Shaping"]=true,
+        ["Destroy Death Spines in the Library of the Runemasters"]=true}},
+    ["You Don't Want to Know What's in the Box"]={mode="collect",name="explosive barrel",labels={
+        ["Collect an Explosive Barrel"]=true}},
+    ["Seeds of Destruction"]={mode="destructible",name="seed of destruction",labels={
+        ["Destroy the Seeds of Destruction in The Heart of Darkness"]=true}},
+}
+
+-- A point or a missing highlight cannot support a private object
+-- projection. Only reconsider these tasks when an area appears or
+-- disappears, never because a distance or progress count changed.
+local function areaRule(s)
+    if s.map and not s.tool and s.index==1 then return intrepid[s.quest.name] end
+end
+
+local function resolve(s,rule)
     local lens={player=s.player,quest=s.quest,objective=s.objective,index=s.index,contribution=s.contribution}
     lens.task=taxi.planTask(lens,true)
-    return taxi.discoveryPlan(lens),lens
+    local plan=taxi.discoveryPlan(lens)
+    if rule and rule.labels[(s.objective.description:gsub(" %d+%s*/%s*%d+$",""))] then
+        if rule.marker and plan.mode=="marker" then
+            plan.mode,plan.subject,plan.cluesOnly=rule.mode,rule.name,true
+        end
+        if plan.mode==rule.mode and plan.subject then plan.propName=rule.name end
+    end
+    return plan,lens
 end
 
 function taxi.surveyPlan(s,now)
-    if eligible(s,now) then return (resolve(s)) end
+    if eligible(s,now) then return (resolve(s,areaRule(s))) end
 end
 
 -- Keep text from the quest and location only. Never retain a player
@@ -465,14 +516,15 @@ end
 local function bind(self,s,now)
     local g,p,o=self.scene,s.player,s.objective
     if g and g.sample==s and g.sampleTime==s.at then return g end
+    local rule=areaRule(s)
     local label=(o.description or ""):gsub("%d+%s*/%s*%d+","#/#")
     if not g or g.actor~=p.id or g.shard~=p.shard or g.name~=p.name or g.zone~=p.zone
         or g.role~=p.role or g.run~=s.contribution or g.quest~=s.quest.id or g.title~=s.quest.name
-        or g.label~=label or g.total~=o.count or g.index~=s.index
+        or g.label~=label or g.total~=o.count or g.index~=s.index or g.areaRule~=rule
         or (p.coordX-g.x)^2+(p.coordY-g.y)^2+(p.coordZ-g.z)^2>24^2 then
         self.stats.resets=self.stats.resets+1
-        local plan,lens=resolve(s)
-        g={actor=p.id,shard=p.shard,name=p.name,zone=p.zone,role=p.role,
+        local plan,lens=resolve(s,rule)
+        g={actor=p.id,shard=p.shard,name=p.name,zone=p.zone,role=p.role,areaRule=rule,
             run=s.contribution,quest=s.quest.id,title=s.quest.name,label=label,total=o.count,index=s.index,
             lens=lens,plan=plan,pending={},normal={size=0},
             urgent={size=0},refresh=now,farIDs={}}
@@ -494,8 +546,9 @@ local function bind(self,s,now)
         if plan.mode=="collect" and plan.subject and plan.label:match("^harvest ")
             and lens.task.item==plan.subject and not lens.task.friendly then
             g.clueKey="harvest"
-        elseif plan.subject and ((plan.mode=="operate" and (plan.propOnly or plan.label:match("^sabotage ")))
-            or (plan.mode=="destructible" and plan.label:match("^smash "))) then
+        elseif plan.propName or (plan.subject and
+            ((plan.mode=="operate" and (plan.propOnly or plan.label:match("^sabotage ")))
+            or (plan.mode=="destructible" and plan.label:match("^smash ")))) then
             g.clueKey="prop"
         end
         if g.clueKey then
@@ -609,13 +662,16 @@ local function objectHint(g,t,item,reason)
         or (t.zone~=nil and t.zone~=g.zone) or type(t.name)~="string" or #t.name>64
         or not finite(t.coordY) or math.abs(t.coordY)>1e6 then return end
     local match=g.plan.propOnly and taxi.propMatch or taxi.exactSubject
-    if not match(g.plan.subject,t.name) then return end
+    if g.plan.propName then
+        if t.name:lower()~=g.plan.propName then return end
+    elseif not match(g.plan.subject,t.name) then return end
     local m=taxi.mapAt(g.lens,t.coordX,t.coordZ,g.marker)
     if not m or m.radius<=3 then return end
-    -- reviewUnit already checked owner and binding for ordinary zoned
-    -- rows. The supplemental mouseover was rebound at the batch read.
+    -- Only unproved_prop reached the owner and binding checks. A private
+    -- spelling can match after an ordinary name rejection. The supplemental
+    -- mouseover was already rebound at the batch read.
     local spec=item.spec
-    if type(spec)=="string" and (reason=="zone" or item.hover) then
+    if type(spec)=="string" and reason~="unproved_prop" then
         if (not item.hover and Inspect.Unit.Lookup(spec)~=t.id) or Inspect.Unit.Lookup(spec..".owner") then return end
     end
     h.hints=h.hints+1
@@ -665,7 +721,8 @@ local function record(self,g,item,now,t,reason,kind,distance)
         if item.retry and t.zone==g.zone and t.name==item.retry.name and t.type==item.retry.template then
             stage.zoneRetry.confirmed=stage.zoneRetry.confirmed+1
         end
-        local clue=g.clues and (reason=="zone" or reason=="mouseover" or reason=="unproved_prop")
+        local clue=g.clues and (reason=="zone" or reason=="mouseover" or reason=="unproved_prop"
+            or (g.plan.propName and (reason=="unrelated" or reason=="no_subject")))
             and objectHint(g,t,item,reason)
         if reason=="zone" then
             if t.zone==nil then

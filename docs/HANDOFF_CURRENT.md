@@ -1,5 +1,11 @@
 # Current RIFT Taxi handoff
 
+## Current status, 2 January 2027 UTC
+
+**0.7.27 has passed offline validation. The client remains on 0.7.26.** The new [Intrepid prop checks](LIVE_ADVENTURES.md#intrepid-prop-checks-in-0727) bind private clues to 16 instructions in Hammerknell and The Mind of Madness. Restored Glory and Lost Weapons can now supply a survey subject with a current highlighted area. No movement, targeting, combat or interaction changes. The [static object lookup](IA_MAP_DISCOVERY.md#look-up-static-objects-offline) is independent of the survey.
+
+All 2,451 local tests, the isolated wheel, standalone runtime, paired Lua 5.1 checks and 720 simulated controller cases passed. An empty-roster comparison of 1,380 archived open observations changed 67 survey plans, including five new subjects. All 534 departure observations still had zero list calls. In 120 simulated minutes the unlisted object contributed one detail to each previously searchable test. The two new subjects now use the normal budget during a survey. No real spawn, successful interaction or live frame cost has been established by these tests.
+
 ## Current status, 1 January 2027 UTC
 
 **0.7.26 was installed and reloaded with the private profile.** The field check confirmed normal health in Sanctum and verified the XP bar against the saved journal. A shared quest event can appear in town without a personal reward. The private field checkpoint tracks the current observation and any interruptions. A journal cannot authorize another attempt.
