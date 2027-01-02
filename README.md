@@ -7,17 +7,42 @@
 **Choose your destination. Keep moving. Let the local controller handle the route.**
 
 [![Project status](https://img.shields.io/badge/status-M1%20in%20progress-9c78ea?style=for-the-badge)](docs/ROADMAP.md)
-[![Offline tests](https://img.shields.io/badge/regression%20tests-556%20passing-27ae80?style=for-the-badge)](docs/VALIDATION.md)
+[![Offline tests](https://img.shields.io/badge/regression%20tests-view%20runs-27ae80?style=for-the-badge)](https://github.com/360madden/Rift_Taxi/actions/workflows/offline-regression.yml)
 [![Python-first](https://img.shields.io/badge/core-Python-3776AB?style=for-the-badge&logo=python&logoColor=white)](pyproject.toml)
 [![Runtime](https://img.shields.io/badge/target-Windows-344866?style=for-the-badge)](docs/ARCHITECTURE.md)
 
 *A standalone, destination-driven navigation project for the RIFT MMORPG.*
+
+[**In-game quests and Instant Adventures**](docs/LIVE_ADVENTURES.md) · Detect the active character, follow a watched quest or active adventure, and select attacks from the learned ability book. Open the [Windows companion](docs/LIVE_ADVENTURES.md#windows-launcher) with `python taxi.py ui` to set up one supervised adventure on the foreground character. Opening the launcher sends no game input.
+
+[**Practice an Instant Adventure offline**](docs/LIVE_ADVENTURES.md#checking-continuous-movement) · Run `python taxi.py ia practice` with the game closed. The separate [IA field check](scripts/ia_field/README.md) compares obstacle avoidance, combat and objective completion on retained local terrain.
+
+[**Design and preview a route offline**](docs/OFFLINE_PLANNER.md) · Draw travel legs, required stops and fight areas on a local map, then save a portable route file.
 
 [**Explore the roadmap**](docs/ROADMAP.md) · [**Current M1 handoff**](docs/HANDOFF_CURRENT.md) · [**See what works**](#-current-state) · [**AI-first development policy**](docs/AUTONOMY_POLICY.md) · [**Run the offline tools**](#-try-the-offline-tools) · [**Documentation**](#-documentation)
 
 </div>
 
 ---
+
+## [Run Taxi locally](docs/QUICKSTART.md)
+
+From the project folder, use Python 3.11 or newer. Taxi makes its movement, targeting, combat and recovery decisions locally. No OpenAI account, desktop assistant, network service or third-party Python package is required.
+
+```powershell
+python taxi.py
+python taxi.py ia practice
+python taxi.py ia practice --style melee
+python taxi.py ia practice --scenario movement
+python taxi.py ia practice --scenario snow-furies --sight --facing
+python taxi.py status
+```
+
+These commands work with RIFT closed. Practice uses the same adventure policy in a simulated encounter. The [quick start](docs/QUICKSTART.md) covers the optional Windows window, read-only preview, one supervised run, stop controls and private history. The installed `rift-taxi` command and `python -m rift_taxi` offer the same interface.
+
+The movement scenario follows an escort through three bends and reports forward presses, time held, running turns and final distance. The [offline 3D viewer](scripts/motion_preview/README.md) opens behind the runner on a highland trail. Choose **Compare** to see short steps beside continuous movement or **Side** to check foot placement.
+
+Use `python taxi.py install-addon` to install the bundled add-on locally. For an upgrade, `python taxi.py install-addon --update` saves a backup before replacing changed Taxi files. Reload the game UI after an update.
 
 ## 🚕 The idea
 
@@ -38,6 +63,37 @@ RIFT Taxi is being built to treat the **destination** as the objective—not eac
 | Respect verified corridors, mandatory passages, build/zone provenance and unknown obstacles. | Treat input release, stale observations and session changes as explicit control conditions. | Reuse sister-project research without depending on those projects at runtime. |
 
 **Development workflow:** [AI-first autonomous execution](docs/AUTONOMY_POLICY.md) is the default. The AI should carry out coding, investigation, Windows/game inspection, evidence collection, testing and GitHub synchronization with minimal user intervention while preserving accurate live-game qualification.
+
+## Plot and test a route on LEGION
+
+Open `artifacts/route-planner/RiftTaxi Planner.lnk`. Try **Examples → Forest fight → Find detours**. Review the blue path around a tree and a steep slope, choose **Use detours** and watch the simulated character fight and resume. **Continuous switchbacks** tests a longer patrol with four ambushes and a blocked road.
+
+To draw a route, select **New route**, click the map to place points and choose **Done**. Drag a line to add a bend. Choose **Fight** on a waypoint and **Run route** to test it. **Zones** (G) opens the place directory, terrain routes, longer world-map previews and Instant Adventure replays.
+
+Try **Zones → Routes → Trees → Try without guides** for automatic avoidance between two points. For the Ember Isle trip, choose **Zones → Instant Adventures → Ember Watch practice → Preview both legs**. Select **With fight** to rehearse a stop and recovery before crossing Obsidian Bridge toward Atia.
+
+In **Zones → Quests** or **Instant Adventures**, choose an **Offline player** from the local character list or select **Add character…**. A name such as `River@West` distinguishes characters on different shards. Set **Strike every** to model the character's attack interval. Each player has separate starting credit and timing for the current planner window. These controls do not inspect or operate the live character.
+
+Choose **Zones → Quests** to try a regular kill quest. Pick a trail, a quest and how many kills already count. **Run CPU** shows the hunt, objective counters and return to the route. Pause or scrub to a decision and choose **Restart at 1/4** to start the trail again with one confirmed kill. Try **Thin the pack** with three wolves credited to go straight to the alpha.
+
+Choose **Run CPU** in an Instant Adventure to watch the same offline controller leave the trail, pursue moving mobs around obstacles and return after quest credit. **Moving mobs · Group** lets a teammate finish the scouts during a chase. Try **Moving mobs · Solo** to see the CPU fight both scouts. Mobs, boulders and quest updates are simulated.
+
+For a full two-quest run, choose **Zones → Instant Adventures → Guard post practice → Two quests · Group → Run CPU**. After the patrol regroups, the CPU collects supplies and lights the beacon. **Two quests · Solo** requires both caches and every kill. Choose **Result** to check completion or scrub back through the two journals.
+
+See the [offline planner guide](docs/OFFLINE_PLANNER.md) for saving, recovery, map requirements and the browser-only editor. The map packs, launcher shortcut and saved routes stay local to LEGION. The planner does not control the game.
+
+## Try the standalone local Taxi prototype
+
+From `C:\work\Rift_Taxi` on Windows, with Python 3.11 or later:
+
+```powershell
+python -m rift_taxi.local_taxi destinations
+python -m rift_taxi.local_taxi plan --start entrance --destination bank
+python -m rift_taxi.local_taxi journey --start entrance --destination bank
+python -m rift_taxi.local_taxi journey --start entrance --destination bank --blocked-edge main-west-to-main-east
+```
+
+The prototype chooses a shortest path through explicit directed connections using A*, reroutes when an edge is blocked, and follows the selected path using the existing synthetic journey controller. Add `--map PATH` **before** the command to use a local graph instead of the bundled demo, and optionally `--map-sha256 HASH` for an exact input pin. An installed wheel also provides the `rift-taxi-local` command. No game, internet, AI service or sibling application is needed. This initial graph represents an authored flat synthetic environment; it does not claim real-world geometry clearance or live movement. Exit 1 means no route or a blocked model journey; exit 2 means invalid input.
 
 ## 📍 Current state
 
@@ -169,9 +225,18 @@ python -B -m rift_taxi.synthetic_journey_demo samples\synthetic_continuous.json 
 # Zero-delay synthetic approach recovery
 python -B -m rift_taxi.synthetic_journey_demo samples\synthetic_continuous.json --approach-mode zero-delay-rejoin
 
+# Concise automation output while preserving the full report (new path)
+python -B -m rift_taxi.synthetic_journey_demo samples\synthetic_continuous.json --summary --require-settled --out artifacts\new-journey.json
+
+# Audit the complete saved synthetic journey (original v1 budget is required)
+$pin = (Get-FileHash artifacts\new-journey.json -Algorithm SHA256).Hash
+python -B -m rift_taxi.synthetic_journey_audit samples\synthetic_continuous.json artifacts\new-journey.json --terminal-budget 5 --expected-sha256 $pin --out artifacts\new-journey-audit.json
+
 # Re-run the regression suite
 python -B -m unittest discover -s tests -v
 ```
+
+The saved-journey audit independently checks approach trajectory consistency, reproduces the existing deterministic drain/correction phases, and recomputes summary totals. It does not rerun the approach controller, authenticate physical data, or establish live arrival. V1 journey reports omit the terminal budget; pass the original explicit value (default 5 seconds when producing a report). The optional SHA-256 checks the supplied report bytes; it does not authenticate the producer.
 
 The **opt-in, read-only** `inspect-native-candidate`, `inspect-native-burst` and `observe-native-series` commands require exact PID, process creation ticks, executable path/hash, window handle and host. `observe-native-series` acquires 3–128 owner-checked candidates from one pinned read-only process handle, recording observed sample timing and enforcing foreground/identity on every sample. Its opt-in `--observe-manual-keys` switch also polls Windows W/A/D high-bit states before/after native reads **without inserting any keys**; these snapshots are not proof of RIFT input consumption. See the [physical sampler evidence](docs/M1_LIVE_NATIVE_SERIES_LEGION_2026-11-23.md) and [key-observation experiment](docs/M1_READONLY_MANUAL_KEY_OBSERVATION_LEGION_2026-11-23.md). Both commands support `--include-matrix-candidate` and `--include-refresh-guard-candidate`: the burst compares 2–8 XYZ/yaw observations, optional matrices and source-pinned cached-XYZ refresh guards. Guard eligibility never establishes writer execution or passive freshness. The one-shot command also supports `--include-actor-translation-candidate` to reconstruct the source-pinned model-world translation; it is **not** an independent position provider. `compare-native-candidates` compares two exact-source, same-session saved one-shot reports **offline**. `compare-facing-phases` analyzes five complete, separately labeled matrix bursts **offline**. The native commands also offer `--start-delay-seconds` (0–15) to switch focus back to RIFT before reading, and refuse occupied output paths before capture. **These read-only commands alone do not establish physical movement, passive freshness or qualified body heading.** None of the commands auto-selects RIFT or enables movement; see [capture instructions](docs/M1_NATIVE_READONLY.md#explicit-pinned-candidate-capture-cli-m1-diagnostic-only).
 

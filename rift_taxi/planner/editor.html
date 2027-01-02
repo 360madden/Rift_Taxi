@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>RiftTaxi · Route planner</title>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+      <path d="m20 2 16 9v18l-16 9-16-9V11Z" fill="#f1be72"/>
+      <path d="m11 29 8-20h4l-2 8 8 11-9-4Z" fill="#171c21"/>
+      <path d="m18 21 2-4 3 4" fill="none" stroke="#f1be72" stroke-width="1.6"/>
+    </svg>
+    <b>Rift<span>Taxi</span></b>
+    <i></i><strong>Route planner</strong>
+  </div>
+  <span class="offline"><i></i>Offline</span>
+  <div class="spacer"></div>
+  <span id="save-state" role="status"></span>
+  <button id="help" class="quiet icon" data-icon="help" title="Planner help (?)"></button>
+  <i class="divider"></i>
+  <button id="new" data-icon="plus" class="quiet" title="New route">New route</button>
+  <button id="examples" class="quiet" hidden>Examples</button>
+  <button id="recent" data-icon="recent" class="quiet icon" title="Recent routes"></button>
+  <button id="open" data-icon="folder" title="Open a saved route">Open</button>
+  <button id="save" data-icon="download" class="primary">Save route</button>
+  <button id="test-block" hidden title="Choose a blocked section and an ambush scenario">Test blockage</button>
+  <button id="run-offline" hidden data-icon="play" class="primary" title="Run the route offline on mapped terrain">Run route</button>
+  <input type="file" accept=".json,application/json" id="file" hidden>
+</header>
+<main>
+  <aside id="side">
+    <section class="summary">
+      <div class="subtitle"><span data-icon="pin"></span><button id="zone" class="text" title="Edit route details">Sanctum Watch</button>
+        <span class="spacer"></span>
+        <label class="defense-toggle" title="Allow defensive combat while traveling. Planned fight stops are separate.">
+          <input type="checkbox" id="defend">Auto-defend
+        </label>
+      </div>
+      <div class="route-heading">
+        <h1 id="title"></h1>
+        <input id="draft-name" type="text" maxlength="100" placeholder="Name your route" aria-label="Route name" autocomplete="off" hidden>
+        <button id="rename" data-icon="pencil" title="Edit route details" class="icon quiet small"></button>
+        <div class="spacer"></div><button id="actions" data-icon="more" title="Route tools" class="icon quiet small"></button>
+      </div>
+      <div class="stats">
+        <div><b id="distance"></b><span>Distance</span></div>
+        <div><b id="duration"></b><span id="duration-label">Travel time</span></div>
+        <div><b id="fights"></b><span>Fight areas</span></div>
+      </div>
+      <div id="route-zones" aria-label="Zone visits" hidden></div>
+    </section>
+    <div class="rowtop">
+      <h2>Waypoints <span id="count"></span></h2>
+      <div class="spacer"></div>
+      <button id="undo" class="icon quiet small" data-icon="undo" title="Undo (Ctrl+Z)"></button>
+      <button id="redo" class="icon quiet small" data-icon="redo" title="Redo (Ctrl+Y)"></button>
+      <button id="add-coord" data-icon="plus" title="Add a point by coordinates">Coordinates</button>
+    </div>
+    <div id="points"></div>
+    <div id="detail"></div>
+    <button id="checks" class="healthbar"><span data-icon="shield"></span><span id="check-label">Route notes</span><span class="spacer"></span><span data-icon="chevron"></span></button>
+  </aside>
+  <article>
+    <div id="mapwrap">
+      <canvas id="map" tabindex="0" aria-label="Map of Telara. Choose Add points and click to place waypoints. Drag any marker to move it."></canvas>
+      <div class="lefttools floating">
+        <button id="zones" data-icon="world" title="Plan across zones (G)">Zones</button>
+        <button id="layers" data-icon="layers" title="Map layers">Layers</button>
+        <button id="find" data-icon="search" title="Search places or coordinates">Find</button>
+      </div>
+      <div id="layerpanel" class="panel" hidden>
+        <h3>Map layers</h3>
+        <label><input type="checkbox" data-layer="imagery" checked>World map</label>
+        <label><input type="checkbox" data-layer="crisp">Sharp pixels at high zoom</label>
+        <label><input type="checkbox" data-layer="terrain" checked>Terrain shading</label>
+        <label><input type="checkbox" data-layer="contours">Elevation contours</label>
+        <label><input type="checkbox" data-layer="features" checked>Object footprints</label>
+        <label id="review-layer" hidden title="Show uncertain trees, rocks, cliffs, water, ice and lava. Hover for details."><input type="checkbox" data-layer="markers" id="review-marks">Unverified markers</label>
+        <label><input type="checkbox" data-layer="coverage" id="coverage">Survey coverage</label>
+        <label><input type="checkbox" data-layer="grid" checked>Coordinate grid</label>
+        <label><input type="checkbox" data-layer="reference">Watch reference path</label>
+        <label><input type="checkbox" data-layer="labels" checked>Map labels</label>
+        <hr>
+        <button id="atlas-extent" data-icon="expand">View whole map</button>
+        <button id="survey-extent" data-icon="fit">View surveyed area</button>
+        <button id="inspect-bridge" data-icon="layers">Inspect bridge deck</button>
+        <button id="load-crossing" data-icon="route" hidden>Load bridge crossing</button>
+        <button id="example" data-icon="route">Load Watch example</button>
+      </div>
+      <nav id="tools" class="floating" aria-label="Editing tools">
+        <button data-mode="select" data-icon="cursor" title="Select or move points (V)">Edit</button>
+        <button data-mode="draw" data-icon="plus" title="Add waypoints on the map (D)">Add points</button>
+        <button data-mode="trace" data-icon="trace" title="Drag to trace a path freehand (T)">Trace</button>
+        <button data-mode="stop" data-icon="stop" title="Add a required stop (S)">Stop</button>
+        <button data-mode="fight" data-icon="fight" title="Add a fight area (F)">Fight</button>
+        <i class="divider"></i>
+        <button data-mode="pan" data-icon="pan" title="Pan (H or hold Space)" class="icon"></button>
+      </nav>
+      <div id="compass" title="North · Z decreases"><b>N</b><svg width="22" height="28" viewBox="0 0 24 30" aria-hidden="true"><path d="M12 0 22 28 12 21 2 28Z" fill="#f6ecd2"/><path d="M12 0 12 21 2 28Z" fill="#c6924f"/></svg></div>
+      <div id="view-tools" class="floating">
+        <button class="icon" data-icon="plus" id="zoom-in" title="Zoom in (+)"></button>
+        <button class="icon" data-icon="minus" id="zoom-out" title="Zoom out (−)"></button>
+        <button class="icon" data-icon="fit" id="fit" title="Fit route to view (0)"></button>
+      </div>
+      <div id="cursor-data"><span data-icon="crosshair"></span><span id="coords"></span></div>
+      <div id="scale"></div>
+      <div id="coverage-legend" class="panel" hidden><span>Terrain</span><span>Objects</span><span>Bounds only</span>
+        <span id="partial-key" title="Static objects include trees. Some placements lack collision geometry." hidden>Partial objects</span>
+        <select id="survey-zone" aria-label="Zoom to surveyed zone" hidden><option value="">All surveys</option></select>
+        <button id="hide-coverage" class="icon small" data-icon="x" title="Hide coverage"></button></div>
+      <div id="hint"></div><div id="tooltip" hidden></div><div id="notice" role="status" hidden></div>
+      <div id="placement-tip" class="panel" hidden></div>
+      <div id="draw-help" class="panel" hidden><span id="draw-prompt"></span><button id="finish-drawing">Done</button></div>
+      <div id="running" class="panel" role="status" hidden>Checking terrain and encounters…</div>
+      <section id="deck-info" class="panel" hidden>
+        <div class="editorhead"><h3>Guardian Bridge</h3><div class="spacer"></div><button class="icon quiet small" id="deck-close" title="Close bridge inspection" data-icon="x"></button></div>
+        <div id="deck-measure"></div>
+        <div id="deck-profile"></div>
+        <p class="hint-text">Hover to compare the deck and ground. New points on the bridge need an explicit height.</p>
+      </section>
+      <div id="result-bar">
+        <button id="model-status" class="panel" hidden title="Inspect the offline Taxi rehearsal"></button>
+        <button id="fix-issue" hidden></button>
+        <button id="clear-test" hidden title="Keep this route and remove the test obstacles">Clear test</button>
+      </div>
+      <div id="proposal" class="panel" hidden>
+        <div><span id="detour-summary"></span><span id="detour-check" role="status"></span></div>
+        <button id="decline-detour" class="quiet">Cancel</button><button id="accept-detour" class="primary">Use detour</button>
+      </div>
+    </div>
+    <footer>
+      <div class="playrow">
+        <button id="play" class="primary" data-icon="play">Preview</button>
+        <button id="rewind" class="icon quiet" data-icon="restart" title="Restart preview"></button>
+        <button id="model" title="Switch between a simple route preview and the offline Taxi steering model">Taxi model</button>
+        <span id="timer"></span>
+        <div id="timeline">
+          <canvas id="elevation" aria-hidden="true"></canvas>
+          <input id="scrub" type="range" min="0" max="10000" value="0" aria-label="Preview progress">
+        </div>
+        <select id="speed" aria-label="Preview speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="32">32×</option><option value="128">128×</option></select>
+      </div>
+      <div class="footnote"><span id="play-info"></span><span id="elev-info"></span></div>
+    </footer>
+  </article>
+</main>
+<dialog id="modal">
+  <div class="modal-head"><h2></h2><button class="icon quiet" data-icon="x" title="Close dialog" id="close"></button></div>
+  <form id="entry"><div id="modal-content"></div><p id="problem" role="alert"></p>
+    <div class="modal-buttons"><button type="button" id="cancel">Cancel</button>
+      <button type="button" id="add-next" title="Add this waypoint and enter another (Shift+Enter)" hidden>Add &amp; next</button>
+      <button id="apply" class="primary">Apply</button></div>
+  </form>
+</dialog>
+<script type="application/json" id="local-data">__LOCAL_MAP__</script>
+<script>/*__JS__*/</script>
+</body>
+</html>

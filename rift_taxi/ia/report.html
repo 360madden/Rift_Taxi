@@ -1,0 +1,110 @@
+<!doctype html>
+<!-- Offline IA history. report.py embeds all assets, the script digest and escaped data.
+     No location is a movement instruction. The reader never writes to the archive. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Instant Adventures · RIFT Taxi</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header>
+  <div class="wrap head">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+        <circle cx="20" cy="20" r="16" fill="none" stroke="#6fd8c3" stroke-width="1.5"/>
+        <path d="M20 0v8M20 32v8M0 20h8M32 20h8" stroke="#98c8c2" stroke-width="2"/>
+        <path d="M30 8L23 23L9 31L16 16Z" fill="#5de0bf"/><path d="M30 8L23 23L16 16Z" fill="#f9fffd"/>
+      </svg>
+      <div><small>RIFT TAXI</small><strong>Instant Adventures</strong></div>
+    </div>
+    <div class="metrics" id="metrics"></div>
+    <div class="private"><span aria-hidden="true"></span>Private copy</div>
+  </div>
+</header>
+<div class="wrap layout">
+  <aside aria-label="History">
+    <div class="switch" id="sections">
+      <button id="attempts" type="button" aria-pressed="true">Attempts</button>
+      <button id="journal" type="button" aria-pressed="false">Journal</button>
+      <button id="surveys" type="button" aria-pressed="false">Surveys</button>
+      <button id="stages" type="button" aria-pressed="false">Stages</button>
+    </div>
+    <input type="search" id="search" autocomplete="off" aria-label="Find a visit" placeholder="Search title, case or quest ID">
+    <select id="filter" aria-label="Filter outcomes"></select>
+    <div class="listlabel" id="listlabel"></div>
+    <div id="visits"></div>
+  </aside>
+  <main>
+    <section id="blank" hidden><h1>No records to show</h1><p id="blankNote"></p></section>
+    <article id="case" hidden>
+      <div id="eyebrow" class="overline"></div>
+      <div class="title"><h1 id="name"></h1><span id="review"></span></div>
+      <p id="subtitle"></p>
+      <select id="scene" aria-label="Survey stage" hidden></select>
+      <div id="stats"></div>
+      <div class="split">
+        <section class="card mapcard" aria-label="Recorded positions">
+          <div class="bar">
+            <h2>Positions</h2>
+            <select id="zone" aria-label="Map zone"></select>
+            <button id="fit" type="button">Focus route</button>
+          </div>
+          <p id="stageCaution" hidden></p>
+          <div id="chart">
+            <svg id="map" aria-label="Horizontal X and Z positions" role="img"></svg>
+            <span id="emptyMap" hidden>No recorded coordinates</span>
+          </div>
+          <div id="location" aria-live="polite"></div>
+          <div id="layers" aria-label="Map layers"></div>
+          <div id="comparison" hidden>
+            <div class="bar">
+              <h3 id="comparisonTitle">Area distances</h3>
+              <select id="origin" aria-label="Measure areas from"></select>
+            </div>
+            <div class="scroll"><table id="areas" aria-label="Horizontal area comparison at save"></table></div>
+          </div>
+          <div id="timebox">
+            <div class="seek">
+              <button type="button" id="previous" aria-label="Previous action">&#8592;</button>
+              <input type="range" id="seek" min="0" step="0.0001" aria-label="Elapsed field time">
+              <button type="button" id="next" aria-label="Next action">&#8594;</button>
+              <output id="time" for="seek"></output>
+              <button type="button" id="end">End</button>
+            </div>
+            <div id="instant"></div>
+          </div>
+        </section>
+        <section class="card facts">
+          <h2 id="finding"></h2>
+          <p id="summary"></p>
+          <dl id="facts"></dl>
+          <div id="related"></div>
+        </section>
+      </div>
+      <section class="card rows">
+        <div class="bar">
+          <div id="tabs" aria-label="Evidence type"></div>
+          <select id="role" aria-label="Filter table rows by role"></select>
+        </div>
+        <div class="scroll"><table id="table"></table></div>
+        <div class="page" id="page"></div>
+      </section>
+      <details class="card meta">
+        <summary>Evidence and limitations</summary>
+        <dl id="meta"></dl>
+        <p id="surveyNote" hidden>Survey results describe returned samples. A missing name or zone leaves coverage unresolved. The first and last survey samples, the save position, earlier journal changes and emergency stops have separate roles. Sample age uses the game frame clock. Elapsed time uses the survey clock. The first sample can be cached from just before the start. A missing endpoint remains unknown. Matching stage details do not prove they came from the same visit. Missing-zone points show only a projection in the observer’s coordinates. Map distances are approximate metres in client coordinates. X and Z define the horizontal projection. Height is the difference from the observer to the center. Earlier counts refer to the original nearest marker. Overlapping circles are independent. Repeated saves of one book share a record number. Neither a book nor a saved file counts as a clear.</p>
+        <p id="stageNote" hidden>Each row preserves one saved change. Point numbers follow archive import order. The target column describes what the player targeted from that position. Only an explicit unit position receives a separate dot. The marker has no zone tag of its own. A matching marker on a second stage can signal travel. The two maps remain separate. Area numbers follow a matching survey in this copy. An M prefix means only a local marker label is available. Neither proximity nor a change in the shared counter establishes personal credit. The same point may appear in several saves, an event, or a survey.</p>
+        <p id="routeNote">The field clock begins after travel. The position list includes hit and counter changes. Action times mark releases. Action coordinates come from the earlier proposal. X and Z are horizontal client coordinates. Y is height. A dash means unknown. The area radius can be capped at 255. Lines connect observations and do not establish safe paths.</p>
+        <p>A group counter can advance without personal credit. Recorded player and objective hits come from changes in the active frame counters. Even a complete offline replay cannot prove a live or solo clear.</p>
+      </details>
+    </article>
+    <footer>Local history only · Private positions and quest data · Totals cover the archive at export</footer>
+  </main>
+</div>
+<noscript>This offline viewer requires JavaScript.</noscript>
+<script id="evidence" type="application/json">@@DATA@@</script>
+<script>@@CODE@@</script>
+</body></html>

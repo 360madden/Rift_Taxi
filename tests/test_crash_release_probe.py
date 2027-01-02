@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from rift_taxi import crash_release_probe as cr
 
@@ -91,6 +91,123 @@ class CrashReleaseTests(unittest.TestCase):
         self.args = args_in(self.root)
         FakeSend.sends = []
 
+    def run_inert_worker(self, fault=None):
+        """Exercise the actual worker's ordering with fake OS calls and exit.
+
+        Only the guard and DOWN marker use a temporary filesystem. The renew
+        deadline and all injected delays share a synthetic monotonic epoch.
+        """
+        self.args.guard_token = "fixture"
+        self.args.launcher_pid = 42
+        Path(self.args.guard).write_text(json.dumps({
+            "token": "fixture", "launcherPid": 42, "targetPid": self.args.pid,
+        }))
+        self.worker_events = []
+        now = 100.
+        launcher_alive = True
+        release = MagicMock()
+        release.alive = True
+        release.__enter__.return_value = release
+        release.reserve.return_value = {"stopped": False, "possibleHeld": ["A"]}
+
+        def renew():
+            nonlocal now, launcher_alive
+            deadline = now + .55
+            if fault == "expired ACK":
+                now = deadline
+            if fault == "short ACK":
+                now = deadline - .050
+            if fault == "dead child before DOWN":
+                release.alive = False
+            if fault == "dead launcher before DOWN":
+                launcher_alive = False
+            return {"stopped": False, "possibleHeld": ["A"], "deadlineMonotonicSeconds": deadline}
+
+        def send(key, down):
+            nonlocal now, launcher_alive
+            self.worker_events.append((key, down))
+            if down and fault == "late insertion":
+                now += .55
+            if down and fault == "dead child after DOWN":
+                release.alive = False
+            if down and fault == "dead launcher after DOWN":
+                launcher_alive = False
+            if down and fault == "70 ms insertion":
+                now += .070
+            return True
+
+        def sleep(duration):
+            nonlocal now
+            self.worker_events.append(("sleep", duration))
+            now += .6 if fault == "late wake" else duration
+
+        def fsync(_):
+            nonlocal now
+            if fault == "stalled marker":
+                now += .6
+
+        release.renew.side_effect = renew
+        with (patch.object(cr.sys, "platform", "win32"), patch.object(cr, "_identity"),
+              patch.object(cr, "_capture"), patch.object(cr, "Win32KeySnapshot", FakeKeys),
+              patch.object(cr, "_launcher_alive", side_effect=lambda _: launcher_alive),
+              patch.object(cr.ExternalReleaseSupervisor, "start_turn_probe", return_value=release),
+              patch.object(cr, "Win32ScanSender") as sender, patch.object(cr.os, "fsync", side_effect=fsync),
+              patch.object(cr.time, "monotonic", side_effect=lambda: now),
+              patch.object(cr.time, "sleep", side_effect=sleep),
+              patch.object(cr.os, "_exit", side_effect=lambda code: self.worker_events.append(("exit", code)))):
+            sender.return_value.send.side_effect = send
+            cr._child(self.args)
+
+    def test_worker_refuses_stale_ack_short_coverage_or_dead_guard_before_down(self):
+        self.args.precrash_hold_ms = 100
+        for fault in ("expired ACK", "short ACK", "dead child before DOWN", "dead launcher before DOWN"):
+            with self.subTest(fault=fault):
+                self.args.down_marker = str(self.root / (fault + ".json"))
+                with self.assertRaises(cr.CrashReleaseRefused):
+                    self.run_inert_worker(fault)
+                self.assertEqual(self.worker_events, [])
+                self.assertFalse(Path(self.args.down_marker).exists())
+
+    def test_worker_releases_late_or_unguarded_down_before_marker_or_crash(self):
+        self.args.precrash_hold_ms = 100
+        for fault in ("late insertion", "dead child after DOWN", "dead launcher after DOWN", "late wake"):
+            with self.subTest(fault=fault):
+                self.args.down_marker = str(self.root / (fault + ".json"))
+                with self.assertRaises(cr.CrashReleaseRefused):
+                    self.run_inert_worker(fault)
+                if fault == "late wake":
+                    self.assertEqual([e[0] for e in self.worker_events], ["A", "sleep", "A"])
+                else:
+                    self.assertEqual(self.worker_events, [("A", True), ("A", False)])
+                self.assertEqual(self.worker_events[-1], ("A", False))
+                self.assertFalse(Path(self.args.down_marker).exists())
+
+    def test_covered_worker_preserves_immediate_or_held_crash_without_local_up(self):
+        for hold_ms, fault in ((0, None), (100, "70 ms insertion")):
+            with self.subTest(hold_ms=hold_ms):
+                self.args.precrash_hold_ms = hold_ms
+                self.args.down_marker = str(self.root / (str(hold_ms) + ".json"))
+                self.run_inert_worker(fault)
+                self.assertEqual(self.worker_events[0], ("A", True))
+                self.assertEqual(self.worker_events[-1], ("exit", 37))
+                if hold_ms:
+                    self.assertEqual(len(self.worker_events), 3)
+                    self.assertEqual(self.worker_events[1][0], "sleep")
+                    self.assertAlmostEqual(self.worker_events[1][1], .030)
+                else:
+                    self.assertEqual(len(self.worker_events), 2)
+                marker = json.loads(Path(self.args.down_marker).read_text())
+                self.assertTrue(marker["parentIntentionallyOmittedKeyUp"])
+                self.assertEqual(marker["requestedPrecrashHoldMilliseconds"], hold_ms)
+
+    def test_marker_io_cannot_authorize_crash_after_child_expiry(self):
+        # A completed marker records the accepted DOWN. Its write can outlast
+        # the lease, so the worker must compensate and withhold exit code 37.
+        with self.assertRaises(cr.CrashReleaseRefused):
+            self.run_inert_worker("stalled marker")
+        self.assertTrue(Path(self.args.down_marker).exists())
+        self.assertEqual(self.worker_events, [("A", True), ("A", False)])
+
     @unittest.skipUnless(sys.platform == "win32", "Win32 launcher process metadata")
     def test_win32_independent_launcher_liveness_check(self):
         self.assertTrue(cr._launcher_alive(os.getpid()))
@@ -146,7 +263,7 @@ class CrashReleaseTests(unittest.TestCase):
         p.write_text("\n".join(json.dumps(e) for e in events)+"\n")
         self.assertFalse(cr._audit_summary(p, pin)["auditReadable"])
 
-    def _run_mock(self, *, child_up=True, write_marker=True):
+    def _run_mock(self, *, child_up=True, write_marker=True, exit_code=37):
         # FakeParent writes evidence in a synthetic monotonic epoch around
         # 100 seconds. A fresh hosted Linux runner can have a real uptime
         # below that value, so use a deterministic later clock in the same
@@ -156,7 +273,9 @@ class CrashReleaseTests(unittest.TestCase):
         def monotonic():
             return next(clock) / 100.
         def popen(cmd, **kwargs):
-            return FakeParent(cmd, accepted=child_up, write_marker=write_marker)
+            worker = FakeParent(cmd, accepted=child_up, write_marker=write_marker)
+            worker.returncode = exit_code
+            return worker
         capture = {
             "ownerKeyDecimal": "1999",
             "xyzCandidate": [100., 2., 300.],
@@ -201,6 +320,19 @@ class CrashReleaseTests(unittest.TestCase):
         self.assertFalse(result["qualification"]["actualParentCrashAndChildOSUpObserved"])
         self.assertTrue(result["qualification"]["osKeysUpAfter"])
         self.assertFalse(result["qualification"]["gameConsumedReleaseVerified"])
+
+    def test_failed_reserved_worker_gets_backup_even_with_earlier_child_up(self):
+        # The sender's local compensation could fail after an expired child
+        # UP. A surviving launcher must attempt its own UP after worker exit,
+        # including when a durable marker was never completed.
+        result = self._run_mock(child_up=True, write_marker=False, exit_code=2)
+        self.assertEqual(FakeSend.sends, [("A", False)])
+        self.assertFalse(result["qualification"]["actualParentCrashAndChildOSUpObserved"])
+
+    def test_marker_written_by_aborted_worker_cannot_qualify_crash_sequence(self):
+        result = self._run_mock(child_up=True, write_marker=True, exit_code=2)
+        self.assertFalse(result["qualification"]["durableDownMarkerAndChildReleaseOrderVerified"])
+        self.assertFalse(result["qualification"]["actualParentCrashAndChildOSUpObserved"])
 
     def test_bad_child_or_release_audit_never_claims_game_consumption(self):
         p = Path(self.args.audit)

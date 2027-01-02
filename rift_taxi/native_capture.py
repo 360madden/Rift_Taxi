@@ -13,6 +13,8 @@ from .native_candidate import (
     decode_current_build_candidate,
 )
 from .native_memory import ProcessPin, ReadOnlyNativeSession
+from .ability_facing import describe_ability_facing
+from .owned_havok import OwnedHavokCandidate, verify_owned_havok
 from .win32_identity import DesktopCandidate, inspect_desktop
 
 
@@ -28,6 +30,23 @@ def _owner(candidate: DesktopCandidate) -> tuple:
     )
 
 
+def owned_havok_evidence(raw: PositionFacingCandidate, requested: bool) -> dict | None:
+    """Serialize the opt-in observation using the same validator as disk replay.
+
+    A missing requested field or an unsolicited field indicates a mismatch
+    between the caller and reader. Neither is safe to publish as a receipt.
+    """
+    candidate = raw.owned_havok_candidate
+    if not requested and candidate is None:
+        return None
+    if not requested or not isinstance(candidate, OwnedHavokCandidate):
+        raise CandidateCaptureRefused("owned Havok evidence differs from request")
+    try:
+        return verify_owned_havok(raw.build_sha256, candidate.to_report())
+    except (TypeError, ValueError) as error:
+        raise CandidateCaptureRefused("invalid owned Havok evidence: " + str(error)) from error
+
+
 def capture_native_candidate(
     *,
     pid: int,
@@ -41,6 +60,7 @@ def capture_native_candidate(
     include_refresh_guard_candidate: bool = False,
     include_actor_translation_candidate: bool = False,
     include_zone_key_candidate: bool = False,
+    include_owned_havok_candidate: bool = False,
     inspect: Callable = inspect_desktop,
     open_session: Callable = ReadOnlyNativeSession.open,
     decode: Callable = decode_current_build_candidate,
@@ -59,6 +79,8 @@ def capture_native_candidate(
         raise ValueError("include_actor_translation_candidate must be bool")
     if type(include_zone_key_candidate) is not bool:
         raise ValueError("include_zone_key_candidate must be bool")
+    if type(include_owned_havok_candidate) is not bool:
+        raise ValueError("include_owned_havok_candidate must be bool")
     if type(start_utc_ticks) is not int or start_utc_ticks <= 0:
         raise ValueError("explicit positive process start UTC ticks are required")
     if type(window_handle) is not int or window_handle <= 0:
@@ -96,6 +118,8 @@ def capture_native_candidate(
             decode_options["include_actor_translation_candidate"] = True
         if include_zone_key_candidate:
             decode_options["include_zone_key_candidate"] = True
+        if include_owned_havok_candidate:
+            decode_options["include_owned_havok_candidate"] = True
         raw: PositionFacingCandidate = decode(session, **decode_options)
     final: DesktopCandidate = inspect(pid, **options)
 
@@ -112,9 +136,17 @@ def capture_native_candidate(
     elapsed = final.observed_monotonic_s - first.observed_monotonic_s
     if not math.isfinite(elapsed) or not 0 <= elapsed <= max_capture_s:
         raise CandidateCaptureRefused("native capture exceeded same-clock time budget")
-    if not (first.observed_monotonic_s <= raw.observed_monotonic_s
-            <= final.observed_monotonic_s):
+    if (type(raw.observed_monotonic_s) not in (int, float)
+            or not first.observed_monotonic_s <= raw.observed_monotonic_s <= final.observed_monotonic_s):
         raise CandidateCaptureRefused("candidate observation outside OS capture bracket")
+    # The decoder start brackets the earliest contributing ownership read.
+    # It must belong to the same already-admitted window as the completion.
+    # Leave it absent for old fixtures which supplied only a completion.
+    read_start = raw.native_read_started_monotonic_s
+    if read_start is not None and (type(read_start) not in (int, float)
+            or not 0 <= read_start <= raw.observed_monotonic_s
+            or read_start < first.observed_monotonic_s):
+        raise CandidateCaptureRefused("native read start outside OS capture or decoder window")
     if raw.actor_heading_qualified or raw.passive_position_freshness_qualified:
         raise CandidateCaptureRefused("candidate cannot be advertised as qualified")
     matrix = raw.matrix_copy_candidate
@@ -134,6 +166,9 @@ def capture_native_candidate(
             "actorMatrixStatus": matrix.actor_matrix_status,
             "actorHeadingQualified": False,
         }
+        if include_matrix_candidate and matrix.position_primary_raw_bits is not None:
+            matrix_evidence["abilityFacingCandidate"] = describe_ability_facing(
+                raw.build_sha256, matrix.position_primary_raw_bits)
 
     guard = raw.refresh_guard_candidate
     if include_refresh_guard_candidate and guard is None:
@@ -207,6 +242,7 @@ def capture_native_candidate(
         }
 
     # Output is structured metadata, never a LivePose. No game response is inferred.
+    havok = owned_havok_evidence(raw, include_owned_havok_candidate)
     return {
         "schema": "taxi.native-candidate/1",
         "status": "candidate-only",
@@ -215,6 +251,7 @@ def capture_native_candidate(
         "refreshGuardEvidence": guard_evidence,
         "actorTranslationEvidence": actor_translation_evidence,
         "zoneKeyEvidence": zone_evidence,
+        **({"ownedHavokEvidence": havok} if havok is not None else {}),
         "runtimeDependencies": "python-stdlib-only",
         "process": {
             "host": first.host,
@@ -231,6 +268,7 @@ def capture_native_candidate(
             "playerSystemYawRadians": raw.yaw_radians_candidate,
             "playerSystemBearingDegrees": raw.yaw_bearing_deg_candidate,
             "observationMonotonicSeconds": raw.observed_monotonic_s,
+            **({"nativeReadStartMonotonicSeconds": read_start} if read_start is not None else {}),
         },
         "evidence": {
             "captureBracketSeconds": elapsed,
@@ -239,6 +277,7 @@ def capture_native_candidate(
             "refreshGuardEvidenceRequested": include_refresh_guard_candidate,
             "actorTranslationEvidenceRequested": include_actor_translation_candidate,
             "zoneKeyEvidenceRequested": include_zone_key_candidate,
+            **({"ownedHavokEvidenceRequested": True} if havok is not None else {}),
             "passivePositionFreshnessQualified": False,
             "liveInGameResponseVerified": False,
             "inputSent": False,

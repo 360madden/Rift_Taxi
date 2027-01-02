@@ -108,6 +108,21 @@ class ZoneCrossSourceTests(unittest.TestCase):
         self.assertFalse(result["qualification"]["productionNavigationArmed"])
         self.assertFalse(result["qualification"]["M1Complete"])
 
+    def test_zone_id_requires_matching_low_word_even_with_valid_source_hash(self):
+        # The high word alone identifies only a raw key. A mismatched child
+        # must fail even if both envelopes and the high word are consistent.
+        for field, value in (("zoneIdCandidate", ID[:-1] + "F"), ("childKey", 1)):
+            taxi, rr2 = fixture()
+            rr2["observation"][field] = value
+            with self.assertRaisesRegex(ZoneCorrelationRefused, "zone ID"):
+                compare_native_zone_sources(**self._write(taxi, rr2))
+
+    def test_high_bit_child_key_uses_signed_32_bit_hash(self):
+        taxi, rr2 = fixture()
+        rr2["observation"].update(childKey=0xFFFFFFFF, zoneIdCandidate="z487C91021104BD15")
+        result = compare_native_zone_sources(**self._write(taxi, rr2))
+        self.assertEqual(result["candidates"]["rr2ChildRawKey"], 0xFFFFFFFF)
+
     def test_hash_tampering_refused(self):
         params=self._write()
         with self.assertRaisesRegex(ZoneCorrelationRefused,"SHA-256 mismatch"):

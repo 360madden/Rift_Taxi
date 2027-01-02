@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from rift_taxi.camera_probe import CameraProbeRefused, run_camera_orbit_probe
 from rift_taxi.cli import main
-from rift_taxi.release_supervisor import ExternalReleaseSupervisor, ReleaseLeasePin
+from rift_taxi.release_supervisor import ExternalReleaseSupervisor, ReleaseLeasePin, ReleaseState
 from rift_taxi.win32_identity import DesktopCandidate
 from rift_taxi.win32_input import _Input
 from rift_taxi.win32_mouse import (
@@ -71,10 +71,11 @@ class FakeMouse:
 
 
 class FakeWorker:
-    def __init__(self, dry_run):
+    def __init__(self, dry_run, clock, ttl_s):
         self.alive = True
         self.dry_run = dry_run
-        self.held = []
+        # Real lease deadlines on the same synthetic clock as the sender.
+        self.state = ReleaseState(clock=clock, ttl_s=ttl_s, release=lambda key: True)
         self.events = []
     def __enter__(self):
         return self
@@ -82,18 +83,16 @@ class FakeWorker:
         self.alive = False
     def reserve(self, key):
         self.events.append(("reserve", key))
-        self.held.append(key)
-        return {"stopped": False, "possibleHeld": self.held[:]}
+        return self.state.command("reserve", key)
     def renew(self):
         self.events.append(("renew", None))
-        return {"stopped": False, "possibleHeld": self.held[:]}
+        return self.state.command("renew")
     def clear(self, key):
         self.events.append(("clear", key))
-        self.held.remove(key)
+        return self.state.command("clear", key)
     def stop(self):
         self.events.append(("stop", None))
-        self.held.clear()
-        return {"stopped": True, "possibleHeld": []}
+        return self.state.command("stop")
 
 
 class Harness:
@@ -143,7 +142,7 @@ class Harness:
         }
     def start(self, pin, **kwargs):
         assert pin == self.pin
-        self.worker = FakeWorker(kwargs["dry_run"])
+        self.worker = FakeWorker(kwargs["dry_run"], self.clock, kwargs["ttl_s"])
         return self.worker
     def run(self, **kwargs):
         opts = {
@@ -219,6 +218,123 @@ class CameraMouseTests(unittest.TestCase):
             h.run(dry_run=False)
         self.assertEqual(h.mouse.cursor, (123, 234))
         self.assertIn(("stop", None), h.worker.events)
+
+    def test_final_identity_delay_can_exhaust_renewed_mouse_lease(self):
+        # Even a valid foreground check can return too late for the DOWN.
+        for delay in (.55, .6):
+            with self.subTest(delay=delay):
+                h = Harness()
+                self.addCleanup(h.close)
+                def late_identity(pid, **kwargs):
+                    if h.worker and ("renew", None) in h.worker.events:
+                        h.clock.sleep(delay)
+                    return h.inspect(pid, **kwargs)
+                with self.assertRaises(CameraProbeRefused):
+                    h.run(dry_run=False, inspect=late_identity)
+                self.assertNotIn(("button", "MOUSE_LEFT", True), h.mouse.events)
+                self.assertIn(("button", "MOUSE_LEFT", False), h.mouse.events)
+                self.assertEqual(h.mouse.cursor, (123, 234))
+
+    def test_motion_stops_after_sender_or_scheduler_delay_or_child_exit(self):
+        # Stall after DOWN, between two moves, or in the final hold. Lost
+        # coverage must end the gesture even when no packets remain to send.
+        for fault, expected_moves in (("down-delay", 0), ("move-delay", 1),
+                                      ("child-exit", 1), ("rollback", 1),
+                                      ("hold-elapsed", 1), ("late-wakeup", 3)):
+            with self.subTest(fault=fault):
+                h = Harness()
+                self.addCleanup(h.close)
+                def send(key, is_down):
+                    if is_down and fault == "down-delay":
+                        h.clock.sleep(.8)
+                    return FakeMouse.send(h.mouse, key, is_down)
+                def sleep(dt):
+                    if fault == "child-exit":
+                        h.worker.alive = False
+                    if fault == "rollback":
+                        dt = -.1
+                    if fault == "hold-elapsed":
+                        dt += .15
+                    if fault == "move-delay" or (
+                        fault == "late-wakeup" and h.clock() + dt >= 100.099999
+                    ):
+                        dt += .8
+                    h.clock.sleep(dt)
+                h.mouse.send = send
+                with self.assertRaises(CameraProbeRefused):
+                    h.run(dry_run=False, sleeper=sleep)
+                self.assertEqual(sum(e[0] == "move" for e in h.mouse.events), expected_moves)
+                self.assertEqual(h.mouse.events[-2:], [
+                    ("button", "MOUSE_LEFT", False), ("cursor", 123, 234)])
+                self.assertIn(("stop", None), h.worker.events)
+
+    def test_failed_clock_at_release_still_sends_up_and_stops_worker(self):
+        h = Harness()
+        self.addCleanup(h.close)
+        def faulty_clock():
+            if h.clock() >= 100.099999:
+                raise OSError("injected clock failure")
+            return h.clock()
+        with self.assertRaises((CameraProbeRefused, OSError)):
+            h.run(dry_run=False, clock=faulty_clock)
+        self.assertEqual(h.mouse.events[-2:], [
+            ("button", "MOUSE_LEFT", False), ("cursor", 123, 234)])
+        self.assertIn(("stop", None), h.worker.events)
+
+    def test_sender_latency_counts_toward_requested_hold(self):
+        h = Harness()
+        self.addCleanup(h.close)
+        def send(key, is_down):
+            if is_down:
+                h.clock.sleep(.03)
+            return FakeMouse.send(h.mouse, key, is_down)
+        h.mouse.send = send
+        action = h.run(dry_run=False)["action"]
+        self.assertAlmostEqual(action["upAtMonotonicSeconds"] - action["downAtMonotonicSeconds"], .1)
+
+    def test_incomplete_or_overlong_measured_gesture_refuses_receipt_after_up(self):
+        # A 600 ms lease allows each of these synthetic faults. A receipt
+        # still needs evidence of the requested hold and a bounded release.
+        for fault in ("frozen-clock", "early-wakeup", "late-wakeup", "slow-up"):
+            with self.subTest(fault=fault):
+                h = Harness()
+                self.addCleanup(h.close)
+                def sleep(dt):
+                    if fault == "frozen-clock":
+                        return
+                    if dt > .05 and fault == "early-wakeup":
+                        dt -= .02
+                    if dt > .05 and fault == "late-wakeup":
+                        dt += .3
+                    h.clock.sleep(dt)
+                def send(key, is_down):
+                    if not is_down and fault == "slow-up":
+                        h.clock.sleep(.3)
+                    return FakeMouse.send(h.mouse, key, is_down)
+                h.mouse.send = send
+                with self.assertRaises(CameraProbeRefused):
+                    h.run(dry_run=False, sleeper=sleep)
+                self.assertEqual(h.mouse.events[-2:], [
+                    ("button", "MOUSE_LEFT", False), ("cursor", 123, 234)])
+                self.assertIn(("clear", "MOUSE_LEFT"), h.worker.events)
+                self.assertIn(("stop", None), h.worker.events)
+                self.assertEqual(h.reads, 1)
+
+    def test_normal_clear_ack_is_required_even_when_stop_returns_empty(self):
+        # A fallback STOP can empty a previously uncleared ledger. Its
+        # success alone does not establish ordinary release acknowledgment.
+        for ack in (None, {"stopped": True, "possibleHeld": []},
+                    {"stopped": False, "possibleHeld": ["MOUSE_LEFT"]}):
+            with self.subTest(ack=ack):
+                h = Harness()
+                self.addCleanup(h.close)
+                with patch.object(FakeWorker, "clear", return_value=ack):
+                    with self.assertRaises(CameraProbeRefused):
+                        h.run(dry_run=False)
+                self.assertEqual(h.mouse.events[-2:], [
+                    ("button", "MOUSE_LEFT", False), ("cursor", 123, 234)])
+                self.assertIn(("stop", None), h.worker.events)
+                self.assertEqual(h.reads, 1)
 
     def test_mouse_motion_failure_attempts_up_and_restores_pointer(self):
         h = Harness(); self.addCleanup(h.close)

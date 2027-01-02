@@ -12,6 +12,8 @@ import json
 import math
 import ntpath
 from pathlib import Path
+
+from .native_candidate import native_key_hash
 import re
 
 _SHA = re.compile(r"[a-fA-F0-9]{64}\Z")
@@ -118,6 +120,18 @@ def _time(value: object, label: str) -> datetime:
     return d.astimezone(timezone.utc)
 
 
+def _typed_zone_id(raw: int, child: int) -> str:
+    """Reconstruct both words of an RR2 typed-child candidate offline.
+
+    CurrentBuildZoneSeedSampleCommand uses unchecked uint32 addition
+    twice. Keep each wrap explicit. A raw prefix match alone can pair an
+    unrelated child or altered low word with an otherwise valid report.
+    """
+    mixed = (native_key_hash(child) + 0x7A6F656E) & 0xFFFFFFFF
+    low = (native_key_hash(mixed) + mixed) & 0xFFFFFFFF
+    return f"z{raw:08X}{low:08X}"
+
+
 def compare_native_zone_sources(
     *, taxi_report: str | Path, taxi_sha256: str,
     rr2_report: str | Path, rr2_sha256: str,
@@ -176,7 +190,7 @@ def compare_native_zone_sources(
             or obs.get("outerVtableCandidate") is not True
             or type(child) is not int or not 0<=child<=0xFFFFFFFF
             or not isinstance(full_id,str) or not _ZONE.fullmatch(full_id)
-            or not full_id.startswith(f"z{raw:08X}")):
+            or full_id != _typed_zone_id(raw, child)):
         raise ZoneCorrelationRefused("RR2 typed native record/zone ID candidate unqualified")
     if (not isinstance(obs.get("qualification"),str)
             or "candidate" not in obs["qualification"]):

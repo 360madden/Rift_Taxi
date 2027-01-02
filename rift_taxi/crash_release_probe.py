@@ -4,6 +4,8 @@ The parent that inserts a single A DOWN deliberately calls os._exit(37),
 leaving the separately spawned release child to send A UP on pipe EOF/TTL.
 The *launcher* remains alive as an independent guard and issues a backup UP
 if the child does not record an accepted native release in time.
+An admission fault after a possible DOWN takes the ordinary local UP path.
+Only the intentionally successful crash path omits the parent's UP.
 
 Physical mode requires a fresh, locally SHA-verified and independently
 reviewed gameplay screenshot, exact process epoch/owner, a visible foreground
@@ -31,6 +33,7 @@ from .key_observation import Win32KeySnapshot, validate_key_snapshot
 from .native_capture import capture_native_candidate
 from .release_supervisor import (
     ExternalReleaseSupervisor, ReleaseLeasePin, SupervisorUnavailable,
+    active_release_reservation,
 )
 from .turn_probe import _capture, _identity, TurnProbeRefused
 from .win32_identity import inspect_desktop
@@ -163,8 +166,47 @@ def _launcher_alive(pid: int) -> bool:
         kernel.CloseHandle(handle)
 
 
+def _guarded_crash_time(release: ExternalReleaseSupervisor, lease: dict,
+                        launcher_pid: int, earliest: float = 0.) -> float:
+    """Check both independent processes and their original monotonic lease.
+
+    The launcher PID check can block. Read the clock after both liveness
+    checks and refuse expired or reversed time before progressing the pulse.
+    """
+    if not _launcher_alive(launcher_pid) or not release.alive:
+        raise CrashReleaseRefused("independent release child or backup launcher unavailable")
+    now = time.monotonic()
+    if not active_release_reservation(lease, "A", now) or now < earliest:
+        raise CrashReleaseRefused("independent A release lease expired or clock invalid")
+    return now
+
+
+def _record_crash_down(args: argparse.Namespace, pin: ReleaseLeasePin, down_at: float) -> None:
+    """Preserve the original DOWN marker schema ahead of the deliberate exit.
+
+    A durable marker and the expected exit code are both necessary. If the
+    write stalls, the worker rechecks the guards before permitting that exit.
+    """
+    marker = {
+        "schema": "taxi.m1-parent-crash-A-down/1",
+        "pid": os.getpid(), "targetPid": pin.pid,
+        "startUtcTicks": pin.start_utc_ticks,
+        "ownerKeyDecimal": str(args.owner_key),
+        "atMonotonicSeconds": down_at,
+        "downAcceptedByOS": True,
+        "parentIntentionallyOmittedKeyUp": True,
+        "externalReleaseProcessReserved": True,
+        "requestedPrecrashHoldMilliseconds": args.precrash_hold_ms,
+    }
+    with Path(args.down_marker).open("x", encoding="utf8", newline="\n") as file:
+        json.dump(marker, file, allow_nan=False)
+        file.write("\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+
 def _child(args: argparse.Namespace) -> int:
-    """Internal subprocess only. No parent UP: crash proves independent lease."""
+    """Internal subprocess for one A pulse with an intentional exit on success."""
     pin = _pin(args)
     challenge = json.loads(Path(args.guard).read_text(encoding="utf8"))
     if (challenge.get("token") != args.guard_token
@@ -187,41 +229,36 @@ def _child(args: argparse.Namespace) -> int:
         if not release.alive:
             raise CrashReleaseRefused("release child not alive")
         ack = release.reserve("A")
-        renewed = release.renew()
-        if (ack.get("possibleHeld") != ["A"] or ack.get("stopped") is not False
-                or renewed.get("possibleHeld") != ["A"] or renewed.get("stopped") is not False):
+        if ack.get("possibleHeld") != ["A"] or ack.get("stopped") is not False:
             raise CrashReleaseRefused("external A key release lease not confirmed")
         _identity(pin, inspect_desktop)
-        if not _launcher_alive(args.launcher_pid):
-            raise CrashReleaseRefused("backup launcher died before A DOWN")
         if any(validate_key_snapshot(Win32KeySnapshot().snapshot()).values()):
             raise CrashReleaseRefused("keyboard state changed before DOWN")
-        down_at = time.monotonic()
-        if sender.send("A", True) is not True:
-            # Nothing intentionally held if SendInput returned failure, but
-            # the independent child remains reserved and will attempt UP.
-            raise CrashReleaseRefused("OS A DOWN not accepted")
-        marker = {
-            "schema": "taxi.m1-parent-crash-A-down/1",
-            "pid": os.getpid(), "targetPid": pin.pid,
-            "startUtcTicks": pin.start_utc_ticks,
-            "ownerKeyDecimal": str(args.owner_key),
-            "atMonotonicSeconds": down_at,
-            "downAcceptedByOS": True,
-            "parentIntentionallyOmittedKeyUp": True,
-            "externalReleaseProcessReserved": True,
-            "requestedPrecrashHoldMilliseconds": args.precrash_hold_ms,
-        }
-        with Path(args.down_marker).open("x", encoding="utf8", newline="\n") as file:
-            json.dump(marker, file, allow_nan=False)
-            file.write("\n")
-            file.flush()
-            os.fsync(file.fileno())
-        # A short optional hold permits RIFT to observe a real A-down before
-        # its sender intentionally dies. Lease TTL .55s is independent of this
-        # parent, and the launcher separately supervises emergency A-UP.
-        if args.precrash_hold_ms:
-            time.sleep(args.precrash_hold_ms / 1000.)
+        # Reserve before checking identity but renew after that potentially
+        # slow check. A queued ACK must still cover the entire requested hold.
+        renewed = release.renew()
+        down_at = _guarded_crash_time(release, renewed, args.launcher_pid)
+        hold_until = down_at + args.precrash_hold_ms / 1000.
+        if hold_until >= renewed["deadlineMonotonicSeconds"]:
+            raise CrashReleaseRefused("release lease cannot cover the requested pre-crash hold")
+        try:
+            if sender.send("A", True) is not True:
+                raise CrashReleaseRefused("OS A DOWN not accepted")
+            after_send = _guarded_crash_time(release, renewed, args.launcher_pid, down_at)
+            if args.precrash_hold_ms:
+                if after_send >= hold_until:
+                    raise CrashReleaseRefused("A DOWN returned after the requested hold")
+                time.sleep(hold_until - after_send)
+                after_send = _guarded_crash_time(release, renewed, args.launcher_pid, hold_until)
+            _record_crash_down(args, pin, down_at)
+            _guarded_crash_time(release, renewed, args.launcher_pid, after_send)
+        except BaseException:
+            # DOWN may have reached the OS after the release child's final UP.
+            # Attempt local UP even on rejection/exception, with no new clock,
+            # identity or guard admission. Retain the reservation for fallback.
+            if sender.send("A", False) is not True:
+                raise CrashReleaseRefused("worker compensation A UP not accepted")
+            raise
         # This is intentional abrupt parent process death.
         # The worker's context manager/finally is NOT executed.
         os._exit(_EXIT)
@@ -316,9 +353,13 @@ def run_physical_crash_probe(args: argparse.Namespace) -> dict:
         # Even a crash between DOWN and durable marker creation can leave A
         # held. Initially all W/A/D were UP; a live sender timing out also
         # creates uncertain A-down state even without a marker.
-        possible_injected_a = marker_exists or observed_a_down or unexpected_live_sender
+        # An early child UP can predate a late DOWN, and the worker might
+        # abort before it can commit its marker or deliver local compensation.
+        # Once it has exited, the launcher can safely repeat UP in that case.
+        aborted_reservation = parent_exit != _EXIT and audit.get("reserveAckObserved") is True
+        possible_injected_a = marker_exists or observed_a_down or unexpected_live_sender or aborted_reservation
         if (possible_injected_a and
-                (unexpected_live_sender or not audit["nativeChildUpAcceptedByOS"])):
+                (aborted_reservation or unexpected_live_sender or not audit["nativeChildUpAcceptedByOS"])):
             backup_used = True
             try:
                 backup_accepted = Win32ScanSender().send("A", False) is True
@@ -375,7 +416,7 @@ def run_physical_crash_probe(args: argparse.Namespace) -> dict:
     )
     release_at = audit.get("releaseAcceptedAtMonotonicSeconds")
     child_sequence_valid = (
-        marker_valid
+        marker_valid and parent_exit == _EXIT
         and audit.get("reserveAckObserved") is True
         and audit.get("renewAckObserved") is True
         and audit.get("childStopObserved") is True
