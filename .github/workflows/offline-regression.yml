@@ -1,6 +1,9 @@
 # Hosted checks require no RIFT installation, credentials or local PC.
 name: Offline regression
 on:
+  push:
+    branches:
+      - main
   pull_request:
   workflow_dispatch:
 permissions:
