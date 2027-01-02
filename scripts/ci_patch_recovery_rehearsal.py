@@ -156,7 +156,10 @@ def main():
         invoke("scripts.cloud_test_runner", [
             "plan", "--shards", 1, "--out", plan_path,
         ])
-        inventory = admit_inventory(json.loads(plan_path.read_bytes()), floor)
+        plan = json.loads(plan_path.read_bytes())
+        inventory = admit_inventory(plan, floor)
+        from ci_test_inventory import require_baseline
+        require_baseline(plan["assignment"][0]["testIds"])
         phase_seconds["discovery"] = round(time.monotonic() - phase_start, 6)
         exact_count = inventory["testCount"]
         before, a, b = [folder / (name + ".json") for name in ("before", "after-a", "after-b")]
